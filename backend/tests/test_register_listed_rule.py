@@ -89,7 +89,8 @@ async def test_an_admin_adds_it_and_registered_sole_traders_come_back(db):
             ("r_ico", "Jo Bloggs Plumbing", "ICO-ZA774219", _src("ds_ico")),
             ("r_cafe", "Corner Cafe", "", _src("ds_food_hygiene")),
             ("r_web", "Unknown Trader", "", _src("llm_web_search")),
-            ("r_charity", "Hope Trust", "CC-1234567", _src("ds_charity_commission"))]
+            ("r_charity", "Hope Trust", "CC-1234567", _src("ds_charity_commission")),
+            ("r_ghost", "Ghost Trading Ltd", "ICO-ZA999999", _src("ds_ico"))]  # a company we cannot find on Companies House
     for rid, name, number, sources in rows:
         db.add(B(id=rid, identity_hash=rid, name=name, registration_number=number, status="Active", sources=json.loads(json.dumps(sources))))
     await db.commit()
@@ -106,7 +107,7 @@ async def test_an_admin_adds_it_and_registered_sole_traders_come_back(db):
         saved = next(r for r in out["rules"] if r["kind"] == "register_listed")
         assert saved["mode"] == "keep" and saved["enabled"] is True
         TP.invalidate()
-        assert await kept() == {"r_ltd", "r_ico", "r_cafe"}  # not the unlisted trader, not the charity
+        assert await kept() == {"r_ltd", "r_ico", "r_cafe"}  # not the unlisted trader, the charity or a company missing from Companies House
         off = await OE.change_rule(saved["id"], OE.PatchIn(enabled=False, updated_at=saved["updatedAt"]), req(), db)
         assert off["enabled"] is False
         TP.invalidate()
@@ -158,10 +159,12 @@ def test_a_register_load_can_keep_one_region():
 
 def test_company_names_match_across_registers():
     from app.services.business_records import company_match_key as key
+    from app.services.business_records import has_company_ending as BR_has
 
     assert key("Acme Limited") == key("ACME LTD") == key("The Acme Ltd") == "acme"
     assert key("Jo Bloggs") == "jobloggs"
     assert key("Ltd") == "ltd"  # never an empty key
+    assert BR_has("Acme Ltd.") and BR_has("ACME LIMITED") and BR_has("Acme Plc") and not BR_has("Ltd Bloggs Plumbing")
 
 
 @db_only
@@ -171,12 +174,16 @@ async def test_an_ico_row_joins_its_companies_house_company_and_a_sole_trader_st
     await BR.bulk_upsert(db, source_id="ds_companies_house", rows=[
         {"name": "ACME LTD", "registration_number": "01234567", "status": "Active", "address": "1 High St, Brighton, BN1 1AA", "postcode": "BN1 1AA"},
         {"name": "TWIN LTD", "registration_number": "07654321", "status": "Active", "postcode": "BN2 2BB"},
-        {"name": "TWIN LIMITED", "registration_number": "07654322", "status": "Active", "postcode": "BN2 2BB"}])
+        {"name": "TWIN LIMITED", "registration_number": "07654322", "status": "Active", "postcode": "BN2 2BB"},
+        {"name": "ACME HOLDINGS LTD", "registration_number": "01111111", "status": "Active", "postcode": "EC1A 1BB"},  # office at the accountant's
+        {"name": "JO BLOGGS LTD", "registration_number": "02222222", "status": "Active", "postcode": "BN1 1AA"}])
     await db.commit()
     await BR.bulk_upsert(db, source_id="ds_ico", match_companies=True, rows=[
         {"name": "Acme Limited", "registration_number": "ICO-ZA000001", "status": "Active", "postcode": "BN1 1AA", "phone": "01273 000000"},
         {"name": "Jo Bloggs Plumbing", "registration_number": "ICO-ZA000002", "status": "Active", "postcode": "BN1 1AA"},
-        {"name": "Twin Ltd", "registration_number": "ICO-ZA000003", "status": "Active", "postcode": "BN2 2BB"}])
+        {"name": "Twin Ltd", "registration_number": "ICO-ZA000003", "status": "Active", "postcode": "BN2 2BB"},
+        {"name": "Acme Holdings Limited", "registration_number": "ICO-ZA000004", "status": "Active", "postcode": "BN3 3CC"},
+        {"name": "Jo Bloggs", "registration_number": "ICO-ZA000005", "status": "Active", "postcode": "BN9 9ZZ"}])
     await db.commit()
     rows = {r.name: r for r in (await db.execute(select(B))).scalars().all()}
     acme = rows["ACME LTD"]
@@ -184,6 +191,8 @@ async def test_an_ico_row_joins_its_companies_house_company_and_a_sole_trader_st
     assert {s["source_id"] for s in acme.sources} == {"ds_companies_house", "ds_ico"} and acme.phone == "01273 000000"
     assert rows["Jo Bloggs Plumbing"].registration_number == "ICO-ZA000002"
     assert rows["Twin Ltd"].registration_number == "ICO-ZA000003"  # two companies share that name and postcode: no guess
+    assert "Acme Holdings Limited" not in rows and {s["source_id"] for s in rows["ACME HOLDINGS LTD"].sources} == {"ds_companies_house", "ds_ico"}
+    assert rows["Jo Bloggs"].registration_number == "ICO-ZA000005"  # no company ending: a name alone elsewhere is not enough
     # A second run of the same file changes nothing.
     again = await BR.bulk_upsert(db, source_id="ds_ico", match_companies=True, rows=[
         {"name": "Acme Limited", "registration_number": "ICO-ZA000001", "status": "Active", "postcode": "BN1 1AA"}])

@@ -23,12 +23,15 @@ Written 2026-11-24 and revised the same day after a review. This follows plans [
 - An admin adds it with the **Keep sole traders on a register** button in Administration > Exclusions, or by typing "keep: sole traders". Startup step `2026_12_15_register_listed_rule` widens the table's checks.
 - FSB's own list is unchanged: the rule is not added for them. Switching it on is FSB's decision, and the demo moment.
 - Find Leads' "Record from" filter adds "Data protection register (ICO)" and "NHS practices".
-- Register loads can keep only some postcode areas (`bulk_postcode_areas` in a data source's config). The test copy loaded the BN part of the ICO register this way: 22,463 rows, of which 11,641 joined an existing record and 10,822 are new.
-- **ICO rows now join their Companies House company** (`bulk_upsert(match_companies=True)`, set on the ICO source by step `2026_12_16_ico_matches_companies`). They join when the name, without its legal ending, and the postcode match exactly one company. Before this, every ICO limited company became a second record of its company, because ICO rows are keyed on their ICO number.
-- **Left to do (paused 2026-11-28):**
-  - Check BN counts for FSB with the keep rule on and off.
-  - About 4,500 of the new ICO rows are named "Ltd" but matched no company. Decide whether they should count as sole traders.
-  - Check the Exclusions button and the Find Leads filter in a browser.
+- Register loads can keep only some postcode areas (`bulk_postcode_areas` in a data source's config). The test copy loaded the BN part of the ICO register this way.
+- **ICO rows join their Companies House company** (`bulk_upsert(match_companies=True)`, set on the ICO source by step `2026_12_16_ico_matches_companies`). Before this, every ICO limited company became a second record of its company, because ICO rows are keyed on their ICO number. A row joins:
+  - the one company with its name (legal ending ignored) at its postcode; or
+  - when its name ends in Ltd, Limited, PLC or LLP, the one company with that name anywhere. Companies House names are unique, and the ICO lists where a company trades, not its registered office.
+- The keep rule never lets through a name ending in Ltd, Limited, PLC or LLP. A company we can't find on Companies House isn't a sole trader, and its status can't be checked.
+- **Test copy, BN, 2026-11-28:**
+  - The ICO load had 22,463 rows: 14,015 joined an existing record and 8,448 are new. 2,202 of the new ones are named "Ltd" but their company isn't in the BN sample; on live they would mostly join.
+  - FSB's searches show 59,565 businesses with its own rules, and 73,799 with the keep rule on (+5,972 ICO, +7,196 food hygiene, +860 CQC, +349 NHS).
+- Left: a browser check of the Exclusions button and the Find Leads filter.
 - Fixed in passing: `test_cache_keys_differ_by_policy_and_organisation` failed after main's rule tests, because the policy counter carried over between tests.
 
 ---

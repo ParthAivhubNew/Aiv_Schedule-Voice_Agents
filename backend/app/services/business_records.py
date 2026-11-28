@@ -300,19 +300,42 @@ def company_match_key(name: Any) -> str:
     return _SUFFIX.sub("", key) or key
 
 
-async def _register_company_hashes(db: AsyncSession, rows: List[Tuple[str, str]]) -> Dict[Tuple[str, str], str]:
-    """(postcode, match key) -> the identity of the one Companies House company with that name at that postcode. A pair two companies share
-    is left out: a guess there would merge two businesses."""
-    postcodes = sorted({pc for pc, _ in rows if pc})
-    if not postcodes:
-        return {}
-    found = await db.execute(select(BusinessRecord.identity_hash, BusinessRecord.name, BusinessRecord.postcode)
-                             .where(BusinessRecord.postcode.in_(postcodes), BusinessRecord.registration_number.op("~")(_CH_NUMBER)))
-    hits: Dict[Tuple[str, str], List[str]] = {}
-    for ih, name, pc in found.all():
-        hits.setdefault((pc, company_match_key(name)), []).append(ih)
-    wanted = set(rows)
-    return {k: v[0] for k, v in hits.items() if len(v) == 1 and k in wanted}
+_LEGAL_ENDING = re.compile(r"[\s.,]*\b(limited|ltd|plc|llp)\.?\s*$", re.I)
+
+
+def has_company_ending(name: Any) -> bool:
+    """True when a name ends like a company's: Ltd, Limited, PLC or LLP."""
+    return bool(_LEGAL_ENDING.search(str(name or "")))
+
+
+async def _register_company_hashes(db: AsyncSession, rows: List[Tuple[str, str, str]]) -> Dict[Tuple[str, str], str]:
+    """(postcode, match key, name) per row -> the identity of the one Companies House company each row is, keyed (postcode, key), or ("", key)
+    for a name-only match. A row joins the one company with its name at its postcode. A row whose name ends like a company's (Acme Ltd) may
+    also join on its name alone, because the register's names are unique: the ICO lists where a company trades, Companies House where its
+    office is registered. A name or a pair two companies share is left out: a guess there would merge two businesses."""
+    out: Dict[Tuple[str, str], str] = {}
+    ch = BusinessRecord.registration_number.op("~")(_CH_NUMBER)
+    postcodes = sorted({pc for pc, _, _ in rows if pc})
+    if postcodes:
+        found = await db.execute(select(BusinessRecord.identity_hash, BusinessRecord.name, BusinessRecord.postcode)
+                                 .where(BusinessRecord.postcode.in_(postcodes), ch))
+        hits: Dict[Tuple[str, str], List[str]] = {}
+        for ih, name, pc in found.all():
+            hits.setdefault((pc, company_match_key(name)), []).append(ih)
+        wanted = {(pc, key) for pc, key, _ in rows}
+        out.update({k: v[0] for k, v in hits.items() if len(v) == 1 and k in wanted})
+    named = {key: name for pc, key, name in rows if key and has_company_ending(name) and (pc, key) not in out}
+    if named:
+        variants = set()
+        for name in named.values():
+            base = re.sub(r"\s+", " ", _LEGAL_ENDING.sub("", str(name))).strip().lower()
+            variants.update(f"{base} {end}" for end in ("ltd", "limited", "plc", "llp"))
+        found = await db.execute(select(BusinessRecord.identity_hash, BusinessRecord.name).where(func.lower(BusinessRecord.name).in_(sorted(variants)), ch))
+        by_key: Dict[str, List[str]] = {}
+        for ih, name in found.all():
+            by_key.setdefault(company_match_key(name), []).append(ih)
+        out.update({("", key): v[0] for key, v in by_key.items() if len(v) == 1 and key in named})
+    return out
 
 
 async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, Any]], match_companies: bool = False) -> int:
@@ -329,7 +352,8 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
     records once something else (a live lookup, a chat answer) re-confirms them normally.
 
     match_companies: a register that lists companies under its own number (the ICO's ZA123456) joins the Companies House company with the same
-    name at the same postcode, instead of becoming a second record of it. Only an exact, unshared name-and-postcode match joins."""
+    name at the same postcode, or with the same name anywhere when the name ends like a company's (Ltd), instead of becoming a second record
+    of it. Only an unshared match joins (_register_company_hashes)."""
     rows = [({**r, "website": own_site(r.get("website"))} if r.get("website") else r) for r in rows]
     if not rows:
         return 0
@@ -340,7 +364,8 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
     values_by_hash: Dict[str, Dict[str, Any]] = {}  # one row per company per statement (Postgres rejects the same key twice)
     joins: Dict[Tuple[str, str], str] = {}
     if match_companies:
-        joins = await _register_company_hashes(db, [(derive_search_fields(d).get("postcode") or "", company_match_key(d.get("name"))) for d in rows])
+        joins = await _register_company_hashes(db, [(derive_search_fields(d).get("postcode") or "", company_match_key(d.get("name")), str(d.get("name") or ""))
+                                                    for d in rows])
     for data in rows:
         name = _clean(data.get("name"))
         registration_number = _clean(data.get("registration_number"), 60)
@@ -352,7 +377,8 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
             ih = identity_hash(registration_number=registration_number, domain=domain, name=name, postcode=derived.get("postcode", ""))
         except ValueError:
             continue
-        joined = joins.get((derived.get("postcode") or "", company_match_key(name))) if joins else None
+        key = company_match_key(name)
+        joined = (joins.get((derived.get("postcode") or "", key)) or joins.get(("", key))) if joins else None
         if joined:
             ih = joined  # the shared row keeps its Companies House number: a second source only fills what is empty
         row: Dict[str, Any] = {

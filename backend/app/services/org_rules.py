@@ -25,7 +25,7 @@ import json
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy import cast, func, or_, String
+from sqlalchemy import and_, cast, func, or_, String
 
 from app.models.models import BusinessRecord
 
@@ -35,6 +35,7 @@ SWITCHES = ("charity_register", "status_only", "ch_number_only", "register_liste
 KEEP_KINDS = ("name_word", "register_listed")
 # The registers (DataSource ids) that list businesses which are not companies. Charity registers are not here: the charity rule decides those.
 LISTING_REGISTERS = ("ds_ico", "ds_food_hygiene", "ds_cqc", "ds_nhs_ods")
+COMPANY_ENDING = r"\m(ltd|limited|plc|llp)\.?\s*$"
 MAX_RULES = 500
 MAX_VALUE = 80
 STATUS = "Active"
@@ -198,7 +199,8 @@ def meaning(kind: str, value: str, mode: str = "exclude") -> str:
         return "Keeps only Companies House companies (an 8-character company number)"
     if kind == "register_listed":
         return ("Keeps sole traders and other businesses with no company number when an official register lists them (ICO fee payers, "
-                "food hygiene ratings, CQC, NHS), even with Companies House companies only on")
+                "food hygiene ratings, CQC, NHS), even with Companies House companies only on. A name ending Ltd, Limited, PLC or LLP is a "
+                "company, so it still needs Companies House")
     return ""
 
 
@@ -229,9 +231,9 @@ def conditions(rules: List[Dict[str, Any]]) -> list:
         conds.append(func.btrim(B.status) == STATUS)
     if any(r["kind"] == "ch_number_only" for r in ex):
         ch = func.coalesce(B.registration_number, "").op("~")(CH_NUMBER)
-        if listed:
+        if listed:  # not a name that ends like a company's: a company we cannot find on Companies House is not a sole trader
             src = func.coalesce(cast(B.sources, String), "")
-            ch = or_(ch, *[src.like(f'%"{sid}"%') for sid in LISTING_REGISTERS])
+            ch = or_(ch, and_(~func.coalesce(B.name, "").op("~*")(COMPANY_ENDING), or_(*[src.like(f'%"{sid}"%') for sid in LISTING_REGISTERS])))
         conds.append(ch)
     types = of("company_type")
     if types:
