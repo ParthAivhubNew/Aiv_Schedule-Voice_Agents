@@ -145,7 +145,8 @@ async def test_organisation_rules_are_added_to_every_search_whatever_the_client_
         assert "'registered society'" in s and "btrim(business_records.status) = 'Active'" in s and "BN2" in s and "suppressed_companies" in s
 
 
-def test_cache_keys_differ_by_policy_and_organisation():
+def test_cache_keys_differ_by_policy_and_organisation(monkeypatch):
+    monkeypatch.setattr(TP, "_GEN", {})  # an earlier test's edits to org_a or org_b must not count here
     a, b = TP.Policy("org_a", "brd_f", FSB), TP.Policy("org_b", "brd_f", FSB)
     other = TP.Policy("org_a", "brd_g", {"geo": {"districts": ["LS1"]}})
     assert a.hash() == b.hash() and a.cache_key() != b.cache_key()

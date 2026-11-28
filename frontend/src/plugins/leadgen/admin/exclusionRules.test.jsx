@@ -36,6 +36,7 @@ describe("reading what an admin typed", () => {
     expect(ruleName(rule({ kind: "charity_register", value: "" }))).toBe("Charity register");
     expect(ruleName(rule({ kind: "status_only", value: "" }))).toBe("Active companies only");
     expect(ruleName(rule({ kind: "ch_number_only", value: "" }))).toBe("Companies House companies only");
+    expect(ruleName(rule({ kind: "register_listed", value: "", mode: "keep" }))).toBe("Sole traders on an official register");
     expect(ruleName(rule({ kind: "name_word", value: "church" }))).toBe("church");
   });
   it("counts what is on", () => {
@@ -102,7 +103,8 @@ describe("the screen", () => {
   it("offers the box, the three common rules and no download of any list", () => {
     const h = html(<ExclusionRulesBody data={data} />);
     expect(h).toContain('aria-label="Common rules"');
-    expect(QUICK_ADDS.map((q) => q.label)).toEqual(["Active companies only"]);
+    expect(QUICK_ADDS.map((q) => q.label)).toEqual(["Active companies only", "Keep sole traders on a register"]);
+    expect(QUICK_ADDS[1].text).toMatch(/^keep: /);
     expect(h).toContain("Check effect");
     expect(h).not.toContain('class="exc-quick" disabled="">Companies House');
     expect(h).not.toContain('class="exc-quick" disabled="">Charity register');

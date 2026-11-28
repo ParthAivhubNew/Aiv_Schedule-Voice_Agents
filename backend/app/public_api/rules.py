@@ -26,7 +26,7 @@ MAX_ITEMS = 500
 
 
 class RuleIn(BaseModel):
-    kind: str = Field(..., max_length=40, description="sic, company_type, name_word, category, postcode, company_number, charity_register, status_only or ch_number_only")
+    kind: str = Field(..., max_length=40, description="sic, company_type, name_word, category, postcode, company_number, charity_register, status_only, ch_number_only or register_listed (keep only: sole traders on an official register)")
     value: str = Field("", max_length=80)
     mode: str = Field("exclude", description="exclude, or keep (only for name_word)")
     label: str = Field("", max_length=120)

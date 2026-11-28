@@ -10,7 +10,11 @@ A rule is (kind, value, mode):
   charity_register leaves out everything on the Charity Commission register (no value)
   status_only      keeps only companies whose status is exactly "Active" (no value)
   ch_number_only   keeps only Companies House companies, i.e. an 8-character company number (no value)
-mode `exclude` leaves out; mode `keep` (name_word only) rescues names that hold the phrase from the organisation's own name_word rules.
+  register_listed  (keep only) lets a business with no company number past ch_number_only when an official register that lists
+                   non-company businesses has it: sole traders and partnerships paying the ICO fee, food businesses, care providers,
+                   NHS practices (no value; LISTING_REGISTERS). On its own, without ch_number_only, it changes nothing.
+mode `exclude` leaves out; mode `keep` (name_word and register_listed only) rescues names that hold the phrase from the organisation's own
+name_word rules, or registered sole traders from the Companies House rule.
 
 Disabled rules are never read. services/tenant_policy.py loads the enabled rules of an organisation and ANDs `conditions` into every search.
 """
@@ -25,8 +29,12 @@ from sqlalchemy import cast, func, or_, String
 
 from app.models.models import BusinessRecord
 
-KINDS = ("sic", "company_type", "name_word", "category", "postcode", "company_number", "charity_register", "status_only", "ch_number_only")
-SWITCHES = ("charity_register", "status_only", "ch_number_only")
+KINDS = ("sic", "company_type", "name_word", "category", "postcode", "company_number", "charity_register", "status_only", "ch_number_only",
+         "register_listed")
+SWITCHES = ("charity_register", "status_only", "ch_number_only", "register_listed")
+KEEP_KINDS = ("name_word", "register_listed")
+# The registers (DataSource ids) that list businesses which are not companies. Charity registers are not here: the charity rule decides those.
+LISTING_REGISTERS = ("ds_ico", "ds_food_hygiene", "ds_cqc", "ds_nhs_ods")
 MAX_RULES = 500
 MAX_VALUE = 80
 STATUS = "Active"
@@ -35,7 +43,7 @@ CH_NUMBER = "^[A-Z0-9]{8}$"
 KIND_LABELS = {
     "sic": "Industry (SIC code)", "company_type": "Company type", "name_word": "Word in the name", "category": "Category",
     "postcode": "Postcode district", "company_number": "One company", "charity_register": "Register check",
-    "status_only": "Register check", "ch_number_only": "Register check",
+    "status_only": "Register check", "ch_number_only": "Register check", "register_listed": "Register check",
 }
 
 # What the register calls a company type, lower case (the rule matches the whole type exactly).
@@ -50,6 +58,11 @@ _SWITCH_PHRASES = {
     "active companies only": "status_only", "active only": "status_only", "active companies": "status_only", "status active": "status_only",
     "companies house only": "ch_number_only", "companies house companies only": "ch_number_only", "registered companies only": "ch_number_only",
     "companies house companies": "ch_number_only",
+}
+# Typed with or without "keep:" (it is only ever a keep rule).
+_KEEP_SWITCH_PHRASES = {
+    "sole traders": "register_listed", "sole traders on a register": "register_listed", "sole traders on an official register": "register_listed",
+    "registered sole traders": "register_listed", "businesses on an official register": "register_listed",
 }
 _SIC = re.compile(r"\d{2,5}")
 _COMPANY_NO = re.compile(r"[A-Za-z]{0,2}\d{6,8}")
@@ -72,8 +85,10 @@ def clean_value(kind: str, value: Any, mode: str = "exclude") -> str:
         raise ValueError("That kind of rule is not known.")
     if mode not in ("exclude", "keep"):
         raise ValueError("A rule either leaves out or keeps.")
-    if mode == "keep" and kind != "name_word":
-        raise ValueError("Only a word in the name can be a keep rule.")
+    if mode == "keep" and kind not in KEEP_KINDS:
+        raise ValueError("Only a word in the name or sole traders on a register can be a keep rule.")
+    if kind == "register_listed" and mode != "keep":
+        raise ValueError("Sole traders on a register can only be kept.")
     v = _squash(value)
     if kind in SWITCHES:
         return ""
@@ -129,7 +144,9 @@ def parse_items(items: Iterable[Any]) -> Tuple[List[Dict[str, str]], List[Dict[s
             mode, body = "keep", _squash(m.group(1))
         low = body.lower()
         kind = None
-        if mode == "keep":
+        if low in _KEEP_SWITCH_PHRASES:
+            mode, kind = "keep", _KEEP_SWITCH_PHRASES[low]
+        elif mode == "keep":
             kind = "name_word"
         elif low in _SWITCH_PHRASES:
             kind = _SWITCH_PHRASES[low]
@@ -179,6 +196,9 @@ def meaning(kind: str, value: str, mode: str = "exclude") -> str:
         return "Keeps only companies whose status is Active"
     if kind == "ch_number_only":
         return "Keeps only Companies House companies (an 8-character company number)"
+    if kind == "register_listed":
+        return ("Keeps sole traders and other businesses with no company number when an official register lists them (ICO fee payers, "
+                "food hygiene ratings, CQC, NHS), even with Companies House companies only on")
     return ""
 
 
@@ -201,13 +221,18 @@ def conditions(rules: List[Dict[str, Any]]) -> list:
     if not rules:
         return []
     ex = [r for r in rules if r["mode"] == "exclude"]
-    keeps = [r["value"] for r in rules if r["mode"] == "keep"]
+    keeps = [r["value"] for r in rules if r["mode"] == "keep" and r["kind"] == "name_word"]
+    listed = any(r["kind"] == "register_listed" and r["mode"] == "keep" for r in rules)
     of = lambda *kinds: [r["value"] for r in ex if r["kind"] in kinds]  # noqa: E731
     conds: list = []
     if any(r["kind"] == "status_only" for r in ex):
         conds.append(func.btrim(B.status) == STATUS)
     if any(r["kind"] == "ch_number_only" for r in ex):
-        conds.append(func.coalesce(B.registration_number, "").op("~")(CH_NUMBER))
+        ch = func.coalesce(B.registration_number, "").op("~")(CH_NUMBER)
+        if listed:
+            src = func.coalesce(cast(B.sources, String), "")
+            ch = or_(ch, *[src.like(f'%"{sid}"%') for sid in LISTING_REGISTERS])
+        conds.append(ch)
     types = of("company_type")
     if types:
         conds.append(~func.lower(func.btrim(func.coalesce(B.company_category, ""))).in_(types))

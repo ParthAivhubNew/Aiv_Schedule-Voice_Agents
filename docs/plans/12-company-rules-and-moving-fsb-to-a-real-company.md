@@ -18,6 +18,19 @@ Written 2026-11-24 and revised the same day after a review. This follows plans [
 - Not taken from main: the FSB-only sidebar logo and header (plan 13 keeps the Outreach logo, and the badge comes from the brand's accountLink), and the six "bring your own AI" cards.
 - Open: calls made with an organisation's own key are still costed in the cost ledger.
 
+**Status, 2026-11-28 (sole traders for the FSB presentation):** FSB's "Companies House companies only" row hid every business with no company number. That included 8,022 food businesses, the CQC and NHS practices, and every ICO sole trader.
+- A new keep rule, **"Sole traders on an official register"** (`org_rules` kind `register_listed`, keep only): with it on, a business with no company number passes the Companies House rule when the ICO, food hygiene, CQC or NHS register lists it. Charity registers stay the charity rule's business. On its own it changes nothing.
+- An admin adds it with the **Keep sole traders on a register** button in Administration > Exclusions, or by typing "keep: sole traders". Startup step `2026_12_15_register_listed_rule` widens the table's checks.
+- FSB's own list is unchanged: the rule is not added for them. Switching it on is FSB's decision, and the demo moment.
+- Find Leads' "Record from" filter adds "Data protection register (ICO)" and "NHS practices".
+- Register loads can keep only some postcode areas (`bulk_postcode_areas` in a data source's config). The test copy loaded the BN part of the ICO register this way: 22,463 rows, of which 11,641 joined an existing record and 10,822 are new.
+- **ICO rows now join their Companies House company** (`bulk_upsert(match_companies=True)`, set on the ICO source by step `2026_12_16_ico_matches_companies`). They join when the name, without its legal ending, and the postcode match exactly one company. Before this, every ICO limited company became a second record of its company, because ICO rows are keyed on their ICO number.
+- **Left to do (paused 2026-11-28):**
+  - Check BN counts for FSB with the keep rule on and off.
+  - About 4,500 of the new ICO rows are named "Ltd" but matched no company. Decide whether they should count as sole traders.
+  - Check the Exclusions button and the Find Leads filter in a browser.
+- Fixed in passing: `test_cache_keys_differ_by_policy_and_organisation` failed after main's rule tests, because the policy counter carried over between tests.
+
 ---
 
 ## 0. Review: what the first version got wrong or missed

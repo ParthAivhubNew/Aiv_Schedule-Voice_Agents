@@ -6,7 +6,7 @@ import { SOURCE_LABELS } from "./SourceMark";
 
 const SIZE_NAMES = { micro: "Micro", small: "Small", medium_large: "Medium / large", dormant: "Dormant" };
 const TYPE_NAMES = { ltd: "Ltd", plc: "PLC", llp: "LLP", cic: "CIC", guarantee: "By guarantee", partnership: "Partnership" };
-const SOURCE_NAMES = { food: "Food hygiene register", care: "Care register", other: "Imported or web-found" };
+const SOURCE_NAMES = { food: "Food hygiene register", care: "Care register", ico: "Data protection register (ICO)", nhs: "NHS practices", other: "Imported or web-found" };
 const LEGAL_NAMES = { company: "Registered company", sole: "Sole trader / no company number" };
 // The sources the server can tell apart (business_records.DATA_FROM), in the plain names clients see.
 export const DATA_FROM_OPTIONS = [["register", SOURCE_LABELS.register], ["web", SOURCE_LABELS.web], ["data", "Business data (licensed or scraped)"],
