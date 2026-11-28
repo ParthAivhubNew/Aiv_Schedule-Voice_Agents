@@ -31,7 +31,9 @@ Written 2026-11-24 and revised the same day after a review. This follows plans [
 - **Test copy, BN, 2026-11-28:**
   - The ICO load had 22,463 rows: 14,015 joined an existing record and 8,448 are new. 2,202 of the new ones are named "Ltd" but their company isn't in the BN sample; on live they would mostly join.
   - FSB's searches show 59,565 businesses with its own rules, and 73,799 with the keep rule on (+5,972 ICO, +7,196 food hygiene, +860 CQC, +349 NHS).
-- Left: a browser check of the Exclusions button and the Find Leads filter.
+- Checked in a browser by the owner, 2026-11-28: fsbadmin switched the keep rule on, and Find Leads with Sole trader and Data protection register (ICO) shows 5,972, matching the server count.
+- Screens: a register number now says which register it is ("ICO reg. ZB663855", "NHS code …", "Charity no. …"; `leadgen/regNumber.js`). The register chips under "Sole trader" have a "Found on" heading.
+- Test copy, demo setup: fsbuser's territory is BN1, BN2 and BN3 (set through Data access, with its audit row). The ONS Postcode Directory (May 2026) is loaded for BN: 22,497 current postcodes in 37 districts.
 - Fixed in passing: `test_cache_keys_differ_by_policy_and_organisation` failed after main's rule tests, because the policy counter carried over between tests.
 
 ---
