@@ -110,15 +110,16 @@ export function FilterPanel({ open = false, onClose, isAdmin = false, activeIn, 
             <select className="ui-input" value={form.legalForm} onChange={(e) => { const v = e.target.value; setForm((f) => ({ ...f, legalForm: v, ...(v === "sole" ? { category: "", types: [], noCharities: false } : {}) })); }}>
               {FORM_OPTIONS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select></label>
-          {form.legalForm === "sole" ? (
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} title="Only records that came from these registers (none ticked: all of them)">
+          {form.legalForm === "sole" ? (<>
+            <span style={label} id="found-on">Found on</span>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="group" aria-labelledby="found-on" title="Only records that came from these registers (none ticked: all of them)">
               {SOURCE_OPTIONS.map(([id, name]) => {
                 const on = (form.recordSources || []).includes(id);
                 return <button key={id} type="button" className="ui-chip" aria-pressed={on} aria-label={`Record from: ${name}`} onClick={() => setField("recordSources", on ? form.recordSources.filter((x) => x !== id) : [...(form.recordSources || []), id])}
                   style={on ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>;
               })}
             </div>
-          ) : null}
+          </>) : null}
           {form.legalForm !== "sole" ? check("noCharities", "Leave out charities") : null}
           {check("googleData", "Includes Google data")}
           <div style={field}>

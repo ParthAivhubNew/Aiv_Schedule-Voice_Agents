@@ -6,6 +6,7 @@ import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 import { shapeFromPath } from "./drawShape";
 import { directionsUrl, legendFor, pinHtml, pinKind } from "./mapPins";
+import { regNumberLabel } from "./regNumber";
 
 const text = { fontFamily: FONT_BODY };
 const BRAND = "#111111"; // pins and the drawn line are black so they stand out on the map
@@ -106,7 +107,7 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
     box.append(line(`${kind.icon} ${c.name}`, "font-weight:700;font-size:14px;margin-bottom:2px"));
     const where = [c.industry, [c.region, c.postcode].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
     if (where) box.append(line(where, "color:#555;font-size:12px"));
-    const facts = [c.status, c.company_category, c.registration_number && `No. ${c.registration_number}`].filter(Boolean).join(" · ");
+    const facts = [c.status, c.company_category, c.registration_number && regNumberLabel(c.registration_number)].filter(Boolean).join(" · ");
     if (facts) box.append(line(facts, "color:#777;font-size:12px"));
     if (c.phone) box.append(line(c.phone, "margin-top:4px"));
     if (c.website) {

@@ -18,6 +18,24 @@ Written 2026-11-24 and revised the same day after a review. This follows plans [
 - Not taken from main: the FSB-only sidebar logo and header (plan 13 keeps the Outreach logo, and the badge comes from the brand's accountLink), and the six "bring your own AI" cards.
 - Open: calls made with an organisation's own key are still costed in the cost ledger.
 
+**Status, 2026-11-28 (sole traders for the FSB presentation):** FSB's "Companies House companies only" row hid every business with no company number. That included 8,022 food businesses, the CQC and NHS practices, and every ICO sole trader.
+- A new keep rule, **"Sole traders on an official register"** (`org_rules` kind `register_listed`, keep only): with it on, a business with no company number passes the Companies House rule when the ICO, food hygiene, CQC or NHS register lists it. Charity registers stay the charity rule's business. On its own it changes nothing.
+- An admin adds it with the **Keep sole traders on a register** button in Administration > Exclusions, or by typing "keep: sole traders". Startup step `2026_12_15_register_listed_rule` widens the table's checks.
+- FSB's own list is unchanged: the rule is not added for them. Switching it on is FSB's decision, and the demo moment.
+- Find Leads' "Record from" filter adds "Data protection register (ICO)" and "NHS practices".
+- Register loads can keep only some postcode areas (`bulk_postcode_areas` in a data source's config). The test copy loaded the BN part of the ICO register this way.
+- **ICO rows join their Companies House company** (`bulk_upsert(match_companies=True)`, set on the ICO source by step `2026_12_16_ico_matches_companies`). Before this, every ICO limited company became a second record of its company, because ICO rows are keyed on their ICO number. A row joins:
+  - the one company with its name (legal ending ignored) at its postcode; or
+  - when its name ends in Ltd, Limited, PLC or LLP, the one company with that name anywhere. Companies House names are unique, and the ICO lists where a company trades, not its registered office.
+- The keep rule never lets through a name ending in Ltd, Limited, PLC or LLP. A company we can't find on Companies House isn't a sole trader, and its status can't be checked.
+- **Test copy, BN, 2026-11-28:**
+  - The ICO load had 22,463 rows: 14,015 joined an existing record and 8,448 are new. 2,202 of the new ones are named "Ltd" but their company isn't in the BN sample; on live they would mostly join.
+  - FSB's searches show 59,565 businesses with its own rules, and 73,799 with the keep rule on (+5,972 ICO, +7,196 food hygiene, +860 CQC, +349 NHS).
+- Checked in a browser by the owner, 2026-11-28: fsbadmin switched the keep rule on, and Find Leads with Sole trader and Data protection register (ICO) shows 5,972, matching the server count.
+- Screens: a register number now says which register it is ("ICO reg. ZB663855", "NHS code …", "Charity no. …"; `leadgen/regNumber.js`). The register chips under "Sole trader" have a "Found on" heading.
+- Test copy, demo setup: fsbuser's territory is BN1, BN2 and BN3 (set through Data access, with its audit row). The ONS Postcode Directory (May 2026) is loaded for BN: 22,497 current postcodes in 37 districts.
+- Fixed in passing: `test_cache_keys_differ_by_policy_and_organisation` failed after main's rule tests, because the policy counter carried over between tests.
+
 ---
 
 ## 0. Review: what the first version got wrong or missed

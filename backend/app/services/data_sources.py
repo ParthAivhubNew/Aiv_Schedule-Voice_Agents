@@ -189,6 +189,7 @@ async def run_bulk(run_id: str) -> None:
 
         processed = 0
         batch: List[Dict[str, Any]] = []
+        match_companies = bool((source.config or {}).get("bulk_match_companies"))  # e.g. the ICO register joins Companies House companies
         try:
             async for mapped in connector.stream_bulk_rows(source):
                 batch.append(mapped)
@@ -198,7 +199,7 @@ async def run_bulk(run_id: str) -> None:
                     live = (await db.execute(select(DataSourceRun).where(DataSourceRun.id == run_id))).scalars().first()
                     if not live or live.status != "running":
                         return  # paused or stopped elsewhere
-                    saved = await business_records.bulk_upsert(db, source_id=source.id, rows=batch)
+                    saved = await business_records.bulk_upsert(db, source_id=source.id, rows=batch, match_companies=match_companies)
                     processed += len(batch)
                     live.records_found, live.records_new = processed, live.records_new + saved
                     live.records_updated = (live.records_updated or 0) + (len(batch) - saved)
@@ -210,7 +211,7 @@ async def run_bulk(run_id: str) -> None:
                 async with AsyncSessionLocal() as db:
                     live = (await db.execute(select(DataSourceRun).where(DataSourceRun.id == run_id))).scalars().first()
                     if live and live.status == "running":
-                        saved = await business_records.bulk_upsert(db, source_id=source.id, rows=batch)
+                        saved = await business_records.bulk_upsert(db, source_id=source.id, rows=batch, match_companies=match_companies)
                         processed += len(batch)
                         live.records_found, live.records_new = processed, live.records_new + saved
                         live.records_updated = (live.records_updated or 0) + (len(batch) - saved)

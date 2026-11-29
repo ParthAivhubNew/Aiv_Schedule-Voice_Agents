@@ -314,6 +314,12 @@ def _registration_number(mapped: Dict[str, Any], candidates: List[Dict[str, Any]
     return ""
 
 
+def _postcode_area(postcode: Any) -> str:
+    """The letters a UK postcode starts with: "bn1 4ap" -> "BN", "G2 1AA" -> "G"; "" when there is none."""
+    m = re.match(r"\s*([A-Za-z]{1,2})\d", str(postcode or ""))
+    return m.group(1).upper() if m else ""
+
+
 def _finish_row(mapped: Dict[str, Any], raw: Any, cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Applies the source's own rules to one mapped row -- which identifier to use
     (bulk_registration), how its status words map to ours (bulk_value_map, e.g. a charity register's
@@ -336,6 +342,9 @@ def _finish_row(mapped: Dict[str, Any], raw: Any, cfg: Dict[str, Any]) -> Option
     for column, allowed in (cfg.get("bulk_only") or {}).items():  # keep only rows whose raw column holds one of these values
         if not isinstance(raw, dict) or str(raw.get(column) or "").strip() not in allowed:
             return None
+    areas = cfg.get("bulk_postcode_areas")  # keep only these postcode areas ("BN", "EH"): a test copy or a pilot loads one region of a national register
+    if areas and _postcode_area(mapped.get("postcode")) not in {str(a).strip().upper() for a in areas}:
+        return None
     if not (mapped.get("name") or mapped.get("registration_number")):
         return None
     drop = set(cfg.get("bulk_drop_fields") or [])  # columns we never keep, not even in the stored copy of the row (named individuals)

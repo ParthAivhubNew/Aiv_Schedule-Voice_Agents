@@ -8,10 +8,14 @@ export const NOTHING_TYPED = "Type what to leave out, such as 85200, church or C
 export const LOAD_FAIL = "Couldn't load the exclusion list. Try again.";
 export const SAVE_FAIL = "Couldn't save that. Try again.";
 export const INPUT_HELP = "A SIC code (85200, or 47 for every code starting 47), a word in the name (church, charit* for charity and charitable), a category (Places of Worship), a postcode district (BN9), a company number, or a company type. Separate with commas.";
-export const KEEP_HELP = "Start with keep: to rescue names that hold a phrase, such as keep: driving school.";
+export const KEEP_HELP = "Start with keep: to rescue names that hold a phrase, such as keep: driving school. Sole traders on an official register keeps businesses with no company number that a register lists.";
 
-// One tap each. The other register checks are typed ("Companies House only", "Charity register").
-export const QUICK_ADDS = [{ label: "Active companies only", text: "Active companies only" }];
+// One tap each. The other register checks are typed ("Companies House only", "Charity register"). Sole traders on a register is a keep rule:
+// it lets registered businesses with no company number past "Companies House companies only".
+export const QUICK_ADDS = [
+  { label: "Active companies only", text: "Active companies only" },
+  { label: "Keep sole traders on a register", text: "keep: sole traders on an official register" },
+];
 
 // Commas or new lines; a phrase may hold spaces ("driving school").
 export const splitItems = (text) => String(text || "").split(/[,\n;]+/).map((s) => s.trim()).filter(Boolean);
@@ -40,6 +44,7 @@ export function ruleName(r) {
   if (r.kind === "charity_register") return "Charity register";
   if (r.kind === "status_only") return "Active companies only";
   if (r.kind === "ch_number_only") return "Companies House companies only";
+  if (r.kind === "register_listed") return "Sole traders on an official register";
   if (r.kind === "sic") return `SIC ${r.value}`;
   return r.value || r.kindLabel || "rule";
 }
