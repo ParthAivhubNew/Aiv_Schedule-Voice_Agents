@@ -8,6 +8,21 @@ Written 2026-11-24 and revised the same day after a review. This follows plans [
 - A reseller brand such as FSB can still lock rules for all its organisations.
 - `fsbadmin` and `fsbuser` **are kept**. They move into a real "Federation of Small Businesses" company instead of a demo, and no code creates logins any more.
 
+**Status, 2026-11-29: merged into `main` and set up on live for the FSB demo.** At the user's request, the branch was merged into `main` (merge e7897c6, local, not pushed), and the FSB presentation runs from live, https://outreach.aivhub.com. Before the restart, the merged code passed its tests: 76 backend tests for the changed areas, and on the frontend 830 passed, lint clean, build ok. The live frontend was rebuilt and the backend restarted, so startup steps `2026_12_15_register_listed_rule` and `2026_12_16_ico_matches_companies` ran. On live:
+- **ICO register, BN only:** 22,459 rows. 6,852 are new records and 15,607 joined an existing record.
+- **NHS register (all of England):** 27,623 rows.
+- **ONS postcodes for BN:** 22,497.
+- **Keep rule:** "Sole traders on an official register" was added as fsbadmin, through the same code the Exclusions screen uses.
+- **fsbuser's territory:** BN1–BN3 (it was every BN district).
+
+Live counts match the test copy:
+- BN with FSB's rules: 73,778.
+- Sole trader + ICO: 5,972. Without the keep rule it was 0.
+- Sole trader from any register: 13,497.
+- Sole-trader rows by register: ICO 5,972, food 7,196, CQC 860, NHS 349.
+
+Before the change, the live rows of `org_exclusion_rules`, `operator_data_scope` and `data_sources` were saved to the session scratchpad. Undoing the data load means deleting the ICO-only and NHS-only rows and removing `ds_ico` from the sources of joined records.
+
 **Status, 2026-11-28: main merged into the branch.** Main had Parth's organisation exclusion rows ([10-org-exclusion-rules](10-org-exclusion-rules.md)), own API keys and admin screen changes. They're combined in layers:
 - The brand's and company's rule sets and "locked" stay in Brand.policy / Organization.policy.
 - Each organisation's own rows (Administration > Exclusions) always apply on top (tenant_policy: conditions, hash and summary).
