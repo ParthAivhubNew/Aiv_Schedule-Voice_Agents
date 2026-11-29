@@ -2803,11 +2803,11 @@ class OrgExclusionRule(Base):
 
     __table_args__ = (
         UniqueConstraint("org_id", "kind", "value", "mode", name="uq_org_exclusion_rule"),
-        CheckConstraint("kind IN ('sic','company_type','name_word','category','postcode','company_number','charity_register','status_only','ch_number_only')",
+        CheckConstraint("kind IN ('sic','company_type','name_word','category','postcode','company_number','charity_register','status_only','ch_number_only','register_listed')",
                         name="ck_org_exclusion_kind"),
         CheckConstraint("mode IN ('exclude','keep')", name="ck_org_exclusion_mode"),
-        CheckConstraint("mode = 'exclude' OR kind = 'name_word'", name="ck_org_exclusion_keep_kind"),
-        CheckConstraint("value <> '' OR kind IN ('charity_register','status_only','ch_number_only')", name="ck_org_exclusion_value"),
+        CheckConstraint("mode = 'exclude' OR kind IN ('name_word','register_listed')", name="ck_org_exclusion_keep_kind"),
+        CheckConstraint("value <> '' OR kind IN ('charity_register','status_only','ch_number_only','register_listed')", name="ck_org_exclusion_value"),
     )
 
 

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { C } from "../../tokens";
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import { niceName, orgGroups } from "./companyLogic";
+import { regNumberLabel } from "./regNumber";
 
 // The people of one company drawn as an org chart. Clicking anyone opens that person's own page.
 const TONE = {
@@ -47,7 +48,7 @@ export function OrgChart({ c, onOpenPerson, onOverview }) {
         <div className="oc-root">
           <button type="button" className="oc-rootcard" onClick={onOverview} title="Open this company's overview">
             <div className="oc-name">{name}</div>
-            <div className="oc-sub">{number ? `No. ${number}` : "Company"} · {total} {total === 1 ? "person" : "people"}</div>
+            <div className="oc-sub">{number ? regNumberLabel(number) : "Company"} · {total} {total === 1 ? "person" : "people"}</div>
           </button>
           <div className="oc-stem" />
           {groups.length ? (

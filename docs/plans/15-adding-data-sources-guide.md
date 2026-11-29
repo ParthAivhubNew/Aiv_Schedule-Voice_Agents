@@ -52,7 +52,7 @@ These are built and only need a key or a press. The table at the top shows each 
 | **Companies House streaming** (live changes: new companies, name, address and status changes, directors joining or leaving) | 1. Sign in at developer.company-information.service.gov.uk, create an application and choose a **Streaming API** key. 2. Paste it in "Paste the stream key" → **Save**. 3. Both feeds (companies, officers) start by themselves within five minutes; the table shows "running" | **No**: no key on test or live | "no key" |
 | **The Gazette** (insolvency notices) | No key. Runs by itself every hour; **Pull the Gazette now** for the last 14 days | Yes: runs on test and live | Running (last pull 27 Nov) |
 | **FCA register** (is a finance firm FCA-authorised?) | 1. Register at register.fca.org.uk/Developer. 2. Enter the registered e-mail and the key → **Save**. 3. **Run the FCA check** (200 finance companies at a time) | **No**: no key | No key |
-| **ONS postcodes** (postcode to district, area, coordinates) | 1. Copy the link to the latest ONS Postcode Directory zip from the ONS Open Geography portal. 2. Paste it → **Load BN postcodes** | **No**: never loaded (0 postcodes on test and live) | Not loaded |
+| **ONS postcodes** (postcode to district, area, coordinates) | 1. Copy the link to the latest ONS Postcode Directory zip from the ONS Open Geography portal. 2. Paste it → **Load BN postcodes** | **Test copy: yes** (2026-11-28, May 2026 file, 22,497 BN postcodes; link `https://www.arcgis.com/sharing/rest/content/items/6fff67d204fd4f339591ed667a6e3642/data`). Live: never loaded | Loaded on the test copy only |
 
 ---
 

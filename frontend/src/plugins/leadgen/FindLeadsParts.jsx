@@ -12,6 +12,7 @@ import { FieldMark } from "./SourceMark";
 import { SourceBadge } from "./SourceBadge";
 import { displayName, legalTag } from "./companyLogic";
 import { CARDS_CSS, useNarrow } from "./cardsLayout";
+import { regNumberLabel } from "./regNumber";
 
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
@@ -386,7 +387,7 @@ function CompanyCards({ rows, picked, onPick, onOpen, isSaved, onSave, tiers, gr
                   <CompanyAvatar c={c} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <button type="button" className="fl-co-name" onClick={(e) => { e.stopPropagation(); onOpen(c); }}>{displayName(c.name)}</button>
-                    {c.registration_number || legalTag(c.company_category, c.registration_number) ? <div className="fl-co-sub">{[legalTag(c.company_category, c.registration_number), c.registration_number ? `No. ${c.registration_number}` : ""].filter(Boolean).join(" · ")}</div> : null}
+                    {c.registration_number || legalTag(c.company_category, c.registration_number) ? <div className="fl-co-sub">{[legalTag(c.company_category, c.registration_number), c.registration_number ? regNumberLabel(c.registration_number) : ""].filter(Boolean).join(" · ")}</div> : null}
                     <div onClick={(e) => e.stopPropagation()} style={{ marginTop: 1 }}><SourceBadge account={c} /></div>
                   </div>
                   <SaveCell saved={isSaved(c)} onSave={() => onSave(c)} />
@@ -470,7 +471,7 @@ export function CompaniesTable({ onGetContacts, rows, picked, onPick, onPickAll,
                           {c.tier === "premises_listing" ? <span title="Listed as a premises (for example a food register), not matched to a company number" style={{ ...text, fontSize: 11, color: C.slate }}>Premises listing</span> : c.tier !== "verified_registry" ? <span title="Found on the web, not read from the official registry" style={{ ...text, fontSize: 11, color: C.slate }}>Web</span> : null}
                           {grouped ? null : <ProfileBadge profile={c.profile} />}
                         </div>
-                        {c.registration_number ? <div style={{ ...muted, fontSize: 11, lineHeight: 1.25, whiteSpace: "nowrap" }}>No. {c.registration_number}</div> : null}
+                        {c.registration_number ? <div style={{ ...muted, fontSize: 11, lineHeight: 1.25, whiteSpace: "nowrap" }}>{regNumberLabel(c.registration_number)}</div> : null}
                         <div onClick={(e) => e.stopPropagation()} style={{ marginTop: 1 }}><SourceBadge account={c} /></div>
                         {c.signals?.length ? <div style={{ marginTop: 3 }}><SignalTags signals={c.signals} /></div> : null}
                       </div>

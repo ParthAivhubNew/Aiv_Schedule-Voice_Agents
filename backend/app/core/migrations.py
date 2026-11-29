@@ -951,6 +951,7 @@ async def _more_open_registers(conn: AsyncConnection) -> None:
                 "postcode": ["Organisation_postcode"], "trading_names": ["Trading_names"],
             },
             "bulk_registration": [{"field": "ico_number", "prefix": "ICO-"}],
+            "bulk_match_companies": True,  # a limited company joins its Companies House record (step 2026_12_16 sets it where this already ran)
             "bulk_defaults": {"status": "Active"},
             "bulk_drop_fields": ["DPO_or_Person_responsible_for_DP_Title", "DPO_or_Person_responsible_for_DP_First_name",
                                  "DPO_or_Person_responsible_for_DP_Last_name", "DPO_or_Person_responsible_for_DP_Email",
@@ -1225,6 +1226,28 @@ async def _org_exclusion_rules(conn: AsyncConnection) -> None:
         "CONSTRAINT ck_org_exclusion_value CHECK (value <> '' OR kind IN ('charity_register','status_only','ch_number_only')))"))
 
 
+async def _register_listed_rule(conn: AsyncConnection) -> None:
+    """Allows the "sole traders on an official register" keep rule (services/org_rules.py, register_listed): the table's checks named the
+    old kinds only. Each check is dropped and made again with the new kind; nothing else in the table changes."""
+    kinds = ("'sic','company_type','name_word','category','postcode','company_number','charity_register','status_only','ch_number_only',"
+             "'register_listed'")
+    checks = {
+        "ck_org_exclusion_kind": f"kind IN ({kinds})",
+        "ck_org_exclusion_keep_kind": "mode = 'exclude' OR kind IN ('name_word','register_listed')",
+        "ck_org_exclusion_value": "value <> '' OR kind IN ('charity_register','status_only','ch_number_only','register_listed')",
+    }
+    for name, rule in checks.items():
+        await conn.execute(text(f"ALTER TABLE org_exclusion_rules DROP CONSTRAINT IF EXISTS {name}"))
+        await conn.execute(text(f"ALTER TABLE org_exclusion_rules ADD CONSTRAINT {name} CHECK ({rule})"))
+
+
+async def _ico_matches_companies(conn: AsyncConnection) -> None:
+    """The ICO register lists limited companies under its own number, so each one became a second record of its Companies House company.
+    From now on an ICO row joins the company with the same name at the same postcode (business_records.bulk_upsert, match_companies)."""
+    await conn.execute(text("UPDATE data_sources SET config = CAST(COALESCE(CAST(config AS JSONB), '{}'::jsonb) || '{\"bulk_match_companies\": true}'::jsonb AS JSON) "
+                            "WHERE id = 'ds_ico'"))
+
+
 async def _seed_fsb_rules(conn: AsyncConnection) -> None:
     """Moves the hard-coded FSB list into the FSB organisation's own rows, once. Every organisation whose brand policy switched the FSB rules on (and
     the FSB demo organisation) that has no rows yet gets the starting list (services/fsb_rules.py), plus its old "extra" items as rows. The old
@@ -1411,6 +1434,8 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_05_org_exclusion_rules", _org_exclusion_rules),  # from main: already recorded on live
     ("2026_12_06_seed_fsb_rules", _seed_fsb_rules),  # from main: already recorded on live
     ("2026_12_14_company_extra_to_rules", _company_extra_to_rules),
+    ("2026_12_15_register_listed_rule", _register_listed_rule),
+    ("2026_12_16_ico_matches_companies", _ico_matches_companies),
 ]
 
 
