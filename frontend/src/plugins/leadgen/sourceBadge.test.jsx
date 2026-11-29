@@ -83,7 +83,7 @@ describe("SourceBadge", () => {
     expect(open).toMatch(/role="tooltip" style="position:(fixed|absolute)/); // under its button until it has measured the screen
     expect(open).toContain("Details from");
     expect(open).toContain("Checked against");
-    expect(open).toContain("Phone:");
+    expect(open).toContain(">Phone<");
     expect(open).toContain("Official register");
     expect(open).toContain("Active, checked live");
     const none = renderToStaticMarkup(<SourceBadge account={{ name: "Bare Ltd" }} defaultOpen />);
@@ -93,7 +93,7 @@ describe("SourceBadge", () => {
 
   it("shows the restricted Google value note", () => {
     const html = renderToStaticMarkup(<SourceBadge account={{ name: "G Ltd", field_sources: { phone: "google_places" }, restricted: { phone: true } }} defaultOpen />);
-    expect(html).toContain("Phone:");
+    expect(html).toContain(">Phone<");
     expect(html).toContain("Google");
     expect(html).toContain("can&#x27;t be downloaded");
   });

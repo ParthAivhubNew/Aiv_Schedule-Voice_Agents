@@ -331,9 +331,15 @@ export function GridTools({ id, className = "", pinned: defaultPins = NO_PINS, i
     const onOver = (e) => {
       const td = e.target.closest && e.target.closest("tbody td");
       if (!td || !table.contains(td)) return;
+      // Over a badge that has its own tooltip: show only that one, no copy button and no browser title from the cell.
+      if (e.target.closest("[aria-describedby]")) { td.removeAttribute("title"); if (peekCell.current) dropPeek(); return; }
       if (td === peekCell.current) { keepPeek(); return; }
-      const cut = [td, ...td.querySelectorAll("*")].some((n) => n.scrollWidth > n.clientWidth + 1);
-      const text = (td.innerText || "").replace(/\s*\n\s*/g, " · ").trim();
+      // A badge with its own tooltip speaks for itself: its hidden screen-reader text is not "cut" content and is not part of the cell's text.
+      const own = (n) => n.closest("[role=tooltip], [aria-describedby]");
+      const cut = [td, ...td.querySelectorAll("*")].some((n) => !own(n) && n.scrollWidth > n.clientWidth + 1);
+      const clone = td.cloneNode(true);
+      clone.querySelectorAll("[role=tooltip], [aria-describedby]").forEach((n) => n.remove());
+      const text = (clone.textContent || "").replace(/\s+/g, " ").trim();
       if (!cut || !text) { if (peekCell.current) dropPeek(); return; }
       if (!td.title) td.title = text;
       keepPeek();
