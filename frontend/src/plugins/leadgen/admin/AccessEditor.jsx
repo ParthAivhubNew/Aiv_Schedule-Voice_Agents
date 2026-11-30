@@ -18,9 +18,9 @@ export const cleanArea = (v) => { const d = String(v || "").toUpperCase().replac
 // "1,240 companies in 3 areas", or "in all postcodes" when the person has no limit.
 export function previewLine(p) {
   if (!p) return "";
-  const n = Number(p.companies || 0).toLocaleString("en-GB");
+  const n = `${Number(p.companies || 0).toLocaleString("en-GB")}${p.capped ? "+" : ""}`; // capped: counting took too long, so "at least this many"
   const k = (p.districts || []).length;
-  return `${n} ${Number(p.companies) === 1 ? "company" : "companies"} ${k ? `in ${k} ${k === 1 ? "area" : "areas"}` : "in all postcodes"}`;
+  return `${n} ${Number(p.companies) === 1 && !p.capped ? "company" : "companies"} ${k ? `in ${k} ${k === 1 ? "area" : "areas"}` : "in all postcodes"}`;
 }
 
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));

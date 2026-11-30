@@ -159,3 +159,10 @@ describe("data_access flags", () => {
     expect(src("find/FindLeadsSearch.jsx")).toContain("limitedLine(access.districts)");
   });
 });
+
+describe("a preview that could not be counted in full", () => {
+  it("says 10,000+ instead of passing the cap off as the real number", () => {
+    expect(previewLine({ companies: 10000, capped: true, districts: [] })).toBe("10,000+ companies in all postcodes");
+    expect(previewLine({ companies: 10000, capped: false, districts: [] })).toBe("10,000 companies in all postcodes");
+  });
+});

@@ -6,6 +6,8 @@ import { useEffect } from "react";
 const SHOW_DELAY = 250;
 const ICON_ONLY = "button[aria-label], [role='button'][aria-label], a[aria-label]";
 
+const OWN_CARD = "[aria-describedby][aria-expanded], [role='tooltip']";
+
 function adoptLabels(root) {
   root.querySelectorAll?.(ICON_ONLY).forEach((el) => {
     if (el.hasAttribute("title") || el.dataset.tip) return;
@@ -53,6 +55,8 @@ export function Tooltips() {
     const touchOnly = () => typeof window.matchMedia === "function" && window.matchMedia("(hover: none)").matches;
     const enter = (e) => {
       if (touchOnly()) return; // a tap would leave the bubble stuck over the page: with no pointer to hover there is nothing to point at
+      // Over a badge that opens its own card (the source icons), only that card shows: this dark bubble would sit on top of it and hide it.
+      if (e.target instanceof Element && e.target.closest(OWN_CARD)) { hide(); return; }
       const el = source(e.target);
       if (!el || el === current) return;
       window.clearTimeout(timer);

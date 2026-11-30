@@ -5,14 +5,14 @@ import { api } from "../api/apiClient";
 import { groupRules, ruleName, summaryLine } from "../plugins/leadgen/admin/exclusionLogic";
 
 const CSS = `
-.exs{position:fixed;top:0;bottom:0;left:min(380px,92vw);width:300px;max-width:92vw;z-index:300;background:${C.surface};border-right:1px solid ${C.border};box-shadow:0 24px 70px rgba(15,23,42,.22);display:flex;flex-direction:column}
+.exs{position:fixed;top:0;bottom:0;left:min(380px,92vw);width:min(480px,calc(100vw - 380px - 40px));min-width:320px;max-width:92vw;z-index:300;background:${C.surface};border-right:1px solid ${C.border};box-shadow:0 24px 70px rgba(15,23,42,.22);display:flex;flex-direction:column}
 @media (max-width:820px){.exs{left:0;width:100%;max-width:100%;z-index:301}}
 .exs-head{display:flex;align-items:center;gap:8px;padding:12px 14px 8px;border-bottom:1px solid ${C.border}}
 .exs-body{overflow-y:auto;padding:10px 14px 16px}
 .exs-table{width:100%;border-collapse:collapse;font:12.5px/1.4 'Inter',sans-serif;color:${C.textInk}}
 .exs-table th{text-align:left;font:600 10.5px 'Inter',sans-serif;text-transform:uppercase;letter-spacing:.05em;color:${C.slate};padding:6px 6px;border-bottom:1px solid ${C.border};position:sticky;top:-10px;background:${C.surface}}
 .exs-table td{padding:6px;border-bottom:1px solid ${C.borderLight};vertical-align:top;overflow-wrap:anywhere}
-.exs-table td:first-child{width:38%}
+.exs-table td:first-child{width:34%}
 .exs-group td{background:${C.paperSoft};font:600 10.5px 'Inter',sans-serif;text-transform:uppercase;letter-spacing:.05em;color:${C.slate}}
 .exs-code{display:inline-block;font:600 11.5px/1.3 'Inter',sans-serif;padding:1px 6px;border-radius:6px;background:${C.paperSoft}}
 .exs-off{opacity:.55}

@@ -100,6 +100,7 @@ class UserBody(BaseModel):
     name: str
     email: Optional[str] = None
     password: Optional[str] = None
+    must_change: bool = True  # with a password the admin chose: ask them to change it at first sign-in (a made-up one is always changed)
     role_ids: Optional[List[str]] = None
     role: Optional[str] = None  # old clients send a role name
 
@@ -228,7 +229,7 @@ async def _keep_one_admin(db: AsyncSession, org_id: str, losing: str) -> None:
         raise HTTPException(status_code=400, detail="The organisation needs at least one active admin. Make someone else admin first.")
 
 
-async def _email_temp_password(op: Operator, password: str, welcome: bool, by: str = "") -> bool:
+async def _email_temp_password(op: Operator, password: str, welcome: bool, by: str = "", forced: bool = True) -> bool:
     """Send the sign-in details from the platform mailbox. Never fails the request."""
     from app.config import settings
     from app.core.mailer import render, send_account_email as send_system_email
@@ -239,11 +240,11 @@ async def _email_temp_password(op: Operator, password: str, welcome: bool, by: s
     if welcome:
         subject = "Your Outreach by Aivhub account"
         lines = [f"{who} added you to Outreach by Aivhub.", f"Username: <b>{_h.escape(op.username)}</b><br>Temporary password: <b>{_h.escape(password)}</b>",
-                 "You will choose your own password when you first sign in."]
+                 "You will choose your own password when you first sign in." if forced else "You can change your password any time in your account settings."]
     else:
         subject = "Your Outreach by Aivhub password was reset"
         lines = [f"{who} reset your password.", f"Username: <b>{_h.escape(op.username)}</b><br>Temporary password: <b>{_h.escape(password)}</b>",
-                 "You will choose a new password when you sign in. If you did not expect this, tell your admin."]
+                 ("You will choose a new password when you sign in. " if forced else "You can change it any time in your account settings. ") + "If you did not expect this, tell your admin."]
     msg = render(subject, lines, {"label": "Sign in", "url": link})
     res = await send_system_email(op.email or "", subject, msg["html"], msg["text"])
     return bool(res.get("ok"))
@@ -796,6 +797,19 @@ async def list_users(request: Request, db: AsyncSession = Depends(get_db)):
     return [await _operator_json(db, o) for o in ops if org_of(o) == ctx["org_id"]]
 
 
+@router.get("/users/username-check")
+async def username_check(name: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Is this sign-in name free? Names are unique across every company, so a taken one comes with the nearest free one."""
+    await _require_admin_or_team(request)
+    username = (name or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,31}", username):
+        return {"valid": False, "available": False, "suggestion": ""}
+    options = [username] + [f"{username[:30]}{n}" for n in range(2, 10)]
+    used = {u for (u,) in (await db.execute(select(func.lower(Operator.username)).where(func.lower(Operator.username).in_(options)))).all()}
+    free = next((o for o in options if o not in used), "")
+    return {"valid": True, "available": username not in used, "suggestion": "" if username not in used else free}
+
+
 @router.post("/users")
 async def create_user(body: UserBody, request: Request, db: AsyncSession = Depends(get_db)):
     ctx = await _require_admin_or_team(request)
@@ -845,7 +859,7 @@ async def create_user(body: UserBody, request: Request, db: AsyncSession = Depen
         email=(body.email or "").strip() or None,
         role="Admin" if any(r.is_admin for r in roles) else roles[0].name,
         hashed_password=hash_password(pw),
-        must_change_password=True,
+        must_change_password=bool(temp) or bool(body.must_change),
         is_active=True,
     )
     db.add(op)
@@ -857,7 +871,7 @@ async def create_user(body: UserBody, request: Request, db: AsyncSession = Depen
     await db.commit()
     out = await _operator_json(db, op)
     out["temporary_password"] = temp  # shown once to the admin
-    out["emailed"] = await _email_temp_password(op, pw, welcome=True, by=ctx.get("name", "")) if op.email else False
+    out["emailed"] = await _email_temp_password(op, pw, welcome=True, by=ctx.get("name", ""), forced=op.must_change_password) if op.email else False
     return out
 
 
@@ -925,6 +939,7 @@ async def update_user(user_id: str, body: UserPatch, request: Request, db: Async
 
 class ResetBody(BaseModel):
     password: Optional[str] = None  # the admin's own choice; left out, a random one is made
+    must_change: bool = True  # only for a password the admin chose; a random one is always changed at sign-in
 
 
 @router.post("/users/{user_id}/reset-password")
@@ -941,12 +956,12 @@ async def reset_password(user_id: str, request: Request, body: Optional[ResetBod
             raise HTTPException(status_code=400, detail=problem)
     temp = chosen or temporary_password()
     op.hashed_password = hash_password(temp)
-    op.must_change_password = True
+    op.must_change_password = True if not chosen else bool(body.must_change if body else True)
     for ses in (await db.execute(select(AuthSession).where(AuthSession.operator_id == op.id, AuthSession.revoked_at.is_(None)))).scalars().all():
         ses.revoked_at = datetime.utcnow()
     await db.commit()
     forget(op.id)
-    emailed = await _email_temp_password(op, temp, welcome=False, by=ctx.get("name", "")) if op.email else False
+    emailed = await _email_temp_password(op, temp, welcome=False, by=ctx.get("name", ""), forced=op.must_change_password) if op.email else False
     await _security_notice(db, ctx, f"The password of {op.name} ({op.username}) was reset by {ctx.get('name') or 'an admin'}.", skip=op.id)
     return {"temporary_password": temp, "emailed": emailed}
 

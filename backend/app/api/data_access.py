@@ -146,6 +146,17 @@ async def change(operator_id: str, body: AccessPatch, request: Request, db: Asyn
     return _user(op, roles_now, await _scope_row(db, op.id, org))
 
 
+def _counted(exact, capped, districts) -> Dict[str, Any]:
+    """The exact count when it was worked out. When counting took too long, only "more than the cap" is known, so say that
+    (capped) instead of passing the cap off as a real number."""
+    from app.services import business_records as BR
+
+    if exact is not None:
+        return {"companies": int(exact), "districts": districts, "capped": False}
+    n = int(capped)
+    return {"companies": min(n, BR.COUNT_CAP), "districts": districts, "capped": n > BR.COUNT_CAP}
+
+
 @router.post("/preview")
 async def preview_areas(body: DraftAreas, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """How many companies a list of areas would reach, for someone who is not saved yet (Add user) or for areas not saved yet. An empty list
@@ -161,7 +172,7 @@ async def preview_areas(body: DraftAreas, request: Request, db: AsyncSession = D
     pol = (await TP.org_effective(db, org)).for_user(districts, lift_geo=bool(districts))
     where, capped, _ = await BR.matching(db, BR.normalize_filters({}), pol.conditions(org), count=BR._capped_count, broaden=False, apply_policy=False)
     exact = await BR.exact_total(db, where, {"_preview": True, "_org": org, "_areas": districts, "_policy": pol.cache_key()}, apply_policy=False)
-    return {"companies": int(exact if exact is not None else capped), "districts": districts}
+    return _counted(exact, capped, districts)
 
 
 @router.get("/{operator_id}/preview")
@@ -175,4 +186,4 @@ async def preview(operator_id: str, request: Request, db: AsyncSession = Depends
         scope = await DA.current_scope(db)
         where, capped, _ = await BR.matching(db, BR.normalize_filters({}), count=BR._capped_count, broaden=False)
         exact = await BR.exact_total(db, where, {"_preview": True})
-    return {"companies": int(exact if exact is not None else capped), "districts": list(scope.districts)}
+    return _counted(exact, capped, list(scope.districts))

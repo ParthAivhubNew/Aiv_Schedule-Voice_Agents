@@ -2,6 +2,10 @@
 
 A list only holds company ids (the companies themselves stay in Saved Accounts), kept in one small
 settings document per organisation.
+
+Lists are private to the person who made them: each person sees and changes only their own, an admin sees and can change all of them.
+A list made before this had only the maker's name (some had none): it is matched by that name, and one with no name is for admins only.
+A caller with no signed-in person behind it (the system, a key not tied to a user) is not limited.
 """
 from __future__ import annotations
 
@@ -37,6 +41,39 @@ class ListPatch(BaseModel):
     name: Optional[str] = None
     add: List[str] = Field(default_factory=list, max_length=MAX_IDS)
     remove: List[str] = Field(default_factory=list, max_length=MAX_IDS)
+
+
+async def _caller(db: AsyncSession) -> Optional[Dict[str, Any]]:
+    """Who is asking: {id, name, username, admin}, or None when no person is behind the call (then nothing is hidden)."""
+    from app.core.accounts import effective_access
+    from app.core.tenancy import current_actor
+    from app.models.models import Operator
+
+    actor = current_actor()
+    op = await db.get(Operator, actor) if actor else None
+    if op is None:
+        return None
+    is_admin, _, _ = await effective_access(db, op)
+    return {"id": op.id, "name": op.name or "", "username": op.username or "", "admin": bool(is_admin)}
+
+
+def _owned(l: Dict[str, Any], c: Optional[Dict[str, Any]]) -> bool:
+    """Made by this person (by id, or for an older list by the name it was saved with)."""
+    if c is None:
+        return True
+    if l.get("owner_id"):
+        return l["owner_id"] == c["id"]
+    maker = (l.get("owner") or "").strip().lower()
+    return bool(maker) and maker in {c["name"].strip().lower(), c["username"].strip().lower()}
+
+
+def _can_see(l: Dict[str, Any], c: Optional[Dict[str, Any]]) -> bool:
+    return c is None or c["admin"] or _owned(l, c)
+
+
+def _stamp(c: Optional[Dict[str, Any]], fallback: str = "") -> Dict[str, Any]:
+    now = datetime.utcnow().isoformat() + "Z"
+    return {"owner_id": c["id"] if c else "", "owner": (c["name"] or c["username"]) if c else fallback, "created_at": now, "updated_at": now}
 
 
 def _key() -> str:
@@ -104,14 +141,15 @@ async def put_in_list(db: AsyncSession, list_id: str, list_name: str, ids: List[
     Used when saving a search or an imported file straight into a list."""
     await _lock(db)
     lists = await _load(db)
-    hit = next((l for l in lists if l["id"] == list_id), None) if list_id else None
+    who = await _caller(db)
+    hit = next((l for l in lists if l["id"] == list_id and _can_see(l, who)), None) if list_id else None
     if not hit and list_name.strip():
         name = _name(list_name)
-        hit = next((l for l in lists if l["name"].lower() == name.lower()), None)
+        hit = next((l for l in lists if l["name"].lower() == name.lower() and _owned(l, who)), None)  # the person's own list of that name
         if not hit:
             if len(lists) >= MAX_LISTS:
                 raise HTTPException(status_code=400, detail=f"You can keep up to {MAX_LISTS} lists. Delete one first.")
-            hit = {"id": f"lst_{uuid.uuid4().hex[:10]}", "name": name, "ids": [], "owner": owner, "created_at": datetime.utcnow().isoformat() + "Z"}
+            hit = {"id": f"lst_{uuid.uuid4().hex[:10]}", "name": name, "ids": [], **_stamp(who, owner)}
             lists.insert(0, hit)
     if not hit:
         raise HTTPException(status_code=404, detail="That list doesn't exist any more.")
@@ -163,9 +201,13 @@ async def _within_areas(db: AsyncSession, lists: List[Dict[str, Any]]) -> Tuple[
 async def all_lists(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     from app.services import data_access as DA
 
-    lists = await _clean(db, await _load(db))
-    shown, dropped = await _within_areas(db, await _with_unsorted(db, lists))
-    return {"lists": shown, **({"access_notice": DA.OUTSIDE_NOTICE} if dropped else {})}
+    who = await _caller(db)
+    lists = await _clean(db, [l for l in await _load(db) if _can_see(l, who)])
+    # "Not in any list" cannot be told apart by person (a saved company has no maker), so only admins and person-less callers get it.
+    everyone = who is None or who["admin"]
+    shown, dropped = await _within_areas(db, await _with_unsorted(db, lists) if everyone else lists)
+    viewer = {"id": who["id"] if who else "", "name": who["name"] if who else "", "username": who["username"] if who else "", "admin": everyone}
+    return {"lists": shown, "viewer": viewer, **({"access_notice": DA.OUTSIDE_NOTICE} if dropped else {})}
 
 
 @router.post("")
@@ -175,13 +217,13 @@ async def create(body: ListIn, request: Request, db: AsyncSession = Depends(get_
     if len(lists) >= MAX_LISTS:
         raise HTTPException(status_code=400, detail=f"You can keep up to {MAX_LISTS} lists. Delete one first.")
     name = _name(body.name)
-    if any(l["name"].lower() == name.lower() for l in lists):
+    who = await _caller(db)
+    if any(l["name"].lower() == name.lower() and _owned(l, who) for l in lists):
         raise HTTPException(status_code=409, detail=f"You already have a list called {name}.")
     from app.core.auth_middleware import current
 
     ctx = current(request) or {}
-    made = {"id": f"lst_{uuid.uuid4().hex[:10]}", "name": name, "ids": await _existing(db, body.ids), "owner": ctx.get("name") or ctx.get("username") or "",
-            "created_at": datetime.utcnow().isoformat() + "Z"}
+    made = {"id": f"lst_{uuid.uuid4().hex[:10]}", "name": name, "ids": await _existing(db, body.ids), **_stamp(who, ctx.get("name") or ctx.get("username") or "")}
     await _save(db, [made] + lists)
     wanted = list(dict.fromkeys(body.ids))
     return {"list": made, "added": len(made["ids"]), "already": 0, "missing": len(wanted) - len(made["ids"])}
@@ -191,14 +233,15 @@ async def create(body: ListIn, request: Request, db: AsyncSession = Depends(get_
 async def change(list_id: str, body: ListPatch, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     await _lock(db)
     lists = await _load(db)
-    hit = next((l for l in lists if l["id"] == list_id), None)
-    if not hit and list_id == VIRTUAL_ID:
+    who = await _caller(db)
+    hit = next((l for l in lists if l["id"] == list_id and _can_see(l, who)), None)
+    if not hit and list_id == VIRTUAL_ID and (who is None or who["admin"]):
         # Renaming or adding to the "not in any list" view makes it a real list holding those companies.
         loose = await _loose(db, lists)
         if loose and (body.name is not None or body.add):
             if len(lists) >= MAX_LISTS:
                 raise HTTPException(status_code=400, detail=f"You can keep up to {MAX_LISTS} lists. Delete one first.")
-            hit = {"id": f"lst_{uuid.uuid4().hex[:10]}", "name": UNSORTED, "ids": loose, "created_at": datetime.utcnow().isoformat() + "Z"}
+            hit = {"id": f"lst_{uuid.uuid4().hex[:10]}", "name": UNSORTED, "ids": loose, **_stamp(who)}
             lists = [hit] + lists
         elif loose:
             return {"list": {"id": VIRTUAL_ID, "name": UNSORTED, "ids": loose, "virtual": True}, "added": 0, "already": 0, "missing": 0, "already_items": []}
@@ -206,7 +249,8 @@ async def change(list_id: str, body: ListPatch, db: AsyncSession = Depends(get_d
         raise HTTPException(status_code=404, detail="That list doesn't exist any more.")
     if body.name is not None:
         name = _name(body.name)
-        if any(l["name"].lower() == name.lower() and l["id"] != list_id for l in lists):
+        same_maker = lambda l: (l.get("owner_id") or "") == (hit.get("owner_id") or "") and (l.get("owner") or "") == (hit.get("owner") or "")
+        if any(l["name"].lower() == name.lower() and l["id"] != list_id and same_maker(l) for l in lists):
             raise HTTPException(status_code=409, detail=f"You already have a list called {name}.")
         hit["name"] = name
     gone = set(body.remove)
@@ -238,7 +282,8 @@ async def delete(list_id: str, db: AsyncSession = Depends(get_db)) -> Dict[str, 
         return {"ok": True}  # a view of companies in no list: there is nothing stored to delete
     await _lock(db)
     lists = await _load(db)
-    keep = [l for l in lists if l["id"] != list_id]
+    who = await _caller(db)
+    keep = [l for l in lists if not (l["id"] == list_id and _can_see(l, who))]
     if len(keep) == len(lists):
         raise HTTPException(status_code=404, detail="That list doesn't exist any more.")
     mine = next((l for l in lists if l["id"] == list_id), {})

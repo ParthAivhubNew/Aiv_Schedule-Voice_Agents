@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Eye, EyeOff, Info, Plus, Search, X } from "lucide-react";
 import { CardsSkeleton } from "../../../app/Loader";
+import { Tooltip } from "../../../app/ui";
 import { C } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { Avatar } from "../../../hub/Avatar";
@@ -187,25 +188,47 @@ function RoleChecks({ roles, ids, onToggle, idBase, sections = [] }) {
 
 export const PROFILE_ACCESS_ERROR = "Couldn't load this person's data access.";
 export const USERNAME_HELP = "3 to 32 letters, numbers, dots, dashes or underscores. No spaces.";
+export const USERNAME_TAKEN = (v) => `The username ${v} is already taken. Choose another one.`;
 export const USERNAME_ERROR = `Username: ${USERNAME_HELP}`;
 export const NEW_ACCESS_FAILED = "The account was created, but its data access was not saved. Open their profile and set it before they sign in.";
 
 export const cleanUsername = (v) => String(v || "").trim().toLowerCase();
 export const usernameOk = (v) => /^[a-z0-9][a-z0-9._-]{2,31}$/.test(cleanUsername(v));
-// A password box with the same show/hide eye as the sign-in screen.
-function PasswordField({ id, label, value, onChange, hint, required = false, invalid = false }) {
+// The password rules, checked as they type. Mirrors the server (core/security.py password_problem), which still has the last word.
+const COMMON_PASSWORDS = ["password", "12345678", "password1", "qwerty123"];
+export const passwordRules = (pw) => [
+  { ok: (pw || "").length >= 8, text: "At least 8 characters" },
+  { ok: !COMMON_PASSWORDS.includes((pw || "").toLowerCase()), text: "Not a common password, such as password, 12345678 or qwerty123" },
+];
+export const passwordOk = (pw) => passwordRules(pw).every((r) => r.ok);
+
+// A password box with the same show/hide eye as the sign-in screen. With `rules`, a small i beside the label lists every rule with a tick or
+// cross as they type, and the box and icon turn red as soon as one is broken, so nobody finds out only on Save.
+function PasswordField({ id, label, value, onChange, hint, required = false, invalid = false, rules = false }) {
   const [shown, setShown] = useState(false);
+  const list = rules ? passwordRules(value) : [];
+  const broken = rules && !!value && list.some((r) => !r.ok);
+  const bad = invalid || broken;
   return (
     <div className="adm-field">
-      <label htmlFor={id}>{label}{required ? <span aria-hidden="true" style={{ color: C.red }}> *</span> : null}</label>
+      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <label htmlFor={id}>{label}{required ? <span aria-hidden="true" style={{ color: C.red }}> *</span> : null}</label>
+        {rules ? (
+          <Tooltip label="Password rules" width={280} triggerStyle={{ minWidth: 18, minHeight: 18, color: broken ? C.red : C.slate }} trigger={<Info size={13} aria-hidden="true" />}>
+            <div style={{ display: "grid", gap: 4 }}>
+              {list.map((r) => <div key={r.text} style={{ color: !value ? C.textInk : r.ok ? C.successInk : C.red }}>{value ? (r.ok ? "✓ " : "✗ ") : "• "}{r.text}</div>)}
+            </div>
+          </Tooltip>
+        ) : null}
+      </div>
       <div style={{ position: "relative" }}>
-        <input id={id} type={shown ? "text" : "password"} autoComplete="new-password" spellCheck={false} aria-invalid={invalid} aria-describedby={hint ? `${id}-help` : undefined} style={{ ...field, width: "100%", paddingRight: 44 }} value={value} onChange={onChange} />
+        <input id={id} type={shown ? "text" : "password"} autoComplete="new-password" spellCheck={false} aria-invalid={bad} aria-describedby={hint ? `${id}-help` : undefined} style={{ ...field, width: "100%", paddingRight: 44, ...(bad ? { borderColor: C.red } : {}) }} value={value} onChange={onChange} />
         <button type="button" aria-label={shown ? "Hide password" : "Show password"} aria-pressed={shown} title={shown ? "Hide password" : "Show password"} onClick={() => setShown((v) => !v)}
           style={{ position: "absolute", right: 4, top: 0, bottom: 0, width: 40, border: "none", background: "none", cursor: "pointer", color: C.slate, display: "grid", placeItems: "center" }}>
           {shown ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
         </button>
       </div>
-      {hint ? <span id={`${id}-help`} style={{ ...muted, fontSize: 12.5, color: invalid ? C.red : C.slate }}>{hint}</span> : null}
+      {hint ? <span id={`${id}-help`} style={{ ...muted, fontSize: 12.5, color: C.red }}>{hint}</span> : null}
     </div>
   );
 }
@@ -221,13 +244,28 @@ export const defaultRoleIds = (roles) => { const r = (roles || []).find((x) => x
 // Add a user, or open a profile: details, roles, active or not, and data access, saved together.
 export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, initialTemp = null, initialAccess = null, initialAllowed = [] }) {
   const adding = !user;
-  const [form, setForm] = useState({ name: user ? user.name : "", username: "", email: user ? user.email || "" : "", password: "" });
+  const [form, setForm] = useState({ name: user ? user.name : "", username: "", email: user ? user.email || "" : "", password: "", mustChange: false });
   const [newPw, setNewPw] = useState(""); // an existing person's new password, set by the admin
   const [confirmPw, setConfirmPw] = useState(""); // the first password is typed twice
+  const [newMust, setNewMust] = useState(false); // a password set for an existing person: tick to make them change it at next sign-in
   const [confirmNew, setConfirmNew] = useState(""); // and so is a new one for an existing person
   const [ids, setIds] = useState(user ? userRoles(user).map((r) => r.id) : defaultRoleIds(roles));
   const [nameTouched, setNameTouched] = useState(false); // once the admin types a username, we stop suggesting one
   const [newAllowed, setNewAllowed] = useState([]);
+  // Is the username free? Asked a moment after typing stops. { state: "checking" | "free" | "taken" | "unknown", suggestion }
+  const [uname, setUname] = useState({ state: "", suggestion: "" });
+  useEffect(() => {
+    if (!adding) return undefined;
+    const v = cleanUsername(form.username);
+    if (!usernameOk(v)) { setUname({ state: "", suggestion: "" }); return undefined; }
+    setUname({ state: "checking", suggestion: "" });
+    let live = true;
+    const t = setTimeout(() => {
+      api.checkUsername(v).then((r) => { if (live) setUname(r.available ? { state: "free", suggestion: "" } : { state: "taken", suggestion: r.suggestion || "" }); })
+        .catch(() => { if (live) setUname({ state: "unknown", suggestion: "" }); });
+    }, 400);
+    return () => { live = false; clearTimeout(t); };
+  }, [adding, form.username]);
   const [newWarning, setNewWarning] = useState("");
   const [active, setActive] = useState(user ? user.is_active !== false : true);
   const [busy, setBusy] = useState(false);
@@ -291,8 +329,9 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim())) { setError("Enter their email address. Their sign-in details are sent there."); return; }
       if (!ids.length) { setError("Pick at least one role."); return; }
       if (!usernameOk(form.username)) { setError(USERNAME_ERROR); return; }
+      if (uname.state === "taken") { setError(USERNAME_TAKEN(cleanUsername(form.username))); return; }
       if (showAccess && draft.needsAreas) { setError(NEED_AREAS_LINE); return; }
-      if (form.password.length < 8) { setError("The password needs at least 8 characters."); return; }
+      if (!passwordOk(form.password)) { setError("The password breaks one of the rules. Tap the i beside Password to see them."); return; }
       if (form.password !== confirmPw) { setError("The two passwords do not match."); return; }
       const role_ids = ids;
       const sure = await confirmTwice({
@@ -302,7 +341,7 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
       if (!sure) return;
       setBusy(true);
       try {
-        const res = await api.createUser({ name: form.name.trim(), username: cleanUsername(form.username), email: form.email.trim() || null, role_ids, password: form.password });
+        const res = await api.createUser({ name: form.name.trim(), username: cleanUsername(form.username), email: form.email.trim() || null, role_ids, password: form.password, must_change: form.mustChange });
         let warn = "";
         if (showAccess && accessLines.length) {
           try { await api.setDataAccess(res.id, draft.body()); } catch { warn = NEW_ACCESS_FAILED; }
@@ -354,13 +393,13 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
 
   const resetPw = async (own) => {
     clear();
-    if (own && newPw.length < 8) { setError("The password needs at least 8 characters."); return; }
+    if (own && !passwordOk(newPw)) { setError("The password breaks one of the rules. Tap the i beside New password to see them."); return; }
     if (own && newPw !== confirmNew) { setError("The two passwords do not match."); return; }
-    const sure = await confirmTwice({ title: `Change ${user.name}'s password?`, changes: [own ? "You set a new password for them" : "A new random password is made for them", "They are signed out everywhere and must change it when they next sign in"], subject: user.name, danger: true });
+    const sure = await confirmTwice({ title: `Change ${user.name}'s password?`, changes: [own ? "You set a new password for them" : "A new random password is made for them", own && !newMust ? "They are signed out everywhere. They can keep the password and change it whenever they want" : "They are signed out everywhere and must change it when they next sign in"], subject: user.name, danger: true });
     if (!sure) return;
     setBusy(true);
     try {
-      const res = await api.resetUserPassword(user.id, own ? newPw : undefined);
+      const res = await api.resetUserPassword(user.id, own ? newPw : undefined, newMust);
       setTemp({ value: res.temporary_password, who: user.name, emailed: !!res.emailed });
       setNewPw(""); setConfirmNew("");
     } catch (err) {
@@ -375,7 +414,7 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
   };
 
   return (
-    <DrawerShell title={adding ? "Add user" : `${user.name}'s profile`} subtitle={adding ? "They get the password you set by email and choose their own when they first sign in." : (user.email || `@${user.username}`)} onClose={onClose}
+    <DrawerShell title={adding ? "Add user" : `${user.name}'s profile`} subtitle={adding ? "They get the password you set by email." : (user.email || `@${user.username}`)} onClose={onClose}
       footer={temp ? null : (
         <>
           <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={onClose}>Cancel</button>
@@ -385,7 +424,7 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
         {temp ? (
           <div style={{ border: `1px solid ${C.amber}`, background: C.amberSoft, borderRadius: 12, padding: 14, display: "grid", gap: 8 }}>
             <div style={{ ...text, fontSize: 14, fontWeight: 700, color: C.textInk }}>Temporary password for {temp.who}</div>
-            <div style={muted}>{temp.emailed ? "Emailed to them with their username and a sign-in link. " : "The email could not be sent. Send them the username and this password privately. "}Shown only now. They choose their own at first sign-in.</div>
+            <div style={muted}>{temp.emailed ? "Emailed to them with their username and a sign-in link. " : "The email could not be sent. Send them the username and this password privately. "}Shown only now.</div>
             <code style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, background: C.surface, padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.border}`, overflowWrap: "anywhere" }}>{temp.value}</code>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={copy}><Copy size={14} aria-hidden="true" /> Copy</button>
@@ -405,7 +444,12 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
               <div className="adm-field">
                 <label htmlFor="adm-f-username">Username<span aria-hidden="true" style={{ color: C.red }}> *</span></label>
                 <input id="adm-f-username" required autoCapitalize="none" autoComplete="off" spellCheck={false} aria-describedby="adm-f-username-help" aria-invalid={!!form.username && !usernameOk(form.username)} style={field} value={form.username} onChange={(e) => { clear(); setNameTouched(true); setForm({ ...form, username: e.target.value }); }} />
-                <span id="adm-f-username-help" style={{ ...muted, fontSize: 12.5, color: form.username && !usernameOk(form.username) ? C.red : C.slate }}>{USERNAME_HELP}</span>
+                <span id="adm-f-username-help" role="status" aria-live="polite" style={{ ...muted, fontSize: 12.5, color: form.username && !usernameOk(form.username) ? C.red : uname.state === "taken" ? C.red : uname.state === "free" ? C.successInk : C.slate }}>
+                  {uname.state === "checking" ? "Checking…"
+                    : uname.state === "free" ? `✓ ${cleanUsername(form.username)} is available.`
+                    : uname.state === "taken" ? <>{cleanUsername(form.username)} is already taken. {uname.suggestion ? <>Try <button type="button" className="ui-link" onClick={() => { clear(); setNameTouched(true); setForm((f) => ({ ...f, username: uname.suggestion })); }}>{uname.suggestion}</button>.</> : "Choose another one."}</>
+                    : USERNAME_HELP}
+                </span>
               </div>
             ) : null}
             <div className="adm-field">
@@ -415,10 +459,12 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
             </div>
             {adding ? (
               <>
-                <PasswordField id="adm-f-password" label="Password" required value={form.password} onChange={(e) => { clear(); setForm({ ...form, password: e.target.value }); }}
-                  hint="At least 8 characters. It is emailed to them and they must change it when they first sign in." />
+                <PasswordField id="adm-f-password" label="Password" required rules value={form.password} onChange={(e) => { clear(); setForm({ ...form, password: e.target.value }); }} />
                 <PasswordField id="adm-f-password2" label="Confirm password" required value={confirmPw} onChange={(e) => { clear(); setConfirmPw(e.target.value); }}
-                  invalid={!!confirmPw && confirmPw !== form.password} hint={confirmPw && confirmPw !== form.password ? "The two passwords do not match." : "Type the same password again."} />
+                  invalid={!!confirmPw && confirmPw !== form.password} hint={confirmPw && confirmPw !== form.password ? "Doesn't match." : ""} />
+                <label style={{ ...text, display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, color: C.textInk, cursor: "pointer" }}>
+                  <input type="checkbox" checked={form.mustChange} onChange={(e) => { clear(); setForm({ ...form, mustChange: e.target.checked }); }} style={{ width: 18, height: 18 }} /> They must change it when they first sign in
+                </label>
               </>
             ) : null}
             </Section>
@@ -434,12 +480,15 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
               </Section>
             ) : null}
             {!adding && !isMe ? (
-              <Section title="Password" hint="Sign them out and give them a new password. They must change it when they next sign in.">
-                <PasswordField id="adm-f-newpw" label="New password" value={newPw} onChange={(e) => { clear(); setNewPw(e.target.value); }} hint="At least 8 characters." />
+              <Section title="Password" hint="Sign them out and give them a new password.">
+                <PasswordField id="adm-f-newpw" label="New password" rules value={newPw} onChange={(e) => { clear(); setNewPw(e.target.value); }} />
                 <PasswordField id="adm-f-newpw2" label="Confirm new password" value={confirmNew} onChange={(e) => { clear(); setConfirmNew(e.target.value); }}
-                  invalid={!!confirmNew && confirmNew !== newPw} hint={confirmNew && confirmNew !== newPw ? "The two passwords do not match." : "Type the same password again."} />
+                  invalid={!!confirmNew && confirmNew !== newPw} hint={confirmNew && confirmNew !== newPw ? "Doesn't match." : ""} />
+                <label style={{ ...text, display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, color: C.textInk, cursor: "pointer" }}>
+                  <input type="checkbox" checked={newMust} onChange={(e) => { setNewMust(e.target.checked); }} style={{ width: 18, height: 18 }} /> They must change it when they first sign in
+                </label>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy || !newPw || newPw !== confirmNew} onClick={() => resetPw(true)}>Set password</button>
+                  <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy || !passwordOk(newPw) || newPw !== confirmNew} onClick={() => resetPw(true)}>Set password</button>
                   <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => resetPw(false)}>Make a random one</button>
                 </div>
               </Section>

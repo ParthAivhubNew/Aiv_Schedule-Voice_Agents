@@ -93,7 +93,7 @@ export function newUserChanges(form, roleIds, roles) {
   if (form.email.trim()) out.push(`Email ${form.email.trim()}`);
   const names = (roleIds || []).map((id) => roleName(roles, id)).filter(Boolean);
   out.push(names.length ? `${names.length === 1 ? "Role" : "Roles"}: ${joinList(names)}` : "No role chosen");
-  out.push(form.password ? "You set their first password. They must change it when they first sign in" : "A temporary password is made for them");
+  out.push(form.password ? (form.mustChange ? "You set their first password. They must change it when they first sign in" : "You set their password. They can keep it and change it whenever they want") : "A temporary password is made for them");
   return out;
 }
 
@@ -106,7 +106,7 @@ export function newUserReview(form, roleIds, roles, access = null) {
     ["Username", `@${form.username.trim().toLowerCase()}`],
     ["Email", form.email.trim() || "None"],
     [names.length === 1 ? "Role" : "Roles", names.length ? joinList(names) : "None chosen"],
-    ["Password", "The one you typed. It is emailed to them, and they must change it when they first sign in"],
+    ["Password", form.mustChange ? "The one you typed. It is emailed to them, and they must change it when they first sign in" : "The one you typed. It is emailed to them. They can keep it and change it whenever they want"],
   ];
   if (!access) rows.push(["Postcodes", "All postcodes (admins see everything)"]);
   else {
