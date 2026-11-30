@@ -142,7 +142,7 @@ async def _operator_json(db: AsyncSession, op: Operator) -> Dict[str, Any]:
         "profile": prof.details(op),
         "org_name": (await db.execute(select(Organization.name).where(Organization.id == org_of(op)))).scalar() or "",
         "member_since": op.created_at.isoformat() if op.created_at else None,
-        "role": "Admin" if is_admin else (roles[0].name if roles else (op.role or "Operator")),
+        "role": "Admin" if is_admin else (roles[0].name if roles else (op.role or "Membership advisor")),
         "roles": [{"id": r.id, "name": r.name, "is_admin": bool(r.is_admin)} for r in roles],
         "is_admin": is_admin,
         "permissions": perms,
@@ -196,7 +196,7 @@ async def _start_session(db: AsyncSession, op: Operator, request: Request, remem
         method=method or "",
     ))
     is_admin, _, roles = await effective_access(db, op)
-    role = "Admin" if is_admin else (roles[0].name if roles else "Operator")
+    role = "Admin" if is_admin else (roles[0].name if roles else "Membership advisor")
     return {"access_token": create_access_token(op.id, org_of(op), role, sid), "refresh_token": refresh, "token_type": "bearer", "remember": remember}
 
 
@@ -387,7 +387,7 @@ async def refresh(request: Request, response: Response, body: Optional[RefreshBo
     if not ses.remember and ses.created_at and (datetime.utcnow() - ses.created_at).total_seconds() > max_s:
         raise HTTPException(status_code=401, detail="Session expired. Sign in again.")
     is_admin, _, roles = await effective_access(db, op)
-    access = create_access_token(op.id, org_of(op), "Admin" if is_admin else (roles[0].name if roles else "Operator"), ses.id)
+    access = create_access_token(op.id, org_of(op), "Admin" if is_admin else (roles[0].name if roles else "Membership advisor"), ses.id)
     if just_rotated:
         # Another tab rotated a moment ago and its new token is already in the shared cookie: only a fresh access token is needed.
         await db.commit()
@@ -816,8 +816,8 @@ async def create_user(body: UserBody, request: Request, db: AsyncSession = Depen
     roles_by_name = await ensure_system_roles(db, ctx["org_id"])
     if body.role_ids:
         role_ids = body.role_ids
-    else:  # the role the label names, else the Operator starter role if it still exists; an account that deleted it must choose
-        named = next((r for r in roles_by_name.values() if r.name.lower() == (body.role or "Operator").strip().lower()), None) or roles_by_name.get("Operator")
+    else:  # the role the label names, else the Membership advisor starter role if it still exists; an account that deleted it must choose
+        named = next((r for r in roles_by_name.values() if r.name.lower() == P.LEGACY_ROLE_NAMES.get((body.role or P.DEFAULT_ROLE).strip().lower(), (body.role or P.DEFAULT_ROLE).strip().lower()).lower()), None) or roles_by_name.get(P.DEFAULT_ROLE)
         if named is None:
             raise HTTPException(status_code=400, detail="Choose a role for this user.")
         role_ids = [named.id]

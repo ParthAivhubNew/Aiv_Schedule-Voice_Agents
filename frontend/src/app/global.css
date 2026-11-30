@@ -439,8 +439,10 @@ button, input, select, textarea {
 }
 /* The bottom of the menu, Settings and Credits, is centred, not pinned left and right. */
 .app-sidebar-spacer + .ui-nav-item { justify-content: center; text-align: center; width: calc(100% - 8px); height: 38px; margin: 0 4px 8px; border: 1px solid var(--ui-side-line); border-radius: var(--ui-r); }
-.ui-credits { flex-direction: column; justify-content: center; text-align: center; gap: 2px; }
+.ui-credits { flex-direction: row; flex-wrap: nowrap; justify-content: center; text-align: center; gap: 8px; white-space: nowrap; }
 .ui-credits .ui-credits-action { margin-left: 0; }
+.ui-credits .ui-credits-full:not(.ui-credits-action) { display: inline-flex; align-items: baseline; gap: 6px; }
+.ui-credits .ui-credits-full:not(.ui-credits-action) > * { display: inline; }
 .ui-credits:hover { background: var(--ui-side-hover); }
 .ui-credits:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .ui-credits-label { display: block; font-size: 11px; line-height: 1.3; color: var(--ui-side-muted); }

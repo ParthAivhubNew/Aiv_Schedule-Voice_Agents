@@ -103,7 +103,7 @@ function UsersTab({ me, roles, sections, flash }) {
     act(async () => {
       const res = await api.createUser({
         name: form.name.trim(), username: form.username.trim().toLowerCase(), email: form.email.trim() || null,
-        role_ids: form.role_ids.length ? form.role_ids : [roles.find((r) => r.name === "Operator")?.id].filter(Boolean),
+        role_ids: form.role_ids.length ? form.role_ids : [(roles.find((r) => r.name === "Membership advisor") || roles.find((r) => r.name === "Operator"))?.id].filter(Boolean),
       });
       setTemp({ value: res.temporary_password, who: res.name, emailed: res.emailed });
       setForm({ name: "", username: "", email: "", role_ids: [] });

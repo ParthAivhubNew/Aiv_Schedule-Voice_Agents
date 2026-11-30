@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader, Spinner } from "../../app/Loader";
 import {
   Archive, ArrowLeft, Ban, Bold, MessageSquare, Forward, FileText, Inbox, Italic, Link2, List, Mail, MailOpen, Paperclip, PenSquare,
-  ChevronDown, ChevronRight, RefreshCw, Reply, ReplyAll, Search, Send, ShieldAlert, Star, Trash2, Underline, X,
+  ChevronDown, ChevronRight, Plus, RefreshCw, Reply, ReplyAll, Search, Send, ShieldAlert, Star, Trash2, Underline, X,
 } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { useBulkSelect } from "../../components/bulkSelect";
 import { SelectAllNotice } from "../../components/SelectAllNotice";
 import { notice } from "../../utils/notice";
-import { DoNotEmailView, RepliesList, ReplyWithTimes, SentList } from "./OutreachViews";
+import { ConnectMailboxForm, DoNotEmailView, RepliesList, ReplyWithTimes, SentList } from "./OutreachViews";
 import { bulkDoneText, conversations, deliverability, deliverabilityChecks, DMARC_NOTE, MAIL_SELECT_CAP, MORE_FOLDERS, REPLY_CHIP, replyNextStep } from "./mailBulk";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 
@@ -42,6 +42,11 @@ const CSS = `
 .ml-tag.green{background:#f0fdf4;color:#166534}.ml-tag.blue{background:#eff6ff;color:#1e40af}.ml-tag.slate{background:#f1f2f5;color:#4b5563}.ml-tag.red{background:#fef2f2;color:#b91c1c}
 .ml-step{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid ${C.border};background:${C.paperSoft}}
 .ml-step .ui-btn{min-height:40px}
+.ml-add{all:unset;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;margin:8px 0 0;padding:9px 10px;border-radius:8px;border:1.5px dashed var(--ui-accent);background:var(--ui-accent-soft);color:var(--ui-accent-ink);font:600 13px ${FONT_BODY};box-sizing:border-box}
+.ml-add:hover{background:var(--ui-accent);color:#fff;border-style:solid}
+.ml-add:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
+.ml-modal{position:fixed;inset:0;z-index:1000;background:rgba(15,18,28,.45);display:flex;align-items:flex-start;justify-content:center;padding:5vh 16px;overflow-y:auto}
+.ml-modal-box{width:min(100%,640px);background:#fff;border-radius:14px;padding:20px;display:grid;gap:12px;box-shadow:0 12px 40px rgba(15,18,28,.25)}
 .ml-card{margin:10px 0 0;padding:10px;border:1px solid ${C.border};border-radius:10px;background:#fff;font:12px/1.5 ${FONT_BODY};color:${C.slate}}
 @keyframes ml-spin{to{transform:rotate(360deg)}}
 @media (max-width:900px){
@@ -226,6 +231,19 @@ export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
   );
 }
 
+// The three steps for connecting an account, shown above the form.
+function MailHowTo() {
+  const step = { display: "flex", gap: 10, alignItems: "flex-start" };
+  const num = { flex: "none", width: 22, height: 22, borderRadius: 999, background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)", font: `700 12px ${FONT_BODY}`, display: "grid", placeItems: "center" };
+  return (
+    <ol style={{ listStyle: "none", margin: 0, padding: 12, display: "grid", gap: 8, background: C.paperSoft, borderRadius: 10, fontFamily: FONT_BODY, fontSize: 13, color: C.ink }}>
+      <li style={step}><span style={num}>1</span><span><b>Enter the address and password</b> of the account you send from, and pick your provider so the server settings fill in for you.</span></li>
+      <li style={step}><span style={num}>2</span><span><b>Gmail or Outlook:</b> turn on IMAP and use an app password (2-step verification on), not your normal password.</span></li>
+      <li style={step}><span style={num}>3</span><span><b>Press Test and connect.</b> We check the login first. Your mail then appears here, and you can add more accounts any time with Add mailbox.</span></li>
+    </ol>
+  );
+}
+
 // ── The screen ──────────────────────────────────────────────────────────────
 export function MailView({ operator, outreach, start, composeTo = "", onComposeUsed, onOpenMailboxes }) {
   const [boxes, setBoxes] = useState(null);
@@ -249,6 +267,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
   const [openMeta, setOpenMeta] = useState({ category: "", lead_id: "" }); // reply category and saved company of the open conversation
   const [moreFolders, setMoreFolders] = useState(false);
   const [health, setHealth] = useState([]); // /email/mailboxes: the last 7 days per mailbox
+  const [adding, setAdding] = useState(false); // the "add an email account" popup
   const alive = useRef(true);
   // A new message asked for from another screen: opened once the mailboxes are known, with the address filled in.
   useEffect(() => {
@@ -390,13 +409,19 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
   };
   const shownHealth = health.filter((m) => !boxId || m.id === boxId);
 
+  // A new account was saved: show it here straight away, with its mail, instead of sending the person to another screen.
+  const mailboxAdded = async () => { setAdding(false); await Promise.all([loadBoxes(), loadCounts(), loadList()]); outreach?.reloadMailboxes?.(); sync(true); };
+
   if (boxes && !boxes.length) {
     return (
-      <div className="ui-card" style={{ padding: "32px 28px", textAlign: "center", maxWidth: 520, margin: "40px auto", display: "grid", justifyItems: "center", gap: 8 }}>
-        <Mail size={28} color={C.slate} aria-hidden="true" />
-        <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 17, color: C.ink }}>No email account connected yet</div>
-        <div style={{ ...small, fontSize: 13.5, maxWidth: 400 }}>Replies, sent emails and your do-not-email list appear here once you connect the email account your journeys send from.{operator?.is_admin ? "" : " You only see the accounts you connected."}</div>
-        {onOpenMailboxes ? <button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 44, marginTop: 8 }} onClick={onOpenMailboxes}>Connect an email account</button> : null}
+      <div className="ui-card" style={{ padding: "28px", maxWidth: 720, margin: "24px auto", display: "grid", gap: 12 }}>
+        <div style={{ display: "grid", justifyItems: "center", gap: 8, textAlign: "center" }}>
+          <Mail size={28} color={C.slate} aria-hidden="true" />
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 17, color: C.ink }}>Add your email account</div>
+          <div style={{ ...small, fontSize: 13.5, maxWidth: 440 }}>Fill in the details below. Once it connects, your inbox, replies and sent emails show here.{operator?.is_admin ? "" : " You only see the accounts you connected."}</div>
+        </div>
+        <MailHowTo />
+        <ConnectMailboxForm onConnected={mailboxAdded} />
       </div>
     );
   }
@@ -404,6 +429,18 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
   return (
     <div>
       <style>{CSS}</style>
+      {adding ? (
+        <div className="ml-modal" onClick={() => setAdding(false)}>
+          <div className="ml-modal-box" role="dialog" aria-modal="true" aria-label="Add an email account" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Escape") setAdding(false); }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <strong style={{ fontFamily: FONT_DISPLAY, fontSize: 17, color: C.ink, flex: 1 }}>Add an email account</strong>
+              <button type="button" className="ml-ibtn" aria-label="Close" onClick={() => setAdding(false)}><X size={16} /></button>
+            </div>
+            <MailHowTo />
+            <ConnectMailboxForm onConnected={mailboxAdded} onCancel={() => setAdding(false)} />
+          </div>
+        </div>
+      ) : null}
       {health.filter((m) => m.bounce_health?.state === "warning").map((m) => (
         <div key={m.id} role="status" style={{ marginBottom: 10, padding: "9px 12px", borderRadius: 10, background: "#fffbeb", border: "1px solid #f3d28a", color: "#92400e", fontFamily: FONT_BODY, fontSize: 13 }}>
           <strong>{m.email}.</strong> {m.bounce_health.text}
@@ -432,6 +469,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
               <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.email}</span>{b.unread ? <span style={{ ...small, fontWeight: 700 }}>{b.unread}</span> : null}
             </button>
           ))}
+          <button type="button" className="ml-add" onClick={() => setAdding(true)} title="Connect another email account to read and send from"><Plus size={15} /> Add mailbox</button>
           {shownHealth.length ? (
             <div className="ml-card" aria-label="Deliverability">
               <div style={{ fontWeight: 700, color: C.ink, marginBottom: 4 }}>Deliverability, last 7 days</div>

@@ -60,7 +60,7 @@ async def test_a_new_organisation_gets_every_starter_role():
 async def test_a_deleted_starter_role_does_not_come_back():
     db = _Db(_Res([role("Admin", True), role("FSB Operator", False, False)]))
     got = await ACC.ensure_system_roles(db, "org_x")
-    assert set(got) == {"Admin", "FSB Operator"} and db.added == []  # no Manager, Operator or Viewer made again
+    assert set(got) == {"Admin", "FSB Operator"} and db.added == []  # no Manager, Membership advisor or Viewer made again
 
 
 async def test_the_admin_role_is_always_kept_in_place():
@@ -100,7 +100,7 @@ async def test_the_admin_role_cannot_be_deleted(as_admin):
     assert err.value.status_code == 400 and "Admin role cannot be deleted" in err.value.detail and db.deleted == []
 
 
-@pytest.mark.parametrize("name", ["Manager", "Operator", "Viewer"])
+@pytest.mark.parametrize("name", ["Manager", "Membership advisor", "Viewer"])
 async def test_any_other_starter_role_can_be_deleted_when_nobody_has_it(as_admin, name):
     r = role(name)
     db = _Db(_Res([r]), _Res(scalar=0))

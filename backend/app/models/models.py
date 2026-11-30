@@ -33,7 +33,7 @@ class Operator(Base):
     org_id = Column(String, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True, index=True, server_default=FetchedValue())
     username = Column(String, index=True, nullable=False)
     name = Column(String, nullable=False)
-    role = Column(String, default="Operator")
+    role = Column(String, default="Membership advisor")
     email = Column(String, nullable=True)
     hashed_password = Column(String, nullable=False)
     is_active = Column(Boolean, default=True)

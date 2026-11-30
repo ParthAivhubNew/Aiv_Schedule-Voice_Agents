@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Ban, Shield, ShieldCheck, Users } from "lucide-react";
+import { Ban, Building2, Shield, ShieldCheck, Users } from "lucide-react";
 import { C } from "../../../tokens";
 import { DataAccess } from "../DataAccess";
 import { isAdminOperator } from "../importMatchLogic";
@@ -23,6 +23,15 @@ export function AdministrationBody({ operator, tab, onTab, children }) {
   return (
     <div style={{ display: "grid", gap: 16, width: "100%", minWidth: 0 }}>
       <style>{ADMIN_CSS}</style>
+      {operator.org_name ? (
+        <div className="adm-org" role="status" aria-label={`You are in ${operator.org_name}`} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderRadius: 12, background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" }}>
+          <Building2 size={18} aria-hidden="true" />
+          <span style={{ display: "grid", lineHeight: 1.25 }}>
+            <span style={{ ...text, fontSize: 11, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", opacity: 0.8 }}>You are managing</span>
+            <span style={{ ...text, fontSize: 16, fontWeight: 700, overflowWrap: "anywhere" }}>{operator.org_name}</span>
+          </span>
+        </div>
+      ) : null}
       <div className="adm-tabs" role="tablist" aria-label="Administration">
         {ADMIN_TABS.map((t) => (
           <button key={t.id} type="button" role="tab" id={`adm-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="adm-panel" className="adm-tab" onClick={() => onTab(t.id)}>

@@ -50,13 +50,13 @@ async def _hash_plain_passwords(conn: AsyncConnection) -> None:
 
 async def _system_roles(conn: AsyncConnection) -> None:
     """Starter roles for the default organisation and a role for every existing user."""
-    from app.core.permissions import SYSTEM_ROLES
+    from app.core.permissions import DEFAULT_ROLE, LEGACY_ROLE_NAMES, SYSTEM_ROLES
     import json
 
     now = datetime.utcnow()
     ids = {}
     for name, spec in SYSTEM_ROLES.items():
-        role_id = f"role_default_{name.lower()}"
+        role_id = f"role_default_{name.lower().replace(' ', '_')}"
         ids[name] = role_id
         await conn.execute(
             text(
@@ -69,11 +69,33 @@ async def _system_roles(conn: AsyncConnection) -> None:
     ops = (await conn.execute(text("SELECT id, role FROM operators"))).all()
     for op_id, role in ops:
         name = (role or "").strip().title()
-        role_id = ids.get(name) or ids["Operator"]
+        role_id = ids.get(LEGACY_ROLE_NAMES.get(name.lower(), name)) or ids[DEFAULT_ROLE]
         await conn.execute(
             text("INSERT INTO operator_roles (operator_id, role_id) VALUES (:o, :r) ON CONFLICT DO NOTHING"),
             {"o": op_id, "r": role_id},
         )
+
+
+async def _membership_advisor_role(conn: AsyncConnection) -> None:
+    """The starter role "Operator" becomes "Membership advisor" in every organisation (same role, same people, same access), and the
+    separate "FSB Operator" role is removed: its people move to Membership advisor first, so nobody is left without a role."""
+    advisor, old = "Membership advisor", "Operator"
+    orgs = [r[0] for r in (await conn.execute(text("SELECT DISTINCT org_id FROM roles"))).all()]
+    for org in orgs:
+        have = (await conn.execute(text("SELECT id FROM roles WHERE org_id = :o AND lower(name) = lower(:n)"), {"o": org, "n": advisor})).first()
+        starter = (await conn.execute(text("SELECT id FROM roles WHERE org_id = :o AND name = :n AND is_system = TRUE"), {"o": org, "n": old})).first()
+        if starter and not have:
+            await conn.execute(text("UPDATE roles SET name = :n WHERE id = :i"), {"n": advisor, "i": starter[0]})
+            have = starter
+        for (fsb_id,) in (await conn.execute(text("SELECT id FROM roles WHERE org_id = :o AND lower(name) = 'fsb operator'"), {"o": org})).all():
+            if not have:
+                continue  # no role to move people to: leave it, rather than strand them
+            await conn.execute(text(
+                "UPDATE operator_roles SET role_id = :a WHERE role_id = :f AND operator_id NOT IN (SELECT operator_id FROM operator_roles WHERE role_id = :a)"),
+                {"a": have[0], "f": fsb_id})
+            await conn.execute(text("DELETE FROM operator_roles WHERE role_id = :f"), {"f": fsb_id})
+            await conn.execute(text("DELETE FROM roles WHERE id = :f"), {"f": fsb_id})
+    await conn.execute(text("UPDATE operators SET role = :n WHERE lower(role) IN ('operator', 'fsb operator')"), {"n": advisor})
 
 
 async def _meeting_lunch_columns(conn: AsyncConnection) -> None:
@@ -1436,6 +1458,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_14_company_extra_to_rules", _company_extra_to_rules),
     ("2026_12_15_register_listed_rule", _register_listed_rule),
     ("2026_12_16_ico_matches_companies", _ico_matches_companies),
+    ("2026_12_17_membership_advisor_role", _membership_advisor_role),
 ]
 
 

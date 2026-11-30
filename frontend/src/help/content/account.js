@@ -132,7 +132,7 @@ export const accountDoc = {
           type: "steps",
           items: [
             "On “Users”, press “Add user”.",
-            "Enter a full name, a username and optionally an email. Tick one or more roles. With none ticked, the person gets “Operator”.",
+            "Enter a full name, a username and optionally an email. Tick one or more roles. With none ticked, the person gets “Membership advisor”.",
             "Press “Create user”. A temporary password appears once. If you gave an email it is also emailed. They must choose their own password the first time they sign in.",
           ],
         },
@@ -160,7 +160,7 @@ export const accountDoc = {
           rows: [
             ["Admin", "Full access to everything, including users, roles and keys."],
             ["Manager", "Runs campaigns and approves posts. Full access to calling, Social, Leads, email, meetings and company profile. View only on connections. No users, roles or analytics."],
-            ["Operator", "Makes calls and drafts posts. Full access to calling, Social, Leads, email and meetings. View only on company profile and connections."],
+            ["Membership advisor", "Makes calls and drafts posts. Full access to calling, Social, Leads, email and meetings. View only on company profile and connections."],
             ["Viewer", "Can look but not change anything. View only on calling, Social, Leads, email, meetings and company profile."],
           ],
         },

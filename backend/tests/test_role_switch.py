@@ -85,7 +85,7 @@ async def test_no_active_admin_left_is_refused(db):
     async with api(adm) as c:
         rid = (await c.post("/api/auth/roles", json={"name": "Heads", "is_admin": True})).json()["id"]
         b = (await db.execute(select(Operator).where(Operator.id == "op_boss"))).scalars().first()
-        await assign_roles(db, b, [rid, ids["Operator"]])
+        await assign_roles(db, b, [rid, ids["Membership advisor"]])
         await db.commit()
         r = await put_role(c, rid, is_active=False)
         assert r.status_code == 400 and r.json()["detail"] == "You can't switch this off: it would leave no active admin."
@@ -105,10 +105,10 @@ async def test_admin_only_and_other_organisation_404(db):
     auth_middleware.forget()
     _, foreign = await make_user(db, "fadm", "Admin", org_id="org_other")
     async with api(mgr) as c:
-        r = await put_role(c, ids["Operator"], is_active=False)
+        r = await put_role(c, ids["Membership advisor"], is_active=False)
         assert r.status_code == 403 and r.json()["detail"] == "Only admins can switch roles on or off."
     async with api(foreign) as c:
-        assert (await put_role(c, ids["Operator"], is_active=False)).status_code == 404
+        assert (await put_role(c, ids["Membership advisor"], is_active=False)).status_code == 404
     async with api(adm) as c:
         assert (await put_role(c, "role_nope", is_active=False)).status_code == 404
 
@@ -120,7 +120,7 @@ async def test_only_inactive_role_is_switched_off_on_sign_in_and_live_token(db):
     async with api(tok) as c:
         assert (await c.get("/api/auth/me")).status_code == 200
     async with api(adm) as c:
-        assert (await put_role(c, ids["Operator"], is_active=False)).status_code == 200
+        assert (await put_role(c, ids["Membership advisor"], is_active=False)).status_code == 200
     async with api(tok) as c:
         r = await c.get("/api/auth/me")
         assert r.status_code == 403 and r.json()["code"] == "access_off" and r.json()["detail"] == OFF
@@ -129,7 +129,7 @@ async def test_only_inactive_role_is_switched_off_on_sign_in_and_live_token(db):
         r = await anon.post("/api/auth/login", json={"username": "sam", "password": PW})
         assert r.status_code == 403 and r.json() == {"detail": OFF, "code": "access_off"}
     async with api(adm) as c:
-        assert (await put_role(c, ids["Operator"], is_active=True)).status_code == 200
+        assert (await put_role(c, ids["Membership advisor"], is_active=True)).status_code == 200
     async with api(tok) as c:
         assert (await c.get("/api/auth/me")).status_code == 200
 
@@ -161,7 +161,7 @@ async def test_inactive_admin_role_gives_no_admin(db):
         rid = (await c.post("/api/auth/roles", json={"name": "Heads", "is_admin": True})).json()["id"]
         ids = await role_ids(db)
         a = (await db.execute(select(Operator).where(Operator.id == "op_ann"))).scalars().first()
-        await assign_roles(db, a, [rid, ids["Operator"]])
+        await assign_roles(db, a, [rid, ids["Membership advisor"]])
         await db.commit()
         from app.core import auth_middleware
 

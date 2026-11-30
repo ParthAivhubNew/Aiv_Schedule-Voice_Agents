@@ -36,6 +36,7 @@ import { ResultsCard } from "./ResultsCard";
 import { useSelectionActions } from "./useSelectionActions";
 import { useFavourites } from "./useFavourites";
 import { useContactActions } from "./useContactActions";
+import { ExclusionSidePanel } from "../../../brand/ExclusionSidePanel";
 
 // Find Leads layout and control styles.
 const CHAT_CSS = `
@@ -105,6 +106,8 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const [draft, setDraft] = useState(null); // { asked }: the list the AI assistant opened here, until the person is done with it
   // Plan 13, step 6: the filters are a panel that slides over the page when asked for, so the results get the whole width.
   const [filtersShown, setFiltersShown] = useState(false);
+  const [rulesShown, setRulesShown] = useState(false); // the exclusion list, as a narrower column beside the filters
+  useEffect(() => { if (!filtersShown) setRulesShown(false); }, [filtersShown]);
   useEffect(() => {
     if (!filtersShown) return undefined;
     const esc = (e) => { if (e.key === "Escape") setFiltersShown(false); };
@@ -662,8 +665,9 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       <div className="pane-root fl-body" data-active={pane} style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
       <div className="fl-scrim" data-open={filtersShown} aria-hidden="true" onClick={() => setFiltersShown(false)} />
       {(
-      <FilterPanel open={filtersShown} onClose={() => setFiltersShown(false)} isAdmin={isAdmin} activeIn={activeIn} busy={busy} check={check} chipsFor={chipsFor} clearGroup={clearGroup} field={field} fillFromWords={fillFromWords} filterCount={filterCount} form={form} groups={groups} label={label} lookRadius={lookRadius} resetSearch={resetSearch} search={search} searchPeople={searchPeople} setExcluded={setExcluded} setField={setField} setForm={setForm} setGroup={setGroup} setSicLabels={setSicLabels} setWords={setWords} sicLabels={sicLabels} tab={tab} toggleSize={toggleSize} words={words} wordsBusy={wordsBusy} />
+      <FilterPanel open={filtersShown} onClose={() => setFiltersShown(false)} isAdmin={isAdmin} onSeeRules={() => setRulesShown((v) => !v)} activeIn={activeIn} busy={busy} check={check} chipsFor={chipsFor} clearGroup={clearGroup} field={field} fillFromWords={fillFromWords} filterCount={filterCount} form={form} groups={groups} label={label} lookRadius={lookRadius} resetSearch={resetSearch} search={search} searchPeople={searchPeople} setExcluded={setExcluded} setField={setField} setForm={setForm} setGroup={setGroup} setSicLabels={setSicLabels} setWords={setWords} sicLabels={sicLabels} tab={tab} toggleSize={toggleSize} words={words} wordsBusy={wordsBusy} />
       )}
+      {filtersShown && rulesShown ? <ExclusionSidePanel onClose={() => setRulesShown(false)} /> : null}
       <div data-pane="results" className="fl-main" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {firstLoad ? (
         <div className="ui-card fl-card" style={{ overflow: "hidden", position: "relative" }}>

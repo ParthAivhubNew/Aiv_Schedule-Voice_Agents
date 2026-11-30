@@ -198,7 +198,7 @@ export const suggestUsername = ({ email = "", name = "" }) => {
   return base;
 };
 // The role a new person starts with, ticked on screen so nothing is chosen for them out of sight.
-export const defaultRoleIds = (roles) => { const r = (roles || []).find((x) => x.name === "Operator"); return r ? [r.id] : []; };
+export const defaultRoleIds = (roles) => { const r = (roles || []).find((x) => x.name === "Membership advisor") || (roles || []).find((x) => x.name === "Operator"); return r ? [r.id] : []; };
 
 // Add a user, or open a profile: details, roles, active or not, and data access, saved together.
 export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, initialTemp = null, initialAccess = null, initialAllowed = [] }) {

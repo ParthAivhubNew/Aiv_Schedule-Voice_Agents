@@ -9,7 +9,7 @@ class LoginRequest(BaseModel):
 class CreateUserRequest(BaseModel):
     username: str
     name: str
-    role: Optional[str] = "Operator"
+    role: Optional[str] = "Membership advisor"
     email: Optional[str] = None
     password: Optional[str] = "password"
 

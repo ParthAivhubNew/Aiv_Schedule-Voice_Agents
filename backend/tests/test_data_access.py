@@ -339,7 +339,7 @@ async def test_role_change_replaces_the_non_admin_roles_and_every_change_is_audi
         links = (await db.execute(select(OperatorRole.role_id).where(OperatorRole.operator_id == w["u1"].id))).scalars().all()
     assert links == [roles["Viewer"]]
     assert len(rows) == 1 and rows[0].target == w["u1"].id
-    assert rows[0].detail["old"] == {"districts": [], "allow_export": True, "allow_google": True, "roles": ["Operator"]}
+    assert rows[0].detail["old"] == {"districts": [], "allow_export": True, "allow_google": True, "roles": ["Membership advisor"]}
     assert rows[0].detail["new"] == {"districts": ["BN2"], "allow_export": False, "allow_google": True, "roles": ["Viewer"]}
 
 

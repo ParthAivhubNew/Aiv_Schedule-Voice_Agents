@@ -33,6 +33,10 @@ SECTION_KEYS = [s[0] for s in SECTIONS]
 
 # Starter roles made for every organisation. Admin-only sections stay "none" for other roles
 # until an admin shares them.
+# The starter role that used to be called "Operator". Old labels on a person still point at it.
+DEFAULT_ROLE = "Membership advisor"
+LEGACY_ROLE_NAMES = {"operator": DEFAULT_ROLE}
+
 SYSTEM_ROLES: Dict[str, Dict] = {
     "Admin": {
         "is_admin": True,
@@ -48,7 +52,7 @@ SYSTEM_ROLES: Dict[str, Dict] = {
             "connections": VIEW, "team": NONE,
         },
     },
-    "Operator": {
+    "Membership advisor": {
         "is_admin": False,
         "description": "Makes calls and drafts posts.",
         "levels": {

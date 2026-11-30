@@ -170,21 +170,59 @@ function AliasBox({ mailbox: m, run }) {
   );
 }
 
+// The form that connects an email account. Used on the Mailboxes screen and inside Mail, where the
+// account can be added without leaving the inbox. onConnected runs after a successful save.
+export function ConnectMailboxForm({ onConnected, onCancel }) {
+  const [msg, run] = useAction(onConnected);
+  const [form, setForm] = useState(blankBox);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const connect = () => run(async () => {
+    const body = { ...form, smtp_port: form.smtp_port ? Number(form.smtp_port) : null, imap_port: form.imap_port ? Number(form.imap_port) : null, max_daily_target: Number(form.max_daily_target) || 40 };
+    await api.emailConnectMailbox(body);
+    setForm(blankBox);
+  }, "Mailbox connected. Start warm-up once its DNS records are verified.");
+  return (
+    <div style={{ ...card, display: "grid", gap: 10, textAlign: "left" }}>
+      <Note error={msg.error}>{msg.text}</Note>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+        <label style={label}>Email address<input style={input} value={form.email} onChange={set("email")} placeholder="sam@yourcompany.com" /></label>
+        <label style={label}>Name people see<input style={input} value={form.display_name} onChange={set("display_name")} placeholder="Sam Smith" /></label>
+        <label style={label}>Email provider
+          <select title="Pick your email provider so the server settings are filled in for you" style={input} value={form.preset} onChange={set("preset")}>{PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        </label>
+        <label style={label}>Password{form.preset === "gmail" || form.preset === "outlook" ? " (an app password)" : ""}
+          <input style={input} type="password" autoComplete="new-password" value={form.password} onChange={set("password")} />
+        </label>
+        <label style={label} title="The most emails this mailbox will send a day once warmed up. Start low: 40 is safe"><span>Daily target (emails)</span><input style={input} type="number" min={5} max={100} value={form.max_daily_target} onChange={set("max_daily_target")} /></label>
+      </div>
+      {form.preset === "" && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
+          <label style={label}>SMTP server<input style={input} value={form.smtp_host} onChange={set("smtp_host")} placeholder="smtp.example.com" /></label>
+          <label style={label}>SMTP port<input style={input} value={form.smtp_port} onChange={set("smtp_port")} placeholder="465 or 587" /></label>
+          <label style={label}>IMAP server<input style={input} value={form.imap_host} onChange={set("imap_host")} placeholder="imap.example.com" /></label>
+          <label style={label}>IMAP port<input style={input} value={form.imap_port} onChange={set("imap_port")} placeholder="993" /></label>
+          <label style={label}>Username (if not the email)<input style={input} value={form.username} onChange={set("username")} /></label>
+        </div>
+      )}
+      <label style={label}>Signature<textarea style={{ ...input, minHeight: 60 }} value={form.signature} onChange={set("signature")} placeholder={"Sam Smith\nYour Company Ltd"} /></label>
+      {(form.preset === "gmail" || form.preset === "outlook") && (
+        <div style={small}>Google and Microsoft need IMAP turned on and an app password (2-step verification on), not your normal password.</div>
+      )}
+      <div style={row}>
+        <button title="Check the login works, then save the mailbox" type="button" style={btn(true)} onClick={connect}>Test and connect</button>
+        <button type="button" style={btn(false)} title="Clear every field" onClick={() => setForm(blankBox)}>Reset</button>
+        {onCancel ? <button type="button" style={btn(false)} title="Close without saving" onClick={onCancel}>Cancel</button> : null}
+      </div>
+    </div>
+  );
+}
+
 export function MailboxesView({ outreach, onViewSent }) {
   const [overview] = useLoad(api.emailOverview);
   const [msg, run] = useAction(outreach.reloadMailboxes);
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState(blankBox);
   const [editing, setEditing] = useState("");
   const [patch, setPatch] = useState({});
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-
-  const connect = () => run(async () => {
-    const body = { ...form, smtp_port: form.smtp_port ? Number(form.smtp_port) : null, imap_port: form.imap_port ? Number(form.imap_port) : null, max_daily_target: Number(form.max_daily_target) || 40 };
-    await api.emailConnectMailbox(body);
-    setAdding(false);
-    setForm(blankBox);
-  }, "Mailbox connected. Start warm-up once its DNS records are verified.");
 
   const boxes = outreach.mailboxes;
   return (
@@ -199,38 +237,7 @@ export function MailboxesView({ outreach, onViewSent }) {
         {boxes.length > 0 || adding ? <button title={adding ? "Close without saving" : "Connect another mailbox"} type="button" style={{ ...btn(true), marginLeft: "auto" }} onClick={() => setAdding(!adding)}>{adding ? "Cancel" : "Connect mailbox"}</button> : null}
       </div>
 
-      {adding && (
-        <div style={{ ...card, display: "grid", gap: 10 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
-            <label style={label}>Email address<input style={input} value={form.email} onChange={set("email")} placeholder="sam@yourcompany.com" /></label>
-            <label style={label}>Name people see<input style={input} value={form.display_name} onChange={set("display_name")} placeholder="Sam Smith" /></label>
-            <label style={label}>Email provider
-              <select title="Pick your email provider so the server settings are filled in for you" style={input} value={form.preset} onChange={set("preset")}>{PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-            </label>
-            <label style={label}>Password{form.preset === "gmail" || form.preset === "outlook" ? " (an app password)" : ""}
-              <input style={input} type="password" autoComplete="new-password" value={form.password} onChange={set("password")} />
-            </label>
-            <label style={label} title="The most emails this mailbox will send a day once warmed up. Start low: 40 is safe"><span>Daily target (emails)</span><input style={input} type="number" min={5} max={100} value={form.max_daily_target} onChange={set("max_daily_target")} /></label>
-          </div>
-          {form.preset === "" && (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
-              <label style={label}>SMTP server<input style={input} value={form.smtp_host} onChange={set("smtp_host")} placeholder="smtp.example.com" /></label>
-              <label style={label}>SMTP port<input style={input} value={form.smtp_port} onChange={set("smtp_port")} placeholder="465 or 587" /></label>
-              <label style={label}>IMAP server<input style={input} value={form.imap_host} onChange={set("imap_host")} placeholder="imap.example.com" /></label>
-              <label style={label}>IMAP port<input style={input} value={form.imap_port} onChange={set("imap_port")} placeholder="993" /></label>
-              <label style={label}>Username (if not the email)<input style={input} value={form.username} onChange={set("username")} /></label>
-            </div>
-          )}
-          <label style={label}>Signature<textarea style={{ ...input, minHeight: 60 }} value={form.signature} onChange={set("signature")} placeholder={"Sam Smith\nYour Company Ltd"} /></label>
-          {(form.preset === "gmail" || form.preset === "outlook") && (
-            <div style={small}>Google and Microsoft need IMAP turned on and an app password (2-step verification on), not your normal password.</div>
-          )}
-          <div style={row}>
-            <button title="Check the login works, then save the mailbox" type="button" style={btn(true)} onClick={connect}>Test and connect</button>
-            <button type="button" style={btn(false)} title="Clear every field" onClick={() => setForm(blankBox)}>Reset</button>
-          </div>
-        </div>
-      )}
+      {adding && <ConnectMailboxForm onConnected={async () => { setAdding(false); await outreach.reloadMailboxes(); }} />}
 
       {boxes.length === 0 && !adding && (
         <div style={{ ...card, display: "grid", justifyItems: "center", gap: 8, textAlign: "center", padding: "32px 24px" }}>

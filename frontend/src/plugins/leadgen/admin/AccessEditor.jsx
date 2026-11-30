@@ -29,7 +29,8 @@ const hidden = { position: "absolute", width: 1, height: 1, overflow: "hidden", 
 // The draft a screen holds until Save. `access` is the saved copy: { districts, allow_export, allow_google }, or null while it loads.
 export function useAccessDraft(access, userId, { onTouch, initialPreview = null } = {}) {
   const [districts, setDistricts] = useState((access && access.districts) || []);
-  const [only, setOnly] = useState(((access && access.districts) || []).length > 0); // "Only these postcodes" or "All postcodes"
+  // "Only these postcodes" or "All postcodes". A new person (no saved copy yet) starts on "Only these postcodes", so the admin picks areas instead of giving everything by default.
+  const [only, setOnly] = useState(!access || ((access && access.districts) || []).length > 0);
   const [allowExport, setAllowExport] = useState(!access || access.allow_export !== false);
   const [allowGoogle, setAllowGoogle] = useState(!access || access.allow_google !== false);
   const [preview, setPreview] = useState(initialPreview);

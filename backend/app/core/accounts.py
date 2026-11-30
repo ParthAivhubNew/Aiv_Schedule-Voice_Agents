@@ -7,7 +7,7 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from app.core.permissions import SYSTEM_ROLES, merge
+from app.core.permissions import DEFAULT_ROLE, LEGACY_ROLE_NAMES, SYSTEM_ROLES, merge
 from app.models.models import Operator, OperatorGrant, OperatorRole, Role
 
 DEFAULT_ORG = "org_default"
@@ -20,7 +20,7 @@ def org_of(op: Operator) -> str:
 
 async def ensure_system_roles(db: AsyncSession, org_id: str = DEFAULT_ORG) -> Dict[str, Role]:
     """The starter roles of an organisation. A new organisation (no roles yet) gets all of them. After that only the Admin role is kept
-    in place: an admin may delete any other starter role (Manager, Operator, Viewer), and a deleted one must stay deleted instead of
+    in place: an admin may delete any other starter role (Manager, Membership advisor, Viewer), and a deleted one must stay deleted instead of
     coming back the next time the roles are read. Returns name -> Role."""
     rows = (await db.execute(select(Role).where(Role.org_id == org_id))).scalars().all()
     by_name = {r.name: r for r in rows}
@@ -33,7 +33,7 @@ async def ensure_system_roles(db: AsyncSession, org_id: str = DEFAULT_ORG) -> Di
             continue
         suffix = "default" if org_id == DEFAULT_ORG else org_id
         role = Role(
-            id=f"role_{suffix}_{name.lower()}",
+            id=f"role_{suffix}_{name.lower().replace(' ', '_')}",
             org_id=org_id,
             name=name,
             description=spec["description"],
@@ -72,9 +72,10 @@ async def ensure_role_for(db: AsyncSession, operator: Operator) -> None:
         return
     roles = await ensure_system_roles(db, org_of(operator))
     want = (operator.role or "").strip().lower()
-    # The role the person's label names (any of the organisation's roles, ignoring capitals), else the Operator starter role if it still exists,
-    # else any role that is not an admin one. A custom role is never replaced by "Operator" just because its name is not a starter name.
-    role = next((r for r in roles.values() if r.name.lower() == want), None) or roles.get("Operator")         or next((r for r in roles.values() if not r.is_admin and r.is_active is not False), None)
+    want = LEGACY_ROLE_NAMES.get(want, want).lower()
+    # The role the person's label names (any of the organisation's roles, ignoring capitals), else the Membership advisor starter role if it still exists,
+    # else any role that is not an admin one. A custom role is never replaced by "Membership advisor" just because its name is not a starter name.
+    role = next((r for r in roles.values() if r.name.lower() == want), None) or roles.get(DEFAULT_ROLE)         or next((r for r in roles.values() if not r.is_admin and r.is_active is not False), None)
     if role is None:
         return
     db.add(OperatorRole(operator_id=operator.id, role_id=role.id))
