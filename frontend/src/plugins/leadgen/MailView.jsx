@@ -227,7 +227,7 @@ export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
 }
 
 // ── The screen ──────────────────────────────────────────────────────────────
-export function MailView({ operator, outreach, start, composeTo = "", onComposeUsed }) {
+export function MailView({ operator, outreach, start, composeTo = "", onComposeUsed, onOpenMailboxes }) {
   const [boxes, setBoxes] = useState(null);
   const [counts, setCounts] = useState({});
   const [folder, setFolder] = useState(start?.sub === "sent" ? "c_sent" : start?.sub === "suppression" ? "c_dnc" : start?.sub === "replies" ? "c_replies" : "inbox");
@@ -392,10 +392,11 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
 
   if (boxes && !boxes.length) {
     return (
-      <div className="ui-card" style={{ padding: 28, textAlign: "center", maxWidth: 520, margin: "40px auto" }}>
-        <Mail size={28} color={C.slate} />
-        <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 17, margin: "10px 0 4px", color: C.ink }}>No mailbox connected yet</div>
-        <div style={{ ...small, fontSize: 13.5 }}>Connect your email account under Mail, then Email accounts, in the menu and your mail will show up here. {operator?.is_admin ? "" : "You see the mailboxes you connected."}</div>
+      <div className="ui-card" style={{ padding: "32px 28px", textAlign: "center", maxWidth: 520, margin: "40px auto", display: "grid", justifyItems: "center", gap: 8 }}>
+        <Mail size={28} color={C.slate} aria-hidden="true" />
+        <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 17, color: C.ink }}>No email account connected yet</div>
+        <div style={{ ...small, fontSize: 13.5, maxWidth: 400 }}>Replies, sent emails and your do-not-email list appear here once you connect the email account your journeys send from.{operator?.is_admin ? "" : " You only see the accounts you connected."}</div>
+        {onOpenMailboxes ? <button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 44, marginTop: 8 }} onClick={onOpenMailboxes}>Connect an email account</button> : null}
       </div>
     );
   }

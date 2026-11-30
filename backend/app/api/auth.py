@@ -918,14 +918,23 @@ async def update_user(user_id: str, body: UserPatch, request: Request, db: Async
     return await _operator_json(db, op)
 
 
+class ResetBody(BaseModel):
+    password: Optional[str] = None  # the admin's own choice; left out, a random one is made
+
+
 @router.post("/users/{user_id}/reset-password")
-async def reset_password(user_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+async def reset_password(user_id: str, request: Request, body: Optional[ResetBody] = None, db: AsyncSession = Depends(get_db)):
     ctx = await _require_admin_or_team(request)
     op = await _get_user(db, user_id, ctx["org_id"])
     is_admin, _, _ = await effective_access(db, op)
     if is_admin and not ctx["is_admin"]:
         raise HTTPException(status_code=403, detail="Only admins can reset an admin's password.")
-    temp = temporary_password()
+    chosen = (body.password if body else None) or ""
+    if chosen:
+        problem = password_problem(chosen)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+    temp = chosen or temporary_password()
     op.hashed_password = hash_password(temp)
     op.must_change_password = True
     for ses in (await db.execute(select(AuthSession).where(AuthSession.operator_id == op.id, AuthSession.revoked_at.is_(None)))).scalars().all():

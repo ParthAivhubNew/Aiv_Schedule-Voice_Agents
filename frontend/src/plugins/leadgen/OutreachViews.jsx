@@ -196,7 +196,7 @@ export function MailboxesView({ outreach, onViewSent }) {
       )}
       <div style={row}>
         <div style={small}>Each mailbox warms up for about 3–4 weeks, rising to your daily target. Journeys can send from day one in small numbers and grow as it warms up. Bounces over 2% pause it automatically.</div>
-        <button title="Close without saving" type="button" style={{ ...btn(true), marginLeft: "auto" }} onClick={() => setAdding(!adding)}>{adding ? "Cancel" : "Connect mailbox"}</button>
+        {boxes.length > 0 || adding ? <button title={adding ? "Close without saving" : "Connect another mailbox"} type="button" style={{ ...btn(true), marginLeft: "auto" }} onClick={() => setAdding(!adding)}>{adding ? "Cancel" : "Connect mailbox"}</button> : null}
       </div>
 
       {adding && (
@@ -232,7 +232,13 @@ export function MailboxesView({ outreach, onViewSent }) {
         </div>
       )}
 
-      {boxes.length === 0 && !adding && <div style={{ ...card, ...small }}>No mailboxes yet. Connect the mailbox your journeys should send from.</div>}
+      {boxes.length === 0 && !adding && (
+        <div style={{ ...card, display: "grid", justifyItems: "center", gap: 8, textAlign: "center", padding: "32px 24px" }}>
+          <div style={{ fontWeight: 700, fontSize: 17 }}>No email account connected yet</div>
+          <div style={{ ...small, maxWidth: 420 }}>Connect the email account your journeys should send from. We warm it up for you before it sends at full volume.</div>
+          <button type="button" style={{ ...btn(true), marginTop: 6 }} onClick={() => setAdding(true)}>Connect mailbox</button>
+        </div>
+      )}
       {boxes.map((m) => {
         const dns = m.dns || {};
         const sending = ["warming", "active", "graduated"].includes(m.status);

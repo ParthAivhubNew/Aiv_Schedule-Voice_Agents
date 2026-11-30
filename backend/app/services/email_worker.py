@@ -48,17 +48,22 @@ RETRY_AFTER = timedelta(minutes=30)
 PLATFORM_STATE_KEY = "platform_mailbox_state"
 REPLY_SHARE = 0.35
 
+WARMUP_TAG = "[Warm-up]"
 WARMUP_LINES = [
-    ("Quick question about next week", "Hi,\n\nAre we still on for the catch-up next week? Let me know what day suits you best.\n\nThanks"),
-    ("Notes from today", "Hi,\n\nThanks for the chat today. I've put the notes together and will share them by Friday.\n\nBest"),
-    ("Following up", "Hello,\n\nJust following up on my last message. No rush at all, whenever you get a moment.\n\nCheers"),
-    ("Updated timeline", "Hi,\n\nSmall update: the timeline moved by a couple of days. Everything else stays the same.\n\nKind regards"),
-    ("Thanks for the help", "Hi,\n\nThanks again for your help with this. It made things a lot easier on our side.\n\nAll the best"),
-    ("Agenda for Thursday", "Hi,\n\nHere's what I'd like to cover on Thursday: progress so far, next steps and any blockers.\n\nThanks"),
+    ("Catch-up next week", "Are we still on for the catch-up next week? Tell me which day suits you best and I'll keep it free."),
+    ("Notes from today's call", "Thanks for the chat today. I've put the notes together and will send them over by Friday, with the three actions we agreed."),
+    ("Checking in on the proposal", "Just checking in on the proposal I sent last week. No rush at all. If anything is unclear I'm happy to walk you through it."),
+    ("Timeline update", "A small update: the timeline has moved by a couple of days because of a delivery delay. Everything else stays the same."),
+    ("Thank you for your help", "Thank you again for your help with this. It made things a lot easier on our side, and it is much appreciated."),
+    ("Agenda for Thursday", "Here is what I'd like to cover on Thursday: progress so far, next steps and any blockers. Add anything you want to discuss."),
+    ("Introduction to the team", "I'd like to introduce you to the rest of the team. I'll set up a short call so everyone can say hello and share what they're working on."),
+    ("Question about the schedule", "Could you confirm the schedule for the first week? I want to make sure the right people are in the room."),
+    ("Draft for your review", "I've finished the first draft and shared it with you. Take a look when you have a moment and tell me what to change."),
+    ("Quick follow-up", "Following up on my last message. If now isn't a good time, just tell me when suits you better and I'll get back to you then."),
 ]
 WARMUP_REPLIES = [
-    "Thanks, that works for me.", "Got it, thank you!", "Sounds good, speak soon.",
-    "Thanks for the update.", "Perfect, appreciate it.", "Great, thanks for letting me know.",
+    "Thanks, that works for me.", "Got it, thank you! I'll take a look today.", "Sounds good, speak soon.",
+    "Thanks for the update, that's really helpful.", "Perfect, appreciate it.", "Great, thanks for letting me know."
 ]
 
 
@@ -149,7 +154,12 @@ async def plan_day(db: AsyncSession, mb: EmailMailbox, today: str) -> None:
 
 
 # ── Warmup sending ──────────────────────────────────────────────────────────
-WARMUP_NOTE = "--" + chr(10) + "This is an automated warm-up message sent between Aivhub mailboxes. No reply or action is needed."
+WARMUP_NOTE = (
+    "---" + chr(10) +
+    "This is an automated warm-up message from Aivhub Outreach." + chr(10) +
+    "Why you are getting it: a new sending mailbox needs a track record before it sends real campaigns, so Outreach sends a few ordinary messages between its own mailboxes. Mail that is opened and answered tells inbox providers that this mailbox is trusted, which helps your real emails reach the inbox instead of spam." + chr(10) +
+    "No reply or action is needed. It is not a campaign and it is not sent to any of your leads."
+)
 
 
 def warmup_partners(mb: EmailMailbox, boxes: Any, platform_addr: str) -> List[str]:
@@ -180,7 +190,8 @@ async def send_warmup(db: AsyncSession, org_id: str, mb: EmailMailbox, partners:
     if (log.warmup_sent_count or 0) >= due:
         return False
     subject, body = random.choice(WARMUP_LINES)
-    body = body + chr(10) * 2 + WARMUP_NOTE
+    body = "Hi," + chr(10) * 2 + body + chr(10) * 2 + "Best regards" + chr(10) * 2 + WARMUP_NOTE
+    subject = f"{WARMUP_TAG} {subject}"
     res = await send_cold_email(db, org_id, mb, random.choice(partners), subject, body,
                                 entity_type="corporate", is_warmup=True, warmup_id=uuid.uuid4().hex[:16])
     return res["status"] == "sent"

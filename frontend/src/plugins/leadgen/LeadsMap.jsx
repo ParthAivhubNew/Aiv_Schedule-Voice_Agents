@@ -292,7 +292,7 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
     resize(next);
   };
   return (
-    <div className="lm-wrap" style={{ position: "relative" }}>
+    <div className="lm-wrap" style={{ position: "relative", zIndex: 0, isolation: "isolate" }}>
       <div ref={el} style={{ height, width: "100%", borderRadius: 8, overflow: "hidden", border: `1px solid ${C.border}`, zIndex: 0 }} aria-label="Map of the companies found" />
       <div className="lm-bar" style={{ position: "absolute", top: 10, right: 10, zIndex: 500, display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "calc(100% - 20px)" }}>
         {!drawing && (!area || centre) ? ( // the postcode ring and its miles show only for a ring, never beside a shape drawn by hand

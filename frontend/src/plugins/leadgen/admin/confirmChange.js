@@ -92,7 +92,7 @@ export function newUserChanges(form, roleIds, roles) {
   if (form.email.trim()) out.push(`Email ${form.email.trim()}`);
   const names = (roleIds || []).map((id) => roleName(roles, id)).filter(Boolean);
   out.push(names.length ? `${names.length === 1 ? "Role" : "Roles"}: ${joinList(names)}` : "No role chosen");
-  out.push("A temporary password is made for them");
+  out.push(form.password ? "You set their first password. They must change it when they first sign in" : "A temporary password is made for them");
   return out;
 }
 

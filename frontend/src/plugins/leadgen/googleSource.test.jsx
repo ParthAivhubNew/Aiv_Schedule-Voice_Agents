@@ -19,7 +19,8 @@ describe("Google as a visible source", () => {
   });
   it("the badge under the company name shows the Google G", () => {
     const html = renderToStaticMarkup(<SourceBadge account={loaded} />);
-    expect(html).toContain('title="Google"');
+    expect(html).toContain('role="tooltip"');
+    expect(html).toContain("Taken from this business");
     expect(html).toContain("#4285F4");
   });
   it("the G is labelled for screen readers", () => {

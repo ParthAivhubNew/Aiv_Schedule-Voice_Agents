@@ -203,7 +203,9 @@ export const defaultRoleIds = (roles) => { const r = (roles || []).find((x) => x
 // Add a user, or open a profile: details, roles, active or not, and data access, saved together.
 export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, initialTemp = null, initialAccess = null, initialAllowed = [] }) {
   const adding = !user;
-  const [form, setForm] = useState({ name: user ? user.name : "", username: "", email: user ? user.email || "" : "" });
+  const [form, setForm] = useState({ name: user ? user.name : "", username: "", email: user ? user.email || "" : "", password: "" });
+  const [newPw, setNewPw] = useState(""); // an existing person's new password, set by the admin
+  const [ownPw, setOwnPw] = useState(false); // the admin chooses the first password instead of getting a generated one
   const [ids, setIds] = useState(user ? userRoles(user).map((r) => r.id) : defaultRoleIds(roles));
   const [nameTouched, setNameTouched] = useState(false); // once the admin types a username, we stop suggesting one
   const [newAllowed, setNewAllowed] = useState([]);
@@ -271,19 +273,20 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
       if (!ids.length) { setError("Pick at least one role."); return; }
       if (!usernameOk(form.username)) { setError(USERNAME_ERROR); return; }
       if (showAccess && draft.needsAreas) { setError(NEED_AREAS_LINE); return; }
+      if (ownPw && form.password.length < 8) { setError("The password needs at least 8 characters."); return; }
       const role_ids = ids;
-      const newLines = [...newUserChanges(form, role_ids, roles), ...(showAccess ? accessLines : [])];
+      const newLines = [...newUserChanges({ ...form, password: ownPw ? form.password : "" }, role_ids, roles), ...(showAccess ? accessLines : [])];
       const sure = await confirmTwice({ title: `Add the user ${form.name.trim()}?`, changes: newLines, subject: form.name.trim() });
       if (!sure) return;
       setBusy(true);
       try {
-        const res = await api.createUser({ name: form.name.trim(), username: cleanUsername(form.username), email: form.email.trim() || null, role_ids });
+        const res = await api.createUser({ name: form.name.trim(), username: cleanUsername(form.username), email: form.email.trim() || null, role_ids, ...(ownPw ? { password: form.password } : {}) });
         let warn = "";
         if (showAccess && accessLines.length) {
           try { await api.setDataAccess(res.id, draft.body()); } catch { warn = NEW_ACCESS_FAILED; }
         }
         setNewWarning(warn);
-        setTemp({ value: res.temporary_password, who: res.name, emailed: !!res.emailed });
+        setTemp({ value: res.temporary_password || (ownPw ? form.password : ""), who: res.name, emailed: !!res.emailed });
         onSaved(`${res.name} added.`);
       } catch (err) {
         setError(err.message || "Couldn't save. Try again.");
@@ -325,6 +328,23 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
     if (errs.user && errs.access) setStatus("Nothing was saved.");
     else if (errs.user) setStatus(accessSaved ? "Data access was saved. The details were not." : "The details were not saved.");
     else { setStatus("The details were saved. Data access was not."); onSaved(`${name}: details saved.`); }
+  };
+
+  const resetPw = async (own) => {
+    clear();
+    if (own && newPw.length < 8) { setError("The password needs at least 8 characters."); return; }
+    const sure = await confirmTwice({ title: `Change ${user.name}'s password?`, changes: [own ? "You set a new password for them" : "A new random password is made for them", "They are signed out everywhere and must change it when they next sign in"], subject: user.name, danger: true });
+    if (!sure) return;
+    setBusy(true);
+    try {
+      const res = await api.resetUserPassword(user.id, own ? newPw : undefined);
+      setTemp({ value: res.temporary_password, who: user.name, emailed: !!res.emailed });
+      setNewPw("");
+    } catch (err) {
+      setError(err.message || "Couldn't change the password. Try again.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const copy = () => {
@@ -370,6 +390,20 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
               <input id="adm-f-email" type="email" required={adding} style={field} value={form.email} onChange={(e) => { clear(); const v = e.target.value; setForm((f) => ({ ...f, email: v, ...(adding && !nameTouched ? { username: suggestUsername({ email: v, name: f.name }) } : {}) })); }} />
               {adding ? <span style={{ ...muted, fontSize: 12.5 }}>Their username and a temporary password are emailed here, with a sign-in link. You also see the password once.</span> : null}
             </div>
+            {adding ? (
+              <div className="adm-field">
+                <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 500 }}>
+                  <input type="checkbox" checked={ownPw} onChange={(e) => { clear(); setOwnPw(e.target.checked); }} /> Set password
+                </label>
+                {ownPw ? (
+                  <>
+                    <label htmlFor="adm-f-password" style={{ ...muted, fontSize: 12.5 }}>Password<span aria-hidden="true" style={{ color: C.red }}> *</span></label>
+                    <input id="adm-f-password" type="text" autoComplete="off" spellCheck={false} aria-describedby="adm-f-password-help" style={field} value={form.password} onChange={(e) => { clear(); setForm({ ...form, password: e.target.value }); }} />
+                    <span id="adm-f-password-help" style={{ ...muted, fontSize: 12.5 }}>At least 8 characters. It is emailed to them and they must change it when they first sign in.</span>
+                  </>
+                ) : <span style={{ ...muted, fontSize: 12.5 }}>Leave this off and we make a random one for them.</span>}
+              </div>
+            ) : null}
             </Section>
             <Section title="Role" hint="What they can open and change. A person can have more than one role.">
               <RoleChecks roles={roles} ids={ids} onToggle={toggle} idBase="adm-role" sections={sections} />
@@ -380,6 +414,19 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
                   <input id="adm-f-active" type="checkbox" role="switch" checked={active} disabled={isMe} onChange={(e) => { clear(); setActive(e.target.checked); }} style={{ width: 20, height: 20 }} />
                   <span>Active ({active ? "On" : "Off"}){isMe ? <span style={muted}> You cannot disable your own account.</span> : null}</span>
                 </label>
+              </Section>
+            ) : null}
+            {!adding && !isMe ? (
+              <Section title="Password" hint="Sign them out and give them a new password. They must change it when they next sign in.">
+                <div className="adm-field">
+                  <label htmlFor="adm-f-newpw">New password</label>
+                  <input id="adm-f-newpw" type="text" autoComplete="off" spellCheck={false} style={field} value={newPw} onChange={(e) => { clear(); setNewPw(e.target.value); }} />
+                  <span style={{ ...muted, fontSize: 12.5 }}>At least 8 characters.</span>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy || !newPw} onClick={() => resetPw(true)}>Set password</button>
+                  <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => resetPw(false)}>Make a random one</button>
+                </div>
               </Section>
             ) : null}
             {seesAll ? (
