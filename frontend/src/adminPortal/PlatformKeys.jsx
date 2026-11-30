@@ -10,6 +10,7 @@ import { ApolloKeys } from "./ApolloKeys";
 import { TavilyKeys } from "./TavilyKeys";
 import { TpsScreening } from "./TpsScreening";
 import { RegistryFeeds } from "./RegistryFeeds";
+import { CompanyLogos } from "./CompanyLogos";
 import { ConsentDeclarations } from "./ConsentDeclarations";
 import { FitWeights } from "./FitWeights";
 
@@ -181,6 +182,7 @@ export function PlatformKeys({ canEdit }) {
     { id: "leadgen", label: "Leads" },
     { id: "scheduler", label: "Social" },
     { id: "datasources", label: "Data Sources" },
+    { id: "logos", label: "Company logo download" },
   ];
 
   return (
@@ -298,6 +300,8 @@ export function PlatformKeys({ canEdit }) {
           <BusinessRecordsBrowser />
         </div>
       )}
+
+      {activeTab === "logos" && <CompanyLogos canEdit={canEdit} />}
 
       {activeTab === "scheduler" && (
         <div style={{ display: "grid", gap: 16 }}>

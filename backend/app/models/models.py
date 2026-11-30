@@ -2879,3 +2879,18 @@ class ChangeReport(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (UniqueConstraint("org_id", "period", name="uq_change_report_org_period"),)
+
+
+class LogoHost(Base):
+    """One website host and where its logo stands (services/logo_job.py). Shared public data like business_records: no org_id. `status` is
+    waiting, working, found or none; a row is due when it is waiting or its next_try_at has passed (a "working" row carries a short lease, so
+    a crash gives it back). This table is the job's memory: it never repeats a host that is done and not yet due."""
+    __tablename__ = "logo_hosts"
+
+    host = Column(String, primary_key=True)
+    status = Column(String, default="waiting", nullable=False)
+    attempts = Column(Integer, default=0)
+    next_try_at = Column(DateTime, nullable=True)
+    fetched_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (Index("ix_logo_hosts_status", "status"), Index("ix_logo_hosts_next_try", "next_try_at"))

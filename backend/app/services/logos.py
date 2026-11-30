@@ -139,8 +139,38 @@ def _icon_links(html: str, base: str) -> List[str]:
     return [u for _, u in sorted(found, reverse=True)]
 
 
+SIZE = 64
+
+
+def _shrink(data: bytes, kind: str) -> Tuple[bytes, str]:
+    """The logo as a small square WebP (64 px, transparent padding, never stretched). A few KB each, so every company in the register can
+    have one. An image Pillow cannot convert is kept as it came."""
+    try:
+        import io
+
+        from PIL import Image
+
+        im = Image.open(io.BytesIO(data)).convert("RGBA")
+        im.thumbnail((SIZE, SIZE))
+        tile = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+        tile.paste(im, ((SIZE - im.width) // 2, (SIZE - im.height) // 2))
+        out = io.BytesIO()
+        tile.save(out, "WEBP", quality=85, method=6)
+        return out.getvalue(), "image/webp"
+    except Exception:
+        return data, kind
+
+
+def host_of(site: str) -> str:
+    """The key a company website is kept under: its host without "www.", lower case. "" when it is not a real address."""
+    parsed = urlparse(site if "://" in str(site) else "https://" + str(site))
+    host = (parsed.hostname or "").lower()
+    host = host[4:] if host.startswith("www.") else host
+    return host if "." in host else ""
+
+
 def _paths(host: str) -> Tuple[Path, Path, Path]:
-    key = hashlib.sha1(("v2:" + host).encode()).hexdigest()  # v2: logos kept before blank icons were skipped are not reused
+    key = hashlib.sha1(("v3:" + host).encode()).hexdigest()  # v3: logos kept before they were shrunk to 64 px WebP (v2: before blank icons were skipped) are not reused
     return LOGO_DIR / f"{key}.bin", LOGO_DIR / f"{key}.type", LOGO_DIR / f"{key}.none"
 
 
@@ -153,9 +183,8 @@ def _fresh(path: Path, ttl: int) -> bool:
 
 async def logo_for(site: str) -> Optional[Tuple[bytes, str]]:
     """(image bytes, content type) for a company website, or None when it has no usable icon."""
-    parsed = urlparse(site if "://" in str(site) else "https://" + str(site))
-    host = (parsed.hostname or "").lower()
-    if not host or "." not in host:
+    host = host_of(site)
+    if not host:
         return None
     data_f, type_f, none_f = _paths(host)
     if _fresh(data_f, HIT_TTL):
@@ -172,7 +201,7 @@ async def logo_for(site: str) -> Optional[Tuple[bytes, str]]:
 
             async with httpx.AsyncClient(timeout=4.0, follow_redirects=False, headers={"User-Agent": USER_AGENT}) as client:
                 candidates: List[str] = []
-                roots = [host] if host.startswith("www.") else [host, "www." + host]  # some sites only answer on one of the two
+                roots = [host, "www." + host]  # some sites only answer on one of the two
                 served = host
                 for root in roots:
                     try:
@@ -192,7 +221,7 @@ async def logo_for(site: str) -> Optional[Tuple[bytes, str]]:
                     except (FetchRefused, httpx.HTTPError):
                         continue
                     if got and len(got[0]) >= 200 and _kind(got[0]) and _has_picture(got[0]):
-                        result = (got[0], _kind(got[0]))
+                        result = _shrink(got[0], _kind(got[0]))
                         break
         except Exception as err:  # a logo is a nicety: never an error
             logger.debug(f"[logos] {host}: {err}")

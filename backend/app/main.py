@@ -1035,6 +1035,8 @@ async def lifespan(app: FastAPI):
     demo_expiry_task = job("demo_expiry", _demo_expiry_loop)
     provider_budget_task = job("provider_budgets", _provider_budget_loop)
     data_retention_task = job("data_retention", _data_retention_loop)
+    from app.services.logo_job import logo_loop
+    logo_task = job("company_logos", logo_loop)
 
     yield
 
@@ -1044,6 +1046,7 @@ async def lifespan(app: FastAPI):
     demo_expiry_task.cancel()
     provider_budget_task.cancel()
     data_retention_task.cancel()
+    logo_task.cancel()
     call_schedule_task.cancel()
     human_calls_task.cancel()
     find_leads_warm_task.cancel()

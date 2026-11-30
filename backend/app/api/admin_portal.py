@@ -1618,6 +1618,38 @@ async def platform_keys_assistant(body: Dict[str, Any], request: Request):
     return await _as_platform(C.save_telnyx_assistant_settings, req)
 
 
+# ── Company logos (background job: start, pause, stop; resumes where it left off) ──
+@router.get("/logos")
+async def logos_status(request: Request):
+    from app.core.tenancy import system_scope
+    from app.services import logo_job as LJ
+
+    _who(request)
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            return await LJ.stats(db)
+
+
+@router.post("/logos")
+async def logos_control(body: Dict[str, Any], request: Request):
+    """{state: running | paused | stopped, rate: sites a second, night_only: bool, restart_seed: bool}. Only what is sent changes."""
+    from app.core.tenancy import system_scope
+    from app.services import logo_job as LJ
+
+    _admin_only(request)
+    changes = {k: body[k] for k in ("state", "rate", "night_only") if k in (body or {})}
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            try:
+                if (body or {}).get("restart_seed"):
+                    await LJ.reset_seed(db)
+                await LJ.set_control(db, **changes)
+            except (ValueError, TypeError) as err:
+                raise HTTPException(status_code=400, detail=str(err))
+            await db.commit()
+            return await LJ.stats(db)
+
+
 # ── Platform mailbox (system email + warmup partner) ────────────────────────
 @router.get("/platform-mailbox")
 async def get_platform_mailbox(request: Request):
