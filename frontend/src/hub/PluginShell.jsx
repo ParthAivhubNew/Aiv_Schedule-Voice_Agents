@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useSyncExternalStore } from "react";
 import { ArrowLeft, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { C } from "../tokens";
 import { MobileNavButton } from "../components/MobileNav";
@@ -19,18 +19,26 @@ export { settingsNavItem };
 
 // The side menu can shrink to a rail of icons so the page beside it gets the room; the choice is remembered in this browser.
 // It only applies on wide screens (global.css); phones keep their slide-out menu.
+// One shared value for every menu on screen, so the button, its label and the rail on the page can never disagree (each menu used to keep its
+// own copy, and two copies drifted apart: the menu was a rail while the button still offered to collapse it).
+let sidebarCollapsed = (() => { try { return localStorage.getItem("aivhub_sidebar") === "collapsed"; } catch { return false; } })();
+const sidebarListeners = new Set();
+const paintSidebar = () => { if (typeof document !== "undefined") document.body.classList.toggle("sidebar-collapsed", sidebarCollapsed && sidebarListeners.size > 0); };
+const subscribeSidebar = (fn) => {
+  sidebarListeners.add(fn);
+  paintSidebar();
+  return () => { sidebarListeners.delete(fn); paintSidebar(); };
+};
+const toggleSidebar = () => {
+  sidebarCollapsed = !sidebarCollapsed;
+  try { localStorage.setItem("aivhub_sidebar", sidebarCollapsed ? "collapsed" : "open"); } catch { /* the choice just isn't remembered */ }
+  paintSidebar();
+  sidebarListeners.forEach((fn) => fn());
+};
+
 export function useSidebarCollapse() {
-  const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem("aivhub_sidebar") === "collapsed"; } catch { return false; } });
-  useEffect(() => {
-    document.body.classList.toggle("sidebar-collapsed", collapsed);
-    return () => document.body.classList.remove("sidebar-collapsed");
-  }, [collapsed]);
-  const toggle = () => setCollapsed((c) => {
-    const next = !c;
-    try { localStorage.setItem("aivhub_sidebar", next ? "collapsed" : "open"); } catch { /* the choice just isn't remembered */ }
-    return next;
-  });
-  return [collapsed, toggle];
+  const collapsed = useSyncExternalStore(subscribeSidebar, () => sidebarCollapsed, () => false);
+  return [collapsed, toggleSidebar];
 }
 
 export function SidebarToggle({ collapsed, onToggle }) {
