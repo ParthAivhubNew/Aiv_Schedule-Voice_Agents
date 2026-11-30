@@ -14,7 +14,8 @@ import { ADMIN_CSS, DrawerShell, InactiveChip, ItemActions, Live, PageHead, Sect
 export const ROLES_TITLE = "Role management";
 export const ROLES_SUB = "Who each role is, what it can do, and who is in it.";
 export const ADMIN_ROLE_LINE = "Admin roles have full access to everything, so their permissions cannot be changed.";
-export const SYSTEM_ROLE_LINE = "This is a starter role. You can change its access and description, but not its name.";
+export const SYSTEM_ROLE_LINE = "This is a starter role. You can change its name, access and description.";
+export const ADMIN_NAME_LINE = "The Admin role keeps its name: every account needs one.";
 export const ADMIN_NO_DELETE_LINE = "The Admin role cannot be deleted: every account keeps one.";
 export const NO_ROLES = "There are no roles yet. Add the first one.";
 
@@ -149,7 +150,7 @@ export function RoleDrawer({ role, roles = [], onSave, onCancel, busy }) {
   const [description, setDescription] = useState(role ? role.description || "" : "");
   const [isAdmin, setIsAdmin] = useState(role ? !!role.is_admin : false);
   const [from, setFrom] = useState("");
-  const locked = !!role && !!role.is_system;
+  const locked = !!role && !!role.is_system && !!role.is_admin; // only the Admin role keeps its name
   const copyable = roles.filter((r) => !r.is_admin);
   return (
     <DrawerShell title={adding ? "Add role" : `Edit ${role.name}`} labelId="adm-role-drawer-title" onClose={onCancel}
@@ -166,7 +167,7 @@ export function RoleDrawer({ role, roles = [], onSave, onCancel, busy }) {
           <div className="adm-field">
             <label htmlFor="adm-role-name">Role name<span aria-hidden="true" style={{ color: C.red }}> *</span></label>
             <input id="adm-role-name" required autoFocus={adding} style={field} value={name} disabled={locked} placeholder="For example Sales team" onChange={(e) => setName(e.target.value)} />
-            {locked ? <span style={{ ...muted, fontSize: 12.5 }}>{SYSTEM_ROLE_LINE}</span> : null}
+            {locked ? <span style={{ ...muted, fontSize: 12.5 }}>{ADMIN_NAME_LINE}</span> : null}
           </div>
           <div className="adm-field">
             <label htmlFor="adm-role-desc">What this role is for</label>
@@ -201,7 +202,7 @@ export function RoleDrawer({ role, roles = [], onSave, onCancel, busy }) {
 }
 
 // The right-hand side for one role: its name and count, the Save Changes button, and the two sub-tabs.
-export function RolePanel({ role, roles, sections, users, busy, onSaveLevels, onSaveMeta, onAddPeople, onMove, editing = false, onEditing = () => {}, initialTab = "permissions" }) {
+export function RolePanel({ role, roles, sections, users, busy, onSaveLevels, onSaveMeta, onAddPeople, onMove, editing = false, onEditing = () => {}, initialTab = "people" }) {
   const [tab, setTab] = useState(initialTab);
   const [draft, setDraft] = useState(role.levels || {});
   const dirty = !role.is_admin && !sameLevels(draft, role.levels || {}, sections);

@@ -99,7 +99,7 @@ export function AccessEditor({ draft, allowed = [], idBase, disabled = false }) 
       <fieldset style={{ border: "none", margin: 0, padding: 0, display: "grid", gap: 8, minWidth: 0 }} disabled={disabled}>
         <legend style={{ ...text, fontSize: 13, fontWeight: 600, color: C.textInk, padding: 0, marginBottom: 6 }}>Areas</legend>
         <div role="radiogroup" aria-label="Which postcodes this person can see" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {[[false, "All postcodes"], [true, "Only these postcodes"]].map(([val, label]) => (
+          {[[true, "Only these postcodes"], [false, "All postcodes"]].map(([val, label]) => (
             <button key={label} type="button" role="radio" aria-checked={only === val}
               onClick={() => { setEntryError(""); set(val ? { only: true } : { only: false, districts: [] }); }}
               style={{ minHeight: 44, padding: "0 14px", borderRadius: 999, border: `1px solid ${only === val ? C.cobalt : C.border}`, background: only === val ? C.cobaltSoft : C.surface, color: only === val ? C.cobaltDeep : C.textInk, fontFamily: FONT_BODY, fontSize: 13.5, fontWeight: only === val ? 700 : 500, cursor: "pointer" }}>

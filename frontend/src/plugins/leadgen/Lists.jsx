@@ -17,6 +17,7 @@ import { navigateHash } from "../../utils/route";
 import { useCallDialog } from "./CallFlow";
 import { LOCK_TIP, useLocked } from "./CheckCompanies";
 import { askConfirm, askText } from "./Dialogs";
+import { offerLists } from "./listOffer";
 import { ConsentDeclaration } from "./ConsentDeclaration";
 
 // Lists: a named group of saved companies. Build one in Saved Accounts, enrich it here, then run a
@@ -364,6 +365,7 @@ export function AddToListDialog({ ids, listsStore, onToast, onClose }) {
       await listsStore.reload();
       onToast(addedMessage(r, ids.length));
       onClose();
+      if (target === "new" && r?.list) offerLists(r.list, ids.length);
     } catch (e) {
       setError(e.message || "Couldn't add them.");
       setBusy(false);

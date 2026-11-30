@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Info, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Eye, EyeOff, Info, Plus, Search, X } from "lucide-react";
 import { CardsSkeleton } from "../../../app/Loader";
 import { C } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { Avatar } from "../../../hub/Avatar";
 import { AdminCrown } from "../../../components/AdminCrown";
-import { confirmTwice, deleteUserChanges, isAskingTwice, newUserChanges, switchUserChanges, userChanges, accessChanges } from "./confirmChange";
+import { confirmTwice, deleteUserChanges, isAskingTwice, newUserReview, newUserSureBody, switchUserChanges, userChanges, accessChanges } from "./confirmChange";
 import { AccessEditor, ADMIN_SEES_ALL_HELP, ADMIN_SEES_ALL_LINE, NEED_AREAS_LINE, useAccessDraft } from "./AccessEditor";
 import { PAGE_SIZES, filterUsers, formatDate, formatLastLogin, isActiveItem, isAdminUser, nextSort, paginate, plural, roleCapabilities, roleChips, showingLine, sortUsers, userRoles, userStatus } from "./adminLogic";
 import { ADMIN_CSS, DrawerShell, ItemActions, Live, PageHead, RoleChip, Section, StatusChip, card, field, muted, text } from "./adminUi";
@@ -192,6 +192,24 @@ export const NEW_ACCESS_FAILED = "The account was created, but its data access w
 
 export const cleanUsername = (v) => String(v || "").trim().toLowerCase();
 export const usernameOk = (v) => /^[a-z0-9][a-z0-9._-]{2,31}$/.test(cleanUsername(v));
+// A password box with the same show/hide eye as the sign-in screen.
+function PasswordField({ id, label, value, onChange, hint, required = false, invalid = false }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="adm-field">
+      <label htmlFor={id}>{label}{required ? <span aria-hidden="true" style={{ color: C.red }}> *</span> : null}</label>
+      <div style={{ position: "relative" }}>
+        <input id={id} type={shown ? "text" : "password"} autoComplete="new-password" spellCheck={false} aria-invalid={invalid} aria-describedby={hint ? `${id}-help` : undefined} style={{ ...field, width: "100%", paddingRight: 44 }} value={value} onChange={onChange} />
+        <button type="button" aria-label={shown ? "Hide password" : "Show password"} aria-pressed={shown} title={shown ? "Hide password" : "Show password"} onClick={() => setShown((v) => !v)}
+          style={{ position: "absolute", right: 4, top: 0, bottom: 0, width: 40, border: "none", background: "none", cursor: "pointer", color: C.slate, display: "grid", placeItems: "center" }}>
+          {shown ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+        </button>
+      </div>
+      {hint ? <span id={`${id}-help`} style={{ ...muted, fontSize: 12.5, color: invalid ? C.red : C.slate }}>{hint}</span> : null}
+    </div>
+  );
+}
+
 // A starting username from the email (before the @), or from the name, so the admin only edits it when they want to.
 export const suggestUsername = ({ email = "", name = "" }) => {
   const base = (email.includes("@") ? email.split("@")[0] : name).toLowerCase().replace(/[^a-z0-9._-]+/g, ".").replace(/^[._-]+|[._-]+$/g, "").slice(0, 32);
@@ -205,7 +223,8 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
   const adding = !user;
   const [form, setForm] = useState({ name: user ? user.name : "", username: "", email: user ? user.email || "" : "", password: "" });
   const [newPw, setNewPw] = useState(""); // an existing person's new password, set by the admin
-  const [ownPw, setOwnPw] = useState(false); // the admin chooses the first password instead of getting a generated one
+  const [confirmPw, setConfirmPw] = useState(""); // the first password is typed twice
+  const [confirmNew, setConfirmNew] = useState(""); // and so is a new one for an existing person
   const [ids, setIds] = useState(user ? userRoles(user).map((r) => r.id) : defaultRoleIds(roles));
   const [nameTouched, setNameTouched] = useState(false); // once the admin types a username, we stop suggesting one
   const [newAllowed, setNewAllowed] = useState([]);
@@ -273,20 +292,23 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
       if (!ids.length) { setError("Pick at least one role."); return; }
       if (!usernameOk(form.username)) { setError(USERNAME_ERROR); return; }
       if (showAccess && draft.needsAreas) { setError(NEED_AREAS_LINE); return; }
-      if (ownPw && form.password.length < 8) { setError("The password needs at least 8 characters."); return; }
+      if (form.password.length < 8) { setError("The password needs at least 8 characters."); return; }
+      if (form.password !== confirmPw) { setError("The two passwords do not match."); return; }
       const role_ids = ids;
-      const newLines = [...newUserChanges({ ...form, password: ownPw ? form.password : "" }, role_ids, roles), ...(showAccess ? accessLines : [])];
-      const sure = await confirmTwice({ title: `Add the user ${form.name.trim()}?`, changes: newLines, subject: form.name.trim() });
+      const sure = await confirmTwice({
+        reviewTitle: "Review the new user", rows: newUserReview(form, role_ids, roles, showAccess ? draft : null), reviewConfirm: "Looks right",
+        sureTitle: `Create the new user ${form.name.trim()}?`, sureBody: newUserSureBody(form), confirmLabel: "Create", tick: true, subject: form.name.trim(),
+      });
       if (!sure) return;
       setBusy(true);
       try {
-        const res = await api.createUser({ name: form.name.trim(), username: cleanUsername(form.username), email: form.email.trim() || null, role_ids, ...(ownPw ? { password: form.password } : {}) });
+        const res = await api.createUser({ name: form.name.trim(), username: cleanUsername(form.username), email: form.email.trim() || null, role_ids, password: form.password });
         let warn = "";
         if (showAccess && accessLines.length) {
           try { await api.setDataAccess(res.id, draft.body()); } catch { warn = NEW_ACCESS_FAILED; }
         }
         setNewWarning(warn);
-        setTemp({ value: res.temporary_password || (ownPw ? form.password : ""), who: res.name, emailed: !!res.emailed });
+        setTemp({ value: res.temporary_password || form.password, who: res.name, emailed: !!res.emailed });
         onSaved(`${res.name} added.`);
       } catch (err) {
         setError(err.message || "Couldn't save. Try again.");
@@ -333,13 +355,14 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
   const resetPw = async (own) => {
     clear();
     if (own && newPw.length < 8) { setError("The password needs at least 8 characters."); return; }
+    if (own && newPw !== confirmNew) { setError("The two passwords do not match."); return; }
     const sure = await confirmTwice({ title: `Change ${user.name}'s password?`, changes: [own ? "You set a new password for them" : "A new random password is made for them", "They are signed out everywhere and must change it when they next sign in"], subject: user.name, danger: true });
     if (!sure) return;
     setBusy(true);
     try {
       const res = await api.resetUserPassword(user.id, own ? newPw : undefined);
       setTemp({ value: res.temporary_password, who: user.name, emailed: !!res.emailed });
-      setNewPw("");
+      setNewPw(""); setConfirmNew("");
     } catch (err) {
       setError(err.message || "Couldn't change the password. Try again.");
     } finally {
@@ -352,7 +375,7 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
   };
 
   return (
-    <DrawerShell title={adding ? "Add user" : `${user.name}'s profile`} subtitle={adding ? "They get a temporary password by email and choose their own when they first sign in." : (user.email || `@${user.username}`)} onClose={onClose}
+    <DrawerShell title={adding ? "Add user" : `${user.name}'s profile`} subtitle={adding ? "They get the password you set by email and choose their own when they first sign in." : (user.email || `@${user.username}`)} onClose={onClose}
       footer={temp ? null : (
         <>
           <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={onClose}>Cancel</button>
@@ -388,21 +411,15 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
             <div className="adm-field">
               <label htmlFor="adm-f-email">Email{adding ? <span aria-hidden="true" style={{ color: C.red }}> *</span> : null}</label>
               <input id="adm-f-email" type="email" required={adding} style={field} value={form.email} onChange={(e) => { clear(); const v = e.target.value; setForm((f) => ({ ...f, email: v, ...(adding && !nameTouched ? { username: suggestUsername({ email: v, name: f.name }) } : {}) })); }} />
-              {adding ? <span style={{ ...muted, fontSize: 12.5 }}>Their username and a temporary password are emailed here, with a sign-in link. You also see the password once.</span> : null}
+              {adding ? <span style={{ ...muted, fontSize: 12.5 }}>Their username and the password you set are emailed here, with a sign-in link.</span> : null}
             </div>
             {adding ? (
-              <div className="adm-field">
-                <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 500 }}>
-                  <input type="checkbox" checked={ownPw} onChange={(e) => { clear(); setOwnPw(e.target.checked); }} /> Set password
-                </label>
-                {ownPw ? (
-                  <>
-                    <label htmlFor="adm-f-password" style={{ ...muted, fontSize: 12.5 }}>Password<span aria-hidden="true" style={{ color: C.red }}> *</span></label>
-                    <input id="adm-f-password" type="text" autoComplete="off" spellCheck={false} aria-describedby="adm-f-password-help" style={field} value={form.password} onChange={(e) => { clear(); setForm({ ...form, password: e.target.value }); }} />
-                    <span id="adm-f-password-help" style={{ ...muted, fontSize: 12.5 }}>At least 8 characters. It is emailed to them and they must change it when they first sign in.</span>
-                  </>
-                ) : <span style={{ ...muted, fontSize: 12.5 }}>Leave this off and we make a random one for them.</span>}
-              </div>
+              <>
+                <PasswordField id="adm-f-password" label="Password" required value={form.password} onChange={(e) => { clear(); setForm({ ...form, password: e.target.value }); }}
+                  hint="At least 8 characters. It is emailed to them and they must change it when they first sign in." />
+                <PasswordField id="adm-f-password2" label="Confirm password" required value={confirmPw} onChange={(e) => { clear(); setConfirmPw(e.target.value); }}
+                  invalid={!!confirmPw && confirmPw !== form.password} hint={confirmPw && confirmPw !== form.password ? "The two passwords do not match." : "Type the same password again."} />
+              </>
             ) : null}
             </Section>
             <Section title="Role" hint="What they can open and change. A person can have more than one role.">
@@ -418,13 +435,11 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
             ) : null}
             {!adding && !isMe ? (
               <Section title="Password" hint="Sign them out and give them a new password. They must change it when they next sign in.">
-                <div className="adm-field">
-                  <label htmlFor="adm-f-newpw">New password</label>
-                  <input id="adm-f-newpw" type="text" autoComplete="off" spellCheck={false} style={field} value={newPw} onChange={(e) => { clear(); setNewPw(e.target.value); }} />
-                  <span style={{ ...muted, fontSize: 12.5 }}>At least 8 characters.</span>
-                </div>
+                <PasswordField id="adm-f-newpw" label="New password" value={newPw} onChange={(e) => { clear(); setNewPw(e.target.value); }} hint="At least 8 characters." />
+                <PasswordField id="adm-f-newpw2" label="Confirm new password" value={confirmNew} onChange={(e) => { clear(); setConfirmNew(e.target.value); }}
+                  invalid={!!confirmNew && confirmNew !== newPw} hint={confirmNew && confirmNew !== newPw ? "The two passwords do not match." : "Type the same password again."} />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy || !newPw} onClick={() => resetPw(true)}>Set password</button>
+                  <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy || !newPw || newPw !== confirmNew} onClick={() => resetPw(true)}>Set password</button>
                   <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => resetPw(false)}>Make a random one</button>
                 </div>
               </Section>

@@ -17,7 +17,7 @@ import { ACCESS_OFF_LINE, announceAccessOff, isAccessOff } from "../../../api/au
 import { AdministrationBody, NOT_ADMIN_LINE } from "./AdministrationView";
 import { EMPTY_USERS, NO_USERS_YET, RoleInfo, UserDrawer, UserManagementBody } from "./UserManagement";
 import { roleCapabilities } from "./adminLogic";
-import { NO_ROLES, PeoplePanel, PermissionsPanel, RoleManagementBody, ADMIN_NO_DELETE_LINE, ADMIN_ROLE_LINE, SYSTEM_ROLE_LINE } from "./RoleManagement";
+import { NO_ROLES, PeoplePanel, PermissionsPanel, RoleManagementBody, ADMIN_NO_DELETE_LINE, ADMIN_NAME_LINE, ADMIN_ROLE_LINE, SYSTEM_ROLE_LINE } from "./RoleManagement";
 
 const src = (f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
 const plugin = readFileSync(new URL("../LeadGenerationPlugin.jsx", import.meta.url), "utf8");
@@ -355,8 +355,11 @@ describe("Role management", () => {
     expect(h).toContain("0 granted · 0 users");
     expect(h).toContain("2 permissions granted");
     expect(h).toMatch(/disabled=""[^>]*>Save Changes/);
-    expect(h).toContain("Find a permission by name");
-    expect(h).toContain("Expand all");
+    expect(h).not.toContain("Find a permission by name"); // a role opens on its people, not its permissions
+    expect(h).toContain("people are in");
+    const perms = html(<RoleManagementBody {...base} initialTab="permissions" />);
+    expect(perms).toContain("Find a permission by name");
+    expect(perms).toContain("Expand all");
     expect(h).toContain("People");
     expect(h).toContain("Permissions");
     expect(h).toContain(SYSTEM_ROLE_LINE);
@@ -481,11 +484,12 @@ describe("add user and add role share one drawer", () => {
     expect(h).toContain("What this role is for");
     expect(h).toContain("Admin role");
   });
-  it("editing a starter role keeps its name locked and offers no admin switch", async () => {
+  it("editing a starter role lets its name change, and offers no admin switch", async () => {
     const { RoleDrawer } = await import("./RoleManagement");
     const h = html(<RoleDrawer role={rOp} roles={[rAdmin, rOp]} onSave={noop} onCancel={noop} busy={false} />);
     expect(h).toContain("Edit Operator");
-    expect(h).toContain(SYSTEM_ROLE_LINE);
+    expect(h).not.toMatch(/id="adm-role-name"[^>]*disabled/);
+    expect(h).not.toContain(ADMIN_NAME_LINE);
     expect(h).not.toContain("Start from");
     expect(h).not.toContain("adm-role-admin");
   });
@@ -493,5 +497,14 @@ describe("add user and add role share one drawer", () => {
     const user = html(<UserDrawer user={null} roles={roles} sections={sections} me={{ id: "me" }} onClose={noop} onSaved={noop} />);
     expect(user).toContain("Makes calls.");
     expect(user).toContain("adm-opt");
+  });
+});
+
+describe("the Admin role keeps its name", () => {
+  it("locks the name field and says why", async () => {
+    const { RoleDrawer } = await import("./RoleManagement");
+    const h = html(<RoleDrawer role={rAdmin} roles={[rAdmin, rOp]} onSave={noop} onCancel={noop} busy={false} />);
+    expect(h).toMatch(/id="adm-role-name"[^>]*disabled/);
+    expect(h).toContain(ADMIN_NAME_LINE);
   });
 });

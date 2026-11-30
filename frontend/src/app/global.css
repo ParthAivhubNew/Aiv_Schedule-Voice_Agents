@@ -1507,3 +1507,7 @@ th:hover > .gt-handle::after { background: var(--ui-line-strong, #CBD1D9); }
   .fl-row .fl-row-extra, .fl-row .notes-btn:not(.has-notes) { opacity: 0; transition: opacity 0.12s ease; }
   .fl-row:hover .fl-row-extra, .fl-row:hover .notes-btn, .fl-row:focus-within .fl-row-extra, .fl-row:focus-within .notes-btn { opacity: 1; }
 }
+
+@keyframes imp-bar-move { 0% { left: -35%; } 100% { left: 100%; } }
+.imp-bar-move { animation: imp-bar-move 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .imp-bar-move { animation: none; left: 0; width: 100% !important; opacity: .5; } }

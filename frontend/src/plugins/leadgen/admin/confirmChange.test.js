@@ -190,3 +190,19 @@ describe("a new role that starts from another", () => {
     expect(newRoleChanges({ name: "Ops", description: "", is_admin: false })).toEqual(["Create the role Ops"]);
   });
 });
+
+describe("the new-user review", () => {
+  const roles = [{ id: "r1", name: "Membership advisor" }];
+  const form = { name: " Sam Smith ", username: "Sam.Smith", email: "sam@x.org", password: "secret-123" };
+  it("lists every detail as label and value, and never shows the password", async () => {
+    const { newUserReview, newUserSureBody } = await import("./confirmChange");
+    const rows = newUserReview(form, ["r1"], roles, { only: true, districts: ["BN2", "BN1"], allowExport: false, allowGoogle: true });
+    expect(Object.fromEntries(rows)).toMatchObject({ Name: "Sam Smith", Username: "@sam.smith", Email: "sam@x.org", Role: "Membership advisor", Postcodes: "BN1, BN2", "Can export data": "No", "Live Google details": "Yes" });
+    expect(JSON.stringify(rows)).not.toContain("secret-123");
+    expect(newUserSureBody(form)).toBe("Sam Smith will be able to sign in straight away as @sam.smith. Their sign-in details are emailed to sam@x.org.");
+  });
+  it("says an admin sees every postcode", async () => {
+    const { newUserReview } = await import("./confirmChange");
+    expect(Object.fromEntries(newUserReview(form, ["r1"], roles, null)).Postcodes).toMatch(/All postcodes/);
+  });
+});

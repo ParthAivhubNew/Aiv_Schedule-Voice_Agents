@@ -2061,6 +2061,11 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
         _C.emit(current_org(), "lead.created", {"id": a.id, "lead_id": a.id}, a.id)
     out: Dict[str, Any] = {"added": len(added), "skipped": skipped, "matched": len(matched), "unnamed": unnamed, "repeats": repeats, "quarantined": quarantined, "warned": warned, "accounts": await _outs(db, added),
                            "updated": await _outs(db, updated), "duplicates": _duplicate_pairs(dups, added), "duplicates_total": len(dups)}
+    scope = await DA.current_scope(db)
+    if scope.limited:  # companies saved from the file that sit outside this person's areas: kept, but hidden from them. Say how many and which areas they have.
+        everyone = list(dict.fromkeys([a.id for a in added] + list(matched) + [r.id for r in updated]))
+        out["outside_access"] = (await DA.visible_account_ids(db, everyone))[1]
+        out["areas"] = list(scope.districts)
     # The saved company each duplicate matched, so both are shown side by side.
     want = {d["original_id"] for d in out["duplicates"]}
     if want:

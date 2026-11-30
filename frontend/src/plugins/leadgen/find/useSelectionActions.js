@@ -2,6 +2,7 @@ import { hiddenNow, isLate } from "../searchGuard";
 import { api } from "../../../api/apiClient";
 import { notice } from "../../../utils/notice";
 import { SELECT_ALL_LIMIT, asAccount } from "./findLogic";
+import { offerIfNew } from "../listOffer";
 
 // Find Leads ticked companies: what is picked, select-all across pages, and saving the picked ones. Moved out of FindLeadsSearch unchanged; it takes what it uses and returns what the screen uses.
 export function useSelectionActions({ cardsById, companies, excludedRef, inArea, lastQuery, runId, sel, selKeyRef, setSelecting, store, total }) {
@@ -29,7 +30,7 @@ export function useSelectionActions({ cardsById, companies, excludedRef, inArea,
     const rows = pickedRows;
     if (!rows.length) return;
     const r = await store.save(rows.map(asAccount), listName);
-    if (r) sel.clear();
+    if (r) { sel.clear(); offerIfNew(r); }
   };
   return { bulkSave, pickedRows, selectAllMatching, selectReach, selectedWord };
 }

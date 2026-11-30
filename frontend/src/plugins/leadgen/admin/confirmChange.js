@@ -18,13 +18,14 @@ const bullets = (lines) => lines.map((l) => `- ${l}`).join("\n");
 export const summaryLine = (n, subject) => `${plural(n, "change")}${subject ? ` to ${subject}` : ""}`;
 
 // Resolves true only when the person says yes at both steps. `title` says what is being done; `changes` is the plain list.
-export async function confirmTwice({ title, changes = [], danger = false, confirmLabel = SURE_CONFIRM, subject = "", summary = "" }) {
+// A screen can word both steps itself (reviewTitle, rows, sureTitle, sureBody) when the default wording would not say what is happening.
+export async function confirmTwice({ title, changes = [], danger = false, confirmLabel = SURE_CONFIRM, subject = "", summary = "", reviewTitle = REVIEW_TITLE, reviewBody = "", rows = null, sureTitle = SURE_TITLE, sureBody = "", reviewConfirm = REVIEW_CONTINUE, tick = false }) {
   const list = (changes || []).filter(Boolean);
   asking += 1;
   try {
-    const first = await askConfirm({ title: REVIEW_TITLE, body: `${title}${list.length ? `\n\n${bullets(list)}` : ""}`, confirm: REVIEW_CONTINUE, cancel: "Cancel" });
+    const first = await askConfirm({ title: reviewTitle, body: reviewBody || (rows ? "" : `${title}${list.length ? `\n\n${bullets(list)}` : ""}`), rows, confirm: reviewConfirm, cancel: "Cancel" });
     if (!first) return false;
-    const second = await askConfirm({ title: SURE_TITLE, body: `${SURE_BODY}\n${summary || summaryLine(list.length, subject)}`, confirm: confirmLabel, cancel: SURE_BACK, danger });
+    const second = await askConfirm({ title: sureTitle, body: sureBody || `${SURE_BODY}\n${summary || summaryLine(list.length, subject)}`, confirm: confirmLabel, cancel: SURE_BACK, danger, tick });
     return !!second;
   } finally {
     asking -= 1;
@@ -95,6 +96,28 @@ export function newUserChanges(form, roleIds, roles) {
   out.push(form.password ? "You set their first password. They must change it when they first sign in" : "A temporary password is made for them");
   return out;
 }
+
+// What the first dialog shows when a new user is being made: every detail they will be created with, as label and value.
+// access: the draft from useAccessDraft, or null for an admin (who always sees every postcode).
+export function newUserReview(form, roleIds, roles, access = null) {
+  const names = (roleIds || []).map((id) => roleName(roles, id)).filter(Boolean);
+  const rows = [
+    ["Name", form.name.trim()],
+    ["Username", `@${form.username.trim().toLowerCase()}`],
+    ["Email", form.email.trim() || "None"],
+    [names.length === 1 ? "Role" : "Roles", names.length ? joinList(names) : "None chosen"],
+    ["Password", "The one you typed. It is emailed to them, and they must change it when they first sign in"],
+  ];
+  if (!access) rows.push(["Postcodes", "All postcodes (admins see everything)"]);
+  else {
+    rows.push(["Postcodes", access.only && access.districts.length ? joinList(uniqSorted(access.districts)) : "All postcodes"]);
+    rows.push(["Can export data", access.allowExport ? "Yes" : "No"]);
+    rows.push(["Live Google details", access.allowGoogle ? "Yes" : "No"]);
+  }
+  return rows;
+}
+
+export const newUserSureBody = (form) => `${form.name.trim()} will be able to sign in straight away as @${form.username.trim().toLowerCase()}.${form.email.trim() ? ` Their sign-in details are emailed to ${form.email.trim()}.` : ""}`;
 
 export const deleteUserChanges = (u) => [`Delete the user ${u.name}: they are signed out and lose access. This cannot be undone`];
 export const switchUserChanges = (u, turnOn) => [turnOn ? `Switch on ${u.name}: they can sign in again` : `Switch off ${u.name}: they are signed out and lose access until you switch them on again`];

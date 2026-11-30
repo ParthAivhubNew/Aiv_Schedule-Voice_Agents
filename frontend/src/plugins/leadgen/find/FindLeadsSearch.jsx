@@ -11,6 +11,7 @@ import { useCompanyCheck } from "../CheckCompanies";
 import { PAGE_SIZES } from "../drawShape";
 import { useHold } from "../SearchStatus";
 import { askList, askText } from "../Dialogs";
+import { offerIfNew } from "../listOffer";
 import { CallButton, useCallDialog } from "../CallFlow";
 import { PaneSwitch } from "../../../components/PaneSwitch";
 import { useConnection } from "../../../hooks/useConnections";
@@ -543,7 +544,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const mapActions = {
     onSave: saveOne,
     onFavourite: (c) => store.save([asAccount(c)], FAVOURITES),
-    onAddToList: async (c) => { const name = await askList({ title: `Add ${c.name} to a list`, confirm: "Add" }); if (name) store.save([asAccount(c)], name); },
+    onAddToList: async (c) => { const name = await askList({ title: `Add ${c.name} to a list`, confirm: "Add" }); if (name) offerIfNew(await store.save([asAccount(c)], name)); },
     onRemove: (c) => { removeCompany(c); sel.drop([c.id]); store.toast(`Hid ${c.name} from this search.`); },
     onCall: (c) => (canCall ? callOne(c) : call.open({ kind: "one", id: "", name: c.name }, true)),
     callLocked: !canCall,

@@ -735,8 +735,13 @@ async def update_role(role_id: str, body: RolePatch, request: Request, db: Async
         await _check_role_switch_off(db, ctx, role)
     changes: Dict[str, Any] = {}
     old_name = role.name
-    if body.name is not None and not role.is_system:
-        role.name = body.name.strip() or role.name
+    if body.name is not None and body.name.strip() and body.name.strip() != role.name:
+        if role.is_system and role.is_admin:
+            raise HTTPException(status_code=400, detail="The Admin role keeps its name: every account needs one.")
+        taken = (await db.execute(select(Role).where(Role.org_id == ctx["org_id"], func.lower(Role.name) == body.name.strip().lower(), Role.id != role.id))).scalars().first()
+        if taken:
+            raise HTTPException(status_code=400, detail="Another role already has that name.")
+        role.name = body.name.strip()
     if body.description is not None:
         role.description = body.description
     role.is_admin = is_admin_new

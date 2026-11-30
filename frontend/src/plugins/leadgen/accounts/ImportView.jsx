@@ -1,4 +1,6 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
+import { ImportProgress } from "./ImportProgress";
+import { offerIfNew, askOutside } from "../listOffer";
 import { Spinner } from "../../../app/Loader";
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
@@ -191,6 +193,15 @@ export function ImportView({ store, onGo, onAskAi }) {
   const [onExisting, setOnExisting] = useState("fill"); // a company already saved: fill its blanks, leave it, or overwrite it from the file
   const [fillFree, setFillFree] = useState(true); // after saving, fill what our own records already know (free)
   const [enrichModalOpen, setEnrichModalOpen] = useState(false);
+  const [reading, setReading] = useState(""); // the file name while the browser is opening a big file
+
+  // Closing or reloading the tab mid-import stops it half way, so ask first.
+  useEffect(() => {
+    if (!busy && !reading) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [busy, reading]);
 
   const resetFile = () => {
     setFile(null);
@@ -204,7 +215,9 @@ export function ImportView({ store, onGo, onAskAi }) {
     if (!f) return;
     setError("");
     setDone(null);
+    setReading(f.name);
     try {
+      await new Promise((r) => setTimeout(r, 60)); // let the "Reading" card draw before the browser is busy opening the file
       const { sheets: allSheets, sheetNames: names } = await parseImportFile(f);
       const withRows = names.filter((n) => (allSheets[n] || []).some((r) => Object.values(r).some((v) => String(v).trim())));
       if (!withRows.length) throw new Error("That file has no rows to import.");
@@ -216,6 +229,8 @@ export function ImportView({ store, onGo, onAskAi }) {
     } catch (e) {
       resetFile();
       setError(e.message || "Couldn't read that file. Use .xlsx, .xls, .ods, .csv, .tsv or .json.");
+    } finally {
+      setReading("");
     }
   };
 
@@ -256,7 +271,7 @@ export function ImportView({ store, onGo, onAskAi }) {
     setBusy(true);
     const name = listName.trim() || "Unsorted";
     const rows = usable.map((x) => ({ ...x, source: "import", source_url: file?.name ? `file:${file.name}`.slice(0, 500) : "" }));  // which file it came from
-    const total = { added: 0, matched: 0, repeats: 0, quarantined: [], warned: 0, unnamed: fields.length - usable.length, list: null, rows: rows.length, file: file?.name || "", blanks: blanks(rows), custom: customColumns(fields) };
+    const total = { added: 0, matched: 0, repeats: 0, quarantined: [], outside: 0, areas: [], warned: 0, unnamed: fields.length - usable.length, list: null, rows: rows.length, file: file?.name || "", blanks: blanks(rows), custom: customColumns(fields) };
     try {
       // In batches, so a big file shows how far it has got and never hits the size limit of one request.
       for (let i = 0; i < rows.length; i += IMPORT_BATCH) {
@@ -264,12 +279,14 @@ export function ImportView({ store, onGo, onAskAi }) {
         const r = await store.save(rows.slice(i, i + IMPORT_BATCH), name, { quiet: true, onExisting });
         if (r && r.accounts) total.newIds = [...(total.newIds || []), ...r.accounts.map((a) => a.id)];
         if (!r) throw new Error(`Stopped after ${i.toLocaleString()} of ${rows.length.toLocaleString()} rows. What was imported so far is in the list ${name}.`);
-        total.added += r.added; total.matched += r.matched || 0; total.repeats += r.repeats || 0; total.unnamed += r.unnamed || 0; total.warned += r.warned || 0; total.quarantined = [...total.quarantined, ...(r.quarantined || [])]; total.list = r.list || total.list;
+        total.added += r.added; total.matched += r.matched || 0; total.repeats += r.repeats || 0; total.unnamed += r.unnamed || 0; total.warned += r.warned || 0; total.outside += r.outside_access || 0; if (r.areas?.length) total.areas = r.areas; total.quarantined = [...total.quarantined, ...(r.quarantined || [])]; total.list = r.list || total.list;
       }
       setDone(total);
       if (fillFree && total.newIds?.length) fillFromRecords(total.newIds.slice(0, 300));
       store.toast(`Imported ${total.added.toLocaleString()} new ${total.added === 1 ? "company" : "companies"} into ${total.list?.name || name}.`);
       resetFile();
+      if (total.outside) await askOutside(total);
+      offerIfNew({ list: total.list, added: total.added, matched: total.matched });
     } catch (e) {
       setError(e.message || "The import stopped. Try again.");
       store.toast(e.message || "The import stopped. Try again.");
@@ -294,7 +311,9 @@ export function ImportView({ store, onGo, onAskAi }) {
         />
       ) : null}
       {done && !fields.length ? <ImportReport done={done} accounts={store.accounts} onGo={onGo} onClose={() => setDone(null)} onToast={store.toast} /> : null}
-      {!fields.length ? (
+      {reading ? <ImportProgress stage="reading" fileName={reading} /> : null}
+      {busy && progress ? <ImportProgress stage="saving" fileName={file?.name} done={progress.done} total={progress.total} /> : null}
+      {!fields.length && !reading ? (
         <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files && e.dataTransfer.files[0]); }}
           style={{ border: `1.5px dashed ${C.lineStrong}`, borderRadius: 8, background: "var(--ui-sunken)", padding: done ? "24px 20px" : "36px 20px", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: 10 }}>
           <div style={{ width: 44, height: 44, borderRadius: 6, background: C.surface, border: `1px solid ${C.border}`, display: "flex", alignItems: "center", justifyContent: "center", color: C.cobalt }}><FileSpreadsheet size={20} /></div>
@@ -319,12 +338,12 @@ export function ImportView({ store, onGo, onAskAi }) {
             </div>
           ) : null}
         </div>
-      ) : (
+      ) : reading ? null : (
         <div className="ui-card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <div style={{ ...text, fontSize: 14, fontWeight: 600, color: C.ink, marginRight: "auto" }}>{file?.name} · {fields.length} {fields.length === 1 ? "row" : "rows"}{fields.some((r) => r.name && r.name === r.contact_name && !r.website) ? " · saved as people" : ""}</div>
-            <button title="Change which of your columns goes into which field" type="button" className="ui-btn ui-btn--ghost" onClick={() => setShowMapper(true)}>Edit column matches</button>
-            <button title="Pick a different file" type="button" className="ui-btn ui-btn--ghost" onClick={resetFile}>Choose another file</button>
+            <button title="Change which of your columns goes into which field" type="button" className="ui-btn ui-btn--ghost" disabled={busy} onClick={() => setShowMapper(true)}>Edit column matches</button>
+            <button title="Pick a different file" type="button" className="ui-btn ui-btn--ghost" disabled={busy} onClick={resetFile}>Choose another file</button>
           </div>
           <div className="ui-scroll" style={{ overflowX: "auto", border: `1px solid ${C.border}`, borderRadius: 6 }}>
             <table className="ui-table" style={{ minWidth: 640 }}>
@@ -365,11 +384,6 @@ export function ImportView({ store, onGo, onAskAi }) {
             <button title="Add these companies to the list" type="button" className="ui-btn ui-btn--primary" disabled={!usable.length || busy} onClick={importNow}>
               {busy ? (progress ? `Importing ${progress.done.toLocaleString()} of ${progress.total.toLocaleString()}…` : "Importing…") : `Import ${usable.length} ${usable.length === 1 ? "company" : "companies"}`}
             </button>
-            {busy && progress ? (
-              <div role="progressbar" aria-valuenow={Math.round((progress.done / progress.total) * 100)} style={{ flex: "1 1 160px", height: 6, borderRadius: 3, background: C.paperSoft, overflow: "hidden" }}>
-                <div style={{ width: `${Math.round((progress.done / progress.total) * 100)}%`, height: "100%", background: "var(--ui-accent)", transition: "width .3s" }} />
-              </div>
-            ) : null}
             {fields.length > usable.length ? <span style={{ ...muted, fontSize: 12.5 }}>{fields.length - usable.length} without a name or website will be left out.</span> : null}
           </div>
           {error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null}
