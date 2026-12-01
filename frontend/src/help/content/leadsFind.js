@@ -21,7 +21,7 @@ export const leadsFindDoc = {
             ["Fit", "Only appears once you have set your ideal customer under “About your business”. “Strong fit” is 70 or more out of 100, “Some fit” is 40 to 69, “Weak fit” is below 40. Hover to see the reasons."],
             ["Industry", "What the company does, in plain words."],
             ["Location", "The town and postcode."],
-            ["Website, Phone, Email", "The detail if we hold it and you have opened it. Otherwise a button: “Reveal”, “Get contacts”, “Find website”, “Find phone” or “Find email”. See the section on contacts below."],
+            ["Website, Phone, Email", "The detail if we hold it and you have opened it. Otherwise a button: “Reveal”, “Enrich contact”, “Find website”, “Find phone” or “Find email”. See the section on contacts below."],
             ["Links", "Icons for the website, LinkedIn page, Facebook page and X profile. A faint icon means we have not found that page yet. Click it to look."],
             ["Size (accounts)", "Micro, Small, Medium / large or Dormant. This comes from the accounts the company files. It is not a headcount."],
           ],
@@ -314,7 +314,7 @@ export const leadsFindDoc = {
             ["Save N", "Saves the selected companies to a list called “Unsorted”. A company you already saved is not copied."],
             ["Add to list", "Saves them into a list you name or choose. A new name makes a new list."],
             ["Favourite", "Saves them to a list called “Favourites”."],
-            ["Get contacts (N)", "Looks for the website, phone and email these companies are missing. Only shown when some are missing."],
+            ["Enrich contact (N)", "Looks for the website, phone and email these companies are missing. Only shown when some are missing."],
             ["Reveal N", "Shows details we already hold. Free. Only shown when some are held back."],
             ["Call", "Saves them and opens the call box for the ones with a number. Needs Voice on your plan."],
             ["Remove", "Hides them from this search."],
@@ -326,7 +326,7 @@ export const leadsFindDoc = {
     },
     {
       id: "contacts-and-credits",
-      heading: "Reveal, Get contacts and Find: what each costs",
+      heading: "Reveal, Enrich contact and Find: what each costs",
       blocks: [
         p("A search result can hold three kinds of contact detail. Some are already in our register. Some we can look for on the web. Some we cannot find. The buttons below match those cases."),
         {
@@ -335,14 +335,14 @@ export const leadsFindDoc = {
           rows: [
             ["Reveal", "Opens the website, phone and email that our register already holds for a company. Until you open them, the cell says “Held”. Once opened, they stay open for your account.", "Free. Never uses credits."],
             ["Reveal N (selection bar)", "Does the same for every selected company.", "Free."],
-            ["Get contacts", "Looks for the website, phone, email and social pages a company is missing, one step at a time, cheapest first. Opens a box first that shows the most it could cost and what you would get.", "Nothing is charged until you press “Start”. You pay only for what is found. The rest is given back."],
+            ["Enrich contact", "Looks for the website, phone, email and social pages a company is missing, one step at a time, cheapest first. Opens a box first that shows the most it could cost and what you would get.", "Nothing is charged until you press “Start”. You pay only for what is found. The rest is given back."],
             ["Find website, Find phone, Find email", "Looks for one detail for one company. We search the web first. Only if that finds nothing do we run the deep web search.", "Charged only when found. The price shows on the button: “N credits if found”. A miss is not charged."],
             ["Find email (a person)", "Looks for one named person’s work email, on a company’s profile panel.", "Charged only if one is found. The price shows on the button."],
             ["Look for website & phone on the web", "On a company’s profile panel, one web search for the website and phone.", "Charged only if something is found. A miss shows “nothing was charged”."],
             ["LinkedIn, Facebook, X, Instagram icons", "Look for that one page.", "Charged only when a page is found. Pages cost less than a website, phone or email."],
           ],
         },
-        p("At the standard rates, a website, phone or email found on the web costs 5 credits. The deep web search costs 5 credits when it finds something, the same as the web search, so the price never depends on which step answered. A social page costs 2. In the Get contacts box, each verified email found costs 2.5 credits, and phone numbers are checked at 1 credit per 5 numbers, with numbers checked in the last 30 days free. These are the standard rates. The box and the button always show the price you will actually pay, and “Plan & credits” shows your own price list."),
+        p("At the standard rates, a website, phone or email found on the web costs 5 credits. The deep web search costs 5 credits when it finds something, the same as the web search, so the price never depends on which step answered. A social page costs 2. In the Enrich contact box, each verified email found costs 2.5 credits, and phone numbers are checked at 1 credit per 5 numbers, with numbers checked in the last 30 days free. These are the standard rates. The box and the button always show the price you will actually pay, and “Plan & credits” shows your own price list."),
         {
           type: "callout",
           tone: "note",
@@ -351,7 +351,7 @@ export const leadsFindDoc = {
         },
         p("When a lookup finds close matches but is not sure, “Check matches” opens a box with the closest ones. Showing suggestions is free. You are charged when you choose one. You can also add details such as a town and search again."),
         p("A miss is remembered. If we looked a short while ago and found nothing, the button says “Nothing confirmed · search again”, and a repeat inside that window searches nothing and charges nothing. Add details, or try again later."),
-        p("The Get contacts box says when a source is “not set up yet, so skipped”. Companies that look closed are not searched and not charged. A company you opened with Reveal does not need Get contacts for that detail."),
+        p("The Enrich contact box says when a source is “not set up yet, so skipped”. Companies that look closed are not searched and not charged. A company you opened with Reveal does not need Enrich contact for that detail."),
       ],
     },
     {

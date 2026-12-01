@@ -1,6 +1,7 @@
 // What the saved-companies list and the lists page work out from rows. No screens here, so it can be tested on its own.
 import { emailFor, phoneFor, readiness } from "./AccountsViews";
 import { originLabel, originWords } from "./originLabels";
+import { tpsComplete } from "./phoneNumbers";
 
 
 // Where a company stands: already in touch, ready to write to, or still needs a way to reach it.
@@ -9,9 +10,48 @@ export function bucket(a) {
   if (c.last_contact_at || c.last_called_at || (c.stage && c.stage !== "new")) return "contacted";
   const route = a.email_route || {};
   if (route.email === false && route.group === "reach_other_way") return "other"; // a sole trader or individual: a call, letter or LinkedIn instead of email
-  if (emailFor(a)?.text && !a.send_block && route.email !== false && !["fixes", "attention"].includes(readiness(a))) return "ready";
+  if (isReady(a)) return "ready";
   return "needs";
 }
+
+// Asked of the company register itself: our stored copy only says the company is on file, so it does not count as checked.
+const checkedLive = (a) => ((a.verification || {}).reasons || []).some((r) => /^Company register: .*\(checked live\)/.test(String(r)));
+
+// Everything that stops a company being Ready, each as [key, label, what to do]. A company can have several at once, which is why these are
+// filters that overlap and not tabs that hold each company in one place.
+export const MISSING = [
+  ["email", "No email", "Use Enrich contact to look for one"],
+  ["phone", "No phone", "Use Enrich contact to look for one"],
+  ["register", "Register not checked live", "Use Enrich contact: it asks the company register itself"],
+  ["emailcheck", "Email not confirmed", "Use Enrich contact: it tests the address before you send"],
+  ["phonecheck", "Phone not working", "The phone network did not confirm a number. Open the company and fix it"],
+  ["tps", "TPS not checked", "Use Check TPS/CTPS on these companies"],
+  ["details", "Details incomplete", "Use Enrich contact to fill the website, people, size and the rest"],
+  ["review", "Needs your review", "Open the company: a fix or a problem is waiting for you"],
+  ["blocked", "Can't email yet", "Consent or a quick choice is needed before email can go to this company"],
+];
+
+// The keys of MISSING this company has. Empty means Ready.
+export function missingOf(a) {
+  const v = a.verification || {};
+  const route = a.email_route || {};
+  const have = Boolean(emailFor(a)?.text);
+  const state = readiness(a);
+  const out = [];
+  if (!have) out.push("email");
+  if (!phoneFor(a)) out.push("phone");
+  if (!(v.verdict === "verified" && checkedLive(a))) out.push("register");
+  if (have && !["ready", "fixes", "attention"].includes(state)) out.push("emailcheck");
+  if (v.phone?.verified === false) out.push("phonecheck");
+  if (phoneFor(a) && !tpsComplete(a)) out.push("tps");
+  if (a.completeness?.pct !== 100) out.push("details");
+  if (["fixes", "attention"].includes(state)) out.push("review");
+  if (have && (a.send_block || route.email === false)) out.push("blocked");
+  return out;
+}
+
+// Ready means checked, working and complete: nothing is missing.
+export const isReady = (a) => missingOf(a).length === 0;
 
 // Phone or email answers we found more than one of, waiting for the person to choose.
 export const openPicks = (a) => ((a.verification || {}).fixes || []).filter((f) => f.kind === "pick" && !f.applied);

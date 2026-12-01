@@ -41,7 +41,7 @@ def test_clients_see_categories_and_staff_see_suppliers():
     assert SC.provenance_label("import_bn_leads") == "Licensed business data"
     assert SC.provenance_label("import_bn_leads", staff=True) == "Licensed business data (BN leads file)"
     assert SC.provenance_label("import_scrapegraph_bn") == "Web scrape"
-    assert SC.provenance_label("register:cqc") == "Care Quality Commission" and SC.provenance_label("apollo") == "Enrichment data"
+    assert SC.provenance_label("register:cqc") == "Care Quality Commission" and SC.provenance_label("apollo") == "Apollo"
     client = json.dumps(SC.catalog())
     assert "BN leads file" not in client and "ScrapeGraph" not in client
     assert "BN leads file" in json.dumps(SC.catalog(staff=True))

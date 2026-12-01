@@ -73,7 +73,7 @@ def group_of(account: Any, biz: Optional[Any] = None) -> Tuple[str, str]:
         if not category and not _COMPANY_NUMBER.fullmatch(number.upper()):
             return QUICK, "The register record has no company type and a number that is not a company number"
         if pecr_corporate(category, number) or not category:
-            return READY, f"Active on the company register{f' as a {category}' if category else ''}"
+            return READY, f"On the company register{f' as a {category}' if category else ''}, from our records and not checked live"
         return OTHER, f"On the register as a {category}, which is treated like a sole trader for email"
     reasons = (getattr(account, "verification", None) or {}).get("reasons") or []
     if verdict == "verified" and any(str(r).startswith("Company register") for r in reasons):  # a stored "Our records: Active" is not a register answer

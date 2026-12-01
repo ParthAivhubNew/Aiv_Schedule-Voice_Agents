@@ -3,6 +3,8 @@ import { Spinner, TopBar } from "../../app/Loader";
 import { AlertTriangle, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
+import { Tooltip } from "../../app/ui";
+import { nothingNew } from "./accounts/accountsLogic";
 import { announceCreditsChanged } from "./CreditsChip";
 import { openPlans } from "../../hooks/useConnections";
 
@@ -79,17 +81,31 @@ export function explainCheck(v) {
   return { ...base, found, also };
 }
 
-export function VerdictBadge({ verification, withWhy = false }) {
+export function VerdictBadge({ verification, withWhy = false, note = "" }) {
   const v = verification?.verdict && VERDICTS[verification.verdict];
   if (!v) return <span style={{ color: C.slateLight }}>Not checked</span>;
   const why = explainCheck(verification);
   const bad = verification.verdict === "problem";
+  const when = verification.checked_at ? new Date(verification.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+  const nothing = nothingNew(verification);
+  const badge = (
+    <span style={{ ...text, display: "inline-block", fontSize: bad ? 13 : 12, fontWeight: bad ? 700 : 600, padding: bad ? "3px 11px" : "2px 8px", borderRadius: 999, background: v.bg, color: v.color, border: bad ? `1px solid ${v.color}` : "none" }}>
+      {v.label}
+    </span>
+  );
   return (
-    <span title={[why.headline + ".", ...why.found, why.todo].filter(Boolean).join(" ")} style={{ display: "inline-flex", flexDirection: "column", gap: 2, alignItems: "flex-start" }}>
-      <span style={{ ...text, display: "inline-block", fontSize: bad ? 13 : 12, fontWeight: bad ? 700 : 600, padding: bad ? "3px 11px" : "2px 8px", borderRadius: 999, background: v.bg, color: v.color, border: bad ? `1px solid ${v.color}` : "none" }}>
-        {v.label}
-      </span>
-      {withWhy && why.headline ? <span style={{ ...text, fontSize: 11.5, color: bad ? C.red : C.slate, fontWeight: bad ? 600 : 400, lineHeight: 1.3 }}>{why.headline}</span> : null}
+    <span style={{ display: "inline-flex", flexDirection: "column", gap: 2, alignItems: "flex-start" }}>
+      <Tooltip trigger={badge} width={340} label={[why.headline + ".", ...why.found, why.todo].filter(Boolean).join(" ")} triggerStyle={{ minWidth: 0, minHeight: 0, borderRadius: 999 }}>
+        <div style={{ fontWeight: 700, color: C.ink }}>{why.headline}</div>
+        {why.means ? <div style={{ marginTop: 3 }}>{why.means}</div> : null}
+        {why.found.length ? <ul style={{ margin: "8px 0 0", paddingLeft: 16, display: "grid", gap: 3 }}>{why.found.map((f) => <li key={f}>{f}</li>)}</ul> : null}
+        {why.todo ? <div style={{ marginTop: 8, color: C.slate }}>{why.todo}</div> : null}
+        {nothing ? <div style={{ marginTop: 8 }}>Searched {nothing.sources.join(", ")} on {nothing.when}. Nothing new found, and nothing was charged.</div> : null}
+        {verification.email?.found_by ? <div style={{ marginTop: 8 }}>Email found by {verification.email.found_by}.</div> : null}
+        {when ? <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${C.border}`, color: C.slate }}>Checked on {when}</div> : null}
+      </Tooltip>
+      {withWhy && why.headline ? <span style={{ ...text, fontSize: 11.5, color: bad ? C.red : C.slate, fontWeight: bad ? 600 : 400, lineHeight: 1.3 }}>{why.headline}{note ? <span style={{ color: C.slate, fontWeight: 400 }}> · {note}</span> : null}</span> : null}
+      {nothing ? <span style={{ ...text, fontSize: 11.5, color: C.slate }}>Searched {nothing.sources.length} sources, nothing new found</span> : null}
     </span>
   );
 }
@@ -313,6 +329,38 @@ function liveLine(job) {
   return [bits.length ? `So far we've ${bits.join(", ")}.` : "Starting up: matching each company against our records.", eta ? `${eta[0].toUpperCase()}${eta.slice(1)}.` : ""].filter(Boolean).join(" ");
 }
 
+// How many places this run asks, and which of them are being asked right now (one company can be on several at once).
+export const sourcesInUse = (job) => {
+  const live = new Set();
+  (job.now || []).forEach((n) => String(n.source || "").split(",").filter(Boolean).forEach((k) => live.add(k)));
+  return live;
+};
+
+function SourceStrip({ job }) {
+  const sources = job.sources || [];
+  if (!sources.length || job.pause) return null;
+  const live = sourcesInUse(job);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, borderTop: `1px solid ${C.borderLight}`, paddingTop: 10 }}>
+      <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em" }}>
+        Checking against {sources.length} {sources.length === 1 ? "source" : "sources"}
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} aria-live="polite">
+        {sources.map((s) => {
+          const on = live.has(s.key);
+          return (
+            <span key={s.key} data-on={on || undefined} title={on ? `Being asked now: ${s.label}` : s.label}
+              style={{ ...text, display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: on ? 600 : 500, padding: "3px 10px", borderRadius: 999,
+                border: `1px solid ${on ? C.cobalt : C.border}`, background: on ? "var(--ui-accent-soft, #EEF2FE)" : "transparent", color: on ? C.ink : C.slate }}>
+              {on ? <Spinner size={11} /> : null}{s.label}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // What the check is doing right now: each company being worked on and the step it is at, then the last few finished. So a slow step
 // never looks like the screen is stuck.
 function LiveFeed({ job }) {
@@ -359,7 +407,7 @@ function LiveFeed({ job }) {
   );
 }
 
-export function CheckProgress({ check, pendingCount, onRecheck, onFilter }) {
+export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNothing }) {
   const { job } = check;
   if (!job) return null;
   const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
@@ -371,7 +419,7 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter }) {
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         {running && !job.pause ? <span className="ld-orb" aria-hidden="true" style={{ width: 34, height: 34 }}><Spinner size={22} /></span> : <ShieldCheck size={18} color={C.cobalt} />}
         <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.ink, marginRight: "auto" }}>
-          {running ? `${job.pause ? "Paused at" : "Checking"} ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : job.status === "done" ? `Checked ${job.done.toLocaleString()} companies`
+          {running ? `${job.pause ? "Paused at" : "Checking"} ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : job.status === "done" ? `Checked ${job.done.toLocaleString()} companies${job.nothing_new ? `, ${job.nothing_new.toLocaleString()} searched with nothing new found` : ""}`
             : job.status === "cancelled" ? `Cancelled after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : `Stopped after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`}
         </div>
         {running ? (
@@ -387,6 +435,7 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter }) {
           <div style={{ width: `${Math.max(pct, 3)}%`, height: "100%", borderRadius: 3, background: "linear-gradient(90deg, var(--ui-accent, #3457D5), #8FA6FF)", transition: "width .4s" }} />
         </div>
       ) : null}
+      {running ? <SourceStrip job={job} /> : null}
       {running ? <LiveFeed job={job} /> : null}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         {counts.map((k) => (
@@ -395,6 +444,12 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter }) {
             {VERDICTS[k].label} {job.counts[k]}
           </button>
         ))}
+        {job.nothing_new && onNothing ? (
+          <button type="button" onClick={onNothing} title="Show the companies we searched the web for and found nothing new. Nothing was charged for them"
+            style={{ ...text, border: "none", cursor: "pointer", fontSize: 12.5, fontWeight: 600, padding: "3px 10px", borderRadius: 999, background: C.paperSoft, color: C.slate }}>
+            Nothing new {job.nothing_new.toLocaleString()}
+          </button>
+        ) : null}
         {!running && job.charged ? <span style={{ ...muted, fontSize: 12.5, marginLeft: "auto" }}>{job.charged.total ? `${job.charged.total} credits used` : "No credits used"}</span> : null}
       </div>
       {job.status === "stalled" ? <div style={{ ...muted, color: C.red }}>The check stopped (the server restarted). Companies already checked keep their results; credits held for the rest are given back.</div> : null}
@@ -415,7 +470,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
   useEffect(() => {
     let alive = true;
     setEst(null);
-    api.estimateCompanyCheck({ ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts" })
+    api.estimateCompanyCheck({ ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts" })
       .then((r) => { if (alive) setEst(r); })
       .catch((e) => { if (alive) setError(e.message || "Couldn't work out the cost."); });
     return () => { alive = false; };
@@ -433,7 +488,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
     setBusy(true);
     setError("");
     try {
-      await onStart({ ids: fitOnly && affordable > 0 ? ids.slice(0, affordable) : ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts" });
+      await onStart({ ids: fitOnly && affordable > 0 ? ids.slice(0, affordable) : ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts" });
       onClose();
     } catch (e) {
       setError(e.message || "Couldn't start the check.");
@@ -444,7 +499,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
   const short = Boolean(max && est && max.total > est.balance);
   const affordable = short && est.companies ? Math.floor(est.balance / (max.total / est.companies)) : 0;
   const li = { ...text, fontSize: 13, color: C.textInk, lineHeight: 1.5 };
-  const contacts = mode === "contacts"; // "Get contacts": web search is always part of it, and the most it can cost comes first
+  const contacts = mode === "contacts"; // "Enrich contact": web search is always part of it, and the most it can cost comes first
   const count = est ? est.companies : ids.length;
   const costBox = (
     <div style={{ background: C.paperSoft, borderRadius: 6, padding: "10px 12px", ...text, fontSize: 13, color: C.textInk }}>
@@ -466,11 +521,11 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
   );
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(15,18,28,0.45)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div role="dialog" aria-label={contacts ? "Get contacts" : "Check & improve"} onClick={(e) => e.stopPropagation()} className="ui-card"
+      <div role="dialog" aria-label={contacts ? "Enrich contact" : "Check & improve"} onClick={(e) => e.stopPropagation()} className="ui-card"
         style={{ width: "min(100%, 520px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center" }}>
           <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>
-            {contacts ? "Get contacts for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
+            {contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
           </div>
           <button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
@@ -482,6 +537,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
           <li style={li}><strong>Deep web search</strong>, only if nothing above knows the company: {est ? `${est.rates.google_deep_search} credits each` : "…"}{est && !est.ready.deep ? " (not set up yet, so skipped)" : ""}</li>
           <li style={li}><strong>Every phone number</strong>, asked of the phone network: {est ? (!est.ready.phone ? "not set up yet, so skipped" : `${est.rates.lead_phone_check} credit${est.rates.lead_phone_check === 1 ? "" : "s"} per 5 numbers, ${est.phone_rows.toLocaleString()} to check. Numbers checked in the last 30 days are free`) : "…"}</li>
           <li style={li}><strong>Every email</strong>, tested before you send, and the work email of each named contact found or confirmed: {est ? (!est.ready.email ? "not set up yet, so skipped" : `${est.rates.check_email} credits for each verified email found, ${est.with_contact.toLocaleString()} have a contact name to look up`) : "…"}</li>
+          {contacts ? <li style={li}><strong>Web search again</strong>, for every company, even one already looked up. It finds people, phones and emails the earlier search missed: {est ? `${est.rates.lead_lookup} credits for each company where something is found, up to ${est.web_rows.toLocaleString()} companies` : "…"}</li> : null}
           {contacts ? <li style={li}><strong>Social pages</strong>: LinkedIn, Facebook, X and Instagram. The company's own website is read first, free, then a search for any it doesn't link to: {est ? `${est.rates.lead_social} credits for each page found` : "…"}</li> : null}
         </ul>
         {contacts ? null : <label title="A live search of the open web for the company's people, phone numbers and emails" style={{ ...li, display: "flex", gap: 8, alignItems: "flex-start" }}>

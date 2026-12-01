@@ -1366,6 +1366,13 @@ async def _company_extra_to_rules(conn: AsyncConnection) -> None:
             logger.warning(f"Company extra exclusions were not moved for {org_id}: {err}")
 
 
+async def _clear_register_copy_verified(conn: AsyncConnection) -> None:
+    """Saving a company used to stamp it "Verified" from our own register copy, which only says the company is on file. Those stamps carry
+    no check of their own, so they are cleared and the company reads "Not checked" until a real check runs."""
+    await conn.execute(text(
+        "UPDATE lead_accounts SET verification = NULL WHERE verification IS NOT NULL AND (verification::jsonb)->>'source' = 'register_copy'"))
+
+
 STEPS: List[Tuple[str, Step]] = [
     ("2026_10_01_operators_auth_columns", _operators_auth_columns),
     ("2026_10_01_hash_plain_passwords", _hash_plain_passwords),
@@ -1457,6 +1464,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_06_seed_fsb_rules", _seed_fsb_rules),  # from main: already recorded on live
     ("2026_12_14_company_extra_to_rules", _company_extra_to_rules),
     ("2026_12_15_register_listed_rule", _register_listed_rule),
+    ("2026_12_16_clear_register_copy_verified", _clear_register_copy_verified),
     ("2026_12_16_ico_matches_companies", _ico_matches_companies),
     ("2026_12_17_membership_advisor_role", _membership_advisor_role),
 ]

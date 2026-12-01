@@ -6,7 +6,7 @@ import { openPlans } from "../../../hooks/useConnections";
 import { CheckDialog, CheckProgress, useCompanyCheck } from "../../leadgen/CheckCompanies";
 import { applyPulled, linkRowsFor, pullIds } from "./getContacts";
 
-// Get contacts on a call list: the same enrichment as the Leads lists (company register, website, email finding, web search, phone network),
+// Enrich contact on a call list: the same enrichment as the Leads lists (company register, website, email finding, web search, phone network),
 // with the same cost box. The rows are saved as Leads companies first, so the result is the same company everywhere. Paid from the Leads credits.
 export function GetContactsBar({ rows, setRows, selectedIds, fileName, phoneOf, showToast, leadsOn }) {
   const [ids, setIds] = useState(null); // the Leads companies the cost box is open for
@@ -62,11 +62,11 @@ export function GetContactsBar({ rows, setRows, selectedIds, fileName, phoneOf, 
         {leadsOn ? (
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || running || !target.length} onClick={open}
             title="Look for the emails, phone numbers, website and company details these contacts are missing. You see the most it can cost first">
-            <ShieldCheck size={15} /> {busy ? "Getting ready…" : running ? "Looking…" : picked.length ? `Get contacts (${picked.length})` : `Get contacts (${target.length})`}
+            <ShieldCheck size={15} /> {busy ? "Getting ready…" : running ? "Looking…" : picked.length ? `Enrich contact (${picked.length})` : `Enrich contact (${target.length})`}
           </button>
         ) : (
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => openPlans("leads")} title="Finding missing contact details comes with Leads">
-            <Lock size={13} /> Get contacts · add Leads
+            <Lock size={13} /> Enrich contact · add Leads
           </button>
         )}
         <span style={{ fontSize: 12.5, color: C.slate }}>Fills in what is missing and checks each company, the same as in your Leads lists.</span>

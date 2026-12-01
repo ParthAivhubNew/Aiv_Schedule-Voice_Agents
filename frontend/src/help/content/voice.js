@@ -106,7 +106,7 @@ export const voiceDoc = {
         },
         {
           type: "paragraph",
-          text: "Under the table tools you will see “Find missing”, “Get contacts” and the number check. “Find missing” fills empty phones, emails and websites from public search. “Get contacts” fills in what is missing and checks each company, the same as in your Leads lists. It needs Leads, it shows the most it can cost before it starts, and it is paid from your Leads credits. The number check is covered under pre-call checks below.",
+          text: "Under the table tools you will see “Find missing”, “Enrich contact” and the number check. “Find missing” fills empty phones, emails and websites from public search. “Enrich contact” fills in what is missing and checks each company, the same as in your Leads lists. It needs Leads, it shows the most it can cost before it starts, and it is paid from your Leads credits. The number check is covered under pre-call checks below.",
         },
       ],
     },

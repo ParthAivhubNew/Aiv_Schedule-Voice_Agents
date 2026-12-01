@@ -3,7 +3,8 @@ import { TableSkeleton, TopBar } from "../../../app/Loader";
 import { Lightbulb, ExternalLink, MoreHorizontal, ChevronDown, Eye, Plus, X } from "lucide-react";
 import { FONT_BODY, C } from "../../../tokens";
 import { askText } from "../Dialogs";
-import { HOW_WORD, VIEWS_KEY, barColor, completenessTip, domainOf, emailFor, fileContact, menuSpot, phoneFor, readViews, sourceWords, tipsFor, wasLookedUp } from "./accountsLogic";
+import { Tooltip } from "../../../app/ui";
+import { HOW_WORD, VIEWS_KEY, nothingNew, barColor, completenessTip, domainOf, emailFor, fileContact, menuSpot, phoneFor, readViews, sourceWords, tipsFor, wasLookedUp } from "./accountsLogic";
 
 export const text = { fontFamily: FONT_BODY };
 export const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
@@ -52,7 +53,16 @@ export function Empty({ a, field }) {
   if (field && (a.on_file || []).includes(field)) {
     return <span title="Our records hold this. Open the company to see it." style={{ ...text, fontSize: 11.5, fontWeight: 600, color: C.infoInk, background: C.infoSoft, borderRadius: 4, padding: "1px 6px" }}>On file</span>;
   }
-  return <span title={wasLookedUp(a) ? "We looked and found nothing." : "Nothing here yet. Use Get contacts to look for it."} style={{ color: C.slateLight }}>—</span>;
+  const nothing = nothingNew(a.verification);
+  if (nothing) {
+    return (
+      <Tooltip trigger={<span style={{ color: C.slateLight }}>—</span>} width={280} label={`Searched, nothing found for ${field || "this"}`} triggerStyle={{ minWidth: 0, minHeight: 0 }}>
+        <div style={{ fontWeight: 700, color: C.ink }}>Searched, nothing found</div>
+        <div style={{ marginTop: 4 }}>Searched {nothing.sources.join(", ")} on {nothing.when}. Nothing new turned up, and nothing was charged.</div>
+      </Tooltip>
+    );
+  }
+  return <span title={wasLookedUp(a) ? "We looked and found nothing." : "Nothing here yet. Use Enrich contact to look for it."} style={{ color: C.slateLight }}>—</span>;
 }
 
 // How complete a company's contact details are (website, phone, email, contact), and what it was before we looked.
@@ -72,13 +82,20 @@ export function QualityBar({ found, wide = false }) {
 }
 export function Completeness({ c, wide = false }) {
   if (!c) return null;
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title={completenessTip(c)} aria-label={completenessTip(c)}>
+  const bar = (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
       <span style={{ width: wide ? 120 : 48, height: 6, borderRadius: 3, background: C.border, overflow: "hidden", display: "inline-block" }}>
         <span style={{ display: "block", height: "100%", width: `${c.pct}%`, background: barColor(c.pct) }} />
       </span>
       <span style={{ ...text, fontSize: 12, color: C.textInk, fontVariantNumeric: "tabular-nums" }}>{c.pct}%</span>
     </span>
+  );
+  return (
+    <Tooltip trigger={bar} width={300} label={completenessTip(c)} triggerStyle={{ minWidth: 0, minHeight: 0 }}>
+      <div style={{ fontWeight: 700, color: C.ink }}>{c.pct}% complete</div>
+      {(c.have || []).length ? <div style={{ marginTop: 6 }}><span style={{ color: C.success, fontWeight: 600 }}>Have: </span>{c.have.join(", ")}</div> : null}
+      {(c.missing || []).length ? <div style={{ marginTop: 6 }}><span style={{ color: C.warning, fontWeight: 600 }}>Missing: </span>{c.missing.join(", ")}</div> : null}
+    </Tooltip>
   );
 }
 

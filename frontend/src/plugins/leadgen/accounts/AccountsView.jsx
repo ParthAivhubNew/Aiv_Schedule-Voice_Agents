@@ -13,6 +13,7 @@ import { SourceBadge } from "../SourceBadge";
 import { OriginSelect, SourceSelect, TpsChip, TpsNote } from "../ListFilterBar";
 import { CountTabs, FilterChips, FilterPopover } from "../../../components/FilterPopover";
 import { hasSource, hasTpsCheck, screeningOf, sourceOptions } from "../listFilters";
+import { tpsComplete } from "../phoneNumbers";
 import { numbersToCheck } from "../phoneNumbers";
 import { C } from "../../../tokens";
 import { AddToListDialog } from "../Lists";
@@ -27,18 +28,19 @@ import { byFit } from "../fitLogic";
 import { CARDS_CSS, useNarrow } from "../cardsLayout";
 import { SearchField } from "../../../components/SearchField";
 import { displayName, legalTag } from "../companyLogic";
-import { bucket, duplicateFlags, FLAG_WORDS, firstSeen, openPicks } from "../listLogic";
+import { MISSING, bucket, duplicateFlags, FLAG_WORDS, firstSeen, missingOf, openPicks } from "../listLogic";
 import { SelectionBar } from "../FindLeadsParts";
 import { originKey, originOptions } from "../originLabels";
 import { EmptyState } from "../../../app/ui";
-import { HIDDEN_KEY, completeFirst, contactFor, customColumns, emailFor, foundCount, isNew, openFixes, phoneFor, readHidden, readiness, wasLookedUp } from "./accountsLogic";
+import { HIDDEN_KEY, checkState, checkedOn, completeFirst, nothingNew, contactFor, customColumns, emailFor, foundCount, isNew, lastRunId, openFixes, phoneFor, readHidden, readiness, wasLookedUp } from "./accountsLogic";
 import { Completeness, Empty, Loading, MoreMenu, NewTag, QualityBar, SiteLink, ViewsMenu, muted, text } from "./accountParts";
 import { NeedsChoiceTable } from "./ImportView";
 
-const TABS = [["all", "All", "Every company in this list, whatever its status"], ["ready", "Ready", "Has an email that passed the checks"], ["needs", "Needs contact", "No email we can send to yet"], ["other", "Reach another way", "Sole traders and individuals: a call, letter or LinkedIn task instead of email, until they agree to email"], ["contacted", "Contacted", "You have already been in touch"]];
+const TABS = [["all", "All", "Every company in this list, whatever its status"], ["ready", "Ready", "Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, and every detail filled in"], ["needs", "Not ready", "Something is still missing before these are Ready. The Missing filters under the tabs show what"], ["other", "Reach another way", "Sole traders and individuals: a call, letter or LinkedIn task instead of email, until they agree to email"], ["contacted", "Contacted", "You have already been in touch"]];
 // The old filter cards, now behind one "More filters" menu. Each shows only while some company matches it.
 const MORE_CHIPS = [
   ["new", "New data found", (a) => foundCount(a) > 0, "Companies where we filled in a blank or found extra people, emails or phones"],
+  ["nothing", "Searched, nothing new", (a) => Boolean(nothingNew(a.verification)), "Enrich contact searched the web for these and found nothing new. Nothing was charged"],
   ["fixes", "Fixes to review", (a) => readiness(a) === "fixes", "We found a better value than the one you had. Nothing changes until you accept it"],
   ["retention", "Due for deletion", (a) => Boolean(a.retention_flagged), "Not contacted for 12 months (or never contacted and added over 12 months ago). Review and delete from Review old contacts"],
   ["flagged", "Import warnings", (a) => (a.import_flags || []).length > 0, "Problems noticed when the file was imported, such as a company number that belongs to another company"],
@@ -54,6 +56,7 @@ const VERDICT_TIPS = {
 
 const ACCOUNT_PAGE_SIZES = [10, 25, 50, 100];
 const COMPANY_PIN = ["Company"];
+const COMPANY_HIDDEN = ["First seen via"]; // off until the person turns it on from Columns
 
 export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaign, scopeIds = null, listId = "", moreInHeader = false, canExport = false }) {
   const narrow = useNarrow();
@@ -64,14 +67,16 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const [tpsOnly, setTpsOnly] = useState(false); // the "TPS checked" pill: only companies whose phone has a TPS/CTPS result
   const [fromSource, setFromSource] = useState(""); // the "Data from" select: one source key, "" = any
   const [fromOrigin, setFromOrigin] = useState(""); // the "Came from" select: one origin key (Find Leads, your file...), "" = any
+  const [missingSel, setMissingSel] = useState([]); // keys of MISSING ticked under the Not ready tab: a company must have every one
+  const [viewOnly, setViewOnly] = useState(""); // "" | "now" | "new": only the companies being checked now, or the latest run's
   const [picksOnly, setPicksOnly] = useState(() => { try { const go = sessionStorage.getItem("aivhub_open_picks") === "1"; if (go) sessionStorage.removeItem("aivhub_open_picks"); return go; } catch { return false; } }); // the bell's Review opens here
   useEffect(() => { const open = () => setPicksOnly(true); window.addEventListener("aivhub:open-picks", open); return () => window.removeEventListener("aivhub:open-picks", open); }, []);
   const [pageSize, setPageSize] = useState(() => {
     try { const n = Number(localStorage.getItem("aivhub_accounts_page_size")); return ACCOUNT_PAGE_SIZES.includes(n) ? n : 100; } catch (_) { return 25; }
   });
   const [pageNo, setPageNo] = useState(0);
-  useEffect(() => { setPageNo(0); }, [filter, tabPref, moreFilter, picksOnly, listId, googleOnly, tpsOnly, fromSource, fromOrigin]);
-  const sel = useBulkSelect(`${filter}|${tabPref}|${moreFilter}|${picksOnly}|${listId}|${googleOnly}|${tpsOnly}|${fromSource}|${fromOrigin}`); // ids ticked for the bulk actions; a new filter or list clears them
+  useEffect(() => { setPageNo(0); }, [filter, tabPref, moreFilter, picksOnly, viewOnly, missingSel, listId, googleOnly, tpsOnly, fromSource, fromOrigin]);
+  const sel = useBulkSelect(`${filter}|${tabPref}|${moreFilter}|${picksOnly}|${viewOnly}|${missingSel.join(",")}|${listId}|${googleOnly}|${tpsOnly}|${fromSource}|${fromOrigin}`); // ids ticked for the bulk actions; a new filter or list clears them
   const [checking, setChecking] = useState(null); // { ids, pendingOnly, mode } while the cost box is open
   const [tpsNumbers, setTpsNumbers] = useState(null); // numbers of the ticked companies while the TPS and CTPS check is open
   const [listing, setListing] = useState(false); // the Add to list box is open
@@ -108,6 +113,14 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const fitShown = icp.isSet && showing("fit");
   const order = sortBy || (icp.isSet ? "fit" : "complete");
   const columnCount = 2 + (fitShown ? 1 : 0) + ["phone", "email", "contact", "stage", "quality", "check", "website", "source"].filter(showing).length + shownOwn.length + 1;
+  // Which companies a check is on right now, and which came out of the latest run (the rest were checked before, or never).
+  const nowList = check.job?.status === "running" && !check.job.pause ? check.job.now || [] : [];
+  const nowIds = new Set(nowList.map((n) => n.id));
+  const stepOf = Object.fromEntries(nowList.map((n) => [n.id, n.step]));
+  const lastRun = lastRunId(base);
+  const stateOf = (a) => checkState(a, lastRun, nowIds);
+  const newRows = base.filter((a) => stateOf(a) === "new");
+  const nowRows = base.filter((a) => stateOf(a) === "now");
   const q = filter.trim().toLowerCase();
   const buckets = { all: [], ready: [], needs: [], other: [], contacted: [] };
   base.forEach((a) => { buckets[bucket(a)].push(a); buckets.all.push(a); });
@@ -117,7 +130,8 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const tab = tabPref && buckets[tabPref] ? tabPref : "all"; // a list always opens on All; the person picks any other group
   const pickRows = base.filter((a) => openPicks(a).length);
   const picks = picksOnly && pickRows.length > 0; // "Needs your choice" looks across every tab
-  const inTab = picks ? pickRows : buckets[tab];
+  const only = picks ? "" : viewOnly === "now" && nowRows.length ? "now" : viewOnly === "new" && newRows.length ? "new" : "";
+  const inTab = picks ? pickRows : only === "now" ? nowRows : only === "new" ? newRows : buckets[tab];
   const verdictChips = VERDICT_ORDER.map((k) => [`v_${k}`, VERDICTS[k].label, (a) => a.verification?.verdict === k, VERDICT_TIPS[k]]);
   const historyChips = [
     ["h_never", "Never called", (a) => extra[a.id]?.history === "never", "No call has been made to this company"],
@@ -130,6 +144,11 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const available = allChips.filter(([id, , pred]) => id === "retention" || inTab.some(pred)); // Due for deletion always shows, even at 0, so it can be found
   const activeChip = available.find(([id]) => id === moreFilter);
   const flags = duplicateFlags(base);
+  // The Missing filters show under the Not ready tab only: each with how many of its companies have that gap (a company can have several).
+  const inNotReady = !picks && !only && tab === "needs";
+  const missingCounts = {};
+  if (inNotReady) inTab.forEach((a) => missingOf(a).forEach((k) => { missingCounts[k] = (missingCounts[k] || 0) + 1; }));
+  const missingOn = inNotReady ? missingSel.filter((k) => missingCounts[k]) : [];
   const sourceChoices = sourceOptions(inTab);
   const activeSource = sourceChoices.some((o) => o.key === fromSource) ? fromSource : "";
   const originChoices = originOptions(inTab);
@@ -144,6 +163,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   ].filter(Boolean);
   const clearFilters = () => { setGoogleOnly(false); setTpsOnly(false); setFromSource(""); setFromOrigin(""); setMoreFilter(""); };
   const matching = inTab
+    .filter((a) => !missingOn.length || missingOn.every((k) => missingOf(a).includes(k)))
     .filter((a) => !activeOrigin || originKey(a.source) === activeOrigin)
     .filter(activeChip ? activeChip[2] : () => true)
     .filter((a) => !googleOnly || hasGoogleData(a))
@@ -182,7 +202,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const allShownPicked = pagePicked(sel.ids, pageIds);
   const pickedIds = base.filter((a) => sel.has(a.id)).map((a) => a.id); // companies removed since are dropped
   const pickedWord = sel.everything && pickedIds.length === shownIds.length ? `All ${pickedIds.length.toLocaleString()} selected` : `${pickedIds.length.toLocaleString()} selected`;
-  // Get contacts is for companies missing something we hold nowhere. A detail the register holds (on_file) is shown with Reveal, free.
+  // Enrich contact is for companies missing something we hold nowhere. A detail the register holds (on_file) is shown with Reveal, free.
   const lacks = (a) => ["website", "phone", "email"].some((k) => !a[k] && !(a.on_file || []).includes(k));
   const pickedLacking = pickedIds.filter((id) => { const a = base.find((x) => x.id === id); return !a || lacks(a); });
   const pickedOnFile = base.filter((a) => sel.has(a.id) && a.on_file?.length && a.business_record_id);
@@ -214,13 +234,13 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const openTps = () => {
     const picked = pickedIds.map((id) => base.find((x) => x.id === id)).filter(Boolean);
     const numbers = numbersToCheck(picked);
-    if (!numbers.length) { store.toast("None of the ticked companies has a phone number yet. Use Get contacts first."); return; }
+    if (!numbers.length) { store.toast("None of the ticked companies has a phone number yet. Use Enrich contact first."); return; }
     setTpsNumbers(numbers); // every number on the ticked companies: the company's own, those research found and each person's
   };
   // The ticked companies become a list of their own, and the campaign is started on it.
   const startCampaign = async () => {
     const withEmail = pickedIds.filter((id) => emailFor(base.find((a) => a.id === id) || {})?.text);
-    if (!withEmail.length) { store.toast("None of the ticked companies has an email yet. Use Get contacts first."); return; }
+    if (!withEmail.length) { store.toast("None of the ticked companies has an email yet. Use Enrich contact first."); return; }
     const name = await askText({ title: `Start a journey on ${withEmail.length.toLocaleString()} ${withEmail.length === 1 ? "company" : "companies"}`, label: "Name the list they go in", initial: `Journey ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`, confirm: "Continue", maxLength: 80 });
     if (!name) return;
     try {
@@ -259,7 +279,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
         </div>
       ) : null}
       {tpsOnly ? <TpsNote /> : null}
-      <CheckProgress check={check} pendingCount={pendingCount} onFilter={(k) => focusFilter(`v_${k}`)}
+      <CheckProgress check={check} pendingCount={pendingCount} onFilter={(k) => focusFilter(`v_${k}`)} onNothing={() => focusFilter("nothing")}
         onRecheck={() => setChecking({ ids: base.filter((a) => a.verification?.pending_registry).map((a) => a.id), pendingOnly: true })} />
 
       <div className="ui-card" style={{ overflow: "hidden" }}>
@@ -295,20 +315,39 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
               setTabPref(TABS.some(([k]) => k === v.tab) ? v.tab : "");
               setMoreFilter(allChips.some(([id]) => id === wanted) ? wanted : "");
               setPicksOnly(false);
+              setViewOnly("");
             }} />
         </div>
         <div style={{ padding: "0 12px", borderBottom: `1px solid ${C.border}` }}>
-          <CountTabs label="Companies by what to do next" value={picks ? "__picks" : tab}
-            onChange={(id) => { if (id === "__picks") setPicksOnly(true); else { setTabPref(id); setPicksOnly(false); } }}
+          <CountTabs label="Companies by what to do next" value={picks ? "__picks" : only ? `__${only}` : tab}
+            onChange={(id) => { setMissingSel([]); if (id === "__picks") { setPicksOnly(true); setViewOnly(""); } else if (id === "__now" || id === "__new") { setViewOnly(id.slice(2)); setPicksOnly(false); } else { setTabPref(id); setPicksOnly(false); setViewOnly(""); } }}
             tabs={[...tabsShown.map(([k, label, tip]) => ({ id: k, label, tip, count: buckets[k].length })),
+              ...(nowRows.length ? [{ id: "__now", label: "Checking now", tip: "The companies a check is working on at this moment", count: nowRows.length, dot: C.cobalt }] : []),
+              ...(newRows.length ? [{ id: "__new", label: "Just checked", tip: "Checked in the latest run. Earlier results stay in their tabs", count: newRows.length, dot: C.success }] : []),
               ...(pickRows.length ? [{ id: "__picks", label: "Needs your choice", tip: "We found more than one phone or email for these. Pick the right one", count: pickRows.length, dot: C.warning }] : [])]} />
         </div>
+        {inNotReady && Object.keys(missingCounts).length ? (
+          <div role="group" aria-label="What is missing" style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}`, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <span style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, marginRight: 2 }}>Missing</span>
+            {MISSING.filter(([k]) => missingCounts[k]).map(([k, label, tip]) => {
+              const on = missingOn.includes(k);
+              return (
+                <button key={k} type="button" aria-pressed={on} title={tip} onClick={() => setMissingSel((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]))}
+                  style={{ ...text, cursor: "pointer", fontSize: 12.5, fontWeight: on ? 600 : 500, padding: "3px 10px", borderRadius: 999, border: `1px solid ${on ? C.cobalt : C.border}`,
+                    background: on ? "var(--ui-accent-soft, #EEF2FE)" : "transparent", color: on ? C.ink : C.slate }}>
+                  {label} <span style={{ fontVariantNumeric: "tabular-nums", color: on ? C.ink : C.slateLight }}>{missingCounts[k].toLocaleString()}</span>
+                </button>
+              );
+            })}
+            {missingOn.length ? <button type="button" className="ui-link" style={{ fontSize: 12.5 }} onClick={() => setMissingSel([])}>Clear</button> : null}
+          </div>
+        ) : null}
         {filtersOn.length ? <div style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}` }}><FilterChips chips={filtersOn} onClearAll={clearFilters} /></div> : null}
         <SelectionBar count={pickedIds.length} label={pickedWord} onClear={sel.clear}>
           {pickedLacking.length ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={check.job?.status === "running"}
             title="Look for the emails and phone numbers these companies are missing. You see the most it can cost first"
             onClick={() => setChecking({ ids: [...pickedLacking].sort((x, y) => shownIds.indexOf(x) - shownIds.indexOf(y)), pendingOnly: false, mode: "contacts" })}>
-            <ShieldCheck size={14} /> Get contacts
+            <ShieldCheck size={14} /> Enrich contact
           </button> : null}
           {pickedOnFile.length ? (
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Show the website, phone and email we hold for the ticked companies. Free." onClick={() => revealRows(pickedOnFile)}>Reveal {pickedOnFile.length.toLocaleString()}</button>
@@ -346,7 +385,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
           </button>
         </SelectionBar>
         <SelectAllNotice sel={sel} pageIds={pageIds} total={shownIds.length} onSelectAll={() => sel.selectAll(shownIds)} />
-        <GridTools id="my-list" pinned={COMPANY_PIN} into="acc-grid-tools" />
+        <GridTools id="my-list" pinned={COMPANY_PIN} hiddenByDefault={COMPANY_HIDDEN} into="acc-grid-tools" />
         {picks ? <NeedsChoiceTable rows={pickRows} store={store} /> : null}
         {narrow && !picks ? (
           <div className="fl-cards">
@@ -420,8 +459,8 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                 {showing("email") ? <th title="The email you saved, or one research found">Email</th> : null}
                 {showing("contact") ? <th title="The person to write to">Contact</th> : null}
                 {showing("stage") ? <th title="Where this company is in your journey with them, and how likely it is to answer">Stage</th> : null}
-                {showing("quality") ? <th title="How much of the website, phone, email, address, industry, people and size we hold. Hover a row to see what is missing">Complete</th> : null}
-                {showing("check") ? <th title="Whether the company, its website and its email look real">Check</th> : null}
+                {showing("quality") ? <th>Complete</th> : null}
+                {showing("check") ? <th>Check</th> : null}
                 {showing("website") ? <th title="The company's own website">Website</th> : null}
                 {shownOwn.map((n) => <th key={n} style={{ whiteSpace: "nowrap" }}>{n}</th>)}
                 <th style={{ width: 1 }} aria-label="Actions" />
@@ -429,7 +468,8 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
             </thead>
             <tbody>
               {paged.map((a) => (
-                <tr key={a.id} style={{ background: a.verification?.verdict === "problem" ? C.redSoft : C.surface }}>
+                <tr key={a.id} data-check={stateOf(a)} style={{ background: a.verification?.verdict === "problem" ? C.redSoft : stateOf(a) === "now" ? "var(--ui-accent-soft, #EEF2FE)" : stateOf(a) === "new" ? C.successBg : C.surface,
+                  boxShadow: stateOf(a) === "now" ? `inset 3px 0 0 ${C.cobalt}` : stateOf(a) === "new" ? `inset 3px 0 0 ${C.success}` : undefined }}>
                   <td style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}><label className="row-tick" title="Select this company"><input type="checkbox" checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} aria-label={`Select ${a.name}`} /></label></td>
                   <td>
                     <button type="button" title={a.name} onClick={() => onOpen(a)} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5 }}>{displayName(a.name)}</button>
@@ -456,6 +496,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                           {phoneFor(a).text}
                           <FieldMark flags={a.restricted} notes={a.restricted_note} sources={a.field_sources} field="phone" />
                           <TpsChip screening={screeningOf(a, phoneFor(a).text)} />
+                          {!tpsComplete(a) ? <span title="At least one phone number on this company has not been checked against TPS and CTPS, so it is not Ready yet. Use Check TPS/CTPS." style={{ ...text, marginLeft: 6, fontSize: 11.5, fontWeight: 600, color: C.warning }}>TPS not checked</span> : null}
                           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Call this number from your browser" aria-label={`Call ${a.name} in the browser`}
                             onClick={(e) => { e.stopPropagation(); openPhone({ number: phoneFor(a).text, leadId: a.id, name: a.name }); }}><PhoneCall size={13} /></button>
                           {a.verification?.phone?.verified === true ? <span title={a.verification.phone.note} style={{ color: C.success }}> ✓</span> : null}
@@ -496,7 +537,12 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                   {showing("quality") ? <td>{a.completeness ? <Completeness c={a.completeness} /> : wasLookedUp(a) ? <QualityBar found={a.found} /> : <span style={{ color: C.slateLight }}>—</span>}</td> : null}
                   {showing("check") ? (
                     <td>
-                      <VerdictBadge verification={a.verification} withWhy />
+                      <VerdictBadge verification={a.verification} withWhy note={stateOf(a) === "new" ? "just checked" : stateOf(a) === "before" ? `checked ${checkedOn(a)}` : ""} />
+                      {bucket(a) === "needs" && stateOf(a) !== "now" ? (() => {
+                        const miss = missingOf(a).map((k) => (MISSING.find(([m]) => m === k) || [])[1]).filter(Boolean);
+                        return miss.length ? <div style={{ ...text, fontSize: 11.5, color: C.warning, marginTop: 3 }} title={miss.join(", ")}>Missing: {miss.slice(0, 2).join(", ")}{miss.length > 2 ? ` +${miss.length - 2}` : ""}</div> : null;
+                      })() : null}
+                      {stateOf(a) === "now" ? <div style={{ ...text, fontSize: 11.5, fontWeight: 600, color: C.cobalt, marginTop: 3, display: "flex", alignItems: "center", gap: 5 }}><Spinner size={11} /> Checking: {stepOf[a.id] || "starting"}</div> : null}
                       {openFixes(a).map((f) => (
                         <div key={f.field} style={{ fontSize: 12, marginTop: 3, color: C.textInk }} title={f.why}>
                           <span style={{ color: C.slate }}>{f.field}:</span> {f.from || "—"} → <strong>{f.to}</strong>{" "}

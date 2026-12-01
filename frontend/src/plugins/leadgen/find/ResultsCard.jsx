@@ -206,7 +206,7 @@ export function ResultsCard({
               <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={preparing || contactCheck.job?.status === "running"}
                 title="Look for the website, phone and email these companies are missing. You see the most it can cost, and what you get, before anything is charged"
                 onClick={() => getContacts(pickedRows.filter(missingDetail))}>
-                <ShieldCheck size={14} /> {preparing ? "Getting ready…" : `Get contacts (${pickedRows.filter(missingDetail).length.toLocaleString()})`}
+                <ShieldCheck size={14} /> {preparing ? "Getting ready…" : `Enrich contact (${pickedRows.filter(missingDetail).length.toLocaleString()})`}
               </button>
             ) : null}
             {pickedRows.some((c) => Object.keys(c.closed || {}).length) ? (

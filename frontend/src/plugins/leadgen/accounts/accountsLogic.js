@@ -48,9 +48,9 @@ export function tipsFor(a) {
   if (has("website") && !has("contact_name")) tips.push(["No named contact", has("email") && SHARED_INBOX.test(a.email) ? "Only a shared inbox was found. An email to it reaches the firm, not a person. Find contact looks for the owner or director on their pages." : "We look for the owner or director on the company's own pages."]);
   if (has("email") && SHARED_INBOX.test(a.email) && has("contact_name")) tips.push(["Shared inbox", "The email is a shared address. It works, but a message to a named person usually gets more replies. Check the email lines for this lead."]);
   if (v.phone?.state === "invalid") tips.push(["This number isn't usable", (v.phone.note ? v.phone.note + " " : "") + "Correct it under Details, or use Find contact to look for another."]);
-  else if (has("phone") && v.phone?.verified !== true) tips.push(["Number not confirmed", "Use Get contacts from the list. We check whether the number is real and live (the price shows before it runs) and tag it when it matches the company's own website."]);
+  else if (has("phone") && v.phone?.verified !== true) tips.push(["Number not confirmed", "Use Enrich contact from the list. We check whether the number is real and live (the price shows before it runs) and tag it when it matches the company's own website."]);
   if (v.email?.state === "invalid") tips.push(["This email will bounce", "The address failed our test. Correct it under Details, or use Find contact to look for another."]);
-  else if (has("email") && !GOOD_EMAIL.has(v.email?.state)) tips.push(["Email not confirmed", "Use Get contacts from the list. We test the address before you send, so it doesn't bounce."]);
+  else if (has("email") && !GOOD_EMAIL.has(v.email?.state)) tips.push(["Email not confirmed", "Use Enrich contact from the list. We test the address before you send, so it doesn't bounce."]);
   if (gaps.length && searched) tips.push(["If it stays incomplete", "Small firms often publish no contact details. You are charged only when we find something. You can also leave this company out of a journey."]);
   return tips;
 }
@@ -156,4 +156,44 @@ export function readiness(a) {
   if (!a.send_block && emailFor(a)?.text && GOOD_EMAIL.has(a.verification?.email?.state)) return "ready";
   if (!emailFor(a)?.text && wasLookedUp(a)) return "noemail";
   return "other";
+}
+
+// ---- which companies a check has just been through
+const checkedTime = (a) => Date.parse(a?.verification?.checked_at || "") || 0;
+
+// The run that finished most recently: the job id on the newest saved result. It comes from the saved results, so it is still known after
+// leaving the list and coming back.
+export function lastRunId(rows) {
+  let best = { id: "", at: 0 };
+  (rows || []).forEach((a) => {
+    const id = a?.verification?.job_id;
+    const at = checkedTime(a);
+    if (id && at >= best.at) best = { id, at };
+  });
+  return best.id;
+}
+
+// "now" while a run is on it, "new" when it came out of the latest run, "before" when an earlier run checked it, "never" otherwise.
+export function checkState(a, lastRun, nowIds) {
+  if (nowIds && nowIds.has(a.id)) return "now";
+  if (!a?.verification?.checked_at) return "never";
+  return lastRun && a.verification.job_id === lastRun ? "new" : "before";
+}
+
+// "3 Nov 2026" from a saved result's time, or "".
+export function checkedOn(a) {
+  const t = checkedTime(a);
+  return t ? new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+}
+
+// What each saved step of a check is called on screen.
+const STAGE_NAMES = { our_records: "Our records", company_number: "Company number", registry: "Company register", deep_search: "Web search (Google)", listing: "Directory page",
+  website: "Company website", email: "Email address", phone: "Phone number", phone_lookup: "Phone network", email_finder: "Email finder", web: "Web research" };
+
+// A company the web was searched for in its last check, where nothing was found: { sources: [names], when }. null otherwise.
+export function nothingNew(v) {
+  if (!v?.checked_at || !v.web_searched || !v.nothing_new) return null;
+  const sources = [...new Set([...(v.stages || []), "web"].map((k) => STAGE_NAMES[k]).filter(Boolean))];
+  const when = new Date(v.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return { sources, when };
 }

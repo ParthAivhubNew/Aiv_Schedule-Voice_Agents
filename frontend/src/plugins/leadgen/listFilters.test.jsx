@@ -44,7 +44,7 @@ describe("Data from filter", () => {
 
   it("lists only sources that have rows, with plain names and counts", () => {
     const opts = sourceOptions(rows);
-    expect(opts.map((o) => [o.label, o.count])).toEqual([["Official register", 1], ["Company website", 1], ["Your file", 1], ["Google", 1], ["Enrichment data", 1]]);
+    expect(opts.map((o) => [o.label, o.count])).toEqual([["Official register", 1], ["Company website", 1], ["Your file", 1], ["Google", 1], ["Apollo", 1]]);
     expect(sourceOptions([])).toEqual([]);
   });
 

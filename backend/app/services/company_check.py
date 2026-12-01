@@ -553,13 +553,13 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     say = getattr(ctx, "report", None) or (lambda *_: None)  # tells the screen what this company is waiting on right now
     if is_person(row.get("name"), row.get("contact_name"), row.get("domain"), row.get("website"), row.get("business_record_id")):
         return await _check_person(row, ctx, say)
-    say(row, "Looking in our own records")
+    say(row, "Looking in our own records", "records")
     free_task = asyncio.create_task(_free_checks(row, ctx))
 
     # 0. the company number, when the file gave one: it decides who this company is
     num = None
     if row.get("registration_number"):
-        say(row, "Checking the company number")
+        say(row, "Checking the company number", "register")
         num = await number_check(row, getattr(ctx, "registry_sources", None) or [], getattr(ctx, "paces", None) or {})
         if num:
             ev["number"] = num
@@ -584,7 +584,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     settled_by_store = bool(store and store["strong"] and store["fresh"] and status_class(store["status"]))
     link_id = None
     if ctx.registry_sources and not settled_by_store:
-        say(row, "Asking the company register")
+        say(row, "Asking the company register", "register")
         reg = await live_registry(ctx.registry_sources, ctx.paces, row["name"], row.get("registration_number") or "")
         ev["registry"] = reg
         if reg.get("found") and not ev["identity"] and row_pc and normalise_postcode(reg.get("postcode")) == row_pc:
@@ -605,7 +605,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     known = bool(store) or bool(reg_ev and reg_ev.get("found"))
     pending = bool(reg_ev and reg_ev.get("state") == "pending")
     if not known and not pending and ctx.deep_ready:
-        say(row, "Searching the web for this company")
+        say(row, "Searching the web for this company", "web")
         async with ctx.deep_sem:
             from app.services.enrichment_service import search_google_places
 
@@ -628,7 +628,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
         if listing:
             stages.append("listing")
 
-    say(row, "Checking the website, email and phone number")
+    say(row, "Checking the website, email and phone number", "website,email,phone")
     free = await free_task
     if getattr(ctx, "check_phones", False) and free["phone"].get("state") == "ok":
         free["phone"], asked = await verify_phone(row, free["phone"], ctx)
@@ -653,13 +653,13 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
             email = {**email, "note": "On file, matches the contact and the mail server looks right"}
             found = ""
         else:
-            say(row, "Looking for this contact's own email")
+            say(row, "Looking for this contact's own email", "finder")
             found = await _find_email(row, ctx)
         found_email = found
         if found:
             stages.append("email_finder")
             spent["email"] = 1
-            email = {"state": "verified" if found.lower() == (row.get("email") or "").lower() else "found", "found": found,
+            email = {"state": "verified" if found.lower() == (row.get("email") or "").lower() else "found", "found": found, "found_by": row.get("_finder", "Email finder"),
                      "note": "Confirmed" if found.lower() == (row.get("email") or "").lower() else f"A verified address was found: {found}"}
 
     decision = decide(ev)
@@ -683,12 +683,12 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
 
 async def _check_person(row: Dict[str, Any], ctx: "Context", say) -> Dict[str, Any]:
     """A person with no company: nothing to look up in a register or on the web, so only their phone and email are checked."""
-    say(row, "Checking this person's phone and email")
+    say(row, "Checking this person's phone and email", "email,phone")
     free = await _free_checks(row, ctx)
     spent = {"registry": 0, "deep": 0, "email": 0, "phone": 0}
     stages: List[str] = []
     if getattr(ctx, "check_phones", False) and free["phone"].get("state") == "ok":
-        say(row, "Confirming the phone number with the network")
+        say(row, "Confirming the phone number with the network", "phone")
         free["phone"], asked = await verify_phone(row, free["phone"], ctx)
         spent["phone"] = asked
         if free["phone"].get("verified") is not None:
@@ -831,7 +831,21 @@ async def _find_email(row: Dict[str, Any], ctx: "Context") -> str:
             logger.warning(f"[company_check] email finder failed for {row['name']}: {err}")
             return ""
     # Only an address the provider actually verified. A "catch-all" answer is a pattern guess at a domain that accepts any address.
-    return res.get("email", "") if res.get("found") and res.get("verification_status") == "verified" else ""
+    if res.get("found") and res.get("verification_status") == "verified":
+        row["_finder"] = finder_label(res.get("source"))  # which finder answered, known from the call itself
+        return res.get("email", "")
+    return ""
+
+
+def nothing_new(result: Dict[str, Any]) -> bool:
+    """True when the web was searched for this company and nothing was found: no web research hit, no deep-search hit, no email, no social page."""
+    sp = result.get("spent") or {}
+    return "web" in sp and not (sp.get("web") or sp.get("deep") or sp.get("email") or sp.get("social"))
+
+
+def finder_label(source: Any) -> str:
+    """The name shown beside an email a finder returned. Apollo is named (the owner asked, 2026-12-01); any other finder is just "Email finder"."""
+    return "Apollo" if str(source or "").lower().startswith("apollo") else "Email finder"
 
 
 class Context(SimpleNamespace):

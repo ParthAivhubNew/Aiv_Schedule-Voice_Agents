@@ -50,7 +50,7 @@ export const leadsListsDoc = {
       id: "unsorted",
       heading: "Unsorted: companies in no list",
       blocks: [
-        p("When you press “Save” in Find Leads, the company goes into a list called “Unsorted”. Saving that way, and “Save & call” or “Get contacts” on companies you have not saved yet, all use it. Unsorted is a normal place to park companies until you decide where they belong."),
+        p("When you press “Save” in Find Leads, the company goes into a list called “Unsorted”. Saving that way, and “Save & call” or “Enrich contact” on companies you have not saved yet, all use it. Unsorted is a normal place to park companies until you decide where they belong."),
         p("The Lists page also shows a view of companies that are in no list at all. This is not stored anywhere. It is worked out each time you look. It is called “Unsorted”, or “Not in any list” if you already have a real list called Unsorted. Take a company out of its last list, or delete a list, and it appears there. It stays out of the view once you put it in a list."),
         p("Because it is a view, you cannot delete it. If you rename it, or add companies to it, it becomes a real list with that content. Nothing is lost either way."),
         {
@@ -92,8 +92,8 @@ export const leadsListsDoc = {
           headers: ["Tab", "Meaning"],
           rows: [
             ["All", "Every company in the list, whatever its status."],
-            ["Ready", "Has an email that passed the checks."],
-            ["Needs contact", "No email we can send to yet."],
+            ["Ready", "Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, and every detail filled in."],
+            ["Not ready", "Something is still missing before it is Ready. The Missing filters under the tabs show what: no email, no phone, register not checked live, email not confirmed, TPS not checked, details incomplete, a fix to review, or consent needed."],
             ["Reach another way", "Sole traders and individuals. A call, letter or LinkedIn task instead of email, until they agree to email."],
             ["Contacted", "You have already been in touch."],
             ["Needs your choice", "We found more than one phone or email and you need to pick the right one. Appears only when there are some."],
@@ -131,7 +131,7 @@ export const leadsListsDoc = {
           headers: ["State", "Meaning"],
           rows: [
             ["Ready", "It has an email that passed the checks, nothing blocks sending, and you have not contacted it."],
-            ["Needs contact", "No email we can send to yet. Use “Get contacts”."],
+            ["Not ready", "Something is still missing. Under the tab, “Missing” filters show what and how many companies have each gap. Tick several to see companies missing all of them. Use “Enrich contact” for missing contact details and checks, and “Check TPS/CTPS” for numbers not yet screened."],
             ["Needs attention", "Closed or dissolved, a website or email that does not work, a company number in your file that is wrong, or a contact who cannot be emailed yet."],
             ["Fixes to review", "We found a better value than the one you gave. Nothing changes until you accept it. “Accept” uses the suggested value and keeps your original beside it. “Accept all fixes (N)” in the menu applies every suggestion in the list."],
             ["Reach another way", "A sole trader or individual. Use a call, a letter or LinkedIn until they agree to email."],
@@ -144,15 +144,15 @@ export const leadsListsDoc = {
     },
     {
       id: "get-contacts-and-reveal",
-      heading: "Get contacts and Reveal",
+      heading: "Enrich contact and Reveal",
       blocks: [
-        p("Inside a list you can select companies and use “Get contacts” or “Reveal”. They work as they do in Find Leads."),
+        p("Inside a list you can select companies and use “Enrich contact” or “Reveal”. They work as they do in Find Leads."),
         {
           type: "table",
           headers: ["Button", "What it does", "Cost"],
           rows: [
             ["Reveal N", "Shows the website, phone and email our register already holds. Appears when some are held back.", "Free."],
-            ["Get contacts", "Looks for what the company is missing. A box shows the most it can cost before anything is charged.", "Charged only for what is found. Unused credits are given back."],
+            ["Enrich contact", "Looks for what the company is missing. A box shows the most it can cost before anything is charged.", "Charged only for what is found. Unused credits are given back."],
           ],
         },
         p("The cost box lists the steps in order, cheapest first: our own records and format checks (free), the company register (free), the deep web search, phone number checks, email checks, and social pages. It shows each price and your balance. If the most it could cost is more than your balance, it offers a top-up. You can cancel a running job. Companies already done keep their results, and credits held for the rest are given back."),
@@ -201,7 +201,7 @@ export const leadsListsDoc = {
           ],
         },
         p("A person appears when a saved company has a contact name, from your import or from a company check that found the team. Use the box “Search people by name, title, company or email” to filter."),
-        p("If you see “No people yet”, open “Companies”, use “Get contacts” on your companies, and come back."),
+        p("If you see “No people yet”, open “Companies”, use “Enrich contact” on your companies, and come back."),
       ],
     },
     {
@@ -213,7 +213,7 @@ export const leadsListsDoc = {
           type: "steps",
           items: [
             "Open the list.",
-            "Make sure some companies are in “Ready”. If none have an email, the button is greyed with “None of these companies has an email yet. Use Get contacts first.”",
+            "Make sure some companies are in “Ready”. If none have an email, the button is greyed with “None of these companies has an email yet. Use Enrich contact first.”",
             "Press “Start journey”. The journey setup opens with this list chosen.",
             "Follow the steps. The Journeys guide covers them.",
           ],
@@ -235,7 +235,7 @@ export const leadsListsDoc = {
             ["Review in Voice", "Opens the same companies on the Voice call list so you can look them over and change them before calling. Appears when Voice is on your plan."],
           ],
         },
-        p("The call box skips anyone without a phone number, anyone on your do-not-contact list, and anyone you contacted lately. It shows you who it will call before it dials. If no company in the list has a phone number, “Review in Voice” says “None of these companies has a phone number yet. Use Get contacts on them first.”"),
+        p("The call box skips anyone without a phone number, anyone on your do-not-contact list, and anyone you contacted lately. It shows you who it will call before it dials. If no company in the list has a phone number, “Review in Voice” says “None of these companies has a phone number yet. Use Enrich contact on them first.”"),
         p("While a list is open and Voice is on your plan, the app remembers it. When you switch to Voice, you can bring the list with you. “Call” in the selection bar does the same for just the companies you ticked."),
         p("Calling progress shows on the list row and inside the list, for example “called 29 of 42 · 6 interested”. A company counts as called once a call has happened. It counts as interested when its stage is interested, meeting or won."),
       ],
@@ -260,7 +260,7 @@ export const leadsListsDoc = {
             ["“You already have a list called …”", "List names must be different, ignoring case. Choose another name or open that list."],
             ["“You can keep up to 200 lists. Delete one first.”", "You have reached the limit. Merge small lists into larger ones and delete the empty ones."],
             ["“Some of these companies are being checked right now”", "A check is running. Take them out of the list, or delete the list, when it has finished."],
-            ["“Start journey” is greyed out", "No company in the list has an email yet. Use “Get contacts” first."],
+            ["“Start journey” is greyed out", "No company in the list has an email yet. Use “Enrich contact” first."],
             ["Ready to email is lower than With an email", "Some companies with an email are held for a register match or consent, already contacted, or failed a check. Look in “Needs your choice” and “Fixes to review”."],
             ["“N more were not deleted (the limit is 5,000 at a time)”", "Run the delete again for the rest."],
             ["A company is missing from the list after a delete or removal", "Check “Unsorted” or “Not in any list”. A company removed from its last list appears there."],

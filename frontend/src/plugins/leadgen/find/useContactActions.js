@@ -9,7 +9,7 @@ import { useConnection } from "../../../hooks/useConnections";
 import { announceCreditsChanged } from "../CreditsChip";
 import { asAccount } from "./findLogic";
 
-// Find Leads contact actions: free reveals, one-click web look-ups for a missing website or phone, calling, and Get contacts for many companies. Moved out of FindLeadsSearch unchanged; it takes what it uses and returns what the screen uses.
+// Find Leads contact actions: free reveals, one-click web look-ups for a missing website or phone, calling, and Enrich contact for many companies. Moved out of FindLeadsSearch unchanged; it takes what it uses and returns what the screen uses.
 export function useContactActions({ setCompanies, setOpenCo, store, tab, view }) {
   const saveOne = (c) => store.save([asAccount(c)]);
   // One click on an empty website or phone: look on the web (and, if that finds no website, the deeper search), fill the row.
@@ -78,12 +78,12 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
     if (!row) return;
     call.open({ kind: "one", id: row.id, name: row.name });
   };
-  // Get contacts for many ticked companies at once: the ones not saved yet are saved to Unsorted, then the same cost box as in
+  // Enrich contact for many ticked companies at once: the ones not saved yet are saved to Unsorted, then the same cost box as in
   // Lists opens, showing the most it can cost and what comes back. Nothing is charged until the person confirms there.
   const contactCheck = useCompanyCheck({ onToast: store.toast, reload: store.reload });
   const [checking, setChecking] = useState(null);
   const [preparing, setPreparing] = useState(false);
-  // A detail the register holds but we haven't shown yet (c.closed) is not missing: Reveal shows it, free. Get contacts is only for what we have nowhere.
+  // A detail the register holds but we haven't shown yet (c.closed) is not missing: Reveal shows it, free. Enrich contact is only for what we have nowhere.
   const missingDetail = detailMissing;
   const getContacts = async (list) => {
     const savedOf = (c, pool) => pool.find((a) => (a.business_record_id && a.business_record_id === c.id) || (domainOf(c.website) && a.domain === domainOf(c.website)) || a.name.toLowerCase() === String(c.name || "").toLowerCase());

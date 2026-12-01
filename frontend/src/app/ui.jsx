@@ -555,7 +555,7 @@ export function Tooltip({ trigger, label, children, width = 300, defaultOpen = f
         {label ? <span style={SR_ONLY}>{label}</span> : null}
       </button>
       <span id={id} role="tooltip"
-        style={open ? { position: pos ? "fixed" : "absolute", zIndex: 60, ...(pos || { left: 0, top: "100%", width: Math.min(width, 300) }), boxSizing: "border-box", maxWidth: "calc(100vw - 32px)",
+        style={open ? { position: pos ? "fixed" : "absolute", zIndex: 1400, ...(pos || { left: 0, top: "100%", width: Math.min(width, 300) }), boxSizing: "border-box", maxWidth: "calc(100vw - 32px)",
           maxHeight: "60vh", overflowY: "auto", padding: "10px 12px", borderRadius: 10, background: "#fff", color: C.textInk, border: `1px solid ${C.border}`,
           boxShadow: "0 8px 24px rgba(15,23,42,.18)", fontFamily: FONT_BODY, fontSize: 12.5, lineHeight: 1.45, fontWeight: 400, whiteSpace: "normal", textAlign: "left" } : SR_ONLY}>
         {children}

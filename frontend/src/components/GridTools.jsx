@@ -12,14 +12,15 @@ import { notice } from "../utils/notice";
 // table is showing (one page), and sorting happens inside each group when the table has full-width group rows.
 const STORE = "aivhub_grid_v1:";
 // `unpinned`: columns the table pins by default that the person unpinned. Kept apart from `pinned` so their choice wins over the default.
-const EMPTY = { hidden: [], pinned: [], unpinned: [], widths: {}, names: {}, mode: "mine" };
+// `revealed`: columns the table hides by default that the person turned on. Kept apart from `hidden` so their choice wins over the default.
+const EMPTY = { hidden: [], revealed: [], pinned: [], unpinned: [], widths: {}, names: {}, mode: "mine" };
 const MIN_WIDTH = 60;
 let rowSeq = 0;
 
 const load = (id) => {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE + id) || "null");
-    return saved ? { ...EMPTY, ...saved, unpinned: Array.isArray(saved.unpinned) ? saved.unpinned : [] } : EMPTY;
+    return saved ? { ...EMPTY, ...saved, unpinned: Array.isArray(saved.unpinned) ? saved.unpinned : [], revealed: Array.isArray(saved.revealed) ? saved.revealed : [] } : EMPTY;
   } catch { return EMPTY; }
 };
 
@@ -31,6 +32,21 @@ export function pinnedOf(layout, defaults = []) {
   if (layout.mode === "default") return [...defaults];
   const own = layout.pinned.filter((l) => !defaults.includes(l));
   return [...defaults.filter((l) => !(layout.unpinned || []).includes(l)), ...own];
+}
+
+// The columns that are hidden: the table's defaults the person has not turned on, then the ones they hid themselves.
+export function hiddenOf(layout, defaults = []) {
+  if (layout.mode === "default") return [...defaults];
+  const revealed = layout.revealed || [];
+  return [...defaults.filter((l) => !revealed.includes(l)), ...layout.hidden.filter((l) => !defaults.includes(l))];
+}
+
+export function toggleHide(layout, label, defaults = []) {
+  const on = hiddenOf({ ...layout, mode: "mine" }, defaults).includes(label);
+  const revealed = (layout.revealed || []).filter((l) => l !== label);
+  const hidden = layout.hidden.filter((l) => l !== label);
+  if (on) return { ...layout, hidden, revealed: defaults.includes(label) ? [...revealed, label] : revealed };
+  return { ...layout, hidden: defaults.includes(label) ? hidden : [...hidden, label], revealed };
 }
 
 export function togglePin(layout, label, defaults = []) {
@@ -146,7 +162,7 @@ const NO_PINS = [];
 
 // `pinned`: header names this table pins until the person unpins them (their unpin is remembered).
 // `into`: id of an element in the page's own header row; the Columns button and friends then sit there instead of on a row of their own.
-export function GridTools({ id, className = "", pinned: defaultPins = NO_PINS, into = "" }) {
+export function GridTools({ id, className = "", pinned: defaultPins = NO_PINS, hiddenByDefault: defaultHidden = NO_PINS, into = "" }) {
   const bar = useRef(null);
   const [slot, setSlot] = useState(null);
   useLayoutEffect(() => { setSlot(into ? document.getElementById(into) : null); });
@@ -195,6 +211,8 @@ export function GridTools({ id, className = "", pinned: defaultPins = NO_PINS, i
   };
   const defaultsRef = useRef(defaultPins);
   defaultsRef.current = defaultPins;
+  const hideDefaultsRef = useRef(defaultHidden);
+  hideDefaultsRef.current = defaultHidden;
   const shown = (label) => (layoutRef.current.names[label] || label);
   const toggle = (key, label) => {
     if (key === "pinned") {
@@ -203,15 +221,15 @@ export function GridTools({ id, className = "", pinned: defaultPins = NO_PINS, i
       notice(was ? `${shown(label)} column unpinned.` : `${shown(label)} column pinned.`);
       return;
     }
-    const was = layoutRef.current[key].includes(label);
-    change((l) => ({ ...l, [key]: l[key].includes(label) ? l[key].filter((x) => x !== label) : [...l[key], label] }));
+    const was = hiddenOf(layoutRef.current, hideDefaultsRef.current).includes(label);
+    change((l) => toggleHide(l, label, hideDefaultsRef.current));
     notice(was ? `${shown(label)} column shown.` : `${shown(label)} column hidden.`);
   };
   const defaultsKey = defaultPins.join("\u0001");
   const eff = useMemo(() => {
     const base = layout.mode === "default" ? EMPTY : layout;
-    return { ...base, pinned: pinnedOf(layout, defaultPins) };
-  }, [layout, defaultsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    return { ...base, pinned: pinnedOf(layout, defaultPins), hidden: hiddenOf(layout, defaultHidden) };
+  }, [layout, defaultsKey, defaultHidden.join("")]); // eslint-disable-line react-hooks/exhaustive-deps
   const shownName = (label) => eff.names[label] || label;
 
   // Find the table that follows this bar, and look again whenever the page around it changes.
@@ -445,7 +463,7 @@ export function GridTools({ id, className = "", pinned: defaultPins = NO_PINS, i
   const named = labels.map((label, i) => ({ label, i })).filter((c) => c.label);
   const hiddenCount = named.filter((c) => eff.hidden.includes(c.label)).length;
   const filterCount = Object.values(filters).filter(Boolean).length;
-  const customised = layout.hidden.length > 0 || layout.pinned.length > 0 || (layout.unpinned || []).length > 0 || Object.keys(layout.widths).length > 0 || Object.keys(layout.names).length > 0;
+  const customised = layout.hidden.length > 0 || (layout.revealed || []).length > 0 || layout.pinned.length > 0 || (layout.unpinned || []).length > 0 || Object.keys(layout.widths).length > 0 || Object.keys(layout.names).length > 0;
   const ready = Boolean(table) && named.length > 0;
   const openMenu = () => {
     if (menu) { setMenu(null); return; }
@@ -507,7 +525,7 @@ export function GridTools({ id, className = "", pinned: defaultPins = NO_PINS, i
             ))}
           </ul>
           <div className="gt-menu-foot">
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={!hiddenCount} onClick={() => { change((l) => ({ ...l, hidden: [] })); notice("All columns shown."); }}>Show all</button>
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={!hiddenCount} onClick={() => { change((l) => ({ ...l, hidden: [], revealed: [...defaultHidden] })); notice("All columns shown."); }}>Show all</button>
             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={!customised} onClick={() => { change(() => EMPTY); notice("Column layout reset."); }}><RotateCcw size={13} /> Reset layout</button>
           </div>
         </div>

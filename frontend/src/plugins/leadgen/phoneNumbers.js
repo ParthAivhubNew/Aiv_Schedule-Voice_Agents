@@ -35,6 +35,12 @@ export function screeningOfNumber(a, text) {
 // The company has a result when any of its numbers has one.
 export const hasAnyTpsCheck = (a) => allNumbers(a).some((n) => n.screening);
 
+// A company has been through TPS and CTPS only when it holds a number and every number it holds (company, research, people, offices) has a result.
+export const tpsComplete = (a) => {
+  const nums = allNumbers(a);
+  return nums.length > 0 && nums.every((n) => n.screening);
+};
+
 // Every distinct number on these companies, ready for the check dialog (which skips the ones checked in the last 28 days, free).
 export const numbersToCheck = (accounts) => uniqueNumbers((accounts || []).flatMap((a) => allNumbers(a).map((n) => n.text)));
 

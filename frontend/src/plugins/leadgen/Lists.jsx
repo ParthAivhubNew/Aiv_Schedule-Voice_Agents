@@ -151,7 +151,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   // "Review in Voice first": the same companies, opened on the Voice call list to look over and change before calling.
   const reviewInVoice = (name, members) => {
     const list = buildCallList(name, members, phoneFor, contactFor, emailFor);
-    if (!list.records.length) { store.toast("None of these companies has a phone number yet. Use Get contacts on them first."); return; }
+    if (!list.records.length) { store.toast("None of these companies has a phone number yet. Use Enrich contact on them first."); return; }
     if (!stageCallList(list)) { store.toast("Couldn't pass the list to Voice."); return; }
     navigateHash("#/voice/list");
   };
@@ -196,7 +196,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
           <span style={{ flex: 1 }} />
           {open ? (
             <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!withEmail.length} onClick={() => onCampaign(open.id)}
-              title={withEmail.length ? "" : "None of these companies has an email yet. Use Get contacts first."}>
+              title={withEmail.length ? "" : "None of these companies has an email yet. Use Enrich contact first."}>
               <Megaphone size={14} /> Start journey
             </button>
           ) : null}
@@ -298,7 +298,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
             <tr>
               {admin ? <SortHead label="List name" k="name" sort={sort} onSort={setSort} /> : <th>List name</th>}
               {admin ? <SortHead label="Companies" k="size" sort={sort} onSort={setSort} right title="Companies in the list" /> : <th style={{ textAlign: "right" }} title="Companies in the list">Companies</th>}
-              <th style={{ textAlign: "right" }} title="Has an email that passed the checks and has not been contacted yet">Ready to email</th>
+              <th style={{ textAlign: "right" }} title="Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, every detail filled in, and not contacted yet">Ready to email</th>
               <th style={{ textAlign: "right" }} title="How many have an email we can send to">With an email</th>
               {showFit ? <th style={{ textAlign: "right" }} title="The average fit score of the companies that have one">Avg fit</th> : null}
               {ownerCol ? (admin ? <SortHead label="Owner" k="owner" sort={sort} onSort={setSort} /> : <th>Owner</th>) : null}

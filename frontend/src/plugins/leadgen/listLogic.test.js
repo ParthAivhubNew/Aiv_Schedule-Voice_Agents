@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { bucket, duplicateFlags, firstSeen, listStats, openPicks } from "./listLogic";
+import { MISSING, bucket, duplicateFlags, missingOf, firstSeen, listStats, openPicks } from "./listLogic";
 
 const row = (id, extra = {}) => ({ id, name: `Co ${id}`, ...extra });
-const ready = (id, extra = {}) => row(id, { email: `a@${id}.co.uk`, verification: { email: { state: "verified" } }, ...extra });
+const ready = (id, extra = {}) => row(id, {
+  email: `a@${id}.co.uk`, phone: "0113 496 0000", phone_screening: { status: "clear", ctps: false }, completeness: { pct: 100 },
+  verification: { verdict: "verified", reasons: ["Company register: Active (checked live)"], email: { state: "verified" } }, ...extra,
+});
 
 describe("which tab a company is on", () => {
   it("puts anyone already in touch under contacted, even with a good email", () => {
@@ -17,6 +20,19 @@ describe("which tab a company is on", () => {
     expect(bucket(row("c"))).toBe("needs");
     expect(bucket(ready("e", { email_route: { group: "reach_other_way", email: false, reason: "sole trader" } }))).toBe("other");
     expect(bucket(row("d", { phone: "0113 496 0000" }))).toBe("needs");
+  });
+  it("is not ready until every phone number has its TPS and CTPS result", () => {
+    expect(bucket(ready("a"))).toBe("ready");
+    expect(bucket(ready("b", { phone_screening: null }))).toBe("needs");
+    expect(bucket(ready("c", { research: { phones: ["0113 496 1111"] } }))).toBe("needs"); // an extra number nobody screened
+    expect(bucket(ready("d", { research: { phones: ["0113 496 1111"], phones_screening: [{ status: "listed", ctps: false }] } }))).toBe("ready"); // listed is still a result
+  });
+  it("is ready only when checked live, working and complete", () => {
+    expect(bucket(ready("a", { verification: { verdict: "verified", reasons: ["Our records: Active, updated 3 days ago"], email: { state: "verified" } } }))).toBe("needs"); // stored copy, not checked
+    expect(bucket(ready("b", { verification: { verdict: "looks_ok", reasons: ["Company register: Active (checked live)"], email: { state: "verified" } } }))).toBe("needs");
+    expect(bucket(ready("c", { completeness: { pct: 86 } }))).toBe("needs"); // a detail is missing
+    expect(bucket(ready("d", { verification: { verdict: "verified", reasons: ["Company register: Active (checked live)"], email: { state: "invalid" } } }))).toBe("needs");
+    expect(bucket(ready("e", { verification: { verdict: "verified", reasons: ["Company register: Active (checked live)"], email: { state: "verified" }, phone: { verified: false } } }))).toBe("needs");
   });
 });
 
@@ -78,5 +94,38 @@ describe("list numbers", () => {
     expect(listStats(rows)).toEqual({ ready: 1, avgFit: 60, source: "Mixed", held: 0 });
     expect(listStats([row("x", { source: "import" }), row("y", { source: "import" })])).toEqual({ ready: 0, avgFit: null, source: "Your file", held: 0 });
     expect(listStats([])).toEqual({ ready: 0, avgFit: null, source: "", held: 0 });
+  });
+});
+
+describe("what is missing before a company is Ready", () => {
+  const keys = (a) => missingOf(a).sort();
+  it("a company with nothing missing is Ready and has no gaps", () => {
+    expect(missingOf(ready("a"))).toEqual([]);
+    expect(bucket(ready("a"))).toBe("ready");
+  });
+  it("one company can miss several things at once, so the gaps overlap", () => {
+    const a = ready("b", { phone_screening: null, completeness: { pct: 86 }, verification: { verdict: "verified", reasons: ["Our records: Active"], email: { state: "verified" } } });
+    expect(keys(a)).toEqual(["details", "register", "tps"]);
+    expect(bucket(a)).toBe("needs");
+  });
+  it("no email and no phone are gaps of their own", () => {
+    const a = row("c");
+    expect(keys(a)).toContain("email");
+    expect(keys(a)).toContain("phone");
+    expect(keys(a)).not.toContain("tps"); // no number, so nothing to screen
+  });
+  it("a company that has an email and a phone is never filed under no email", () => {
+    const a = ready("d", { completeness: { pct: 71 } });
+    expect(keys(a)).toEqual(["details"]);
+    expect(bucket(a)).toBe("needs");
+  });
+  it("an email that was not confirmed, one that is blocked and a phone found wrong each show", () => {
+    expect(keys(ready("e", { verification: { verdict: "verified", reasons: ["Company register: Active (checked live)"], email: { state: "unchecked" } } }))).toContain("emailcheck");
+    expect(keys(ready("f", { send_block: { code: "consent", reason: "x" } }))).toContain("blocked");
+    expect(keys(ready("g", { verification: { verdict: "verified", reasons: ["Company register: Active (checked live)"], email: { state: "verified" }, phone: { verified: false } } }))).toContain("phonecheck");
+  });
+  it("every gap has a label and a next step", () => {
+    MISSING.forEach(([key, label, tip]) => { expect(key && label && tip).toBeTruthy(); });
+    expect(new Set(MISSING.map(([k]) => k)).size).toBe(MISSING.length);
   });
 });

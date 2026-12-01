@@ -42,10 +42,10 @@ export function SourceMark({ note, source = "", size = 13 }) {
   );
 }
 
-// Plain names for where a value came from. Clients never see a supplier's name, so enrichment is just "Enrichment data".
+// Plain names for where a value came from. Google and Apollo are named where their data is shown (the owner asked for this, 2026-12-01); no other supplier is.
 export const SOURCE_LABELS = {
   website: "Company website", register: "Official register", user: "You", import: "Your file",
-  web: "Web search", check: "Number check", google_places: "Google", apollo: "Enrichment data",
+  web: "Web search", check: "Number check", google_places: "Google", apollo: "Apollo",
   licensed: "Licensed business data", scrape: "Web scrape", research: "Research", record: "Company record",
 };
 const FIELD_NAMES = { phone: "Phone", email: "Email", website: "Website" };

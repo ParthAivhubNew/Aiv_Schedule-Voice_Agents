@@ -286,10 +286,10 @@ export function Reach({ value, kind, onFind, web, state, missed, closed, onOpen,
   }
   if (value) return kind === "phone" ? <><a href={`tel:${value.replace(/\s+/g, "")}`} onClick={(e) => e.stopPropagation()} style={{ color: C.textInk, fontVariantNumeric: "tabular-nums" }}>{value}</a> <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Call this number from your browser" aria-label={`Call ${who || value} in the browser`} onClick={(e) => { e.stopPropagation(); openPhone({ number: value, name: who || "" }); }}><PhoneCall size={13} /></button></> : <a href={`mailto:${value}`} onClick={(e) => e.stopPropagation()} style={{ color: C.textInk }}>{value}</a>;
   const cost = price || "credits";
-  // One quiet "Get contacts" per row, in the first empty cell; the other empty cells stay plain. The most it can cost shows on hover.
+  // One quiet "Enrich contact" per row, in the first empty cell; the other empty cells stay plain. The most it can cost shows on hover.
   if (quiet && onGet) {
     if (!first) return <span style={{ color: C.slateLight }} aria-hidden="true">–</span>;
-    return <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={`Look for the website, phone and email this company is missing. ${cost} at most, only charged for what is found. You see the price before anything is charged`} onClick={(e) => { e.stopPropagation(); onGet(); }}><Search size={13} /> Get contacts</button>;
+    return <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={`Look for the website, phone and email this company is missing. ${cost} at most, only charged for what is found. You see the price before anything is charged`} onClick={(e) => { e.stopPropagation(); onGet(); }}><Search size={13} /> Enrich contact</button>;
   }
   const tip = kind === "email" ? `Look for this company's email. ${cost} if found. Nothing is charged for a miss` : `Look for this company's ${kind}. ${cost} if found, the same whether the web search or the deep web search finds it. We search the web first, and run the deep web search only if that finds nothing. Nothing is charged for a miss`;
   const Icon = kind === "phone" ? Phone : kind === "website" ? Globe : Mail;

@@ -1,4 +1,4 @@
-// Get contacts on a call list. No screens here, so it can be tested on its own.
+// Enrich contact on a call list. No screens here, so it can be tested on its own.
 
 // What each row sends to be saved as a Leads company. `key` brings the answer back to the row.
 export function linkRowsFor(rows, phoneOf) {

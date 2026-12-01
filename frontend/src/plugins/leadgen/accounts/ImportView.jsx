@@ -161,7 +161,7 @@ function ImportReport({ done, accounts = [], onGo, onClose, onToast }) {
       {done.matching ? <div style={{ display: "flex", gap: 8, alignItems: "center", ...muted, fontSize: 12.5 }}><Spinner size={13} /> Filling in from our company records: {done.matching.done.toLocaleString()} of {done.matching.total.toLocaleString()}. Free. You can keep working.</div> : null}
       {gaps.length || done.custom?.length ? (
         <div style={{ ...muted, fontSize: 12.5, display: "flex", flexDirection: "column", gap: 4 }}>
-          {gaps.length ? <div>Missing in your file: {gaps.map(([label, n]) => `${n.toLocaleString()} ${label}${n === 1 ? "" : "s"}`).join(", ")}. Open the list and use "Get contacts" to fill these and fix what looks wrong.</div> : null}
+          {gaps.length ? <div>Missing in your file: {gaps.map(([label, n]) => `${n.toLocaleString()} ${label}${n === 1 ? "" : "s"}`).join(", ")}. Open the list and use "Enrich contact" to fill these and fix what looks wrong.</div> : null}
           {done.custom?.length ? <div>Your own columns were kept: {done.custom.join(", ")}.</div> : null}
         </div>
       ) : null}

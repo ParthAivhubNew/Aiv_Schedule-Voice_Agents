@@ -125,11 +125,29 @@ async def readiness() -> Dict[str, Any]:
             "phone": bool(platform_key())}
 
 
-async def estimate(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False) -> Dict[str, Any]:
+def run_sources(ready: Dict[str, Any], options: Dict[str, Any]) -> List[Dict[str, str]]:
+    """The places this run really asks, in the order a company meets them, named for the screen. Only what can run now is listed,
+    so the count shown to the person is the true number of sources being checked."""
+    out = [{"key": "records", "label": "Our records"}]
+    if ready.get("sources"):
+        out.append({"key": "register", "label": "Company register"})
+    if ready.get("deep"):
+        out.append({"key": "web", "label": "Web search (Google)"})  # the deep search is a Google Places lookup
+    if options.get("web"):
+        out.append({"key": "research", "label": "Web research"})
+    out += [{"key": "website", "label": "Company website"}, {"key": "email", "label": "Email address"}, {"key": "phone", "label": "Phone number"}]
+    if options.get("email"):
+        out.append({"key": "finder", "label": "Contact email finder"})
+    if options.get("social"):
+        out.append({"key": "social", "label": "Social pages"})
+    return out
+
+
+async def estimate(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False) -> Dict[str, Any]:
     ready = await readiness()
     rates = await credit.rates(db)
     with_contact = sum(1 for a in accounts if len((a.contact_name or "").split()) >= 2)
-    web_rows = sum(1 for a in accounts if not a.researched_at) if include_web else 0
+    web_rows = (len(accounts) if web_all else sum(1 for a in accounts if not a.researched_at)) if include_web else 0  # Enrich contact searches again even where a search ran before
     phone_rows = sum(1 for a in accounts if cc.phone_shape(a.phone or "") == "ok") if include_phone and ready.get("phone") else 0
     social_pages = len(accounts) * SOCIAL_PER_COMPANY if include_social else 0
     parts = cc.price_parts(rates, len(accounts), with_contact, registry=ready["registry"], deep=ready["deep"],
@@ -140,7 +158,7 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
             "rates": {i: rates[i]["credits"] for i in ("check_registry", "google_deep_search", "check_email", "lead_lookup", "lead_phone_check", "lead_social") if i in rates}}
 
 
-async def start(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False) -> Dict[str, Any]:
+async def start(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False) -> Dict[str, Any]:
     """Hold the credits and start the run. Returns {error} when it can't start."""
     org = current_org()
     pointer = await _read(_latest_key(org))
@@ -150,7 +168,7 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
             return {"error": "A check is already running. Let it finish or cancel it first."}
     if not accounts:
         return {"error": "Pick at least one company to check."}
-    est = await estimate(db, accounts, include_email, include_web, include_phone, include_social)
+    est = await estimate(db, accounts, include_email, include_web, include_phone, include_social, web_all)
     job_id = f"chk_{uuid.uuid4().hex[:12]}"
     held = []
     for step, item, label in _STEPS:
@@ -164,9 +182,10 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
     await db.commit()
     ready = await readiness()
     doc = {"job_id": job_id, "org_id": org, "status": "running", "total": len(accounts), "done": 0, "cancel": False,
-           "options": {"email": bool(include_email and ready["email"]), "web": bool(include_web), "phone": bool(include_phone and ready.get("phone")), "social": bool(include_social)}, "max_credits": est["max_credits"],
+           "options": {"email": bool(include_email and ready["email"]), "web": bool(include_web), "web_all": bool(include_web and web_all), "phone": bool(include_phone and ready.get("phone")), "social": bool(include_social)}, "max_credits": est["max_credits"],
            "counts": {v: 0 for v in cc.VERDICTS}, "used": {s: 0 for s, _, _ in _STEPS}, "charged": None,
            "ready": est["ready"], "started_at": datetime.utcnow().isoformat(), "updated_at": datetime.utcnow().isoformat()}
+    doc["sources"] = run_sources(ready, doc["options"])
     await _write(_key(org, job_id), doc)
     await _write(_ids_key(org, job_id), {"ids": [a.id for a in accounts]})
     await _write(_latest_key(org), {"job_id": job_id})
@@ -181,8 +200,8 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
         with org_scope(org):
             now: Dict[str, Dict[str, Any]] = {}  # what each worker is on right now, shown on the screen so a long step never looks stuck
 
-            def report(row: Dict[str, Any], step: str) -> None:
-                now[row["id"]] = {"id": row["id"], "name": row["name"], "contact": row.get("contact_name", ""), "step": step}
+            def report(row: Dict[str, Any], step: str, source: str = "") -> None:
+                now[row["id"]] = {"id": row["id"], "name": row["name"], "contact": row.get("contact_name", ""), "step": step, "source": source}
                 doc["now"] = list(now.values())
 
             ctx = cc.Context(
@@ -240,10 +259,11 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                                   "spent": {"registry": 0, "deep": 0, "email": 0, "phone": 0}, "email": {"state": "unchecked"},
                                   "phone": {"state": "unchecked"}, "website": {"state": "unchecked"},
                                   "checked_at": datetime.utcnow().isoformat() + "Z", "job_id": job_id, "pending_registry": False}
-                    if doc["options"].get("web") and not row.get("researched"):
+                    if doc["options"].get("web") and (doc["options"].get("web_all") or not row.get("researched")):
+                        report(row, "Searching the web for people, phones and emails", "research")
                         result.setdefault("spent", {})["web"] = await _web_research(row["id"], result)
                     if doc["options"].get("social"):
-                        report(row, "Looking for social pages")
+                        report(row, "Looking for social pages", "social")
                         result.setdefault("spent", {})["social"] = await _find_socials(row["id"], row.get("business_record_id") or result.get("record_id") or "")
                     now.pop(row["id"], None)
                     doc["now"] = list(now.values())
@@ -253,6 +273,8 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                     doc["counts"][result["verdict"]] = doc["counts"].get(result["verdict"], 0) + 1
                     for step, n in result.get("spent", {}).items():
                         doc["used"][step] = doc["used"].get(step, 0) + n
+                    if cc.nothing_new(result):
+                        doc["nothing_new"] = doc.get("nothing_new", 0) + 1  # searched, nothing found, nothing charged
                     pending.append((row["id"], result))
                     await flush()
 
@@ -357,13 +379,18 @@ async def _save_results(batch: List[tuple], snapshot: Optional[Dict[str, Dict[st
     from app.models.models import LeadAccount
 
     ids = [i for i, _ in batch]
+    batch_spent = {i: (r.get("spent") or {}) for i, r in batch}
     async with AsyncSessionLocal() as db:
         rows = {a.id: a for a in (await db.execute(select(LeadAccount).where(LeadAccount.id.in_(ids)))).scalars().all()}
         for acc_id, result in batch:
             acc = rows.get(acc_id)
             if not acc:
                 continue
+            searched_nothing = cc.nothing_new(result)
             result = {k: v for k, v in result.items() if k != "spent"}
+            if "web" in (batch_spent.get(acc_id) or {}):
+                result["web_searched"] = True  # the web was searched in this run: what the screen says when nothing came back
+                result["nothing_new"] = searched_nothing
             # The person may have edited the company while it was being checked. What they typed is never overwritten: the check
             # keeps its result about the value it read, noted as such, and anything it would have filled in is offered, not applied.
             was = (snapshot or {}).get(acc_id) or {}

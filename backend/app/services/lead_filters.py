@@ -249,7 +249,7 @@ def describe(filters: Dict[str, Any]) -> List[str]:
     if filters.get("has_google_data"):
         chips.append("Includes Google data")
     if filters.get("data_from"):
-        names = {"register": "Official register", "web": "Web search", "google": "Google", "enrichment": "Enrichment data"}
+        names = {"register": "Official register", "web": "Web search", "google": "Google", "enrichment": "Apollo"}
         chips.append("Data from: " + ", ".join(names.get(k, k) for k in filters["data_from"]))
     if filters.get("include_secondary_activity"):
         chips.append("Including side activities")

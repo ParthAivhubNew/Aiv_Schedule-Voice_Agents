@@ -2,7 +2,7 @@
 // (PUT /org/rules); these only turn the form into the policy shape and say what the brand has already set.
 import { parseDistricts, parseExtra, withPolicyDefaults } from "../brand/brandLogic";
 
-export const SOURCE_NAMES = { google: "Google", apollo: "Enrichment data", search_engines: "Web search engines" };
+export const SOURCE_NAMES = { google: "Google", apollo: "Apollo", search_engines: "Web search engines" };
 export const SIGNIN_NAMES = { password: "Password", google: "Google", microsoft: "Microsoft" };
 export const NETWORK_NAMES = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit" };
 const SOCIAL_DEFAULT = { approver: "anyone", networks: [], ai_images: true, ai_video: true };

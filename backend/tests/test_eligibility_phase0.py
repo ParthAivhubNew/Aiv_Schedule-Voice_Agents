@@ -374,18 +374,23 @@ async def test_retention_counts_journey_emails_and_calls_as_contact_even_when_th
     assert await db.get(LeadAccount, "t_quiet") is not None
 
 
-def test_a_saved_company_on_the_active_register_reads_verified_without_a_click():
+def test_a_saved_company_on_our_register_copy_is_not_called_verified(monkeypatch):
+    import asyncio
+
     from app.services import eligibility as EL
 
     live = BusinessRecord(registration_number="01234567", company_category="Private Limited Company", status="Active")
-    gone = BusinessRecord(registration_number="01234568", company_category="Private Limited Company", status="Dissolved")
-    fresh, dead, done = LeadAccount(name="A Ltd"), LeadAccount(name="B Ltd"), LeadAccount(name="C Ltd", verification={"verdict": "looks_ok"})
-    EL._verify_from_copy(fresh, live)
-    EL._verify_from_copy(dead, gone)
-    EL._verify_from_copy(done, live)
-    assert fresh.verification["verdict"] == "verified" and fresh.verification["source"] == "register_copy"
-    assert dead.verification is None
-    assert done.verification == {"verdict": "looks_ok"}  # a check that already ran is never replaced
+    fresh = LeadAccount(name="A Ltd", business_record_id="biz_1")
+    done = LeadAccount(name="C Ltd", business_record_id="biz_1", verification={"verdict": "looks_ok"})
+
+    async def records(db, accounts):
+        return {"biz_1": live}
+
+    monkeypatch.setattr(EL, "_records", records)
+    asyncio.run(EL.classify(None, [fresh, done]))
+    assert fresh.verification is None  # being on our stored copy says it exists, not that it was checked
+    assert "not checked live" in fresh.eligibility_note["reason"]
+    assert done.verification == {"verdict": "looks_ok"}
 
 
 def test_the_journey_summary_counts_everyone_including_an_address_that_cannot_be_emailed():

@@ -175,7 +175,7 @@ export function CallDialog({ target, onClose, onToast, upsell = false }) {
                   <div style={muted}>
                     {plan.by_hand?.length
                       ? "The AI caller can only ring numbers with recorded permission for AI calls, and none of these has it. You can call them yourself instead: a call you make is allowed unless the number is on the TPS list."
-                      : "Nobody here can be called right now. Fix the numbers with Get contacts, or wait for the hold to pass."}
+                      : "Nobody here can be called right now. Fix the numbers with Enrich contact, or wait for the hold to pass."}
                   </div>
                 )}
                 {plan.by_hand?.length ? (

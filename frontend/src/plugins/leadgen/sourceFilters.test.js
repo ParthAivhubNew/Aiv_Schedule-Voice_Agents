@@ -39,7 +39,7 @@ describe("TPS and source filters in Find Leads", () => {
   it("shows chips that remove just their own value", () => {
     const form = withForm({ googleData: true, dataFrom: ["google", "enrichment"], tpsChecked: true, tpsStatus: "clear" });
     const company = summaryChips("company", form);
-    expect(company.map((c) => c.text)).toEqual(["Includes Google data", "From Google", "From Enrichment data"]);
+    expect(company.map((c) => c.text)).toEqual(["Includes Google data", "From Google", "From Apollo"]);
     expect(company[1].patch(form)).toEqual({ dataFrom: ["enrichment"] });
     const [tps] = summaryChips("contact", form);
     expect(tps.text).toBe("Not on TPS");
@@ -48,6 +48,6 @@ describe("TPS and source filters in Find Leads", () => {
   });
 
   it("names sources in plain words with no supplier", () => {
-    expect(DATA_FROM_OPTIONS.map(([, name]) => name)).toEqual(["Official register", "Web search", "Business data (licensed or scraped)", "Google", "Enrichment data"]);
+    expect(DATA_FROM_OPTIONS.map(([, name]) => name)).toEqual(["Official register", "Web search", "Business data (licensed or scraped)", "Google", "Apollo"]);
   });
 });
