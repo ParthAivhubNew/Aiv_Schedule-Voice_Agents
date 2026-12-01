@@ -137,3 +137,38 @@ async def test_columns_kept_from_an_import_are_saved_with_the_company_and_listed
         by = {a["name"]: a for a in (await c.get("/api/leads/accounts")).json()["accounts"]}
         assert by["Thame Cleaners"]["custom"] == {"URN": "69716", "Locality": "Oxfordshire"}
         assert by["Plain Co"]["custom"] == {}
+
+
+async def test_research_links_the_register_record_at_the_same_place_not_a_new_web_one(db, monkeypatch):
+    """A saved company with no register link: the record we hold for its name at its postcode (a CQC premises) is linked, so the
+    "Companies House number only" kind of rule doesn't hide it behind a web-search record with no postcode."""
+    from sqlalchemy import String, select
+
+    from app.models.models import BusinessRecord, LeadAccount
+    from app.services import business_records as BR
+
+    async def fake_research(name, company=None, domain=None, person=None, place=None, page_url=None, **_):
+        return {"domain": "https://www.bbacare.example", "phones": ["020 8066 9239"], "primaryPhone": "020 8066 9239",
+                "emails": [], "keyPeople": [], "socials": {}, "overview": "Home care in Brent."}
+
+    monkeypatch.setattr("app.api.lead_accounts.enrich_prospect_intelligence", fake_research)
+    await BR.bulk_upsert(db, source_id="ds_cqc", rows=[{"name": "BBA Care Ltd London", "postcode": "HA0 1TX", "status": "Active",
+                                                       "website": "https://www.bbacare.example", "phone": "02080669239"}])
+    await db.commit()
+    cqc = (await db.execute(select(BusinessRecord).where(BusinessRecord.name == "BBA Care Ltd London"))).scalars().one()
+    _, token = await make_user(db, "lk", "Admin", org_id="org_acme")
+    with org_scope("org_acme"):
+        await K.add_credits(db, "leadgen", 5, source="grant", note="Trial")
+        await db.commit()
+    async with _client(token) as c:
+        acc = (await c.post("/api/leads/accounts", json={"accounts": [
+            {"name": "BBA Care Ltd London", "region": "Brent", "postcode": "HA0 1TX", "source": "import"}]})).json()["accounts"][0]
+        with org_scope("org_acme"):
+            await db.execute(LeadAccount.__table__.update().where(LeadAccount.id == acc["id"]).values(business_record_id=None))
+            await db.commit()
+        assert (await c.post(f"/api/leads/accounts/{acc['id']}/research")).status_code == 200
+    with org_scope("org_acme"):
+        row = (await db.execute(select(LeadAccount).where(LeadAccount.id == acc["id"]))).scalars().one()
+    assert row.business_record_id == cqc.id
+    web = (await db.execute(select(BusinessRecord).where(BusinessRecord.sources.cast(String).like('%llm_web_search%')))).scalars().all()
+    assert web == []  # no second, postcode-less record of the same company

@@ -359,16 +359,21 @@ async def _screened(db: AsyncSession, card: Dict[str, Any]) -> Dict[str, Any]:
     return (await with_screening(db, [card]))[0]
 
 
-async def _account(db: AsyncSession, account_id: str) -> LeadAccount:
+async def _account(db: AsyncSession, account_id: str, enrich: bool = False) -> LeadAccount:
+    """A saved company. Reading, editing and removing it is open to everyone in the organisation; `enrich` (a check, a search, research)
+    is refused with a clear message when it is outside the person's areas. The exclusion list applies either way."""
     row = (await db.execute(select(LeadAccount).where(LeadAccount.id == account_id))).scalars().first()
     if not row:
         raise HTTPException(status_code=404, detail="That account is not in your saved accounts.")
-    await DA.guard_account(db, row)  # outside this person's areas: 403 with a clear message
+    if enrich:
+        await DA.guard_account(db, row)  # outside this person's areas: 403 with a clear message
+    else:
+        await DA.guard_excluded(db, row.business_record_id)
     return row
 
 
-async def _registry_for(db: AsyncSession, account_id: str) -> Optional[BusinessRecord]:
-    row = await _account(db, account_id)
+async def _registry_for(db: AsyncSession, account_id: str, enrich: bool = False) -> Optional[BusinessRecord]:
+    row = await _account(db, account_id, enrich=enrich)
     if not row.business_record_id:
         return None
     return (await db.execute(select(BusinessRecord).where(BusinessRecord.id == row.business_record_id))).scalars().first()
@@ -509,6 +514,10 @@ async def search_companies(body: SearchIn, db: AsyncSession = Depends(get_db)):
             def run(f):
                 opening = bool(f.get("complete_first"))
                 sort = body.sort if body.sort in business_records.SORTS else "best"
+                if opening and sort == "fit" and fit_ctx and policy.user_districts:
+                    # A person with their own areas, no filters, best fit: their areas are the narrowed set the ICP ranks.
+                    return business_records.search_filtered(db, {k: v for k, v in f.items() if k != "complete_first"}, limit=body.limit,
+                                                            offset=body.offset, exclude_ids=body.exclude_ids, sort="fit", stats=False, fit=fit_ctx)
                 if opening:
                     return business_records.opening_page(db, f, limit=body.limit, offset=body.offset, exclude_ids=body.exclude_ids,
                                                          sort="best" if sort == "fit" else sort)
@@ -727,7 +736,7 @@ async def company_logo(company_id: str, db: AsyncSession = Depends(get_db)):
 
     biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == company_id))).scalars().first()
     if biz is not None:
-        await DA.guard(db, biz)  # a company outside this person's areas is refused, with a clear message
+        await DA.guard_view(db, biz)  # outside this person's areas and not saved by the organisation: refused
     if not biz:
         raise HTTPException(status_code=404, detail="Not found.")
     card = lead_filters.card(biz)
@@ -1064,7 +1073,7 @@ async def company_profile(company_id: str, db: AsyncSession = Depends(get_db)):
 
     biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == company_id))).scalars().first()
     if biz is not None:
-        await DA.guard(db, biz)  # a company outside this person's areas is refused, with a clear message
+        await DA.guard_view(db, biz)  # outside this person's areas and not saved by the organisation: refused
     if not biz:
         raise HTTPException(status_code=404, detail="That company isn't in the company store.")
     if CP.is_registry_company(biz) and CC.people_stale(biz):  # a read that saves: free and idempotent, it only fills the registry's people the first time
@@ -1083,7 +1092,7 @@ async def company_news(company_id: str, db: AsyncSession = Depends(get_db)):
 
     biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == company_id))).scalars().first()
     if biz is not None:
-        await DA.guard(db, biz)  # a company outside this person's areas is refused, with a clear message
+        await DA.guard_view(db, biz)  # outside this person's areas and not saved by the organisation: refused
     if not biz:
         raise HTTPException(status_code=404, detail="That company isn't in the company store.")
     ctx = await ICP.context(db)
@@ -1648,7 +1657,7 @@ async def company_contact_points(company_id: str, db: AsyncSession = Depends(get
     company records holding the same page, phone or email: usually the same company saved twice."""
     biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == company_id))).scalars().first()
     if biz is not None:
-        await DA.guard(db, biz)  # a company outside this person's areas is refused, with a clear message
+        await DA.guard_view(db, biz)  # outside this person's areas and not saved by the organisation: refused
     if not biz:
         raise HTTPException(status_code=404, detail="That company isn't in the company store.")
     points = await CP.for_company(db, company_id)
@@ -1773,9 +1782,7 @@ async def list_accounts(retention: bool = False, db: AsyncSession = Depends(get_
     q = select(LeadAccount).order_by(LeadAccount.created_at.desc())
     if retention:  # only the companies the 12-month retention sweep flagged
         q = q.where(LeadAccount.retention_flagged_at.isnot(None))
-    cond = DA.account_condition(await DA.current_scope(db))
-    if cond is not None:
-        q = q.where(cond)  # only the saved companies inside this person's areas
+    # Every saved company is listed, inside the person's areas or not; those outside are flagged, and enriching them is refused.
     rows = (await db.execute(q)).scalars().all()
     # Companies saved before the automatic register check existed: read from our own register copy now (free), so they say Verified
     # instead of "Not checked" without any click. Once done, nothing is left to do on later visits.
@@ -1812,12 +1819,13 @@ async def list_accounts(retention: bool = False, db: AsyncSession = Depends(get_
 
     fit_ctx = await ICP.context(db)
     scored = await ICP.score_accounts(db, rows, registry_by_id, fit_ctx)
-    cards = [{**_out(a, registry_by_id.get(a.business_record_id), seen), **scored[a.id]} for a in rows]
+    outside = await DA.outside_account_ids(db, [a.id for a in rows])
+    cards = [{**_out(a, registry_by_id.get(a.business_record_id), seen), **scored[a.id], **({"outside_area": True} if a.id in outside else {})}
+             for a in rows]
     answer = {"accounts": await with_screening(db, cards), "icp_set": bool(fit_ctx)}
-    if cond is not None:  # say so when the personal area limit hid some of the saved companies
-        every = int((await db.execute(select(func.count()).select_from(LeadAccount))).scalar() or 0)
-        if every > len(rows) and not retention:
-            answer["access_notice"] = DA.OUTSIDE_NOTICE
+    if outside:  # say so when some saved companies are outside the person's areas: listed, but not to be enriched or contacted
+        answer["access_notice"] = DA.OUTSIDE_SAVED_NOTICE
+        answer["outside_total"] = len(outside)
     return answer
 
 
@@ -2260,7 +2268,7 @@ async def delete_account(account_id: str, db: AsyncSession = Depends(get_db)):
 async def register_page_for(account_id: str, db: AsyncSession = Depends(get_db)):
     """The register record behind a saved company, found free from our own store when it was not linked yet (by its company number,
     its website, or its exact name). {business_record_id: ""} when there is none: the company then has its own page."""
-    row = await _account(db, account_id)
+    row = await _account(db, account_id, enrich=True)
     if not row.business_record_id:
         biz = None
         regno = normalise.company_number(row.registration_number)
@@ -2366,9 +2374,9 @@ async def quick_check_account(account_id: str, db: AsyncSession = Depends(get_db
     """Fill what we can from our own shared company store only -- no live web search, no AI
     call, no credit charged. Use /research below for a live web search (which does cost a
     credit when it finds something) -- this is the free step before reaching for that."""
-    row = await _account(db, account_id)
+    row = await _account(db, account_id, enrich=True)
     shared = await _apply_shared_record(db, row)
-    biz = shared or await _registry_for(db, account_id)
+    biz = shared or await _registry_for(db, account_id, enrich=True)
     return await _screened(db, _out(row, biz))
 
 
@@ -2378,21 +2386,21 @@ async def deep_search_account(account_id: str, db: AsyncSession = Depends(get_db
     when it finds something -- shown to the user only as "Deep web search", never by vendor
     name). Checks our own shared store first, same as /research; whatever it finds is saved
     back to that store so the next lookup for this company is free."""
-    row = await _account(db, account_id)
+    row = await _account(db, account_id, enrich=True)
     if (row.verification or {}).get("verdict") == "problem" or is_person_account(row):
-        return await _screened(db, _out(row, await _registry_for(db, account_id)))  # the company has ended, or this is a person: nothing found would be about a company
+        return await _screened(db, _out(row, await _registry_for(db, account_id, enrich=True)))  # the company has ended, or this is a person: nothing found would be about a company
     await _apply_shared_record(db, row)
     await _can_deep_search(db)
     place = await search_deeper(f"{row.name} {row.region}".strip(), name=row.name, postcode=getattr(row, "postcode", "") or "", domain=getattr(row, "domain", "") or "")
     if not place:
-        biz = await _registry_for(db, account_id)
+        biz = await _registry_for(db, account_id, enrich=True)
         return await _screened(db, _out(row, biz))
     from app.services import web_harness
 
     # Google's answer is a lead: only what the company's own site confirms is kept (never its address, rating, phone or website).
     confirmed = _vouched(place, await web_harness.confirm_place(row.name, getattr(row, "postcode", "") or "", place))
     if not confirmed:
-        biz = await _registry_for(db, account_id)
+        biz = await _registry_for(db, account_id, enrich=True)
         return await _screened(db, _out(row, biz))
     from app.services import check_fixes as _CF
 
@@ -2441,7 +2449,7 @@ async def research_account(account_id: str, db: AsyncSession = Depends(get_db)):
     no registry API covers, and whatever it finds is saved back to the shared store afterwards
     for the next organisation that asks about this same company. Only the live search below is
     ever charged -- see _charge_leads below, called only when it actually finds something."""
-    row = await _account(db, account_id)
+    row = await _account(db, account_id, enrich=True)
     await _can_research(db)
     await _apply_shared_record(db, row)
     found = await research_into(db, row)
@@ -2551,6 +2559,16 @@ async def research_into(db: AsyncSession, row: LeadAccount) -> bool:
     # What this run added to fields that were empty (the values the user gave are never in this list).
     row.research = {**row.research, "filled": [{"field": f, "value": (getattr(row, f, "") or "").strip()}
                                               for f in QUALITY_FIELDS if not before[f] and (getattr(row, f, "") or "").strip()]}
+    if found and not row.business_record_id and row.name and row.postcode:
+        # A saved company not yet linked to the register: the record we already hold for the same name at the same postcode (a CQC or
+        # food-hygiene premises, say) is the one to link, not a new web-search record keyed by the website, which would have no postcode
+        # and no register behind it (so an organisation's "Companies House number only" rule hides it, and the saved company with it).
+        known = await business_records.find(db, name=row.name, postcode=row.postcode)
+        if known:
+            row.business_record_id = known.id
+            known.shared_research = {k: v for k, v in row.research.items() if k != "filled"}
+            await db.flush()
+            return found
     if found and (row.domain or row.name):
         # Save what the live search found back into the shared store too, tagged as the least
         # trusted tier (a web-search summary, not a verified registry) -- the next organisation

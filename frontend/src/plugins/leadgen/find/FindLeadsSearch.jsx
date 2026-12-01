@@ -225,17 +225,15 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     })();
   }, [view, companies]);
 
-  // Opening Find Leads shows the companies that match the ideal customer, best fit first. Without one it shows the whole
-  // register, best profiles and biggest names first; filters then narrow it.
+  // Opening Find Leads shows the whole register within the person's limits (their areas, the organisation's rules), with no
+  // filters set. With an ideal customer it is in best-fit order: the ICP ranks companies, it never hides any. Filters then narrow it.
   const browsed = useRef(false);
   useEffect(() => {
     if (browsed.current || icp.loading) return;
     browsed.current = true;
-    if (icp.isSet && Object.keys(icp.filters || {}).length) {
-      const f = { ...EMPTY_FORM, ...filtersToForm(icp.filters) };
-      setForm(f);
+    if (icp.isSet) {
       setSort("fit");
-      if (!seenIncoming.current) search(null, f, 0, null, undefined, "fit", true);
+      if (!seenIncoming.current) search(null, EMPTY_FORM, 0, null, undefined, "fit", true);
       return;
     }
     // The opening list this browser saw last time shows at once, then the fresh one replaces it quietly.
@@ -421,6 +419,11 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     setSearched(false);
     setError("");
     setBusy(false);
+    // With every filter gone the list is the whole register within whatever limits apply (the person's areas, the
+    // organisation's rules), never an empty page. The server applies those limits; the screen only asks.
+    const order = icp.isSet ? "fit" : "best";
+    setSort(order);
+    if (tab !== "people") search(null, EMPTY_FORM, 0, null, undefined, order, true);
   };
 
   const changePageSize = (n) => {
@@ -648,7 +651,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
         <form onSubmit={(e) => { setExcluded([]); if (tab === "people") searchPeople(e); else search(e); }} style={{ flex: "999 1 320px", minWidth: 0, display: "flex" }}>
           <SearchField label="Company name" title="Find a company by its name. Searches every registered company" value={form.name} onChange={(v) => setField("name", v)} placeholder="Search a company by name, e.g. Tesco, Greggs, Smith & Sons" />
         </form>
-        {tab === "companies" ? <SavedSearches filters={formToFilters(form)} hasFilters={Object.keys(formToFilters(form)).some((k) => ["keyword", "sector", "sic_codes", "industry_types", "towns", "postcode_prefixes", "name_contains", "near", "signals"].includes(k))} onApply={applySaved} /> : null}
+        {tab === "companies" ? <SavedSearches filters={formToFilters(form)} hasFilters={Object.keys(formToFilters(form)).some((k) => ["keyword", "sector", "sic_codes", "industry_types", "towns", "postcode_prefixes", "name_contains", "near", "signals"].includes(k))} onApply={applySaved} icpFilters={icp.isSet ? icp.filters : null} /> : null}
         {showResults || firstLoad ? null : lookFor}
       </div>
       {activeChips.length ? (

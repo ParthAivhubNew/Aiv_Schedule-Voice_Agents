@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Target, X } from "lucide-react";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
+import { SESSION_SET_EVENT } from "../../api/authStore";
 import { fitTip, fitTone } from "./fitLogic";
 
 const text = { fontFamily: FONT_BODY };
@@ -15,6 +16,9 @@ export function icpChanged(next) {
   listeners.forEach((fn) => fn());
   window.dispatchEvent(new Event(ICP_EVENT));
 }
+// The ICP belongs to one organisation: a new sign-in in this tab (another person, maybe another organisation) reads it afresh,
+// never the last person's.
+try { window.addEventListener(SESSION_SET_EVENT, () => icpChanged(null)); } catch (_) { /* no window: nothing to forget */ }
 export function useIcp() {
   const [state, setState] = useState({ loading: true, icp: null, isSet: false, filters: {}, choices: null });
   useEffect(() => {

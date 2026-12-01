@@ -28,7 +28,7 @@ export function importNotes({ excludedTotal = 0, excludedRows = [], outside = 0,
   const n = (x) => x.toLocaleString();
   const lines = [];
   if (outside) {
-    lines.push(`${n(outside)}${rows ? ` of ${n(rows)}` : ""} ${outside === 1 ? "company is" : "companies are"} outside your areas${areas.length ? ` (${areas.join(", ")})` : ""}. ${outside === 1 ? "It is" : "They are"} saved, but you can't see or work with ${outside === 1 ? "it" : "them"}. Ask your administrator for more areas.`);
+    lines.push(`${n(outside)}${rows ? ` of ${n(rows)}` : ""} ${outside === 1 ? "company is" : "companies are"} outside your areas${areas.length ? ` (${areas.join(", ")})` : ""}. ${outside === 1 ? "It is" : "They are"} saved and listed, but you can't enrich, check or contact ${outside === 1 ? "it" : "them"}. Ask your administrator for more areas.`);
   }
   if (excludedTotal) {
     const names = excludedRows.slice(0, 5).map((e) => e.name).filter(Boolean);
@@ -68,7 +68,7 @@ export function askOutside({ outside = 0, rows = 0, areas = [] }) {
   const where = areas.length ? `Your account is limited to: ${areas.join(", ")}.` : "Your account is limited to certain areas.";
   return askConfirm({
     title: `${n(outside)} of ${n(rows)} ${rows === 1 ? "company is" : "companies are"} outside your areas`,
-    body: `${where}\n\nThe file was saved, but you can't see or work with the companies outside those areas. This is a restriction on your account, not a fault with the file. Ask your administrator to give you access to more areas.`,
+    body: `${where}\n\nThe file was saved and every company is listed, but you can't enrich, check or contact the companies outside those areas. This is a restriction on your account, not a fault with the file. Ask your administrator to give you access to more areas.`,
     confirm: "OK, I understand",
     notice: true,
   });

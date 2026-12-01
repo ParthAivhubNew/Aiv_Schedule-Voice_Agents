@@ -572,6 +572,16 @@ FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "
                # which source gave the phone, email or website, and whether the number has a TPS/CTPS result
                "tps_checked", "tps_status", "has_google_data", "data_from")
 COUNT_CAP = 10_000
+# Memory each search query may use for its row bitmap, for its own transaction only. At the server's 4MB a wide search (13 trades
+# across BN) overflowed it: the bitmap went lossy, every row of 55,000 blocks was read and checked again, and the count took 13-16s
+# instead of 2s, so with the FSB rules on it ran past the time limit ("That search is too broad to finish").
+SEARCH_WORK_MEM = "64MB"
+
+
+async def _search_limits(db: AsyncSession) -> None:
+    """A runaway filter must never tie up the database (25s), and a wide one must not go lossy for lack of memory."""
+    await db.execute(text("SET LOCAL statement_timeout = '25s'"))
+    await db.execute(text(f"SET LOCAL work_mem = '{SEARCH_WORK_MEM}'"))
 # A trade search returns companies whose MAIN activity is the trade. When fewer than this many do, the search also takes
 # companies that list the trade only as a side activity (a later SIC code), and says so ("broadened").
 BROADEN_BELOW = 5
@@ -724,8 +734,16 @@ def _postcode_match(prefix: str) -> Any:
     p = prefix.strip().upper()
     like = BusinessRecord.postcode.like(_like(p, prefix_only=True), escape="\\")  # left bare so a postcode index can still serve it
     if " " not in p and p[-1:].isdigit():
-        return and_(like, ~BusinessRecord.postcode.op("~")("^" + re.escape(p) + "[0-9]"))
+        if p in _LETTER_SUBDISTRICTS:
+            return and_(like, ~BusinessRecord.postcode.op("~")("^" + re.escape(p) + "[0-9]"))
+        # Stored postcodes have their space (BN1 4AB), or are the bare district: "BN1 " reads only BN1 from the index, where "BN1"
+        # would read BN10 to BN19 too and throw them away row by row (five times the rows for BN1 to BN3).
+        return or_(BusinessRecord.postcode.like(_like(p, exact=True) + " %", escape="\\"), BusinessRecord.postcode == p)  # _like trims the space
     return like
+
+
+# Districts split into lettered ones (EC1A, W1F, SW1A): the only places where a district's postcodes don't all start "district ".
+_LETTER_SUBDISTRICTS = frozenset({"EC1", "EC2", "EC3", "EC4", "WC1", "WC2", "W1", "SW1", "N1", "E1", "NW1", "SE1"})
 
 
 def check_filters(filters: Dict[str, Any]) -> None:
@@ -1479,14 +1497,15 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
     extra = [BusinessRecord.id.notin_(list(exclude_ids))] if exclude_ids else []
     limit = max(1, min(int(limit or 25), 250))
     if db.get_bind().dialect.name == "postgresql":  # a runaway filter must never tie up the database
-        await db.execute(text("SET LOCAL statement_timeout = '25s'"))
+        await _search_limits(db)
     import time
 
     t0 = time.monotonic()
     ranked = await ranking_ready(db)
     asked = sort
-    if sort == "fit" and not (fit and has_narrowing(f)):
-        sort = "best"  # no ICP, or the whole register: scoring every company is not a search, so the best match order stands in
+    if sort == "fit" and not (fit and (has_narrowing(f) or (apply_policy and (await TP.effective(db)).user_districts))):
+        sort = "best"  # no ICP, or the whole register: scoring every company is not a search, so the best match order stands in.
+        # A person's own areas narrow the register enough to score (the ICP ranks what they can see).
     used = sort if ranked or sort != "best" else "newest"  # fit scores the narrowed set itself; it needs no rank index
     if used == "name" and not has_narrowing(f) and not await name_sort_ready(db):
         used = "newest"  # A to Z over the whole register needs its index: shown newest-first rather than timing out
@@ -1517,7 +1536,7 @@ async def search_summary(db: AsyncSession, filters: Dict[str, Any], exclude_ids:
     check_filters(filters)
     f = normalize_filters(filters)
     if db.get_bind().dialect.name == "postgresql":
-        await db.execute(text("SET LOCAL statement_timeout = '25s'"))
+        await _search_limits(db)
     extra = [BusinessRecord.id.notin_(list(exclude_ids))] if exclude_ids else []
     where, total, broadened = await matching(db, f, extra, count=_capped_count, apply_policy=apply_policy)
     out: Dict[str, Any] = {"total": min(total, COUNT_CAP), "total_capped": total > COUNT_CAP, "tiers": None, "saved_total": None, "total_all": None,
@@ -1543,7 +1562,7 @@ async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str
     B = BusinessRecord
     limit = max(1, min(int(limit or 25), 100))
     if db.get_bind().dialect.name == "postgresql":
-        await db.execute(text("SET LOCAL statement_timeout = '25s'"))
+        await _search_limits(db)
     base, _, broadened = await matching(db, f, apply_policy=apply_policy)  # the same companies as the Companies tab
     with_people = and_(base, B.officers.isnot(None), cast(B.officers, String) != "[]")  # a company read and found to have no officers is not a result
     word = str(title or "").strip().lower()[:60]
@@ -1624,7 +1643,7 @@ async def _area_conditions(db: AsyncSession, filters: Dict[str, Any], poly, excl
     if exclude_ids:
         extra.append(BusinessRecord.id.notin_(list(exclude_ids)))
     if db.get_bind().dialect.name == "postgresql":
-        await db.execute(text("SET LOCAL statement_timeout = '25s'"))
+        await _search_limits(db)
     where, _, broadened = await matching(db, f, extra)
     return f, where, broadened
 

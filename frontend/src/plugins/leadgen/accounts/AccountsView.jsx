@@ -28,9 +28,9 @@ import { byFit } from "../fitLogic";
 import { CARDS_CSS, useNarrow } from "../cardsLayout";
 import { SearchField } from "../../../components/SearchField";
 import { displayName, legalTag } from "../companyLogic";
+import { OUTSIDE_TAG, OUTSIDE_TIP } from "../accessLogic";
 import { MISSING, bucket, completenessOf, duplicateFlags, FLAG_WORDS, firstSeen, missingOf, openPicks } from "../listLogic";
-import { AccountAvatar } from "../FindLeadsParts";
-import { SelectionBar } from "../FindLeadsParts";
+import { AccountAvatar, SelectionBar } from "../FindLeadsParts";
 import { originKey, originOptions } from "../originLabels";
 import { EmptyState } from "../../../app/ui";
 import { HIDDEN_KEY, checkState, checkedOn, completeFirst, nothingNew, contactFor, customColumns, emailFor, foundCount, isNew, lastRunId, openFixes, phoneFor, readHidden, readiness, wasLookedUp } from "./accountsLogic";
@@ -406,6 +406,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                   <div className="fl-co-body">
                     <div style={{ minWidth: 0 }}>
                       <button type="button" className="fl-co-name" onClick={(e) => { stop(e); onOpen(a); }}>{displayName(a.name)}</button>
+                      {a.outside_area ? <span title={OUTSIDE_TIP} style={{ marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.warningBright, border: `1px solid ${C.warningBright}`, borderRadius: 6, padding: "0 5px" }}>{OUTSIDE_TAG}</span> : null}
                       {a.favourite || a.pinned ? <span title="Pinned favourite" style={{ color: C.warningBright, marginLeft: 5 }}>★</span> : null}
                       {a.registration_number ? <span title="Verified registration" style={{ color: C.success, marginLeft: 4, fontWeight: 700 }}>✓</span> : null}
                       {legalTag(a.registry?.company_category, a.registration_number) ? <div className="fl-co-sub">{legalTag(a.registry?.company_category, a.registration_number)}</div> : null}
@@ -481,6 +482,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                       <AccountAvatar a={a} size={26} />
                       <button type="button" title={a.name} onClick={() => onOpen(a)} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5, display: "inline-block", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}>{displayName(a.name)}</button>
                     </span>
+                    {a.outside_area ? <span title={OUTSIDE_TIP} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.warningBright, border: `1px solid ${C.warningBright}`, borderRadius: 6, padding: "0 5px" }}>{OUTSIDE_TAG}</span> : null}
                     {a.excluded ? <span title={a.excluded} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.red, border: `1px solid ${C.red}`, borderRadius: 6, padding: "0 5px" }}>Excluded</span> : null}
                     {a.favourite || a.pinned ? <span title="Pinned favourite" style={{ color: C.warningBright, marginLeft: 5 }}>★</span> : null}
                     {a.registration_number ? <span title="Verified registration" style={{ color: C.success, marginLeft: 4, fontWeight: 700 }}>✓</span> : null}
