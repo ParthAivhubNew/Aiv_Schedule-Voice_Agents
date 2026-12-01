@@ -304,7 +304,7 @@ function NeedsYou({ tasks, replied, choices = 0, onDone, onSkip, onMail, busy })
             <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: 13.5, fontWeight: 600, overflowWrap: "anywhere" }}>{t.title}{t.needs_screening ? <> <Pill tone="amber">Check TPS first</Pill></> : null}</div>
-                {t.instead_of_email ? <div style={small}>In place of an email, so the journey carries on.</div> : null}
+                {t.instead_of_email ? <div style={small}>In place of an email, so the email campaign carries on.</div> : null}
                 <div style={small}>{[t.contact, t.company, t.phone, t.email].filter(Boolean).join(" · ")}{t.due_at ? ` · due ${when(t.due_at)}` : ""}</div>
                 {t.notes ? <div style={{ fontSize: 12.5, whiteSpace: "pre-wrap", marginTop: 4, color: C.textInk, overflowWrap: "anywhere" }}>{t.notes}</div> : null}
               </div>
@@ -378,7 +378,7 @@ function AudienceCard({ audience, busy, onChoose, onDeclared }) {
   return (
     <div style={{ ...card, display: "grid", gap: 10, padding: 12 }} aria-label="Who gets what">
       <strong style={{ fontSize: 14 }}>{a.text}</strong>
-      {a.reach_other_way ? <div style={small}>Sole traders and individuals need their consent before a marketing email, so the journey makes a call, letter or LinkedIn task for them instead and carries on.</div> : null}
+      {a.reach_other_way ? <div style={small}>Sole traders and individuals need their consent before a marketing email, so the email campaign makes a call, letter or LinkedIn task for them instead and carries on.</div> : null}
       {choices.map((c) => (
         <div key={c.lead_id} style={{ display: "grid", gap: 6, padding: "9px 0", borderTop: `1px solid ${C.borderLight}` }}>
           <div style={{ fontSize: 13.5, fontWeight: 600, overflowWrap: "anywhere" }}>{niceName(c.name)} <span style={{ ...small, fontWeight: 400 }}>{c.email}</span></div>
@@ -397,7 +397,7 @@ function AudienceCard({ audience, busy, onChoose, onDeclared }) {
             <div role="group" aria-label="How to reach them instead of email" style={{ display: "grid", gap: 6 }}>
               <div style={small}>Sole traders aren't emailed without consent. Their email steps are skipped and the journey carries on. How should we reach {c.name} instead?</div>
               <div style={row}>
-                {[["call_task", "Call them", "After you check the number against the TPS register"], ["letter_task", "Send a letter", "A task with their address"], ["linkedin_task", "Reach them on LinkedIn", "A task with their profile"], ["", "Let the journey decide", "A call if there is a number, else a letter, else LinkedIn"]].map(([ch, label, tip]) => (
+                {[["call_task", "Call them", "After you check the number against the TPS register"], ["letter_task", "Send a letter", "A task with their address"], ["linkedin_task", "Reach them on LinkedIn", "A task with their profile"], ["", "Let the email campaign decide", "A call if there is a number, else a letter, else LinkedIn"]].map(([ch, label, tip]) => (
                   <button key={ch || "auto"} type="button" style={btn(false, busy)} disabled={busy} title={tip}
                     onClick={() => { setSoleFor(""); onChoose(c.lead_id, { sole_trader: true, ...(ch ? { channel: ch } : {}) }, `${c.name} will be reached another way${ch ? `: ${label.toLowerCase()}` : ""}.`); }}>{label}</button>
                 ))}
@@ -444,7 +444,7 @@ function ApprovalQueue({ items, reason, busy, onSave, onApprove, onApproveAll })
   const edit = (a) => { setOpen(a.id); setDraft({ subject: a.subject, body: a.body }); };
   return (
     <Fold label="Emails waiting for you" title={`${items.length} ${items.length === 1 ? "email is" : "emails are"} waiting for you`}
-      hint="Emails written for this journey that wait for your OK before they are sent. Open to read, edit or approve each one."
+      hint="Emails written for this email campaign that wait for your OK before they are sent. Open to read, edit or approve each one."
       action={<button type="button" style={btn(true, busy)} disabled={busy} title="Approve every email in this list. They go out in the next sending window" onClick={onApproveAll}>Approve all {items.length}</button>}>
       {reason ? <div style={small}>{reason}.</div> : null}
       {items.map((a) => (
@@ -498,7 +498,7 @@ function RulesPanel({ j, mailboxes, onSave, saving }) {
   return (
     <div>
       <InfoNote tone={days && from.length ? undefined : "warn"}>{from.length ? sentence : `${sentence} Choose an email account to send from.`}</InfoNote>
-      <Field label="Send emails as" hint={mailboxes.length ? "Pick one or more. The journey spreads its emails across them." : ""}>
+      <Field label="Send emails as" hint={mailboxes.length ? "Pick one or more. The email campaign spreads its emails across them." : ""}>
         {mailboxes.length ? (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <Chips options={mailboxes.map((m) => ({ id: m.id, label: m.email }))} value={draft.mailbox_ids} onChange={(v) => set({ mailbox_ids: v })} />
@@ -531,8 +531,8 @@ function RulesPanel({ j, mailboxes, onSave, saving }) {
           <Field label="Leave out anyone whose stage is">
             <Chips options={STAGES.map(([v, w]) => ({ id: v, label: w }))} value={draft.skip_stages} onChange={(v) => set({ skip_stages: v })} />
           </Field>
-          <Field label="Other journeys">
-            <Chips options={[{ id: "one", label: "Skip people already in another running journey" }]} value={draft.one_at_a_time ? ["one"] : []} onChange={(v) => set({ one_at_a_time: v.includes("one") })} />
+          <Field label="Other email campaigns">
+            <Chips options={[{ id: "one", label: "Skip people already in another running email campaign" }]} value={draft.one_at_a_time ? ["one"] : []} onChange={(v) => set({ one_at_a_time: v.includes("one") })} />
           </Field>
         </>
       ) : null}
@@ -587,7 +587,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
       setErr("");
       if (!keepSteps || !stepsRef.current) setSteps(r.journey.steps);
     } catch (e) {
-      setErr(e.message || "Couldn't load this journey.");
+      setErr(e.message || "Couldn't load this email campaign.");
     }
   }, [id]);
   const [msg, run] = useAction(() => { load(false); onChanged?.(); });
@@ -619,7 +619,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
         <div style={{ ...row, justifyContent: "space-between", alignItems: "flex-start" }}>
           <div style={{ minWidth: 0 }}>
             <div style={row}>
-              <button type="button" title="Rename" onClick={async () => { const n = await askText({ title: "Rename this journey", initial: j.name, confirm: "Save" }); if (n && n.trim()) run(() => api.journeySettings(j.id, { name: n.trim() }), "Renamed."); }}
+              <button type="button" title="Rename" onClick={async () => { const n = await askText({ title: "Rename this email campaign", initial: j.name, confirm: "Save" }); if (n && n.trim()) run(() => api.journeySettings(j.id, { name: n.trim() }), "Renamed."); }}
                 style={{ all: "unset", cursor: "pointer", fontSize: 18, fontWeight: 700, overflowWrap: "anywhere" }}>{j.name}</button>
               <Pill tone={STATUS_TONES[j.status]}>{STATUS_WORDS[j.status] || j.status}</Pill>
             </div>
@@ -630,7 +630,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
               : <button type="button" style={btn(true, red.length > 0)} disabled={red.length > 0} title={red.length ? red[0].text : "Start it"} onClick={async () => { const n = j.results?.in_progress || 0; if (j.status !== "paused" && n && !(await askConfirm({ title: `Start sending to ${n} ${n === 1 ? "person" : "people"}?`, body: `${j.schedule?.lines?.slice(0, 2).join(" ") || "The first step goes out in the next sending window."}${j.schedule?.finish ? ` The first email to everyone should be out by ${j.schedule.finish}.` : ""} You can pause it at any time.`, confirm: "Start" }))) return; run(() => api.journeyStatus(j.id, "running"), "Running. The first step goes out in the next sending window."); }}><Play size={14} /> {j.status === "paused" ? "Resume" : "Start"}</button>}
             <button type="button" style={btn(false)} title="Sending days and hours, daily limits, which mailbox sends, and when to stop" onClick={() => setRules(true)}><SlidersHorizontal size={14} /> Rules</button>
             <button type="button" style={btn(false)} title="Send these emails with your logo, colours and buttons" onClick={() => setLooks(true)}><PenLine size={14} /> Design</button>
-            <button type="button" style={btn(false)} title="Ask the AI to explain, improve or change this journey" onClick={() => onAskAssistant?.()}><Bot size={14} /> Ask AI</button>
+            <button type="button" style={btn(false)} title="Ask the AI to explain, improve or change this email campaign" onClick={() => onAskAssistant?.()}><Bot size={14} /> Ask AI</button>
             <span style={{ position: "relative" }}>
               <button type="button" aria-label="More" title="More: copy, results and advice, stop, delete" aria-haspopup="menu" aria-expanded={menu} style={{ ...btn(false), padding: "0 9px" }} onClick={() => setMenu((m) => !m)}><MoreHorizontal size={16} /></button>
               {menu ? (
@@ -645,7 +645,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
                     {j.status !== "completed" && j.status !== "draft" ? (
                       <button type="button" role="menuitem" className="ui-menu-item" style={{ color: C.red }} title="End it for everyone still in it. It can't be started again" onClick={async () => { setMenu(false); if (await askConfirm({ title: `Stop ${j.name}?`, body: "This ends it for everyone still in it. It can't be started again.", confirm: "Stop it", danger: true })) run(() => api.journeyStatus(j.id, "stopped"), "Stopped. Nobody else gets a step from it."); }}>Stop it</button>
                     ) : null}
-                    <button type="button" role="menuitem" className="ui-menu-item" style={{ color: C.red }} title="Remove the journey and its tasks. Your saved companies and contacts stay" onClick={async () => { setMenu(false); if (await askConfirm({ title: `Delete ${j.name}?`, body: "This removes the journey, its tasks and everyone's place in it. Your saved companies and contacts are not deleted.", confirm: "Delete", danger: true })) { try { await api.journeyDelete(j.id); notice(`Deleted ${j.name}.`); onGone?.(); } catch (e) { notice(e.message || "Couldn't delete it. Try again."); } } }}><Trash2 size={14} /> Delete</button>
+                    <button type="button" role="menuitem" className="ui-menu-item" style={{ color: C.red }} title="Remove the email campaign and its tasks. Your saved companies and contacts stay" onClick={async () => { setMenu(false); if (await askConfirm({ title: `Delete ${j.name}?`, body: "This removes the email campaign, its tasks and everyone's place in it. Your saved companies and contacts are not deleted.", confirm: "Delete", danger: true })) { try { await api.journeyDelete(j.id); notice(`Deleted ${j.name}.`); onGone?.(); } catch (e) { notice(e.message || "Couldn't delete it. Try again."); } } }}><Trash2 size={14} /> Delete</button>
                   </div>
                 </>
               ) : null}
@@ -699,7 +699,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
           ))}
         </ol>
         <div ref={addRef} style={{ position: "relative", justifySelf: "start", zIndex: 90 }}>
-          <button type="button" aria-expanded={addMenu} style={btn(false)} title="Add an email, a call or a task to the end of the journey" onClick={() => setAddMenu((m) => !m)}><Plus size={14} /> Add a step</button>
+          <button type="button" aria-expanded={addMenu} style={btn(false)} title="Add an email, a call or a task to the end of the email campaign" onClick={() => setAddMenu((m) => !m)}><Plus size={14} /> Add a step</button>
           {addMenu ? (
             <>
               <div onClick={() => setAddMenu(false)} style={{ position: "fixed", inset: 0, zIndex: 95 }} />
@@ -722,7 +722,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
 
       {j.schedule?.facts?.length || j.schedule?.lines?.length ? (
         <div style={{ ...card, display: "grid", gap: 8, padding: 12 }} aria-label="When emails go out">
-          <strong style={{ fontSize: 14 }} title="The sending days, hours and speed set under Rules, and what they mean for this journey">When emails go out</strong>
+          <strong style={{ fontSize: 14 }} title="The sending days, hours and speed set under Rules, and what they mean for this email campaign">When emails go out</strong>
           {j.schedule.facts?.length ? (
             <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "minmax(0, 150px) minmax(0, 1fr)", gap: "6px 12px", fontSize: 13, lineHeight: 1.45 }}>
               {j.schedule.facts.map((f) => (
@@ -733,11 +733,11 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
               ))}
             </dl>
           ) : j.schedule.lines.map((line, i) => <div key={i} style={{ fontSize: 13, lineHeight: 1.45 }}>{line}</div>)}
-          <div style={small}>This is an estimate. Each person's exact next send shows under People once the journey is running.</div>
+          <div style={small}>This is an estimate. Each person's exact next send shows under People once the email campaign is running.</div>
         </div>
       ) : null}
       <Fold label="People" title="People" count={j.results.people} forceOpen={adding}
-        hint="Everyone in this journey, with where they are and what happens next. Open to see them, add more or remove someone."
+        hint="Everyone in this email campaign, with where they are and what happens next. Open to see them, add more or remove someone."
         action={<button type="button" aria-expanded={adding} style={btn(false)} title="Add people from one of your lists, or paste their emails" onClick={() => setAdding((a) => !a)}><Plus size={14} /> Add people</button>}>
         {adding ? (
           <div style={{ display: "grid", gap: 8 }}>
@@ -749,7 +749,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
             </label>
             {count ? <div style={{ fontSize: 12.5 }}>{count.error ? count.error : addedText(count)}</div> : null}
             {listId && count && !count.error && count.added ? (
-              <button type="button" style={{ ...btn(true), justifySelf: "start" }} onClick={() => run(async () => { const out = await api.journeyPeople(j.id, { list_id: listId, how_many: 200 }); setListId(""); setCount(null); setAdding(false); return out; }, `Added ${count.added}. Nothing is sent until the journey is running.`)}>Add {count.added}</button>
+              <button type="button" style={{ ...btn(true), justifySelf: "start" }} onClick={() => run(async () => { const out = await api.journeyPeople(j.id, { list_id: listId, how_many: 200 }); setListId(""); setCount(null); setAdding(false); return out; }, `Added ${count.added}. Nothing is sent until the email campaign is running.`)}>Add {count.added}</button>
             ) : null}
             <label style={label}>Or paste people (email, first name, last name, company; one per line)
               <textarea style={{ ...input, minHeight: 70, fontFamily: "monospace" }} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="ann@client.com, Ann, Lee, Client Ltd" />
@@ -776,11 +776,11 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
               ) : null}
               <div style={small}>{p.status === "active" && p.bad_address ? "" : p.status === "active" && p.on_hold ? "Waiting for your choice; their emails are on hold" : p.status === "active" && j.status !== "running" && j.status !== "paused" ? "Queued" : (PERSON_WORDS[p.status] || p.status)}{p.status === "active" && (p.on_hold || p.bad_address) ? "" : p.status === "active" && j.status !== "running" && j.status !== "paused" ? ` · starts when you press Start${j.schedule?.next_opens ? `, first window opens ${j.schedule.next_opens}` : ""}` : p.status === "active" ? ` · step ${p.step} of ${j.steps.length}${p.waiting ? " · waiting on a task or call" : p.next_at ? (new Date(p.next_at) < new Date() ? " · next goes in the next sending window" : ` · next ${when(p.next_at)}`) : ""}` : p.finish_reason ? ` · ${FINISH_WORDS[p.finish_reason] || p.finish_reason}` : ""}</div>
             </div>
-            <button type="button" aria-label={`Remove ${p.email || p.name}`} title="Take this person out of the journey. They get nothing more from it" style={{ ...btn(false), padding: "0 9px" }} onClick={() => run(() => api.journeyRemovePerson(j.id, p.id), `Removed ${p.name || p.email || "them"} from this journey.`)}><X size={14} /></button>
+            <button type="button" aria-label={`Remove ${p.email || p.name}`} title="Take this person out of the email campaign. They get nothing more from it" style={{ ...btn(false), padding: "0 9px" }} onClick={() => run(() => api.journeyRemovePerson(j.id, p.id), `Removed ${p.name || p.email || "them"} from this email campaign.`)}><X size={14} /></button>
           </div>
         ))}
         {people.length > 5 ? <button type="button" style={{ ...btn(false), justifySelf: "start" }} onClick={() => setShowAll((s) => !s)}>{showAll ? "Show fewer" : `Show all ${people.length}`}</button> : null}
-        {!people.length && !adding ? <div style={small}>Nobody yet. Add a list, then start the journey.</div> : null}
+        {!people.length && !adding ? <div style={small}>Nobody yet. Add a list, then start the email campaign.</div> : null}
       </Fold>
 
       <Drawer open={rules} onClose={() => setRules(false)} title="Rules" sub={j.name} avatar={<span aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 10, background: C.surfaceCool, display: "grid", placeItems: "center", color: C.slate }}><SlidersHorizontal size={18} /></span>}>
@@ -839,9 +839,9 @@ function NewJourney({ lists, onCreated, onCancel, onGuided, initialListId }) {
   useEffect(() => { api.journeyTemplates().then((r) => setTemplates(r.templates || [])).catch(() => {}); }, []);
 
   const finish = async (made) => {
-    let note = "Journey made as a draft. Nothing is sent until you start it.";
+    let note = "Email campaign made as a draft. Nothing is sent until you start it.";
     if (listId) {
-      try { await api.journeyPeople(made.id, { list_id: listId, how_many: 200 }); } catch (e) { note = `Journey made, but the people weren't added: ${e.message || "try Add people on its page."}`; }
+      try { await api.journeyPeople(made.id, { list_id: listId, how_many: 200 }); } catch (e) { note = `Email campaign made, but the people weren't added: ${e.message || "try Add people on its page."}`; }
     }
     notice(note);
     onCreated(made.id);
@@ -855,7 +855,7 @@ function NewJourney({ lists, onCreated, onCancel, onGuided, initialListId }) {
   return (
     <div style={{ display: "grid", gap: 14, minWidth: 0 }}>
       <div style={{ ...row, justifyContent: "space-between" }}>
-        <strong style={{ fontSize: 18 }}>New journey</strong>
+        <strong style={{ fontSize: 18 }}>New email campaign</strong>
         <button type="button" style={btn(false)} onClick={onCancel}>Cancel</button>
       </div>
       <Note error>{err}</Note>
@@ -867,10 +867,10 @@ function NewJourney({ lists, onCreated, onCancel, onGuided, initialListId }) {
       </label>
       <div style={{ ...card, display: "grid", gap: 10, padding: 12 }}>
         <strong style={{ fontSize: 14, display: "flex", gap: 6, alignItems: "center" }}><Sparkles size={15} /> Say what it is for and we write it</strong>
-        <textarea aria-label="What the journey is for" style={{ ...input, minHeight: 74, resize: "vertical" }} value={goal} onChange={(e) => setGoal(e.target.value)}
+        <textarea aria-label="What the email campaign is for" style={{ ...input, minHeight: 74, resize: "vertical" }} value={goal} onChange={(e) => setGoal(e.target.value)}
           placeholder="Introduce us to dental practices in Leeds, then ring them if they have not replied" maxLength={600} />
         <div style={row}>
-          <label title={callOk ? "Tick to add a step where the AI phones the person if they have not replied to your emails. Calls use your calling credits, and you review the journey before anything starts." : "Needs the Voice app and a plan. It would add a step where the AI phones people who have not replied to your emails."}
+          <label title={callOk ? "Tick to add a step where the AI phones the person if they have not replied to your emails. Calls use your calling credits, and you review the email campaign before anything starts." : "Needs the Voice app and a plan. It would add a step where the AI phones people who have not replied to your emails."}
             style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, opacity: callOk ? 1 : 0.6, cursor: callOk ? "pointer" : "not-allowed" }}>
             <input type="checkbox" disabled={!callOk} checked={calls && callOk} onChange={(e) => setCalls(e.target.checked)} /> Add a call{callOk ? "" : " (needs Voice)"}
           </label>
@@ -886,7 +886,7 @@ function NewJourney({ lists, onCreated, onCancel, onGuided, initialListId }) {
         <div style={small}>It uses what you wrote in About your business and never invents facts. You review everything before anything is sent.</div>
       </div>
       <div style={{ ...card, display: "grid", gap: 8, padding: 12 }}>
-        <strong style={{ fontSize: 14 }}>Or start from a ready-made journey</strong>
+        <strong style={{ fontSize: 14 }}>Or start from a ready-made email campaign</strong>
         {templates.slice(tpage * 4, tpage * 4 + 4).map((t) => (
           <div key={t.key} style={{ display: "flex", gap: 10, alignItems: "center", padding: "8px 0", borderTop: `1px solid ${C.borderLight}` }}>
             <div style={{ minWidth: 0, flex: 1 }}>
@@ -897,15 +897,15 @@ function NewJourney({ lists, onCreated, onCancel, onGuided, initialListId }) {
           </div>
         ))}
         {templates.length > 4 ? (
-          <div role="navigation" aria-label="More ready-made journeys" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, paddingTop: 8, borderTop: `1px solid ${C.borderLight}`, ...small }}>
-            <button type="button" style={{ ...btn(false), padding: "0 9px" }} aria-label="Previous ready-made journeys" title="Previous" disabled={tpage === 0} onClick={() => setTpage(tpage - 1)}><ChevronLeft size={14} /></button>
+          <div role="navigation" aria-label="More ready-made email campaigns" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, paddingTop: 8, borderTop: `1px solid ${C.borderLight}`, ...small }}>
+            <button type="button" style={{ ...btn(false), padding: "0 9px" }} aria-label="Previous ready-made email campaigns" title="Previous" disabled={tpage === 0} onClick={() => setTpage(tpage - 1)}><ChevronLeft size={14} /></button>
             <span>{tpage * 4 + 1}–{Math.min(templates.length, tpage * 4 + 4)} of {templates.length}</span>
-            <button type="button" style={{ ...btn(false), padding: "0 9px" }} aria-label="Next ready-made journeys" title="Next" disabled={(tpage + 1) * 4 >= templates.length} onClick={() => setTpage(tpage + 1)}><ChevronRight size={14} /></button>
+            <button type="button" style={{ ...btn(false), padding: "0 9px" }} aria-label="Next ready-made email campaigns" title="Next" disabled={(tpage + 1) * 4 >= templates.length} onClick={() => setTpage(tpage + 1)}><ChevronRight size={14} /></button>
           </div>
         ) : null}
       </div>
       <div style={row}>
-        <button type="button" style={btn(false, Boolean(busy))} disabled={Boolean(busy)} onClick={go("blank", () => api.journeyCreate({ name: "New journey", goal: "", steps: [{ channel: "email", subject: "Hello {{company}}", body: "Hi {{first_name}},\n\n" }] }))}>Start from a blank email</button>
+        <button type="button" style={btn(false, Boolean(busy))} disabled={Boolean(busy)} onClick={go("blank", () => api.journeyCreate({ name: "New email campaign", goal: "", steps: [{ channel: "email", subject: "Hello {{company}}", body: "Hi {{first_name}},\n\n" }] }))}>Start from a blank email</button>
         <button type="button" style={{ all: "unset", cursor: "pointer", color: C.cobalt, fontSize: 13, fontWeight: 600 }} onClick={onGuided}>Guided setup with a personal opening line for each person</button>
       </div>
     </div>
@@ -952,7 +952,7 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
   const [narrow, measure] = useNarrow();
 
   const load = useCallback(async () => {
-    try { const r = await api.journeys(); setJourneys(r.journeys || []); setError(""); } catch (e) { setError(e.message || "Couldn't load your journeys."); setJourneys((j) => j || []); }
+    try { const r = await api.journeys(); setJourneys(r.journeys || []); setError(""); } catch (e) { setError(e.message || "Couldn't load your email campaigns."); setJourneys((j) => j || []); }
   }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (initialId) { setSelected(initialId); setCreating(false); } }, [initialId]);
@@ -969,7 +969,7 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
     if (pick) { setSelected(pick.id); setFilter(pick.status === "completed" ? "completed" : pick.status === "draft" ? "draft" : "running"); } else setCreating(true);
   }, [journeys, selected, creating]);
 
-  if (journeys === null) return <Loader compact label="Loading your journeys" />;
+  if (journeys === null) return <Loader compact label="Loading your email campaigns" />;
   const open = (id) => { setCreating(false); setSelected(id); const j = journeys.find((x) => x.id === id); if (j) setFilter(FILTERS.map(([k]) => k).find((k) => inFilter(j, k)) || "running"); load(); };
   const shownJourneys = journeys.filter((j) => inFilter(j, filter));
   const empty = !journeys.length;
@@ -980,21 +980,21 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
       <Note error>{error}</Note>
       {narrow ? (
         <div style={{ ...row, flex: "0 0 auto", flexWrap: "nowrap" }}>
-          <select aria-label="Choose a journey" style={{ ...input, flex: 1, minWidth: 0 }} value={creating ? "" : selected} onChange={(e) => open(e.target.value)}>
-            {creating || !selected ? <option value="">New journey</option> : null}
+          <select aria-label="Choose an email campaign" style={{ ...input, flex: 1, minWidth: 0 }} value={creating ? "" : selected} onChange={(e) => open(e.target.value)}>
+            {creating || !selected ? <option value="">New email campaign</option> : null}
             {journeys.map((j) => <option key={j.id} value={j.id}>{j.name} · {STATUS_WORDS[j.status] || j.status}</option>)}
           </select>
           <button type="button" style={btn(true)} onClick={() => setCreating(true)}><Plus size={14} /> New</button>
         </div>
       ) : (
-      <aside aria-label="Your journeys" style={{ flex: "0 0 270px", minWidth: 0, display: "flex", flexDirection: "column", gap: 8, minHeight: 0 }}>
-        <button type="button" style={{ ...btn(true), width: "100%", justifyContent: "center", textAlign: "center" }} onClick={() => { setCreating(true); }}><Plus size={14} /> New journey</button>
+      <aside aria-label="Your email campaigns" style={{ flex: "0 0 270px", minWidth: 0, display: "flex", flexDirection: "column", gap: 8, minHeight: 0 }}>
+        <button type="button" style={{ ...btn(true), width: "100%", justifyContent: "center", textAlign: "center" }} onClick={() => { setCreating(true); }}><Plus size={14} /> New email campaign</button>
         {/* Plan 13, step 6: the same count tabs as Find Leads and Lists; their counts say how many are running, paused and so on. */}
         {journeys.length ? (
-          <CountTabs label="Show journeys" wrap value={filter} onChange={setFilter}
+          <CountTabs label="Show email campaigns" wrap value={filter} onChange={setFilter}
             tabs={FILTERS.map(([k, w]) => ({ id: k, label: w, count: journeys.filter((j) => inFilter(j, k)).length })).filter((t) => t.id !== "archived" || t.count)} />
         ) : null}
-        <Wheel label="Your journeys: scroll for more">
+        <Wheel label="Your email campaigns: scroll for more">
         {shownJourneys.map((j) => {
           const on = !creating && j.id === selected;
           return (
@@ -1008,7 +1008,7 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
             </button>
           );
         })}
-        {empty ? <div style={small}>No journeys yet.</div> : !shownJourneys.length ? <div style={small}>Nothing {filter === "running" ? "running" : filter === "draft" ? "in draft" : filter === "archived" ? "archived" : "finished"} right now.</div> : null}
+        {empty ? <div style={small}>No email campaigns yet.</div> : !shownJourneys.length ? <div style={small}>Nothing {filter === "running" ? "running" : filter === "draft" ? "in draft" : filter === "archived" ? "archived" : "finished"} right now.</div> : null}
         </Wheel>
       </aside>
       )}

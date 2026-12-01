@@ -1986,7 +1986,7 @@ export function DeveloperApiKeysModal({ open, onClose, inline = false }) {
                   >
                     {[
                       { id: "voice", label: "Voice AI & Calendar Bookings", icon: Phone },
-                      { id: "leads", label: "Leads & email journeys", icon: Users },
+                      { id: "leads", label: "Leads & email campaigns", icon: Users },
                       { id: "social", label: "Social Media Automation", icon: Megaphone },
                     ].map((cat) => {
                       const catEvents = supportedEvents.filter((ev) => getEventService(ev.id) === cat.id);

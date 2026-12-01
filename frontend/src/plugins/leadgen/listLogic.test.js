@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MISSING, bucket, duplicateFlags, missingOf, firstSeen, listStats, openPicks } from "./listLogic";
+import { MISSING, bucket, completenessOf, duplicateFlags, missingOf, firstSeen, listStats, openPicks } from "./listLogic";
 
 const row = (id, extra = {}) => ({ id, name: `Co ${id}`, ...extra });
 const ready = (id, extra = {}) => row(id, {
@@ -127,5 +127,29 @@ describe("what is missing before a company is Ready", () => {
   it("every gap has a label and a next step", () => {
     MISSING.forEach(([key, label, tip]) => { expect(key && label && tip).toBeTruthy(); });
     expect(new Set(MISSING.map(([k]) => k)).size).toBe(MISSING.length);
+  });
+});
+
+describe("completeness counts the checks as well as the details", () => {
+  const full = { pct: 100, have: ["Website", "Phone", "Email", "Address", "Industry", "People", "Size"], missing: [] };
+  it("is 100% only when the company is Ready", () => {
+    const a = ready("a", { completeness: full });
+    expect(completenessOf(a).pct).toBe(100);
+    expect(completenessOf(a).missing).toEqual([]);
+    expect(bucket(a)).toBe("ready");
+  });
+  it("is below 100% when the details are full but a check is missing", () => {
+    const a = ready("b", { completeness: full, phone_screening: null, verification: { verdict: "verified", reasons: ["Our records: Active"], email: { state: "unchecked" } } });
+    const c = completenessOf(a);
+    expect(c.pct).toBeLessThan(100);
+    expect(c.missing).toEqual(expect.arrayContaining(["Register checked live", "Email confirmed", "TPS and CTPS checked"]));
+    expect(bucket(a)).toBe("needs");
+  });
+  it("counts the 7 details and the 4 checks, 11 in all", () => {
+    const c = completenessOf(ready("c", { completeness: full, phone_screening: null }));
+    expect(c.pct).toBe(Math.round((100 * 10) / 11)); // only TPS missing: 10 of 11
+  });
+  it("is null when the server sent no count", () => {
+    expect(completenessOf(row("d"))).toBeNull();
   });
 });

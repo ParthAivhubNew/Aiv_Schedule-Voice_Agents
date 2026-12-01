@@ -35,6 +35,9 @@ export function EnrichmentSourcesModal({ open, onClose, initialData = null }) {
 
   const live = (data?.connectors || []).filter((c) => SHOWN.has(c.status) && c.group !== "yours");
   const groups = byGroup(live, data?.groups);
+  // Sources that exist but are not on for this account (switched off in the company's rules, no key, not in the plan): listed with the reason.
+  const NOT_ON = new Set(["off", "not_connected", "not_in_plan", "no_credit"]);
+  const unavailable = (data?.connectors || []).filter((c) => NOT_ON.has(c.status) && ["keys", "services"].includes(c.group) && (c.provides || []).length);
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="enrichment-modal-title" onClick={onClose}
       style={{ position: "fixed", inset: 0, backgroundColor: "rgba(15, 23, 42, 0.55)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
@@ -51,6 +54,26 @@ export function EnrichmentSourcesModal({ open, onClose, initialData = null }) {
           {error ? <div role="alert" style={{ fontSize: 13, color: "#991B1B" }}>{error}</div> : null}
           {!data && !error ? <div role="status" style={{ fontSize: 13, color: C.slate }}>Loading…</div> : null}
           {data && !groups.length ? <div style={{ fontSize: 13, color: C.slate }}>No source is switched on for your account yet.</div> : null}
+          {unavailable.length ? (
+            <section aria-label="Not switched on">
+              <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", color: C.slate, marginBottom: 8 }}>Not switched on for your account</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {unavailable.map((c) => (
+                  <div key={c.id} style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "10px 12px", border: `1px dashed ${C.border}`, borderRadius: 8, opacity: 0.9 }}>
+                    <Logo name={c.logo} size={28} />
+                    <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span style={{ ...head, fontSize: 13.5, fontWeight: 600, color: C.ink }}>{c.name}</span>
+                        <StatusPill c={c} />
+                      </div>
+                      <div style={{ fontSize: 12.5, color: C.textInk, lineHeight: 1.45 }}>{c.desc}</div>
+                      {c.statusText ? <div style={{ fontSize: 12, color: C.slate }}>{c.statusText}</div> : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
           {groups.map((g) => (
             <section key={g.id} aria-label={g.label}>
               <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", color: C.slate, marginBottom: 8 }}>{g.label}</div>

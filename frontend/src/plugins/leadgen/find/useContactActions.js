@@ -1,5 +1,5 @@
 import { detailMissing } from "../searchGuard";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SOCIAL } from "../PickOptions";
 import { api } from "../../../api/apiClient";
 import { domainOf } from "../accounts/accountsLogic";
@@ -81,7 +81,20 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
   // Enrich contact for many ticked companies at once: the ones not saved yet are saved to Unsorted, then the same cost box as in
   // Lists opens, showing the most it can cost and what comes back. Nothing is charged until the person confirms there.
   const contactCheck = useCompanyCheck({ onToast: store.toast, reload: store.reload });
+  const enrichPairs = useRef({}); // see getContacts
+  const appliedJob = useRef("");
+  // When an Enrich run ends and the saved companies are reloaded, the rows on screen take what was found: before this they kept showing their old, empty values.
+  useEffect(() => {
+    const job = contactCheck.job;
+    if (!job || job.status === "running" || appliedJob.current === job.job_id) return;
+    const pairs = enrichPairs.current || {};
+    const now = store.accounts.filter((a) => pairs[a.id]);
+    if (!now.length) return;
+    appliedJob.current = job.job_id;
+    now.forEach((a) => applyCompany(pairs[a.id], { ...(a.phone ? { phone: a.phone } : {}), ...(a.email ? { email: a.email } : {}), ...(a.website ? { website: a.website } : {}) }));
+  }, [contactCheck.job, store.accounts]); // eslint-disable-line react-hooks/exhaustive-deps
   const [checking, setChecking] = useState(null);
+  const [lastRun, setLastRun] = useState(null); // { ids } of the last Enrich run, so more data sources can be added to it
   const [preparing, setPreparing] = useState(false);
   // A detail the register holds but we haven't shown yet (c.closed) is not missing: Reveal shows it, free. Enrich contact is only for what we have nowhere.
   const missingDetail = detailMissing;
@@ -98,6 +111,9 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
       }
       const pool = [...fresh, ...store.accounts];
       const ids = [...new Set(list.map((c) => savedOf(c, pool)).filter(Boolean).map((a) => a.id))];
+      const pairs = {}; // saved company id -> the row on screen it came from, so the row can take the new values when the run ends
+      list.forEach((c) => { const a = savedOf(c, pool); if (a) pairs[a.id] = c.id; });
+      enrichPairs.current = pairs;
       if (ids.length) setChecking({ ids });
       else store.toast("Couldn't get these companies ready. Try again.");
     } finally {
@@ -121,5 +137,5 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
     if (rows.length) call.open({ kind: "selected", ids: [...new Set(rows.map((r) => r.id))], name: `${rows.length.toLocaleString()} ${rows.length === 1 ? "company" : "companies"} from your search` });
     else store.toast("Couldn't save these companies for calling. Try again.");
   };
-  return { applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, getContacts, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
+  return { applyCompany, call, callAll, callOne, canCall, checking, lastRun, setLastRun, contactCheck, findSite, getContacts, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
 }

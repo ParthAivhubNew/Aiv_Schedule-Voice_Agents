@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addedText, blankStep, blockers, headline, moveStep, opensNote, planWords, rateText, resultsBar, stepLine, stepTable, stepsForSave, waitText, withTag } from "./journeyLogic";
 
-describe("what a journey's steps say", () => {
+describe("what an email campaign's steps say", () => {
   it("describes the wait before each step", () => {
     expect(waitText({}, 0)).toBe("First step");
     expect(waitText({ delay_days: 3 }, 1)).toBe("After 3 days");
@@ -18,7 +18,7 @@ describe("what a journey's steps say", () => {
   });
 });
 
-describe("the numbers under a journey's name", () => {
+describe("the numbers under an email campaign's name", () => {
   it("says only what is not zero", () => {
     expect(headline({ people: 40, in_progress: 34, by_status: { replied: 5, booked: 0 } }, 2)).toBe("34 in progress · 5 replied · 2 tasks for you");
     expect(headline({ people: 0, in_progress: 0, by_status: {} }, 0)).toBe("Nobody in it yet");

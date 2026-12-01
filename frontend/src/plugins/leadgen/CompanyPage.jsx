@@ -347,8 +347,8 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
               </>
             ) : <div style={small}>Not saved yet. Save it to keep notes, lists and a history.</div>}
             {c.journeys.length ? c.journeys.map((j) => (
-              <button key={j.id} type="button" title={`Open the journey ${j.name}`} style={{ all: "unset", cursor: "pointer", fontSize: 13, color: C.cobalt }} onClick={() => onOpenJourney?.(j.id)}>{j.name} <span style={small}>· {j.person_status === "active" ? `step ${j.step}` : j.person_status}</span></button>
-            )) : c.saved ? <div style={small}>Not in any journey.</div> : null}
+              <button key={j.id} type="button" title={`Open the email campaign ${j.name}`} style={{ all: "unset", cursor: "pointer", fontSize: 13, color: C.cobalt }} onClick={() => onOpenJourney?.(j.id)}>{j.name} <span style={small}>· {j.person_status === "active" ? `step ${j.step}` : j.person_status}</span></button>
+            )) : c.saved ? <div style={small}>Not in any email campaign.</div> : null}
           </Facts>
         </aside>
 
@@ -414,7 +414,7 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
                   <span style={{ ...small, width: 56, flexShrink: 0 }}>{a.when}</span>
                   <span style={{ fontSize: 13.5, minWidth: 0, overflowWrap: "anywhere" }}><strong>{KIND_WORDS[a.kind] || a.kind}</strong> · {a.summary}</span>
                 </div>
-              )) : <div style={small}>{c.saved ? "Nothing has happened yet. Add it to an email journey with the button at the bottom." : "Save this company first with Save at the bottom. Then you can call, email and book meetings from here, and everything that happens shows on its timeline."}</div>}
+              )) : <div style={small}>{c.saved ? "Nothing has happened yet. Add it to an email campaign with the button at the bottom." : "Save this company first with Save at the bottom. Then you can call, email and book meetings from here, and everything that happens shows on its timeline."}</div>}
             </Collapsible>
           </TabPanel>
         </main>

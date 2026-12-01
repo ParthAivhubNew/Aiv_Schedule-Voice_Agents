@@ -63,7 +63,7 @@ _ROUTES = [
     (r"^/leads/ask", "AI Assistant (Leads)"),
     (r"^/leads/", "Leads"),
     (r"^/email|^/outreach", "Email outreach"),
-    (r"^/journeys", "Journeys"),
+    (r"^/journeys", "Email campaigns"),
     (r"^/v1", "Partner API"),
 ]
 

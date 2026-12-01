@@ -88,7 +88,7 @@ export const troubleshootingDoc = {
             ["“High bounce rate (2.0% or more) over past 7 days.”", "Bounces went over 2% so the mailbox was paused automatically to protect your domain.", "Fix the list first, then restart sending."],
           ],
         },
-        p("“Pause sending” stops everything the mailbox sends, both warm-up and journeys, until you start it again. Nobody loses their place in a journey. If a journey's first step does not go out at once, it goes at the next sending window."),
+        p("“Pause sending” stops everything the mailbox sends, both warm-up and email campaigns, until you start it again. Nobody loses their place in an email campaign. If an email campaign's first step does not go out at once, it goes at the next sending window."),
         p("If emails say “skipped” in a workflow, the log shows the reason. A workflow's email step also needs the Leads plan."),
       ],
     },

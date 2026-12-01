@@ -77,19 +77,19 @@ describe("counts and score", () => {
   });
 });
 
-describe("journey words", () => {
+describe("email campaign words", () => {
   it("says where the company is", () => {
-    expect(journeyLine(null)).toBe("Not in a journey yet");
-    expect(journeyLine({ name: "Intro", status: "running", person_status: "active", step: 2, steps_total: 4 })).toBe("In journey: Intro · step 2 of 4");
-    expect(journeyLine({ name: "Intro", status: "draft", person_status: "active", step: 1 })).toBe("In journey: Intro · step 1, journey not started");
-    expect(journeyLine({ name: "Intro", status: "running", person_status: "replied" })).toBe("In journey: Intro · replied");
+    expect(journeyLine(null)).toBe("Not in an email campaign yet");
+    expect(journeyLine({ name: "Intro", status: "running", person_status: "active", step: 2, steps_total: 4 })).toBe("In email campaign: Intro · step 2 of 4");
+    expect(journeyLine({ name: "Intro", status: "draft", person_status: "active", step: 1 })).toBe("In email campaign: Intro · step 1, email campaign not started");
+    expect(journeyLine({ name: "Intro", status: "running", person_status: "replied" })).toBe("In email campaign: Intro · replied");
   });
   it("lists steps and status for the menu", () => {
     expect(journeyOption({ step_count: 3, status: "running" })).toBe("3 steps · running");
     expect(journeyOption({ step_count: 1, status: "draft" })).toBe("1 step · not started");
   });
   it("says what happens after adding", () => {
-    expect(addedMessage("Acme", { journey: "Intro", status: "running" })).toBe("Added Acme to Intro. Step 1 goes out at the journey's next sending time.");
-    expect(addedMessage("Acme", { journey: "Intro", status: "draft" })).toMatch(/Nothing is sent until you start the journey/);
+    expect(addedMessage("Acme", { journey: "Intro", status: "running" })).toBe("Added Acme to Intro. Step 1 goes out at the email campaign's next sending time.");
+    expect(addedMessage("Acme", { journey: "Intro", status: "draft" })).toMatch(/Nothing is sent until you start the email campaign/);
   });
 });

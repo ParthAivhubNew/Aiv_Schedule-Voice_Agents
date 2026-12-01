@@ -21,4 +21,4 @@ def test_screen_is_one_short_line():
 
 
 def test_leads_endpoint_model_keeps_workspace():
-    assert AskIn(message="hi", workspace={"screen": "Journeys"}).workspace == {"screen": "Journeys"}
+    assert AskIn(message="hi", workspace={"screen": "Email campaigns"}).workspace == {"screen": "Email campaigns"}

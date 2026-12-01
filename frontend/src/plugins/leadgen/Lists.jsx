@@ -197,7 +197,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
           {open ? (
             <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!withEmail.length} onClick={() => onCampaign(open.id)}
               title={withEmail.length ? "" : "None of these companies has an email yet. Use Enrich contact first."}>
-              <Megaphone size={14} /> Start journey
+              <Megaphone size={14} /> Start email campaign
             </button>
           ) : null}
           <button
@@ -253,7 +253,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <div style={{ ...muted, flex: "1 1 280px" }}>Every search you save and every file you import becomes a list. Open a list to check and improve it, fix what is wrong, then start a journey on it.</div>
+        <div style={{ ...muted, flex: "1 1 280px" }}>Every search you save and every file you import becomes a list. Open a list to check and improve it, fix what is wrong, then start an email campaign on it.</div>
         <button
           type="button"
           className="ui-btn ui-btn--secondary ui-btn--sm"

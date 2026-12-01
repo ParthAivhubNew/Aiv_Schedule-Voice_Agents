@@ -18,7 +18,7 @@ export const leadsBusinessDoc = {
         },
         {
           type: "paragraph",
-          text: "If the basics are empty, the \"Write the emails with AI\" button and the \"Improve with AI\" buttons are switched off, and the AI cannot write a journey for you. The page tells you what is still needed.",
+          text: "If the basics are empty, the \"Write the emails with AI\" button and the \"Improve with AI\" buttons are switched off, and the AI cannot write an email campaign for you. The page tells you what is still needed.",
         },
         {
           type: "callout",
@@ -57,7 +57,7 @@ export const leadsBusinessDoc = {
           type: "callout",
           tone: "warning",
           title: "Registered name and postal address",
-          text: "A journey with email steps will not start until the registered company name and the postal address are filled in. UK rules need every marketing email to say who sent it and where to write to them.",
+          text: "An email campaign with email steps will not start until the registered company name and the postal address are filled in. UK rules need every marketing email to say who sent it and where to write to them.",
         },
       ],
     },
@@ -107,11 +107,11 @@ export const leadsBusinessDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "The AI Assistant reads the profile to find companies that fit, to write draft journeys and to explain why a company suits you. If the profile is thin, a \"Customize your AI\" line in the assistant suggests what to add. The assistant can also fill the basics in for you. In its start screen, \"Tell me about your business\" takes your website address, \"Read it\" fills in the company name, what you sell, who buys it, your main offer and how you speak, and \"Save\" keeps it.",
+          text: "The AI Assistant reads the profile to find companies that fit, to write draft email campaigns and to explain why a company suits you. If the profile is thin, a \"Customize your AI\" line in the assistant suggests what to add. The assistant can also fill the basics in for you. In its start screen, \"Tell me about your business\" takes your website address, \"Read it\" fills in the company name, what you sell, who buys it, your main offer and how you speak, and \"Save\" keeps it.",
         },
         {
           type: "paragraph",
-          text: "The email writer reads the profile in the journey setup. \"Write the emails with AI\" writes the whole sequence from the profile and from what the list has in common. \"Anything to add?\" takes one extra instruction. The \"Improve with AI\" buttons, \"Shorter\", \"Softer ask\", \"More formal\", \"Clearer\" and \"Your own...\", change one email. Writing is limited each day, and the screen tells you when you reach it.",
+          text: "The email writer reads the profile in the email campaign setup. \"Write the emails with AI\" writes the whole sequence from the profile and from what the list has in common. \"Anything to add?\" takes one extra instruction. The \"Improve with AI\" buttons, \"Shorter\", \"Softer ask\", \"More formal\", \"Clearer\" and \"Your own...\", change one email. Writing is limited each day, and the screen tells you when you reach it.",
         },
         {
           type: "paragraph",

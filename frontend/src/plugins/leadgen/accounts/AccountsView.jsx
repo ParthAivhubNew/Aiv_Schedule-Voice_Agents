@@ -28,7 +28,8 @@ import { byFit } from "../fitLogic";
 import { CARDS_CSS, useNarrow } from "../cardsLayout";
 import { SearchField } from "../../../components/SearchField";
 import { displayName, legalTag } from "../companyLogic";
-import { MISSING, bucket, duplicateFlags, FLAG_WORDS, firstSeen, missingOf, openPicks } from "../listLogic";
+import { MISSING, bucket, completenessOf, duplicateFlags, FLAG_WORDS, firstSeen, missingOf, openPicks } from "../listLogic";
+import { AccountAvatar } from "../FindLeadsParts";
 import { SelectionBar } from "../FindLeadsParts";
 import { originKey, originOptions } from "../originLabels";
 import { EmptyState } from "../../../app/ui";
@@ -67,6 +68,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const [tpsOnly, setTpsOnly] = useState(false); // the "TPS checked" pill: only companies whose phone has a TPS/CTPS result
   const [fromSource, setFromSource] = useState(""); // the "Data from" select: one source key, "" = any
   const [fromOrigin, setFromOrigin] = useState(""); // the "Came from" select: one origin key (Find Leads, your file...), "" = any
+  const [lastCheck, setLastCheck] = useState(null); // { ids, mode } of the last check started here
   const [missingSel, setMissingSel] = useState([]); // keys of MISSING ticked under the Not ready tab: a company must have every one
   const [viewOnly, setViewOnly] = useState(""); // "" | "now" | "new": only the companies being checked now, or the latest run's
   const [picksOnly, setPicksOnly] = useState(() => { try { const go = sessionStorage.getItem("aivhub_open_picks") === "1"; if (go) sessionStorage.removeItem("aivhub_open_picks"); return go; } catch { return false; } }); // the bell's Review opens here
@@ -188,7 +190,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const deleteTicked = async () => {
     const n = pickedIds.length;
     if (!n) return;
-    if (!(await askConfirm({ title: `Delete ${n.toLocaleString()} ${n === 1 ? "company" : "companies"}?`, body: "They are removed from your saved companies, every list and any journey they are in. This can't be undone.", confirm: `Delete ${n.toLocaleString()}`, danger: true }))) return;
+    if (!(await askConfirm({ title: `Delete ${n.toLocaleString()} ${n === 1 ? "company" : "companies"}?`, body: "They are removed from your saved companies, every list and any email campaign they are in. This can't be undone.", confirm: `Delete ${n.toLocaleString()}`, danger: true }))) return;
     const never = await askConfirm({ title: "Also stop anyone contacting them?", body: "Add their emails and phone numbers to your do-not-contact list, for an erasure request. Press Cancel to delete without blocking them.", confirm: "Yes, block them" });
     try {
       const out = await api.deleteLeadAccounts(pickedIds, Boolean(never));
@@ -242,7 +244,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const startCampaign = async () => {
     const withEmail = pickedIds.filter((id) => emailFor(base.find((a) => a.id === id) || {})?.text);
     if (!withEmail.length) { store.toast("None of the ticked companies has an email yet. Use Enrich contact first."); return; }
-    const name = await askText({ title: `Start a journey on ${withEmail.length.toLocaleString()} ${withEmail.length === 1 ? "company" : "companies"}`, label: "Name the list they go in", initial: `Journey ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`, confirm: "Continue", maxLength: 80 });
+    const name = await askText({ title: `Start an email campaign on ${withEmail.length.toLocaleString()} ${withEmail.length === 1 ? "company" : "companies"}`, label: "Name the list they go in", initial: `Email campaign ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`, confirm: "Continue", maxLength: 80 });
     if (!name) return;
     try {
       let r;
@@ -281,6 +283,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
       ) : null}
       {tpsOnly ? <TpsNote /> : null}
       <CheckProgress check={check} pendingCount={pendingCount} onFilter={(k) => focusFilter(`v_${k}`)} onNothing={() => focusFilter("nothing")}
+        onMore={(job) => lastCheck && setChecking({ ids: lastCheck.ids, mode: lastCheck.mode || "contacts", alreadyUsed: job.selected || null })}
         onRecheck={() => setChecking({ ids: base.filter((a) => a.verification?.pending_registry).map((a) => a.id), pendingOnly: true })} />
 
       {/* On a wide screen the card fills the window: the search, filters, tabs and column headings stay put and only the rows scroll under them. */}
@@ -346,9 +349,9 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
         ) : null}
         {filtersOn.length ? <div style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}` }}><FilterChips chips={filtersOn} onClearAll={clearFilters} /></div> : null}
         <SelectionBar count={pickedIds.length} label={pickedWord} onClear={sel.clear}>
-          {pickedLacking.length ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={check.job?.status === "running"}
+          {pickedIds.length ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={check.job?.status === "running"}
             title="Look for the emails and phone numbers these companies are missing. You see the most it can cost first"
-            onClick={() => setChecking({ ids: [...pickedLacking].sort((x, y) => shownIds.indexOf(x) - shownIds.indexOf(y)), pendingOnly: false, mode: "contacts" })}>
+            onClick={() => setChecking({ ids: [...pickedIds].sort((x, y) => shownIds.indexOf(x) - shownIds.indexOf(y)), pendingOnly: false, mode: "contacts" })}>
             <ShieldCheck size={14} /> Enrich contact
           </button> : null}
           {pickedOnFile.length ? (
@@ -359,7 +362,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
             <ShieldCheck size={14} /> Check TPS/CTPS
           </button>
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!listsStore} onClick={() => setListing(true)}
-            title="Group these companies in a named list, ready for a journey">
+            title="Group these companies in a named list, ready for an email campaign">
             Add to list
           </button>
           <CallButton label="Call" lockedLabel="Call · add Voice"
@@ -372,8 +375,8 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
             </button>
           ) : null}
           {onCampaign && !listId ? (
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!listsStore} title="Put the ticked companies in a list and start an email journey on it" onClick={startCampaign}>
-              <Megaphone size={14} /> Start journey
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!listsStore} title="Put the ticked companies in a list and start an email campaign on it" onClick={startCampaign}>
+              <Megaphone size={14} /> Start email campaign
             </button>
           ) : null}
           {canExport ? (
@@ -382,7 +385,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
             </button>
           ) : null}
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ color: C.red }} onClick={deleteTicked}
-            title="Delete the ticked companies for good. They leave every list and journey.">
+            title="Delete the ticked companies for good. They leave every list and email campaign.">
             Delete
           </button>
         </SelectionBar>
@@ -460,7 +463,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                 {showing("phone") ? <th title="The number you saved, or one research found. A tick means the phone network confirmed it">Phone</th> : null}
                 {showing("email") ? <th title="The email you saved, or one research found">Email</th> : null}
                 {showing("contact") ? <th title="The person to write to">Contact</th> : null}
-                {showing("stage") ? <th title="Where this company is in your journey with them, and how likely it is to answer">Stage</th> : null}
+                {showing("stage") ? <th title="Where this company is in your email campaign with them, and how likely it is to answer">Stage</th> : null}
                 {showing("quality") ? <th>Complete</th> : null}
                 {showing("check") ? <th>Check</th> : null}
                 {showing("website") ? <th title="The company's own website">Website</th> : null}
@@ -474,7 +477,10 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                   boxShadow: stateOf(a) === "now" ? `inset 3px 0 0 ${C.cobalt}` : stateOf(a) === "new" ? `inset 3px 0 0 ${C.success}` : undefined }}>
                   <td style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}><label className="row-tick" title="Select this company"><input type="checkbox" checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} aria-label={`Select ${a.name}`} /></label></td>
                   <td>
-                    <button type="button" title={a.name} onClick={() => onOpen(a)} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5, display: "inline-block", maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}>{displayName(a.name)}</button>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, verticalAlign: "bottom" }}>
+                      <AccountAvatar a={a} size={26} />
+                      <button type="button" title={a.name} onClick={() => onOpen(a)} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5, display: "inline-block", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}>{displayName(a.name)}</button>
+                    </span>
                     {a.excluded ? <span title={a.excluded} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.red, border: `1px solid ${C.red}`, borderRadius: 6, padding: "0 5px" }}>Excluded</span> : null}
                     {a.favourite || a.pinned ? <span title="Pinned favourite" style={{ color: C.warningBright, marginLeft: 5 }}>★</span> : null}
                     {a.registration_number ? <span title="Verified registration" style={{ color: C.success, marginLeft: 4, fontWeight: 700 }}>✓</span> : null}
@@ -536,7 +542,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                       {a.connection?.last_call_outcome ? <div style={{ ...muted, fontSize: 11.5 }}>Last call: {String(a.connection.last_call_outcome).replace(/_/g, " ")}</div> : null}
                     </td>
                   ) : null}
-                  {showing("quality") ? <td>{a.completeness ? <Completeness c={a.completeness} /> : wasLookedUp(a) ? <QualityBar found={a.found} /> : <span style={{ color: C.slateLight }}>—</span>}</td> : null}
+                  {showing("quality") ? <td>{a.completeness ? <Completeness c={completenessOf(a)} /> : wasLookedUp(a) ? <QualityBar found={a.found} /> : <span style={{ color: C.slateLight }}>—</span>}</td> : null}
                   {showing("check") ? (
                     <td style={{ width: 240, maxWidth: 240 }}>
                       <VerdictBadge verification={a.verification} withWhy
@@ -596,7 +602,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
         ) : null}
       </div>
       {checking ? (
-        <CheckDialog ids={checking.ids} pendingOnly={checking.pendingOnly} mode={checking.mode} onStart={check.start} onClose={() => setChecking(null)} />
+        <CheckDialog ids={checking.ids} pendingOnly={checking.pendingOnly} mode={checking.mode} alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastCheck({ ids: b.ids, mode: checking.mode }); return check.start(b); }} onClose={() => setChecking(null)} />
       ) : null}
       {listing && listsStore ? <AddToListDialog ids={pickedIds} listsStore={listsStore} onToast={store.toast} onClose={() => setListing(false)} /> : null}
       {tpsNumbers ? <TpsCheckDialog numbers={tpsNumbers} wallet="leadgen" onClose={() => setTpsNumbers(null)} onDone={() => store.reload()} /> : null}

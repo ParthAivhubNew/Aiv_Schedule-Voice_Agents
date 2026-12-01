@@ -141,13 +141,13 @@ async def test_a_saved_company_shows_its_stage_lists_journeys_and_activity(clien
         db.add(LeadAccount(id="ld_cp", name="Bright Cafe Ltd", email="ann@bright.co.uk", stage="interested", business_record_id="br_t1"))
         await db.commit()
         await LL.put_in_list(db, "", "Leeds cafes", ["ld_cp"])
-        camp = await J.create(db, name="Cafes journey", steps=[{"channel": "email", "subject": "Hi", "body": "Hello"}], mailbox_ids=[])
+        camp = await J.create(db, name="Cafes email campaign", steps=[{"channel": "email", "subject": "Hi", "body": "Hello"}], mailbox_ids=[])
         db.add(EmailEnrollment(id="en_cp", campaign_id=camp.id, lead_id="ld_cp", email="ann@bright.co.uk", status="active", current_step=1))
         db.add(ContactEvent(id="ev_cp", lead_id="ld_cp", kind="call", summary="Spoke to them", at=datetime.utcnow()))
         await db.commit()
     c = (await client.get("/api/leads/companies/br_t1/profile")).json()["company"]
     assert c["saved"] and c["stage"] == "interested" and c["lists"] == ["Leeds cafes"]
-    assert [(j["name"], j["person_status"]) for j in c["journeys"]] == [("Cafes journey", "active")] and c["activity"][0]["summary"] == "Spoke to them"
+    assert [(j["name"], j["person_status"]) for j in c["journeys"]] == [("Cafes email campaign", "active")] and c["activity"][0]["summary"] == "Spoke to them"
 
 
 async def _false():
@@ -157,7 +157,7 @@ async def _false():
 @pytest.mark.db
 async def test_adding_a_company_to_a_journey_saves_it_and_picks_the_person_to_write_to(client, db):
     with org_scope("org_default"):
-        camp = await J.create(db, name="Cafes journey", steps=[{"channel": "email", "subject": "Hi {{company}}", "body": "Hello {{first_name}}"}], mailbox_ids=[])
+        camp = await J.create(db, name="Cafes email campaign", steps=[{"channel": "email", "subject": "Hi {{company}}", "body": "Hello {{first_name}}"}], mailbox_ids=[])
         await db.commit()
         cid = camp.id
     db.add(_biz(email="hello@bright.co.uk", officers=[{"name": "LEE, Ann", "role": "director", "appointed_on": "2020-01-05", "v": 2}]))
@@ -165,13 +165,13 @@ async def test_adding_a_company_to_a_journey_saves_it_and_picks_the_person_to_wr
     await db.commit()
     ok = await client.post("/api/leads/companies/br_t1/add-to-journey", json={"journey_id": cid})
     assert ok.status_code == 200, ok.text
-    assert ok.json() == {"added": 1, "journey": "Cafes journey"}
+    assert ok.json() == {"added": 1, "journey": "Cafes email campaign"}
     with org_scope("org_default"):
         lead = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == "br_t1"))).scalars().first()
         enr = (await db.execute(select(EmailEnrollment).where(EmailEnrollment.campaign_id == cid))).scalars().first()
         assert lead is not None and enr.lead_id == lead.id and (enr.first_name, enr.last_name) == ("Ann", "Lee") and enr.email == "hello@bright.co.uk"
     again = await client.post("/api/leads/companies/br_t1/add-to-journey", json={"journey_id": cid})
-    assert again.status_code == 400 and "already in that journey" in again.json()["detail"]
+    assert again.status_code == 400 and "already in that email campaign" in again.json()["detail"]
     nomail = await client.post("/api/leads/companies/br_noemail/add-to-journey", json={"journey_id": cid})
     assert nomail.status_code == 400 and "no email address" in nomail.json()["detail"]
     assert (await client.post("/api/leads/companies/br_t1/add-to-journey", json={"journey_id": "nope"})).status_code == 404

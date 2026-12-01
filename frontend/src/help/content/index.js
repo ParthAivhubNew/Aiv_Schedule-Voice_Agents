@@ -42,7 +42,7 @@ export const DOCS_TREE = [
     children: [
       { id: "leads-find", label: "Find leads", doc: leadsFindDoc },
       { id: "leads-lists", label: "Lists", doc: leadsListsDoc },
-      { id: "leads-journeys", label: "Journeys", doc: leadsJourneysDoc },
+      { id: "leads-journeys", label: "Email campaigns", doc: leadsJourneysDoc },
       { id: "leads-mail", label: "Mail", doc: leadsMailDoc },
       { id: "leads-forms", label: "Forms", doc: leadsFormsDoc },
       { id: "leads-assistant", label: "AI Assistant", doc: leadsAssistantDoc },

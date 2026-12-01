@@ -24,7 +24,7 @@ export function ResultsCard({
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave },
-  contacts: { reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, preparing, call, callAll, saveOne, openCo, setOpenCo },
+  contacts: { reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
   onSetIcp,
   controls,
   more,
@@ -202,11 +202,11 @@ export function ResultsCard({
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Save the ticked companies to your Unsorted list" onClick={() => bulkSave("Unsorted")}><Plus size={14} /> Save {sel.count.toLocaleString()}</button>
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Put the ticked companies in a list you name" onClick={async () => { const name = await askList({ title: `Add ${pickedRows.length.toLocaleString()} ${pickedRows.length === 1 ? "company" : "companies"} to a list`, confirm: "Add" }); if (name) bulkSave(name); }}><List size={14} /> Add to list</button>
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Put the ticked companies in your Favourites list" onClick={() => bulkSave(FAVOURITES)}><Star size={14} /> Favourite</button>
-            {pickedRows.some(missingDetail) ? (
+            {pickedRows.length ? (
               <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={preparing || contactCheck.job?.status === "running"}
                 title="Look for the website, phone and email these companies are missing. You see the most it can cost, and what you get, before anything is charged"
-                onClick={() => getContacts(pickedRows.filter(missingDetail))}>
-                <ShieldCheck size={14} /> {preparing ? "Getting ready…" : `Enrich contact (${pickedRows.filter(missingDetail).length.toLocaleString()})`}
+                onClick={() => getContacts(pickedRows)}>
+                <ShieldCheck size={14} /> {preparing ? "Getting ready…" : `Enrich contact (${pickedRows.length.toLocaleString()})`}
               </button>
             ) : null}
             {pickedRows.some((c) => Object.keys(c.closed || {}).length) ? (
@@ -215,8 +215,9 @@ export function ResultsCard({
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!pickedRows.some((c) => c.phone)} title="Save them and have your AI caller phone the ones with a number" onClick={() => callAll(pickedRows)}>Call</button>
             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Hide the ticked companies from this search" onClick={() => { const n = pickedRows.length; pickedRows.forEach(removeCompany); sel.clear(); notice(`Hid ${n.toLocaleString()} ${n === 1 ? "company" : "companies"} from this search.`); }}><X size={14} /> Remove</button>
           </SelectionBar>
-          <CheckProgress check={contactCheck} pendingCount={0} onRecheck={() => {}} onFilter={() => {}} />
-          {checking ? <CheckDialog ids={checking.ids} mode="contacts" onStart={(...a) => { sel.clear(); return contactCheck.start(...a); }} onClose={() => setChecking(null)} /> : null}
+          <CheckProgress check={contactCheck} pendingCount={0} onRecheck={() => {}} onFilter={() => {}}
+            onMore={(job) => lastRun && setChecking({ ids: lastRun.ids, alreadyUsed: job.selected || null })} />
+          {checking ? <CheckDialog ids={checking.ids} mode="contacts" alreadyUsed={checking.alreadyUsed} onStart={(b) => { sel.clear(); setLastRun({ ids: b.ids }); return contactCheck.start(b); }} onClose={() => setChecking(null)} /> : null}
           {inArea ? (
             <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 14px", borderBottom: `1px solid ${C.border}` }}>
               <MapIcon size={14} aria-hidden="true" /> <span>Showing the {companies.length.toLocaleString()} {companies.length === 1 ? "company" : "companies"} the map found.</span>

@@ -10,7 +10,7 @@ export const leadsFormsDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "An inbound form is a short web form that visitors fill in. It asks for a name and an email, plus anything else you add. Each answer with a working email address becomes a company in your leads and lands in the list you choose. From there it can join a journey like any other lead.",
+          text: "An inbound form is a short web form that visitors fill in. It asks for a name and an email, plus anything else you add. Each answer with a working email address becomes a company in your leads and lands in the list you choose. From there it can join an email campaign like any other lead.",
         },
         {
           type: "paragraph",
@@ -155,11 +155,11 @@ export const leadsFormsDoc = {
     },
     {
       id: "personal-links-in-emails",
-      heading: "Personal links in journey emails",
+      heading: "Personal links in email campaign emails",
       blocks: [
         {
           type: "paragraph",
-          text: "In a journey email step you can add \"Send a form in this email\" and pick \"Insert form link\". This puts a tag such as {{form_link:ID}} into the email. When the email is sent, each person gets their own link to the form. It is only offered for published forms. If a form is not published when the email is due, no link is written, so nobody gets a broken one.",
+          text: "In an email campaign email step you can add \"Send a form in this email\" and pick \"Insert form link\". This puts a tag such as {{form_link:ID}} into the email. When the email is sent, each person gets their own link to the form. It is only offered for published forms. If a form is not published when the email is due, no link is written, so nobody gets a broken one.",
         },
         {
           type: "paragraph",
@@ -173,7 +173,7 @@ export const leadsFormsDoc = {
             "It allows one answer per person per link. A second try shows \"This form has already been sent from this link. Thank you.\"",
             "It skips the work-email and allowed-domain rules, because the email came from you.",
             "The answer is saved onto the lead the email was sent to, filling only details that are empty, and it needs no review.",
-            "It ends their journey, unless you switched off \"Send back a form\" in the journey's rules.",
+            "It ends their email campaign, unless you switched off \"Send back a form\" in the email campaign's rules.",
           ],
         },
         {

@@ -126,6 +126,31 @@ async def readiness() -> Dict[str, Any]:
             "phone": bool(platform_key())}
 
 
+_FINDER_IDS = {"key_apollo": "apollo"}  # a source id from the sources list -> the finder's own id
+
+
+def apply_selection(ready: Dict[str, Any], selected: Optional[List[str]]) -> Dict[str, Any]:
+    """The run's readiness with only the ticked sources left on. None means nothing was ticked or unticked: every source that is on is used.
+    Ids are the ones GET /leads/checks/sources lists."""
+    if selected is None:
+        ready["only_finders"] = None
+        return ready
+    chosen = set(selected)
+    if "companies_house" not in chosen:
+        ready["sources"] = []
+        ready["registry"] = False
+    if "key_google_places" not in chosen:
+        ready["deep"] = False
+    if "telnyx_lookup" not in chosen:
+        ready["phone"] = False
+    finders = [f for f in (ready.get("finders") or []) if f in chosen or any(_FINDER_IDS.get(i) == f for i in chosen)]
+    ready["finders"] = finders
+    ready["only_finders"] = finders
+    ready["email"] = bool(finders)
+    ready["web_on"] = "key_tavily" in chosen
+    return ready
+
+
 def run_sources(ready: Dict[str, Any], options: Dict[str, Any]) -> List[Dict[str, str]]:
     """The places this run really asks, in the order a company meets them, named for the screen. Only what can run now is listed,
     so the count shown to the person is the true number of sources being checked."""
@@ -145,8 +170,9 @@ def run_sources(ready: Dict[str, Any], options: Dict[str, Any]) -> List[Dict[str
     return out
 
 
-async def estimate(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False) -> Dict[str, Any]:
-    ready = await readiness()
+async def estimate(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None) -> Dict[str, Any]:
+    ready = apply_selection(await readiness(), selected)
+    include_web = include_web and ready.get("web_on", True)
     rates = await credit.rates(db)
     with_contact = sum(1 for a in accounts if len((a.contact_name or "").split()) >= 2)
     web_rows = (len(accounts) if web_all else sum(1 for a in accounts if not a.researched_at)) if include_web else 0  # Enrich contact searches again even where a search ran before
@@ -160,7 +186,7 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
             "rates": {i: rates[i]["credits"] for i in ("check_registry", "google_deep_search", "check_email", "lead_lookup", "lead_phone_check", "lead_social") if i in rates}}
 
 
-async def start(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False) -> Dict[str, Any]:
+async def start(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None) -> Dict[str, Any]:
     """Hold the credits and start the run. Returns {error} when it can't start."""
     org = current_org()
     pointer = await _read(_latest_key(org))
@@ -170,7 +196,7 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
             return {"error": "A check is already running. Let it finish or cancel it first."}
     if not accounts:
         return {"error": "Pick at least one company to check."}
-    est = await estimate(db, accounts, include_email, include_web, include_phone, include_social, web_all)
+    est = await estimate(db, accounts, include_email, include_web, include_phone, include_social, web_all, selected)
     job_id = f"chk_{uuid.uuid4().hex[:12]}"
     held = []
     for step, item, label in _STEPS:
@@ -182,12 +208,14 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
         await db.rollback()
         return {"error": why}
     await db.commit()
-    ready = await readiness()
+    ready = apply_selection(await readiness(), selected)
+    include_web = include_web and ready.get("web_on", True)
     doc = {"job_id": job_id, "org_id": org, "status": "running", "total": len(accounts), "done": 0, "cancel": False,
            "options": {"email": bool(include_email and ready["email"]), "web": bool(include_web), "web_all": bool(include_web and web_all), "phone": bool(include_phone and ready.get("phone")), "social": bool(include_social)}, "max_credits": est["max_credits"],
            "counts": {v: 0 for v in cc.VERDICTS}, "used": {s: 0 for s, _, _ in _STEPS}, "charged": None,
            "ready": est["ready"], "started_at": datetime.utcnow().isoformat(), "updated_at": datetime.utcnow().isoformat()}
     doc["sources"] = run_sources(ready, doc["options"])
+    doc["selected"] = selected  # the ticked data sources, so "add more sources" can offer the rest
     await _write(_key(org, job_id), doc)
     await _write(_ids_key(org, job_id), {"ids": [a.id for a in accounts]})
     await _write(_latest_key(org), {"job_id": job_id})
@@ -208,7 +236,7 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
 
             ctx = cc.Context(
                 org_id=org, job_id=job_id, report=report, registry_sources=ready["sources"], paces={s.id: cc.Pace() for s in ready["sources"]},
-                deep_ready=ready["deep"], find_emails=doc["options"]["email"], check_phones=doc["options"].get("phone", False),
+                deep_ready=ready["deep"], finders=ready.get("only_finders"), find_emails=doc["options"]["email"], check_phones=doc["options"].get("phone", False),
                 phone_sem=asyncio.Semaphore(6), phone_client=_phone_client() if doc["options"].get("phone") else None,
                 web_sem=asyncio.Semaphore(10), dns_sem=asyncio.Semaphore(20), deep_sem=asyncio.Semaphore(4), email_sem=asyncio.Semaphore(3))
             queue: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue()
@@ -277,6 +305,8 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                         doc["used"][step] = doc["used"].get(step, 0) + n
                     if cc.nothing_new(result):
                         doc["nothing_new"] = doc.get("nothing_new", 0) + 1  # searched, nothing found, nothing charged
+                    if result.get("findings"):
+                        doc["found"] = ([{"id": row["id"], "name": row["name"], "contact": row.get("contact_name", ""), "findings": result["findings"]}] + (doc.get("found") or []))[:80]
                     pending.append((row["id"], result))
                     await flush()
 
@@ -321,10 +351,14 @@ async def _web_research(account_id: str, result: Dict[str, Any]) -> int:
             if not acc:
                 return 0
             await _apply_shared_record(db, acc)
-            before = {"phone": acc.phone or "", "email": acc.email or ""}
+            before = {"phone": acc.phone or "", "email": acc.email or "", "website": acc.website or ""}
             found = await research_into(db, acc)
             if found:
                 check_picks.add_picks(acc, before, result)  # several phones or emails: keep them for the person to choose
+                for fld in ("phone", "email", "website"):
+                    now_value = (getattr(acc, fld, "") or "").strip()
+                    if now_value and now_value != before[fld]:
+                        result.setdefault("findings", []).append({"field": fld, "value": now_value, "source": "Web research"})
             await db.commit()
             return 1 if found else 0
     except Exception as err:

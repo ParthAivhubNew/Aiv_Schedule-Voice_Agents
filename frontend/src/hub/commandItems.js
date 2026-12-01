@@ -7,7 +7,7 @@ const APP_PAGES = [
   ["Leads", [
     ["find_leads", "Find Leads", "Search every company on the register"],
     ["lists", "Lists", "Your saved companies and lists"],
-    ["outreach", "Journeys", "Email journeys and follow-up steps"],
+    ["outreach", "Email campaigns", "Email campaigns and follow-up steps"],
     ["mail", "Mail", "Your inbox and replies"],
     ["inbound_forms", "Forms", "Web forms that bring in leads"],
     ["import_match", "Import & match", "Match a spreadsheet to the register"],

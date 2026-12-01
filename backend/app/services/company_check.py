@@ -550,6 +550,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     stages: List[str] = []
     spent = {"registry": 0, "deep": 0, "email": 0, "phone": 0}
     ev: Dict[str, Any] = {}
+    findings: List[Dict[str, str]] = []  # what each source gave, with who gave it, shown to the person after the run
     say = getattr(ctx, "report", None) or (lambda *_: None)  # tells the screen what this company is waiting on right now
     if is_person(row.get("name"), row.get("contact_name"), row.get("domain"), row.get("website"), row.get("business_record_id")):
         return await _check_person(row, ctx, say)
@@ -616,6 +617,10 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
         spent["deep"] = 1 if place else 0
         ev["deep"] = ({"found": True, "business_status": place.get("business_status", ""), "phone": place.get("phone", ""),
                        "website": place.get("website", "")} if place else {"found": False})
+        if place:
+            for fld in ("phone", "website"):
+                if place.get(fld):
+                    findings.append({"field": fld, "value": str(place[fld]), "source": "Google Places"})
     elif not known and not pending and not ctx.deep_ready:
         ev["deep"] = {"state": "off"}
     # No website of its own anywhere: the company's exact page on a directory or social site, shown beside the row, never put in its website field.
@@ -657,6 +662,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
             found = await _find_email(row, ctx)
         found_email = found
         if found:
+            findings.append({"field": "email", "value": found, "source": row.get("_finder", "Email finder")})
             stages.append("email_finder")
             spent["email"] = 1
             email = {"state": "verified" if found.lower() == (row.get("email") or "").lower() else "found", "found": found, "found_by": row.get("_finder", "Email finder"),
@@ -673,6 +679,8 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     }
     if link_id:
         out["record_id"] = link_id
+    if findings:
+        out["findings"] = findings
     if listing:
         out["listing"] = {k: listing[k] for k in ("url", "site", "kind", "confirmed", "why") if k in listing}
     fixes = build_fixes(row, ev.get("deep"), free, found_email)
@@ -826,7 +834,7 @@ async def _find_email(row: Dict[str, Any], ctx: "Context") -> str:
     async with ctx.email_sem:
         try:
             async with AsyncSessionLocal() as db:
-                res = await lookup_person_waterfall(db, ctx.org_id, parts[0], " ".join(parts[1:]), row["name"], row.get("domain") or "", bill=False)
+                res = await lookup_person_waterfall(db, ctx.org_id, parts[0], " ".join(parts[1:]), row["name"], row.get("domain") or "", bill=False, only=getattr(ctx, "finders", None))
         except Exception as err:
             logger.warning(f"[company_check] email finder failed for {row['name']}: {err}")
             return ""

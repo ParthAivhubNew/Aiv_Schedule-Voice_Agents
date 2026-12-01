@@ -286,8 +286,9 @@ async def lookup_person_waterfall(
     mission_id: Optional[str] = None,
     prospect_id: Optional[str] = None,
     bill: bool = True,
+    only: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Finds a verified work email; charges 1 credit only when one is found. bill=False leaves the
+    """Finds a verified work email; charges 1 credit only when one is found. `only`: ask just these finders (the ones the person ticked). bill=False leaves the
     charging to the caller (a company check adds up a whole run and charges it once)."""
     p = {"first_name": (first_name or "").strip(), "last_name": (last_name or "").strip(),
          "company": (company_name or "").strip(), "domain": _domain_of(domain)}
@@ -333,6 +334,8 @@ async def lookup_person_waterfall(
     from app.services.plan_rules import provider_allowed
 
     keys = {prov: k for prov, k in keys.items() if await provider_allowed(prov)}  # only the finders the company's plan includes
+    if only is not None:
+        keys = {prov: k for prov, k in keys.items() if prov in only}  # and only the ones ticked for this run
     if not keys:
         return {"found": False, "error": "not_in_plan", "detail": "E-mail finding isn't included in your plan."}
 

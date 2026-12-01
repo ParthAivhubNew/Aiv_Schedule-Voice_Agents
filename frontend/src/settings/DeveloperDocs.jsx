@@ -256,7 +256,7 @@ export function DeveloperDocs({ apiKey = "sk_test_YOUR_KEY", events = [], webhoo
     },
     {
       id: "leads",
-      title: "Leads & email journeys",
+      title: "Leads & email campaigns",
       badge: SERVICE_BADGES.leads,
       events: [
         { id: "leads.ready", label: "Lead search finished", desc: "B2B search criteria and enrichment checks have completed." },

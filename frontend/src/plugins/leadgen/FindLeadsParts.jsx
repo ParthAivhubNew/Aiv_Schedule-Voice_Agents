@@ -35,30 +35,38 @@ export function ProfileBadge({ profile }) {
 }
 
 // The company's own logo, read from its website by our server (the browser never contacts the company's site), a few at a time.
-const logoCache = new Map(); // company id -> object URL, or "" when there is none
+const logoCache = new Map(); // "kind:id" -> object URL, or "" when there is none. kind is "company" (a register company) or "account" (a saved one)
 const logoQueue = [];
 let logoRunning = 0;
+const LOGO_FETCH = { company: (id) => api.companyLogo(id), account: (id) => api.accountLogo(id) };
 function nextLogo() {
   while (logoRunning < 4 && logoQueue.length) {
-    const { id, done } = logoQueue.shift();
+    const { key, kind, id, done } = logoQueue.shift();
     logoRunning += 1;
-    api.companyLogo(id)
-      .then((blob) => { const url = blob && blob.size ? URL.createObjectURL(blob) : ""; logoCache.set(id, url); done(url); })
-      .catch(() => { logoCache.set(id, ""); done(""); })
+    LOGO_FETCH[kind](id)
+      .then((blob) => { const url = blob && blob.size ? URL.createObjectURL(blob) : ""; logoCache.set(key, url); done(url); })
+      .catch(() => { logoCache.set(key, ""); done(""); })
       .finally(() => { logoRunning -= 1; nextLogo(); });
   }
 }
-function useLogo(id, hasSite) {
-  const [src, setSrc] = useState(() => (id && logoCache.get(id)) || "");
+function useLogo(id, hasSite, kind = "company") {
+  const key = `${kind}:${id}`;
+  const [src, setSrc] = useState(() => (id && logoCache.get(key)) || "");
   useEffect(() => {
     if (!id || !hasSite) { setSrc(""); return undefined; }
-    if (logoCache.has(id)) { setSrc(logoCache.get(id)); return undefined; }
+    if (logoCache.has(key)) { setSrc(logoCache.get(key)); return undefined; }
     let live = true;
-    logoQueue.push({ id, done: (url) => { if (live) setSrc(url); } });
+    logoQueue.push({ key, kind, id, done: (url) => { if (live) setSrc(url); } });
     nextLogo();
     return () => { live = false; };
-  }, [id, hasSite]);
+  }, [key, hasSite]); // eslint-disable-line react-hooks/exhaustive-deps
   return src;
+}
+
+// A saved company's logo, from the website it has saved; its initials in a coloured tile when it has no website or the site has no icon.
+export function AccountAvatar({ a, size = 28 }) {
+  const logo = useLogo(a && a.id, Boolean(a && (a.website || a.domain)), "account");
+  return <Avatar name={a ? a.name : ""} size={size} logo={logo} />;
 }
 
 // The logo when there is one, otherwise a coloured tile with the company's initials.

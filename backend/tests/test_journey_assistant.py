@@ -87,7 +87,7 @@ async def _all(db, org, model):
 async def test_a_draft_is_written_from_the_goal_and_saved_but_nothing_is_sent(db, fakes):
     fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call(action="draft", goal="Win dental practices in Leeds", channels=["call"], emails=3)]}
     _, token = await make_user(db, "ja1", "Admin", org_id="org_ja1")
-    r = await _ask(token, "build me a journey for dental practices in Leeds")
+    r = await _ask(token, "build me an email campaign for dental practices in Leeds")
     p = r["proposals"][0]
     assert p["kind"] == "journey_open" and p["params"]["journey_id"]
     with org_scope("org_ja1"):
@@ -96,7 +96,7 @@ async def test_a_draft_is_written_from_the_goal_and_saved_but_nothing_is_sent(db
     assert status == "draft" and goal == "Win dental practices in Leeds"
     assert [c for c, *_ in await _steps(db, p["params"]["journey_id"], "org_ja1")] == ["email", "voice_call", "email", "email"]  # the call sits after the first email
     assert await _all(db, "org_ja1", EmailEnrollment) == []  # nobody is in it, so nothing can go out
-    assert r["steps"][0]["label"] == "Wrote a draft journey"
+    assert r["steps"][0]["label"] == "Wrote a draft email campaign"
 
 
 async def test_a_draft_is_changed_at_once_and_a_running_journey_is_only_offered_the_change(db, fakes):
@@ -127,7 +127,7 @@ async def test_a_change_that_cannot_work_changes_nothing_and_says_why(db, fakes)
         {"op": "set_wait", "step": 1, "wait_days": 2}, {"op": "remove_step", "step": 9}])]}
     r = await _ask(token)
     assert r["proposals"] == [] and len(await _steps(db, cid, "org_ja3")) == 3  # the first change was valid, but nothing half-applies
-    fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call(action="edit", journey="No such journey", changes=[{"op": "remove_step", "step": 1}])]}
+    fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call(action="edit", journey="No such email campaign", changes=[{"op": "remove_step", "step": 1}])]}
     assert (await _ask(token))["proposals"] == []
 
 
@@ -191,11 +191,11 @@ async def test_the_chat_reads_a_journeys_numbers_and_advice_and_the_my_data_topi
     await _make(db, "org_ja7")
     fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call(action="report", journey="Leeds cafes")]}
     r = await _ask(token, "how is it doing?")
-    assert r["steps"][0]["label"] == "Read a journey's results" and r["proposals"] == []
+    assert r["steps"][0]["label"] == "Read an email campaign's results" and r["proposals"] == []
     fakes["plan"] = {"success": True, "reply": "", "tool_calls": [{"id": "c1", "function": {"name": "my_data", "arguments": json.dumps({"topic": "journeys"})}},
                                                                    {"id": "c2", "function": {"name": "my_data", "arguments": json.dumps({"topic": "tasks"})}}]}
-    r = await _ask(token, "what journeys do I have?")
-    assert [s["label"] for s in r["steps"]] == ["Read your journeys", "Read your tasks"]
+    r = await _ask(token, "what email campaigns do I have?")
+    assert [s["label"] for s in r["steps"]] == ["Read your email campaigns", "Read your tasks"]
 
 
 async def test_a_saved_plan_can_draft_a_journey_on_its_own_and_stops_at_the_steps_that_need_the_person(db, fakes):

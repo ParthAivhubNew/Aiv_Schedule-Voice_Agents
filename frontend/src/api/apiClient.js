@@ -401,6 +401,7 @@ export const api = {
   understandFilters: (text, filters) => apiRequest('/leads/understand', { method: 'POST', body: { text, filters }, timeoutMs: 40000 }),
   searchSummary: (body) => apiRequest('/leads/search/summary', { method: 'POST', body, timeoutMs: 40000 }),
   geocodePostcode: (postcode) => apiRequest(`/leads/geocode-postcode?postcode=${encodeURIComponent(postcode)}`),
+  accountLogo: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}/logo`, { asBlob: true, timeoutMs: 20000 }),
   companyLogo: (id) => apiRequest(`/leads/companies/${encodeURIComponent(id)}/logo`, { asBlob: true, timeoutMs: 20000 }),
   searchPeople: (body) => apiRequest('/leads/people/search', { method: 'POST', body, timeoutMs: 40000 }),
   townDistricts: (town, includeClosed = false) => apiRequest(`/leads/districts?town=${encodeURIComponent(town)}&include_closed=${includeClosed}`),
@@ -421,6 +422,7 @@ export const api = {
   researchLeadAccount: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}/research`, { method: 'POST', timeoutMs: 120000 }),
   quickCheckLeadAccount: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}/quick-check`, { method: 'POST' }),
   // Check companies (Saved Accounts): validate a list against our records, the registers and the web
+  companyCheckSources: () => apiRequest('/leads/checks/sources'),
   estimateCompanyCheck: (body) => apiRequest('/leads/checks/estimate', { method: 'POST', body, timeoutMs: 30000 }),
   checkLeadAccount: (id) => apiRequest(`/leads/checks/account/${encodeURIComponent(id)}`, { method: 'POST', timeoutMs: 120000 }),
   startCompanyCheck: (body) => apiRequest('/leads/checks', { method: 'POST', body, timeoutMs: 30000 }),

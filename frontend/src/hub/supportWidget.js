@@ -1,6 +1,6 @@
 // The AIV Support widget (a separate script that adds the support drawer). Our own Support card stays as the fallback:
 // openSupport() uses the widget only once it has loaded and been told who is signed in.
-const SCRIPT_URL = (import.meta.env && import.meta.env.VITE_SUPPORT_WIDGET_URL) || "/aiv-support-widget.js";
+const SCRIPT_URL = (import.meta.env && import.meta.env.VITE_SUPPORT_WIDGET_URL) || "https://support.aivhub.com/aiv-support-widget.js";
 
 let loading = null; // one load per page
 let readyFor = ""; // the email the widget was last started for

@@ -80,7 +80,7 @@ export function actionTip(key, state) {
 export const KIND_FILTERS = [
   { kind: "", label: "All", tip: "Everything that has happened with this company, newest first.", empty: "Nothing has happened with this company yet. Start a call, an email or a meeting with the buttons above." },
   { kind: "call", label: "Calls", tip: "Calls made to or from this company, with what came of each. Start one with Call above.", empty: "No calls yet. Start one with Call above.", action: "call" },
-  { kind: "email", label: "Emails", tip: "Emails sent to them, when they opened one, and their replies. Write one with Write an email above.", empty: "No emails yet. Write one with Write an email above, or add them to an email journey.", action: "email" },
+  { kind: "email", label: "Emails", tip: "Emails sent to them, when they opened one, and their replies. Write one with Write an email above.", empty: "No emails yet. Write one with Write an email above, or add them to an email campaign.", action: "email" },
   { kind: "meeting", label: "Meetings", tip: "Meetings booked with them, by you, by your AI caller, or by them through your booking link. Book one with Book a meeting above.", empty: "No meetings yet. Book one with Book a meeting above, or send them your booking link.", action: "meeting" },
   { kind: "post", label: "Posts", tip: "When they like or comment on your social posts, or social listening finds them. These arrive by themselves.", empty: "Nothing from social posts yet. When they like or comment on one of your posts, it shows here by itself." },
   { kind: "note", label: "Notes", tip: "Notes your team wrote on this company. Add one with the box below or on the Notes tab.", empty: "No notes yet. Add one with the box below or on the Notes tab.", action: "note" },
@@ -101,9 +101,9 @@ export function filterFor(kind) {
 }
 
 // ---------------------------------------------------------------- journeys
-export const JOURNEY_WHY = "A journey sends this company a planned series of emails and tasks, and stops by itself when they reply.";
+export const JOURNEY_WHY = "An email campaign sends this company a planned series of emails and tasks, and stops by itself when they reply.";
 export const JOURNEY_AFTER = "They start at step 1. Emails go from your connected mailbox.";
-export const JOURNEY_NONE = "You have no journeys yet. Create one in Journeys.";
+export const JOURNEY_NONE = "You have no email campaigns yet. Create one in Email campaigns.";
 
 const PERSON_WORD = { completed: "finished", replied: "replied", bounced: "email bounced", unsubscribed: "unsubscribed", paused: "paused", stopped: "stopped", booked: "meeting booked" };
 const JOURNEY_STATUS = { running: "running", draft: "not started", paused: "paused", completed: "finished", stopped: "stopped" };
@@ -114,15 +114,15 @@ export function journeyStatusWord(status) {
 
 // "In journey: Intro · step 2 of 4" / "In journey: Intro · replied" / "Not in a journey yet".
 export function journeyLine(j) {
-  if (!j) return "Not in a journey yet";
+  if (!j) return "Not in an email campaign yet";
   let state;
   if (j.person_status === "active") {
-    if (j.status && j.status !== "running") state = `step ${j.step || 1}, journey ${journeyStatusWord(j.status)}`;
+    if (j.status && j.status !== "running") state = `step ${j.step || 1}, email campaign ${journeyStatusWord(j.status)}`;
     else state = j.step ? (j.steps_total ? `step ${j.step} of ${j.steps_total}` : `step ${j.step}`) : "running";
   } else {
     state = PERSON_WORD[j.person_status] || j.person_status || journeyStatusWord(j.status);
   }
-  return `In journey: ${j.name}${state ? ` · ${state}` : ""}`;
+  return `In email campaign: ${j.name}${state ? ` · ${state}` : ""}`;
 }
 
 export function journeyOption(j) {
@@ -133,7 +133,7 @@ export function journeyOption(j) {
 
 export function addedMessage(company, result = {}) {
   const who = company || "This company";
-  const where = result.journey || "the journey";
-  if (result.status === "running") return `Added ${who} to ${where}. Step 1 goes out at the journey's next sending time.`;
-  return `Added ${who} to ${where}. Nothing is sent until you start the journey in Journeys.`;
+  const where = result.journey || "the email campaign";
+  if (result.status === "running") return `Added ${who} to ${where}. Step 1 goes out at the email campaign's next sending time.`;
+  return `Added ${who} to ${where}. Nothing is sent until you start the email campaign in Email campaigns.`;
 }

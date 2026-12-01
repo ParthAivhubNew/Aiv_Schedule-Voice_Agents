@@ -128,14 +128,14 @@ export function JourneyControl({ companyId = "", accountId = "", companyName = "
   };
   const open = journeys ? journeys.filter((j) => j.status !== "completed") : [];
   const others = (state?.journeys || []).slice(1).map((j) => j.name);
-  const line = state === null ? "Checking journeys…" : journeyLine(current);
+  const line = state === null ? "Checking email campaigns…" : journeyLine(current);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
         <Route size={14} color={C.slate} aria-hidden="true" style={{ flex: "none" }} />
         {current ? (
-          <button type="button" onClick={() => showJourney(current.id)} title={`Open ${current.name} on the Journeys page: its steps, who is in it and what was sent.${others.length ? ` Also in: ${others.join(", ")}.` : ""}`}
-            aria-label={`${line}. Open this journey`}
+          <button type="button" onClick={() => showJourney(current.id)} title={`Open ${current.name} on the Email campaigns page: its steps, who is in it and what was sent.${others.length ? ` Also in: ${others.join(", ")}.` : ""}`}
+            aria-label={`${line}. Open this email campaign`}
             style={{ all: "unset", cursor: "pointer", ...text, fontSize: 12.5, color: C.cobalt, textDecoration: "underline", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260, minWidth: 0 }}>{line}</button>
         ) : (
           <span title={state === null ? undefined : JOURNEY_WHY} aria-describedby={state === null ? undefined : helpId}
@@ -152,10 +152,10 @@ export function JourneyControl({ companyId = "", accountId = "", companyName = "
           {menu ? (
             <>
               <div onClick={() => setMenu(false)} style={{ position: "fixed", inset: 0, zIndex: 79 }} />
-              <div ref={menuRef} className="ui-menu" role="menu" aria-label="Email journeys"
+              <div ref={menuRef} className="ui-menu" role="menu" aria-label="Email campaigns"
                 style={{ zIndex: 80, width: "min(320px, calc(100vw - 32px))", top: "auto", bottom: "calc(100% + 4px)", left: 0, right: "auto", maxHeight: 360, overflowY: "auto" }}>
                 <div style={{ ...muted, fontSize: 12, padding: "8px 10px 6px" }}>{JOURNEY_WHY}</div>
-                {journeys === null ? <div role="status" style={{ padding: 10, display: "flex", gap: 6, alignItems: "center", ...muted }}><Spinner size={14} /> Loading your journeys</div>
+                {journeys === null ? <div role="status" style={{ padding: 10, display: "flex", gap: 6, alignItems: "center", ...muted }}><Spinner size={14} /> Loading your email campaigns</div>
                   : open.length ? (
                     <>
                       {open.map((j) => (
@@ -167,8 +167,8 @@ export function JourneyControl({ companyId = "", accountId = "", companyName = "
                       ))}
                       <div style={{ ...muted, fontSize: 12, padding: "6px 10px", borderTop: `1px solid ${C.borderLight}` }}>{JOURNEY_AFTER}</div>
                     </>
-                  ) : <div style={{ ...muted, padding: "4px 10px 8px" }}>{journeys.length ? "Every journey you have has finished. Create a new one in Journeys." : JOURNEY_NONE}</div>}
-                <button type="button" role="menuitem" className="ui-menu-item" title="Open Journeys to create a new one" onClick={newJourney}><Plus size={14} /> Create a journey in Journeys</button>
+                  ) : <div style={{ ...muted, padding: "4px 10px 8px" }}>{journeys.length ? "Every email campaign you have has finished. Create a new one in Email campaigns." : JOURNEY_NONE}</div>}
+                <button type="button" role="menuitem" className="ui-menu-item" title="Open Email campaigns to create a new one" onClick={newJourney}><Plus size={14} /> Create an email campaign in Email campaigns</button>
               </div>
             </>
           ) : null}
@@ -183,7 +183,7 @@ export function JourneyControl({ companyId = "", accountId = "", companyName = "
 // Sticky to the bottom of the scrolling panel, drawer or page, so it stays in view the whole time.
 export function BottomBar({ journey, note, onOpenNotes, actions }) {
   return (
-    <div role="region" aria-label="Journey, latest note and save"
+    <div role="region" aria-label="Email campaign, latest note and save"
       style={{ position: "sticky", bottom: 0, zIndex: 3, background: C.surface, borderTop: `1px solid ${C.border}`, boxShadow: "0 -6px 16px rgba(16,24,40,.06)",
         padding: "8px 14px calc(8px + env(safe-area-inset-bottom, 0px))", display: "flex", flexDirection: "column", gap: 6 }}>
       <LatestNote note={note} onOpen={onOpenNotes} style={{ width: "100%" }} />

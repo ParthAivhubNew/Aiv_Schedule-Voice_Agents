@@ -299,7 +299,7 @@ export default function LeadGenerationPlugin({
     ...(embedViews ? [{ id: "assistant", label: "AI Assistant", short: "Ask", icon: Bot, group: "Outreach", embedIds: ["assistant"] }] : []),
     { id: "find_leads", label: "Find Leads", short: "Find", icon: Sparkles, group: "Outreach" },
     { id: "lists", label: "Lists", short: "Lists", icon: ListChecks, count: store.accounts.length || null, group: "Outreach", embedIds: ["lists", "saved_people", "saved_companies"] }, // Companies and People are tabs on the same page
-    { id: "outreach", label: "Journeys", icon: Route, group: "Outreach" },
+    { id: "outreach", label: "Email campaigns", icon: Route, group: "Outreach" },
     { id: "mail", label: "Mail", icon: Mail, group: "Outreach", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
     { id: "inbound_forms", label: "Forms", icon: FileText, group: "Outreach", title: "Web forms that turn visitors into leads" },
     { id: "connectors", label: "Data sources", short: "Sources", icon: Plug, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
@@ -346,13 +346,13 @@ export default function LeadGenerationPlugin({
   }));
 
   const viewTitles = {
-    assistant: { title: "AI Assistant", desc: "Ask in plain words. It reads your companies, journeys and mailboxes, and does nothing that costs credits until you confirm." },
+    assistant: { title: "AI Assistant", desc: "Ask in plain words. It reads your companies, email campaigns and mailboxes, and does nothing that costs credits until you confirm." },
     find_leads: { title: "Find Leads", desc: "Every company on the register, best profiles first. Filter them, or ask the AI Assistant." },
     saved_people: { title: "Lists · People", desc: "Every person at the companies you saved: who they are, how to reach them, and where each company stands." },
-    saved_companies: { title: "Lists · Companies", desc: "Every company you saved or imported, whichever list it is in. Check and improve them, then start a journey." },
-    lists: { title: "Lists", desc: "Everything you save or import lands in a list. Get contact details, fix what is wrong, then start a journey." },
-    outreach: { title: "Journeys", desc: "A path through emails, calls and tasks for each person: set it up once, and it stops when they reply, book or opt out." },
-    mail: { title: "Mail", desc: "Everything your journeys sent and got back: replies, sent emails and the do-not-email list." },
+    saved_companies: { title: "Lists · Companies", desc: "Every company you saved or imported, whichever list it is in. Check and improve them, then start an email campaign." },
+    lists: { title: "Lists", desc: "Everything you save or import lands in a list. Get contact details, fix what is wrong, then start an email campaign." },
+    outreach: { title: "Email campaigns", desc: "A path through emails, calls and tasks for each person: set it up once, and it stops when they reply, book or opt out." },
+    mail: { title: "Mail", desc: "Everything your email campaigns sent and got back: replies, sent emails and the do-not-email list." },
     inbound_forms: { title: "Forms", desc: "Build a web form, share its link, and every answer with a working email becomes a lead in the list you choose." },
     import_match: { title: "Import & match", desc: "Upload your customer records, match them to the Companies House register, and confirm the ones we are not sure about." },
     changes: { title: "Monthly changes", desc: "What changed each month at the companies you follow: status, name, address, directors and insolvency notices." },

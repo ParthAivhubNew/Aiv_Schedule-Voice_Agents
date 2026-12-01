@@ -5,13 +5,13 @@ import { FONT_BODY } from "../tokens";
 // What each screen lets the partner do, in words a person can check before they agree.
 const ACCESS_TEXT = {
   api: "use your Outreach account from their software: add and read your leads and lists, send email, start calls, post to your social accounts and read your company profile",
-  leadgen: "use the whole Leads app: find and save companies and contacts, run journeys and email, take form answers, call your leads and edit your business profile",
+  leadgen: "use the whole Leads app: find and save companies and contacts, run email campaigns and email, take form answers, call your leads and edit your business profile",
   leads: "find and save companies and contacts, and see your lists",
   campaigns: "create and run your email campaigns and see their results",
   mail: "read and send your campaign mail and replies",
   voice: "set up and run phone calls, use the browser phone and WhatsApp, manage numbers, knowledge and compliance, and see call results and analytics",
   social: "plan, publish and review your social posts, and edit your business profile",
-  workspace: "use your Leads, Voice and Social apps: find and save companies, run email and journeys, set up and run calls with the browser phone, plan and publish social posts, and edit your business profile",
+  workspace: "use your Leads, Voice and Social apps: find and save companies, run email and email campaigns, set up and run calls with the browser phone, plan and publish social posts, and edit your business profile",
 };
 
 async function call(path, token, body) {

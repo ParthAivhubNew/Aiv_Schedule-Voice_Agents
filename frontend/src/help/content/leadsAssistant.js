@@ -2,7 +2,7 @@ export const leadsAssistantDoc = {
   id: "leads-assistant",
   path: "/help/leads/assistant",
   title: "AI Assistant",
-  summary: "Ask in plain words to find companies, check your lists, journeys and mailboxes, and plan a job. It only proposes. You press the button.",
+  summary: "Ask in plain words to find companies, check your lists, email campaigns and mailboxes, and plan a job. It only proposes. You press the button.",
   sections: [
     {
       id: "opening-the-assistant",
@@ -33,16 +33,16 @@ export const leadsAssistantDoc = {
             ["Find or count companies", "Searches the UK company register with the filters you describe, such as \"software companies in Leeds\". Searching is free. It can also count a market, for example how many companies could buy from you and how many have a website, email or phone."],
             ["Find lookalikes", "Reads the sectors and towns of your best saved companies, then searches for more like them."],
             ["Explain one company", "Reads everything you hold about a saved company: contact, stage, last call, next follow-up and notes. If you have not saved it, it looks it up on the register."],
-            ["Read your own account", "Your pipeline by stage, your journeys and how they are doing, open journey tasks, how replies were sorted, mailbox health, and follow-ups due in the next 7 days."],
+            ["Read your own account", "Your pipeline by stage, your email campaigns and how they are doing, open email campaign tasks, how replies were sorted, mailbox health, and follow-ups due in the next 7 days."],
             ["Show credits", "Tells you how many credits you have."],
-            ["Write a draft journey", "Writes a draft journey of emails, calls and tasks from your About your business details. Nothing is sent."],
-            ["Change a journey", "Edits the steps or settings of a draft. See below for journeys that are running."],
+            ["Write a draft email campaign", "Writes a draft email campaign of emails, calls and tasks from your About your business details. Nothing is sent."],
+            ["Change an email campaign", "Edits the steps or settings of a draft. See below for email campaigns that are running."],
             ["Plan a bigger job", "Talks through a job with several steps, then proposes a plan. See \"Plans\" below."],
           ],
         },
         {
           type: "paragraph",
-          text: "On the full page, the start screen has presets in groups: \"Prospecting\", \"Research\", \"Sequencing\", \"Analytics\" and \"Deliverability\". Each preset is a ready question, such as \"How are my journeys doing?\" or \"Check my mailbox health\".",
+          text: "On the full page, the start screen has presets in groups: \"Prospecting\", \"Research\", \"Sequencing\", \"Analytics\" and \"Deliverability\". Each preset is a ready question, such as \"How are my email campaigns doing?\" or \"Check my mailbox health\".",
         },
         {
           type: "paragraph",
@@ -56,24 +56,24 @@ export const leadsAssistantDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "The assistant never spends credits, sends email or starts a journey on its own. When an action needs your say-so, it shows a card with the facts and a button. Nothing happens until you press the button. The panel says it at the bottom: saving, checking and sending only happen when you press the button on a card.",
+          text: "The assistant never spends credits, sends email or starts an email campaign on its own. When an action needs your say-so, it shows a card with the facts and a button. Nothing happens until you press the button. The panel says it at the bottom: saving, checking and sending only happen when you press the button on a card.",
         },
         {
           type: "table",
           headers: ["It does at once", "It offers on a card"],
           rows: [
             ["Searches the register", "Saving the companies it found to a list"],
-            ["Reads your pipeline, journeys, replies and mailboxes", "Checking a saved list, which costs credits and shows the price first"],
-            ["Writes a draft journey and edits a draft", "Adding a list of people to a journey"],
-            ["Shows your credits", "Starting, pausing or stopping a journey, or changing one that is running"],
-            ["", "Marking journey tasks done or skipped"],
+            ["Reads your pipeline, email campaigns, replies and mailboxes", "Checking a saved list, which costs credits and shows the price first"],
+            ["Writes a draft email campaign and edits a draft", "Adding a list of people to an email campaign"],
+            ["Shows your credits", "Starting, pausing or stopping an email campaign, or changing one that is running"],
+            ["", "Marking email campaign tasks done or skipped"],
             ["", "Searching the web for more companies, which costs credits"],
             ["", "Starting an email campaign to a list"],
           ],
         },
         {
           type: "paragraph",
-          text: "The assistant can never start a journey itself. It will not say it has. When you want to start one, it takes you to the journey, where you press \"Start\".",
+          text: "The assistant can never start an email campaign itself. It will not say it has. When you want to start one, it takes you to the email campaign, where you press \"Start\".",
         },
         {
           type: "paragraph",
@@ -167,11 +167,11 @@ export const leadsAssistantDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "When you use the panel beside a page, it sends the name of the screen you are on, such as \"Journeys\" or \"Inbox and sent\". That lets \"this\" and \"here\" mean what you expect. For example, on Journeys you can press \"Ask AI\" and ask it to improve the journey you are looking at. The screen name is used only to understand your words. It is never treated as an instruction.",
+          text: "When you use the panel beside a page, it sends the name of the screen you are on, such as \"Email campaigns\" or \"Inbox and sent\". That lets \"this\" and \"here\" mean what you expect. For example, on Email campaigns you can press \"Ask AI\" and ask it to improve the email campaign you are looking at. The screen name is used only to understand your words. It is never treated as an instruction.",
         },
         {
           type: "paragraph",
-          text: "The full page has no other screen behind it, so it sends no screen name. Say what you mean in words, such as the name of the journey.",
+          text: "The full page has no other screen behind it, so it sends no screen name. Say what you mean in words, such as the name of the email campaign.",
         },
       ],
     },

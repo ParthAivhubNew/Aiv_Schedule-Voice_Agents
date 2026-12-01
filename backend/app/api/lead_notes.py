@@ -167,14 +167,14 @@ async def journey_add(body: JourneyAddIn, request: Request, db: AsyncSession = D
     lead = company.leads[0]
     camp = (await db.execute(select(EmailCampaign).where(EmailCampaign.id == body.journey_id))).scalars().first()
     if not camp:
-        raise HTTPException(status_code=404, detail="That journey isn't there any more.")
+        raise HTTPException(status_code=404, detail="That email campaign isn't there any more.")
     parts = (lead.contact_name or "").split()
     person = {"email": lead.email or "", "first_name": parts[0] if parts else "", "last_name": " ".join(parts[1:]), "company": lead.name, "lead_id": lead.id}
     out = await J.enrol(db, camp, [person], current_org())
     await db.commit()
     if not out["added"]:
         why = next((k for k, n in out["skipped"].items() if n), "")
-        words = {"invalid": "It has no email address yet, so an email journey can't write to it. Find one first.", "duplicate": "It is already in that journey.",
-                 "do_not_email": "It is on your do-not-email list.", "in_another_journey": "It is already in another running journey.", "no_contact": "It has no contact details."}
+        words = {"invalid": "It has no email address yet, so an email campaign can't write to it. Find one first.", "duplicate": "It is already in that email campaign.",
+                 "do_not_email": "It is on your do-not-email list.", "in_another_journey": "It is already in another running email campaign.", "no_contact": "It has no contact details."}
         raise HTTPException(status_code=400, detail=words.get(why, "It couldn't be added."))
     return {"added": out["added"], "journey": camp.name, "status": camp.status}

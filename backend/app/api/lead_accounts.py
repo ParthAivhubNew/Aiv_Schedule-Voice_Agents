@@ -738,6 +738,21 @@ async def company_logo(company_id: str, db: AsyncSession = Depends(get_db)):
     return Response(content=got[0], media_type=got[1], headers={"Cache-Control": "private, max-age=86400"})
 
 
+@router.get("/accounts/{account_id}/logo")
+async def account_logo(account_id: str, db: AsyncSession = Depends(get_db)):
+    """A saved company's logo from its own website's icon, or no content. Our server reads it, so the browser never contacts the company's site."""
+    from fastapi.responses import Response
+
+    from app.services import logos
+
+    row = await _account(db, account_id)  # a company outside this person's areas is refused
+    site = (row.website or row.domain or "").strip()
+    got = await logos.logo_for(site) if site else None
+    if not got:
+        return Response(status_code=204)  # no logo is an ordinary answer, not an error
+    return Response(content=got[0], media_type=got[1], headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.post("/people/search")
 async def search_people(body: SearchIn, db: AsyncSession = Depends(get_db)):
     """The People tab: people the registry lists at the companies that match the same filters. Free. Names are
@@ -1225,7 +1240,7 @@ async def company_add_to_journey(company_id: str, body: JourneyIn, db: AsyncSess
         raise HTTPException(status_code=404, detail="That company isn't in the company store.")
     camp = (await db.execute(select(EmailCampaign).where(EmailCampaign.id == body.journey_id))).scalars().first()
     if not camp:
-        raise HTTPException(status_code=404, detail="That journey isn't there any more.")
+        raise HTTPException(status_code=404, detail="That email campaign isn't there any more.")
     lead = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id).limit(1))).scalars().first()
     if not lead:
         card = lead_filters.card(biz)
@@ -1243,8 +1258,8 @@ async def company_add_to_journey(company_id: str, body: JourneyIn, db: AsyncSess
     await db.commit()
     if not out["added"]:
         why = next((k for k, n in out["skipped"].items() if n), "")
-        words = {"invalid": "It has no email address yet, so an email journey can't write to it. Find one first.", "duplicate": "It is already in that journey.",
-                 "do_not_email": "It is on your do-not-email list.", "in_another_journey": "It is already in another running journey.", "no_contact": "It has no contact details."}
+        words = {"invalid": "It has no email address yet, so an email campaign can't write to it. Find one first.", "duplicate": "It is already in that email campaign.",
+                 "do_not_email": "It is on your do-not-email list.", "in_another_journey": "It is already in another running email campaign.", "no_contact": "It has no contact details."}
         raise HTTPException(status_code=400, detail=words.get(why, "It couldn't be added."))
     return {"added": out["added"], "journey": camp.name, "status": camp.status}
 

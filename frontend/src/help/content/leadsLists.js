@@ -4,7 +4,7 @@ export const leadsListsDoc = {
   id: "leads-lists",
   path: "/help/leads/lists",
   title: "Lists",
-  summary: "Keep the companies you save in named lists, check and improve them, then start a journey or a call run.",
+  summary: "Keep the companies you save in named lists, check and improve them, then start an email campaign or a call run.",
   sections: [
     {
       id: "what-lists-are",
@@ -170,7 +170,7 @@ export const leadsListsDoc = {
           rows: [
             ["Remove from list", "Select companies inside a list and press “Remove from list”.", "They leave this list only. They stay in your account and in your other lists."],
             ["Delete list", "The list menu, “Delete list”.", "Deletes the list only. The companies stay in your account and in your other lists."],
-            ["Delete", "Select companies and press “Delete”.", "Deletes them for good. They leave your saved companies, every list and any journey they are in. This cannot be undone."],
+            ["Delete", "Select companies and press “Delete”.", "Deletes them for good. They leave your saved companies, every list and any email campaign they are in. This cannot be undone."],
             ["Remove (single company)", "In a company’s panel under “Details”.", "Removes that one company from all your lists for good."],
           ],
         },
@@ -206,20 +206,20 @@ export const leadsListsDoc = {
     },
     {
       id: "start-a-journey",
-      heading: "Starting a journey from a list",
+      heading: "Starting an email campaign from a list",
       blocks: [
-        p("A journey is a path of emails, calls and tasks for each person. Start one from a list when the list has emails to send to."),
+        p("An email campaign is a path of emails, calls and tasks for each person. Start one from a list when the list has emails to send to."),
         {
           type: "steps",
           items: [
             "Open the list.",
             "Make sure some companies are in “Ready”. If none have an email, the button is greyed with “None of these companies has an email yet. Use Enrich contact first.”",
-            "Press “Start journey”. The journey setup opens with this list chosen.",
-            "Follow the steps. The Journeys guide covers them.",
+            "Press “Start email campaign”. The email campaign setup opens with this list chosen.",
+            "Follow the steps. The Email campaigns guide covers them.",
           ],
         },
-        p("You can also select companies on the “Companies” tab and press “Start journey”. We put the ticked companies that have an email into a new list, ask you to name it (the suggested name is a date and time), and then open the journey setup. Only companies with an email go into that list."),
-        p("At the standard rate, each email sent uses 1 credit. See the Leads overview for where credits are used. A journey stops for a person when they reply, book or opt out."),
+        p("You can also select companies on the “Companies” tab and press “Start email campaign”. We put the ticked companies that have an email into a new list, ask you to name it (the suggested name is a date and time), and then open the email campaign setup. Only companies with an email go into that list."),
+        p("At the standard rate, each email sent uses 1 credit. See the Leads overview for where credits are used. An email campaign stops for a person when they reply, book or opt out."),
       ],
     },
     {
@@ -260,7 +260,7 @@ export const leadsListsDoc = {
             ["“You already have a list called …”", "List names must be different, ignoring case. Choose another name or open that list."],
             ["“You can keep up to 200 lists. Delete one first.”", "You have reached the limit. Merge small lists into larger ones and delete the empty ones."],
             ["“Some of these companies are being checked right now”", "A check is running. Take them out of the list, or delete the list, when it has finished."],
-            ["“Start journey” is greyed out", "No company in the list has an email yet. Use “Enrich contact” first."],
+            ["“Start email campaign” is greyed out", "No company in the list has an email yet. Use “Enrich contact” first."],
             ["Ready to email is lower than With an email", "Some companies with an email are held for a register match or consent, already contacted, or failed a check. Look in “Needs your choice” and “Fixes to review”."],
             ["“N more were not deleted (the limit is 5,000 at a time)”", "Run the delete again for the rest."],
             ["A company is missing from the list after a delete or removal", "Check “Unsorted” or “Not in any list”. A company removed from its last list appears there."],

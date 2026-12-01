@@ -42,12 +42,12 @@ _CHANGE = {"type": "object", "properties": {
 
 def tools() -> List[Dict[str, Any]]:
     return [tool(
-        "journeys", "USE for anything about the person's journeys (outreach paths of emails, calls and tasks). action draft: write a new DRAFT from their business profile and a goal "
-                    "(free, nothing is sent). edit: change a journey's steps or settings (a draft is changed at once; one that is running is only offered). report: how a journey is "
+        "journeys", "USE for anything about the person's email campaigns (outreach paths of emails, calls and tasks). action draft: write a new DRAFT from their business profile and a goal "
+                    "(free, nothing is sent). edit: change an email campaign's steps or settings (a draft is changed at once; one that is running is only offered). report: how an email campaign is "
                     "doing, with plain advice. add_people: offer adding one of their lists. start, pause, stop: only offered, they confirm on screen, you can never start one. "
-                    "tasks_done, tasks_skip: offer marking their open journey tasks. DO NOT use for a plain email campaign question (use my_data).",
-        {"action": {"type": "string", "enum": ACTIONS}, "journey": {"type": "string", "description": "the journey's name (not for draft)"},
-         "goal": {"type": "string", "description": "draft: what the journey is for, in one sentence"}, "audience": {"type": "string", "description": "draft: who it goes to"},
+                    "tasks_done, tasks_skip: offer marking their open email campaign tasks. DO NOT use for a plain email campaign question (use my_data).",
+        {"action": {"type": "string", "enum": ACTIONS}, "journey": {"type": "string", "description": "the email campaign's name (not for draft)"},
+         "goal": {"type": "string", "description": "draft: what the email campaign is for, in one sentence"}, "audience": {"type": "string", "description": "draft: who it goes to"},
          "emails": {"type": "integer", "description": "draft: how many emails, 2 to 5"},
          "channels": {"type": "array", "items": {"type": "string", "enum": ["call", "task"]}, "description": "draft: extra steps besides emails"},
          "name": {"type": "string", "description": "draft: a name for it"}, "changes": {"type": "array", "items": _CHANGE, "description": "edit: the changes"},
@@ -55,8 +55,8 @@ def tools() -> List[Dict[str, Any]]:
          "kind": {"type": "string", "enum": list(J.TASK_KINDS), "description": "tasks_done/tasks_skip: only this kind of task"}}, ["action"])]
 
 
-SYSTEM = (" A Journey is a path a person follows through emails, calls and tasks, with a wait between steps; it ends for a person when they reply, book, opt out or say they are "
-          "not interested. Use the journeys tool: action draft to build one (a draft; nothing is sent), edit to change one, report to see how it is doing. "
+SYSTEM = (" An Email campaign is a path a person follows through emails, calls and tasks, with a wait between steps; it ends for a person when they reply, book, opt out or say they are "
+          "not interested. Use the email campaigns tool: action draft to build one (a draft; nothing is sent), edit to change one, report to see how it is doing. "
           "Adding people, starting, pausing and stopping are only offered: say the person confirms on screen, and never say you started it. "
           "Never invent results: quote the numbers a tool gave you.")
 
@@ -68,7 +68,7 @@ async def _context(db: AsyncSession) -> Dict[str, Any]:
 async def context_line(db: AsyncSession) -> str:
     """The person's journeys, by name, so they can be referred to the way a person would."""
     camps = (await db.execute(select(EmailCampaign).order_by(EmailCampaign.created_at.desc()).limit(12))).scalars().all()
-    return "The person's journeys: " + (", ".join(f"{c.name} ({c.status})" for c in camps) if camps else "none yet")
+    return "The person's email campaigns: " + (", ".join(f"{c.name} ({c.status})" for c in camps) if camps else "none yet")
 
 
 async def _find(db: AsyncSession, name: str) -> Optional[EmailCampaign]:
@@ -87,7 +87,7 @@ def _propose(t: Any, kind: str, title: str, detail: str, params: Dict[str, Any])
 
 async def _not_found(db: AsyncSession, t: Any, name: str) -> None:
     camps = (await db.execute(select(EmailCampaign).order_by(EmailCampaign.created_at.desc()).limit(12))).scalars().all()
-    t.notes.append(f"No journey is called '{name}'. The person's journeys are: {', '.join(c.name for c in camps) or 'none yet'}. Ask which one they mean.")
+    t.notes.append(f"No email campaign is called '{name}'. The person's email campaigns are: {', '.join(c.name for c in camps) or 'none yet'}. Ask which one they mean.")
 
 
 async def run(db: AsyncSession, t: Any, name: str, args: Dict[str, Any]) -> None:
@@ -109,14 +109,14 @@ async def run(db: AsyncSession, t: Any, name: str, args: Dict[str, Any]) -> None
         elif action == "report":
             await _report(db, t, args, ms)
         else:
-            t.notes.append(f"The journeys tool needs an action: {', '.join(ACTIONS)}.")
+            t.notes.append(f"The email campaigns tool needs an action: {', '.join(ACTIONS)}.")
     except J.JourneyError as err:
         t.notes.append(f"That did not work: {err} Tell the person in plain words and ask what to change.")
     except HTTPException as err:
         t.notes.append(f"That did not work: {err.detail} Tell the person.")
     except Exception as err:
-        logger.warning("journeys action %s failed: %s", action, err)
-        t.notes.append("The writer is not available just now, so nothing was changed. Say so and suggest a ready-made journey from the Journeys page.")
+        logger.warning("email campaigns action %s failed: %s", action, err)
+        t.notes.append("The writer is not available just now, so nothing was changed. Say so and suggest a ready-made email campaign from the Email campaigns page.")
 
 
 async def _draft(db: AsyncSession, t: Any, args: Dict[str, Any], ms) -> None:
@@ -126,8 +126,8 @@ async def _draft(db: AsyncSession, t: Any, args: Dict[str, Any], ms) -> None:
     await db.commit()
     steps = [J.step_out(s) for s in await J.steps_of(db, camp.id)]
     _propose(t, "journey_open", f"Review “{camp.name}”", f"A draft with {len(steps)} steps. Nothing is sent until you add people and press Start.", {"journey_id": camp.id})
-    t.steps.append({"label": "Wrote a draft journey", "detail": f"{camp.name}: {len(steps)} steps", "ms": ms()})
-    t.notes.append(f"A draft journey called '{camp.name}' was saved and is on screen to review: {J.describe_steps(steps)}. Nothing is sent. "
+    t.steps.append({"label": "Wrote a draft email campaign", "detail": f"{camp.name}: {len(steps)} steps", "ms": ms()})
+    t.notes.append(f"A draft email campaign called '{camp.name}' was saved and is on screen to review: {J.describe_steps(steps)}. Nothing is sent. "
                    "Tell the person what it does in two or three plain sentences, and that they add people and press Start when ready.")
 
 
@@ -149,7 +149,7 @@ async def _edit(db: AsyncSession, t: Any, args: Dict[str, Any], ms) -> None:
         t.steps.append({"label": "Changed the draft", "detail": f"{camp.name}: {len(changes)} change(s)", "ms": ms()})
         t.notes.append(f"The draft '{camp.name}' was changed ({len(changes)} change(s)). It now reads: {J.describe_steps(steps)}. Say what changed in one sentence.")
         return
-    _propose(t, "journey_edit", f"Change “{camp.name}”", f"{len(changes)} change(s) to a journey that is {camp.status}. People part-way through keep their place.",
+    _propose(t, "journey_edit", f"Change “{camp.name}”", f"{len(changes)} change(s) to an email campaign that is {camp.status}. People part-way through keep their place.",
              {"journey_id": camp.id, "changes": changes})
     t.steps.append({"label": "Prepared a change for you to confirm", "detail": camp.name, "ms": ms()})
     t.notes.append(f"'{camp.name}' is {camp.status}, so the change is on screen waiting for the person to confirm. Say that people part-way through keep their place.")
@@ -171,7 +171,7 @@ async def _add_people(db: AsyncSession, t: Any, args: Dict[str, Any], ms) -> Non
     count = await J.enrol(db, camp, await J.people_from_list(db, hit["id"], how_many), current_org(), dry_run=True)
     skipped = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in count["skipped"].items() if n)
     _propose(t, "journey_people", f"Add {count['added']} people from “{hit['name']}” to “{camp.name}”",
-             f"{count['added']} would be added" + (f"; skipped: {skipped}" if skipped else "") + ". Nothing is sent until the journey is running.",
+             f"{count['added']} would be added" + (f"; skipped: {skipped}" if skipped else "") + ". Nothing is sent until the email campaign is running.",
              {"journey_id": camp.id, "list_id": hit["id"], "how_many": how_many})
     t.steps.append({"label": "Counted who would be added", "detail": f"{count['added']} from {hit['name']}", "ms": ms()})
     t.notes.append(f"{count['added']} people from '{hit['name']}' can be added to '{camp.name}'" + (f"; skipped: {skipped}" if skipped else "") + ". The offer is on screen for the person to confirm.")
@@ -196,7 +196,7 @@ async def _control(db: AsyncSession, t: Any, args: Dict[str, Any], ms) -> None:
     else:
         title, detail = f"Stop “{camp.name}”", "This ends it for everyone still in it. It can't be started again."
     _propose(t, "journey_control", title, detail, {"journey_id": camp.id, "action": action})
-    t.steps.append({"label": f"Prepared to {action} a journey", "detail": camp.name, "ms": ms()})
+    t.steps.append({"label": f"Prepared to {action} an email campaign", "detail": camp.name, "ms": ms()})
     t.notes.append(f"A button to {action} '{camp.name}' is on screen. The person presses it; you cannot do it. Say so in one sentence.")
 
 
@@ -224,7 +224,7 @@ async def _report(db: AsyncSession, t: Any, args: Dict[str, Any], ms) -> None:
     steps = [J.step_out(s) for s in await J.steps_of(db, camp.id)]
     advice = J.suggestions_from(res, steps)
     variants = ("; A/B: " + ", ".join(f"version {k.upper()} {v['sent']} sent, {v['reply_rate']}% replied" for k, v in res["variants"].items())) if res["variants"] else ""
-    t.steps.append({"label": "Read a journey's results", "detail": camp.name, "ms": ms()})
+    t.steps.append({"label": "Read an email campaign's results", "detail": camp.name, "ms": ms()})
     t.notes.append(f"'{camp.name}' is {camp.status}. {res['people']} people: {res['in_progress']} in progress ({res['waiting_on_a_task']} waiting on a task), "
                    f"{res['by_status']['replied']} replied, {res['by_status']['booked']} booked, {res['by_status']['unresponsive']} unresponsive, {res['by_status']['bounced']} bounced. "
                    f"{res['sent']} emails sent, {res['opened']} opened, reply rate {res['reply_rate']}%, bounce rate {res['bounce_rate']}%{variants}. Steps: {J.describe_steps(steps)}. "
@@ -265,10 +265,10 @@ async def my_data(db: AsyncSession, t: Any, topic: str) -> bool:
     t0 = time.time()
     if topic == "journeys":
         rows = await _limited_journeys(db) if (await _area_ids(db)) is not None else await J.list_journeys(db, current_org())
-        t.notes.append("Journeys: " + "; ".join(
+        t.notes.append("Email campaigns: " + "; ".join(
             f"{r['name']} is {r['status']}, {r['results']['people']} people ({r['results']['in_progress']} in progress), {r['results']['sent']} emails sent, "
-            f"{r['results']['replied']} replied, {r['tasks_open']} open tasks" for r in rows[:10]) if rows else "The person has no journeys yet.")
-        t.steps.append({"label": "Read your journeys", "detail": f"{len(rows)} found", "ms": int((time.time() - t0) * 1000)})
+            f"{r['results']['replied']} replied, {r['tasks_open']} open tasks" for r in rows[:10]) if rows else "The person has no email campaigns yet.")
+        t.steps.append({"label": "Read your email campaigns", "detail": f"{len(rows)} found", "ms": int((time.time() - t0) * 1000)})
         return True
     if topic == "tasks":
         rows = await J.list_tasks(db, limit=60)
@@ -279,7 +279,7 @@ async def my_data(db: AsyncSession, t: Any, topic: str) -> bool:
             ok = set((await DA.visible_account_ids(db, ids))[0])
             rows = [r for r in rows if not r.get("lead_id") or r["lead_id"] in ok]
         rows = rows[:15]
-        t.notes.append("Open journey tasks: " + "; ".join(f"{r['title']} ({r['contact'] or r['company']}, {r['journey']})" for r in rows) if rows else "There are no open journey tasks.")
+        t.notes.append("Open email campaign tasks: " + "; ".join(f"{r['title']} ({r['contact'] or r['company']}, {r['journey']})" for r in rows) if rows else "There are no open email campaign tasks.")
         t.steps.append({"label": "Read your tasks", "detail": f"{len(rows)} open", "ms": int((time.time() - t0) * 1000)})
         return True
     return False

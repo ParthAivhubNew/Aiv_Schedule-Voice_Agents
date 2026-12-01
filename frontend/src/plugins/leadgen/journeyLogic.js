@@ -100,7 +100,7 @@ export function moveStep(steps, index, by) {
 // What "skipped" and "added" mean to the person when people are added.
 export function addedText(out) {
   const s = out.skipped || {};
-  const why = [[s.duplicate, "already in"], [s.do_not_email, "on the do-not-email list"], [s.invalid, "without a valid email"], [s.in_another_journey, "already in another journey"], [s.no_contact, "with no contact details"]]
+  const why = [[s.duplicate, "already in"], [s.do_not_email, "on the do-not-email list"], [s.invalid, "without a valid email"], [s.in_another_journey, "already in another email campaign"], [s.no_contact, "with no contact details"]]
     .filter(([n]) => n).map(([n, w]) => `${n} ${w}`);
   const kept = out.excluded_total || 0;
   const safety = kept ? ` ${kept} left out: ${[[s.problem, "closed or wrong company number"], [s.email_bad, "emails that can't receive mail"]]

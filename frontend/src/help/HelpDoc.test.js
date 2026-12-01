@@ -13,7 +13,7 @@ describe("Documentation content model & tree structure", () => {
     expect(ids).toContain("troubleshooting");
   });
 
-  it("Leads contains required sub-pages: Find leads, Lists, Journeys, Mail, Forms, AI Assistant, About your business, Connectors", () => {
+  it("Leads contains required sub-pages: Find leads, Lists, Email campaigns, Mail, Forms, AI Assistant, About your business, Connectors", () => {
     const leadsNode = DOCS_TREE.find((n) => n.id === "leads");
     expect(leadsNode).toBeDefined();
     const childIds = leadsNode.children.map((c) => c.id);

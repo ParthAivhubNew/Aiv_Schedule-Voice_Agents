@@ -53,6 +53,25 @@ export function missingOf(a) {
 // Ready means checked, working and complete: nothing is missing.
 export const isReady = (a) => missingOf(a).length === 0;
 
+const CHECK_ITEMS = 4; // the register, the email, TPS and CTPS, and no open problem: counted with the 7 details the server tracks
+
+// How complete the company is: the 7 details the server tracks plus the 4 checks, so 100% means Ready. Null when the server sent no count.
+export function completenessOf(a) {
+  const base = a?.completeness;
+  if (!base) return null;
+  const gaps = missingOf(a);
+  const items = [
+    ["Register checked live", !gaps.includes("register")],
+    ["Email confirmed", !gaps.includes("email") && !gaps.includes("emailcheck")],
+    ["TPS and CTPS checked", tpsComplete(a)],
+    ["No open problems", !["review", "blocked", "phonecheck"].some((k) => gaps.includes(k))],
+  ];
+  const have = [...(base.have || []), ...items.filter(([, ok]) => ok).map(([label]) => label)];
+  const missing = [...(base.missing || []), ...items.filter(([, ok]) => !ok).map(([label]) => label)];
+  const total = (base.have || []).length + (base.missing || []).length + CHECK_ITEMS;
+  return { pct: Math.round((100 * have.length) / total), have, missing };
+}
+
 // Phone or email answers we found more than one of, waiting for the person to choose.
 export const openPicks = (a) => ((a.verification || {}).fixes || []).filter((f) => f.kind === "pick" && !f.applied);
 

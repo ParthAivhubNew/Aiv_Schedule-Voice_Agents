@@ -5,7 +5,7 @@ Start it from Saved Accounts with some rows ticked, or with Select all. The cost
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -28,6 +28,7 @@ class CheckIn(BaseModel):
     include_email: bool = False
     include_web: bool = False  # also run the live web search for companies not researched yet
     include_web_all: bool = False  # Enrich contact: search the web again for companies already researched too
+    sources: Optional[List[str]] = None  # the data sources ticked in the box (ids from GET /sources); None = every source that is on
     include_social: bool = False  # also look for the LinkedIn, Facebook, X and Instagram pages (2 credits for each page found)
     include_phone: bool = True  # ask the phone network whether each number is real (1 credit per 5 numbers)
 
@@ -46,15 +47,24 @@ async def _accounts(db: AsyncSession, body: CheckIn) -> List[LeadAccount]:
     return rows
 
 
+@router.get("/sources")
+async def data_sources(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """The data sources behind each step of a check, and whether each is switched on for this organisation. Read only."""
+    from app.core.tenancy import current_org
+    from app.services import connector_catalog as CC
+
+    return await CC.enrich_sources(db, current_org())
+
+
 @router.post("/estimate")
 async def estimate(body: CheckIn, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """What a check would cost at most, and which checks can run right now. Charges nothing."""
-    return await job.estimate(db, await _accounts(db, body), body.include_email, body.include_web, body.include_phone, body.include_social, body.include_web_all)
+    return await job.estimate(db, await _accounts(db, body), body.include_email, body.include_web, body.include_phone, body.include_social, body.include_web_all, body.sources)
 
 
 @router.post("")
 async def start_check(body: CheckIn, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
-    started = await job.start(db, await _accounts(db, body), body.include_email, body.include_web, body.include_phone, body.include_social, body.include_web_all)
+    started = await job.start(db, await _accounts(db, body), body.include_email, body.include_web, body.include_phone, body.include_social, body.include_web_all, body.sources)
     if started.get("error"):
         raise HTTPException(status_code=402 if "credits" in started["error"].lower() else 409, detail=started["error"])
     return started

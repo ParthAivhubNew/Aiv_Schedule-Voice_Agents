@@ -154,7 +154,7 @@ function AliasBox({ mailbox: m, run }) {
       {aliases.map((a) => (
         <div key={a.address} style={row}>
           <span style={{ fontSize: 13 }}>{a.name ? `${a.name} <${a.address}>` : a.address}</span>
-          <button title="Remove this alias. Journeys using it go back to the mailbox address" type="button" style={btn(false)} onClick={() => run(() => api.emailRemoveAlias(m.id, a.address), "Alias removed.")}>Remove</button>
+          <button title="Remove this alias. Email campaigns using it go back to the mailbox address" type="button" style={btn(false)} onClick={() => run(() => api.emailRemoveAlias(m.id, a.address), "Alias removed.")}>Remove</button>
         </div>
       ))}
       <div style={row}>
@@ -233,7 +233,7 @@ export function MailboxesView({ outreach, onViewSent }) {
         <Note>Warm-up uses your own mailboxes until the Outreach team adds the platform mailbox. Connect two or more mailboxes so they warm each other up.</Note>
       )}
       <div style={row}>
-        <div style={small}>Each mailbox warms up for about 3–4 weeks, rising to your daily target. Journeys can send from day one in small numbers and grow as it warms up. Bounces over 2% pause it automatically.</div>
+        <div style={small}>Each mailbox warms up for about 3–4 weeks, rising to your daily target. Email campaigns can send from day one in small numbers and grow as it warms up. Bounces over 2% pause it automatically.</div>
         {boxes.length > 0 || adding ? <button title={adding ? "Close without saving" : "Connect another mailbox"} type="button" style={{ ...btn(true), marginLeft: "auto" }} onClick={() => setAdding(!adding)}>{adding ? "Cancel" : "Connect mailbox"}</button> : null}
       </div>
 
@@ -242,7 +242,7 @@ export function MailboxesView({ outreach, onViewSent }) {
       {boxes.length === 0 && !adding && (
         <div style={{ ...card, display: "grid", justifyItems: "center", gap: 8, textAlign: "center", padding: "32px 24px" }}>
           <div style={{ fontWeight: 700, fontSize: 17 }}>No email account connected yet</div>
-          <div style={{ ...small, maxWidth: 420 }}>Connect the email account your journeys should send from. We warm it up for you before it sends at full volume.</div>
+          <div style={{ ...small, maxWidth: 420 }}>Connect the email account your email campaigns should send from. We warm it up for you before it sends at full volume.</div>
           <button type="button" style={{ ...btn(true), marginTop: 6 }} onClick={() => setAdding(true)}>Connect mailbox</button>
         </div>
       )}
@@ -258,7 +258,7 @@ export function MailboxesView({ outreach, onViewSent }) {
             <div style={row}>
               <span style={{ fontWeight: 700, fontSize: 15 }}>{m.email}</span>
               <Pill tone={STATUS_TONE[m.status]}>{STATUS_TEXT[m.status] || m.status}</Pill>
-              <span style={{ ...small, marginLeft: "auto" }} title="What this mailbox has sent so far today, out of what it is allowed today. When journey emails reach their allowance, the rest wait until tomorrow">
+              <span style={{ ...small, marginLeft: "auto" }} title="What this mailbox has sent so far today, out of what it is allowed today. When email campaign emails reach their allowance, the rest wait until tomorrow">
                 Today: {m.today_campaign_sent} of {m.campaign_quota} campaign emails · {m.today_warmup_sent} of {m.warmup_quota} warm-up · {m.today_replies} {m.today_replies === 1 ? "reply" : "replies"} · {m.today_bounced} {m.today_bounced === 1 ? "bounce" : "bounces"}
               </span>
             </div>
@@ -294,15 +294,15 @@ export function MailboxesView({ outreach, onViewSent }) {
             )}
             <div style={row}>
               {!sending && <button type="button" style={btn(true, !m.spf_verified || !(m.dkim_verified || m.dkim_override))} disabled={!m.spf_verified || !(m.dkim_verified || m.dkim_override)} title={m.spf_verified && (m.dkim_verified || m.dkim_override) ? "Begin the gradual ramp-up that builds your sending reputation" : "Add the DNS records above first"} onClick={() => run(() => api.emailWarmup(m.id, "start"), "Warm-up started.")}>Start warm-up</button>}
-              {sending && <button type="button" style={btn(false)} title="Stops everything this mailbox sends, warm-up and journeys, until you start it again" onClick={() => run(() => api.emailWarmup(m.id, "pause"), "Sending paused.")}>Pause sending</button>}
-              {(!sending || m.status === "warming") && <button type="button" style={btn(false)} title="For a mailbox that already sends normal email every day. Journeys can then send straight away instead of after the first week of warm-up" onClick={async () => {
+              {sending && <button type="button" style={btn(false)} title="Stops everything this mailbox sends, warm-up and email campaigns, until you start it again" onClick={() => run(() => api.emailWarmup(m.id, "pause"), "Sending paused.")}>Pause sending</button>}
+              {(!sending || m.status === "warming") && <button type="button" style={btn(false)} title="For a mailbox that already sends normal email every day. Email campaigns can then send straight away instead of after the first week of warm-up" onClick={async () => {
                 if (await askConfirm({ title: "Skip warm-up?", body: "Only do this for a mailbox that already sends email every day. It will send up to its daily target straight away.", confirm: "Skip warm-up" })) run(() => api.emailWarmup(m.id, "skip"), "Sending at full volume.");
               }}>Skip warm-up…</button>}
               <button type="button" style={btn(false)} title="Check the mailbox login and servers work" onClick={() => run(() => api.emailTestMailbox(m.id), "Connection works.")}>Test connection</button>
               {onViewSent ? <button type="button" style={btn(false)} title="See every email this mailbox has sent, and what became of it" onClick={() => onViewSent(m.id)}>View sent</button> : null}
               <button type="button" style={btn(false)} title="Change the name, daily target, password or signature" onClick={() => { setEditing(editing === m.id ? "" : m.id); setPatch({ display_name: m.display_name, max_daily_target: m.max_daily_target, signature: m.signature, password: "" }); }}>Settings</button>
               <span style={{ flex: 1 }} />
-              <button type="button" style={btn(false)} title="Disconnect this mailbox. Journeys stop using it" onClick={async () => { if (await askConfirm({ title: `Disconnect ${m.email}?`, body: "Campaigns stop using it. Nothing is deleted from your email account.", confirm: "Disconnect", danger: true })) run(() => api.emailDeleteMailbox(m.id), "Mailbox disconnected."); }}>Disconnect</button>
+              <button type="button" style={btn(false)} title="Disconnect this mailbox. Email campaigns stop using it" onClick={async () => { if (await askConfirm({ title: `Disconnect ${m.email}?`, body: "Campaigns stop using it. Nothing is deleted from your email account.", confirm: "Disconnect", danger: true })) run(() => api.emailDeleteMailbox(m.id), "Mailbox disconnected."); }}>Disconnect</button>
             </div>
             <AliasBox mailbox={m} run={run} />
             {editing === m.id && (
@@ -407,16 +407,16 @@ export function FindView({ outreach, defaultTarget = "" }) {
             {result.entity_type === "individual" && <Pill tone="red">Personal mailbox: UK rules need consent</Pill>}
           </div>
           {outreach.campaigns.length === 0 ? (
-            <div style={small}>No journeys yet, so there's nowhere to add this email to. Create a journey first, then come back and find emails for it.</div>
+            <div style={small}>No email campaigns yet, so there's nowhere to add this email to. Create an email campaign first, then come back and find emails for it.</div>
           ) : (
             <div style={row}>
-              <select title="Pick the journey to add this person to" style={input} value={target} onChange={(e) => setTarget(e.target.value)}>
-                <option value="">Add to journey…</option>
+              <select title="Pick the email campaign to add this person to" style={input} value={target} onChange={(e) => setTarget(e.target.value)}>
+                <option value="">Add to email campaign…</option>
                 {outreach.campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
-              <button title="Add this person to the chosen journey" type="button" style={btn(false, !target)} disabled={!target} onClick={() => run(() => api.emailAddLeads(target, [{
+              <button title="Add this person to the chosen email campaign" type="button" style={btn(false, !target)} disabled={!target} onClick={() => run(() => api.emailAddLeads(target, [{
                 email: result.email, first_name: result.first_name, last_name: result.last_name, company: result.company_name || "",
-              }]), "Added to the journey.")}>Add</button>
+              }]), "Added to the email campaign.")}>Add</button>
             </div>
           )}
         </div>
@@ -491,14 +491,14 @@ export function SentList({ outreach, initialMailbox = "" }) {
         <select style={input} value={filters.mailbox_id} onChange={set("mailbox_id")} aria-label="Mailbox" title="Only emails sent from this mailbox">
           <option value="">All mailboxes</option>{mailboxes.map((m) => <option key={m.id} value={m.id}>{m.email}</option>)}
         </select>
-        <select style={input} value={filters.campaign_id} onChange={set("campaign_id")} aria-label="Journey" title="Only emails from this journey">
-          <option value="">All journeys</option>{campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        <select style={input} value={filters.campaign_id} onChange={set("campaign_id")} aria-label="Email campaign" title="Only emails from this email campaign">
+          <option value="">All email campaigns</option>{campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
         <select style={input} value={filters.status} onChange={set("status")} aria-label="What happened" title="Only emails with this outcome">
           <option value="">Any outcome</option>{Object.entries(SENT_STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
         </select>
-        <select style={input} value={filters.kind} onChange={set("kind")} aria-label="Type" title="Journey emails, or one-to-one emails sent through the API">
-          <option value="">Journey and one-to-one</option><option value="campaign">Journey emails</option><option value="one_to_one">One-to-one emails</option>
+        <select style={input} value={filters.kind} onChange={set("kind")} aria-label="Type" title="Email campaign emails, or one-to-one emails sent through the API">
+          <option value="">Email campaign and one-to-one</option><option value="campaign">Email campaign emails</option><option value="one_to_one">One-to-one emails</option>
         </select>
         <button type="button" style={btn(false)} title="Clear every filter" onClick={reset}>Reset</button>
       </div>
@@ -512,7 +512,7 @@ export function SentList({ outreach, initialMailbox = "" }) {
               <span style={{ marginLeft: "auto" }}><Pill tone={(SENT_STATUS[m.status] || [])[1]}>{(SENT_STATUS[m.status] || [m.status])[0]}</Pill></span>
             </div>
             <div style={{ fontSize: 13 }}>{m.subject || "(no subject)"}</div>
-            <div style={small}>{when(m.sent_at)} · from {m.mailbox || "a mailbox"} · {m.kind === "one_to_one" ? "One-to-one email" : `Journey: ${m.campaign || "—"}`}</div>
+            <div style={small}>{when(m.sent_at)} · from {m.mailbox || "a mailbox"} · {m.kind === "one_to_one" ? "One-to-one email" : `Email campaign: ${m.campaign || "—"}`}</div>
           </button>
           {open === m.id && (
             <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 8, display: "grid", gap: 8 }}>
@@ -587,7 +587,7 @@ export function DoNotEmailView() {
         <input style={{ ...input, flex: "1 1 260px" }} value={entry} onChange={(e) => setEntry(e.target.value)} placeholder="name@company.com or a whole domain like company.com" />
         <button title="Never email this address or domain again" type="button" style={btn(true, !entry.trim())} disabled={!entry.trim()} onClick={() => run(async () => { await api.emailAddSuppression(entry.trim()); setEntry(""); }, "Added.")}>Add</button>
       </div>
-      <div style={small}>Unsubscribes and hard bounces are added automatically. Nobody on this list is emailed by any journey.</div>
+      <div style={small}>Unsubscribes and hard bounces are added automatically. Nobody on this list is emailed by any email campaign.</div>
       <div style={{ ...card, padding: 0, overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr>{["Address", "Why", "Added"].map((h) => <th key={h} style={th}>{h}</th>)}<th style={th} /></tr></thead>

@@ -51,7 +51,7 @@ export function tipsFor(a) {
   else if (has("phone") && v.phone?.verified !== true) tips.push(["Number not confirmed", "Use Enrich contact from the list. We check whether the number is real and live (the price shows before it runs) and tag it when it matches the company's own website."]);
   if (v.email?.state === "invalid") tips.push(["This email will bounce", "The address failed our test. Correct it under Details, or use Find contact to look for another."]);
   else if (has("email") && !GOOD_EMAIL.has(v.email?.state)) tips.push(["Email not confirmed", "Use Enrich contact from the list. We test the address before you send, so it doesn't bounce."]);
-  if (gaps.length && searched) tips.push(["If it stays incomplete", "Small firms often publish no contact details. You are charged only when we find something. You can also leave this company out of a journey."]);
+  if (gaps.length && searched) tips.push(["If it stays incomplete", "Small firms often publish no contact details. You are charged only when we find something. You can also leave this company out of an email campaign."]);
   return tips;
 }
 
@@ -91,7 +91,7 @@ export const barColor = (p) => (p >= 75 ? "#16A34A" : p >= 50 ? "#D97706" : "#DC
 export function completenessTip(c) {
   if (!c) return "";
   const missing = c.missing || [];
-  return `${c.pct}% of the key details are filled in: website, phone, email, address, industry, people and size.${missing.length ? ` Missing: ${missing.join(", ")}.` : " Nothing is missing."}`;
+  return `${c.pct}% complete: the key details (website, phone, email, address, industry, people, size) and the checks (register, email, TPS and CTPS).${missing.length ? ` Missing: ${missing.join(", ")}.` : " Nothing is missing."}`;
 }
 
 // A name from the user's own file columns (e.g. "Contact forename" + "Contact surname"), when it was not saved as the contact.

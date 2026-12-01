@@ -23,7 +23,7 @@ from app.models.models import (EmailApproval, EmailCampaign, EmailEnrollment, Em
 
 logger = logging.getLogger("journeys")
 
-NAME = "Journeys"
+NAME = "Email campaigns"
 TASK_KINDS = {"manual_email": "Write and send an email", "call_task": "Make a call", "task": "Do a task", "social_task": "Do a social task",
               "linkedin_task": "Do a LinkedIn task", "letter_task": "Send a letter"}
 EMAIL_LIKE = ("email", "manual_email")
@@ -96,7 +96,7 @@ def clean_steps(raw: Any) -> List[Dict[str, Any]]:
     if not steps:
         raise JourneyError("Add at least one step.")
     if len(steps) > MAX_STEPS:
-        raise JourneyError(f"A journey can have up to {MAX_STEPS} steps.")
+        raise JourneyError(f"An email campaign can have up to {MAX_STEPS} steps.")
     if steps[0]["channel"] == "call":
         raise JourneyError("The first step can't be an automatic call. Start with an email or a task; a call can follow.")
     if len({d["key"] for d in steps}) != len(steps):
@@ -188,7 +188,7 @@ async def cancel_queued_calls(db: AsyncSession, enr: EmailEnrollment) -> int:
         return 0
     n = 0
     for p in (await db.execute(select(Prospect).where(Prospect.lead_id == enr.lead_id, Prospect.status == "queued"))).scalars().all():
-        p.status, p.note = "cancelled", "The journey ended before this call"
+        p.status, p.note = "cancelled", "The email campaign ended before this call"
         n += 1
     return n
 
@@ -373,9 +373,9 @@ async def complete_task(db: AsyncSession, task_id: str, status: str = "done", ou
         try:
             from app.services import connections as C
 
-            await C.record_event(db, "email", lead_id=task.lead_id, ref_id=f"task:{task.id}", summary="Email sent by hand (journey step)")
+            await C.record_event(db, "email", lead_id=task.lead_id, ref_id=f"task:{task.id}", summary="Email sent by hand (email campaign step)")
         except Exception as err:
-            logger.debug("journey task event not written: %s", err)
+            logger.debug("email campaign task event not written: %s", err)
     return _task_out(task)
 
 
@@ -396,7 +396,7 @@ async def apply_call_outcome(db: AsyncSession, enr: EmailEnrollment, camp: Optio
     if outcome == "interested":
         if camp is not None:
             await make_task(db, camp, enr, kind="task", title=f"Follow up: {enr.company or enr.email} sounded interested on the call",
-                            notes="They were interested on the call. The journey has stopped so you can follow up yourself.", park=False, now=now)
+                            notes="They were interested on the call. The email campaign has stopped so you can follow up yourself.", park=False, now=now)
         await exit_enrollment(db, enr, "interested", now=now)
         return "ended: interested, follow-up task made"
     if not waiting:
@@ -436,7 +436,7 @@ async def on_call_result(db: AsyncSession, lead: Optional[LeadAccount], phone: s
             n += 1
         return n
     except Exception as err:
-        logger.warning("journey call result not applied: %s", err)
+        logger.warning("email campaign call result not applied: %s", err)
         return 0
 
 
@@ -444,7 +444,7 @@ async def call_brief(db: AsyncSession, enr: EmailEnrollment, step: EmailSequence
     """The step layer and the person layer of a journey call's prompt: this call's goal and talking points, what has been emailed, who to ask for,
     and what to do on voicemail. The standing prompt (who we are, tone, compliance, booking) is unchanged and is read first."""
     camp = await db.get(EmailCampaign, enr.campaign_id)
-    out = ["This call is one step of an outreach journey. Use only what is written here and never invent anything about them."]
+    out = ["This call is one step of an outreach email campaign. Use only what is written here and never invent anything about them."]
     goal = (step.goal or (camp.goal if camp else "") or "").strip()
     if goal:
         out.append(f"Goal of this call: {goal}")
@@ -601,9 +601,9 @@ async def reach_other_way(db: AsyncSession, camp: EmailCampaign, enr: EmailEnrol
         try:
             from app.services import connections as C
 
-            await C.record_event(db, "note", lead_id=enr.lead_id, ref_id=f"swap:{enr.id}:{step.id}", summary=f"Journey {camp.name}: {text}")
+            await C.record_event(db, "note", lead_id=enr.lead_id, ref_id=f"swap:{enr.id}:{step.id}", summary=f"Email campaign {camp.name}: {text}")
         except Exception as err:
-            logger.debug("journey swap event not written: %s", err)
+            logger.debug("email campaign swap event not written: %s", err)
     await advance(db, enr, steps, now)
     return kind
 
@@ -742,9 +742,9 @@ async def _swap_unpermitted_call(db: AsyncSession, camp: EmailCampaign, enr: Ema
         try:
             from app.services import connections as C
 
-            await C.record_event(db, "note", lead_id=enr.lead_id, ref_id=f"swap:{enr.id}:{step.id}", summary=f"Journey {camp.name}: {text}")
+            await C.record_event(db, "note", lead_id=enr.lead_id, ref_id=f"swap:{enr.id}:{step.id}", summary=f"Email campaign {camp.name}: {text}")
         except Exception as err:
-            logger.debug("journey swap event not written: %s", err)
+            logger.debug("email campaign swap event not written: %s", err)
     await advance(db, enr, steps, now)
     return True
 
@@ -759,7 +759,7 @@ async def before_step(db: AsyncSession, camp: EmailCampaign, enr: EmailEnrollmen
         await exit_enrollment(db, enr, "stage", now=now)
         return True
     if await _left_out_by_organisation(db, enr):  # the organisation's own exclusion list, set after they joined or before: nothing more goes to them
-        note_timeline(enr, "Left out by your organisation's exclusion list: the journey ended.", now)
+        note_timeline(enr, "Left out by your organisation's exclusion list: the email campaign ended.", now)
         await exit_enrollment(db, enr, "not_eligible", now=now)
         return True
     if ch == "email" and (enr.current_step or 1) > 1 and not (step.subject or "").strip() and not enr.last_message_id:
@@ -1037,7 +1037,7 @@ async def preview(db: AsyncSession, camp: EmailCampaign, enrollment_id: str = ""
     if enr is None:
         enr = (await db.execute(q.order_by((EmailEnrollment.status == "active").desc(), EmailEnrollment.created_at).limit(1))).scalars().first()
     if enr is None:
-        raise JourneyError("Add people to this journey first, then you can preview an email with one of them.")
+        raise JourneyError("Add people to this email campaign first, then you can preview an email with one of them.")
     steps = await steps_of(db, camp.id)
     step = next((x for x in steps if (x.step_key or x.id) == step_key or str(x.step_number) == step_key), None) if step_key else None
     step = step or next((x for x in steps if x.channel == "email"), None)
@@ -1196,7 +1196,7 @@ async def preflight(db: AsyncSession, camp: EmailCampaign, org_id: str, aud: Opt
         add("red", "There are no steps yet.", "steps")
     total_people = (await db.execute(select(func.count(EmailEnrollment.id)).where(EmailEnrollment.campaign_id == camp.id))).scalar() or 0
     if not n_people:
-        add("red", "Nobody is waiting to start: everyone in it has finished or left." if total_people else "Nobody is in this journey yet.", "people")
+        add("red", "Nobody is waiting to start: everyone in it has finished or left." if total_people else "Nobody is in this email campaign yet.", "people")
     if steps and kinds[0] == "email" and not SOURCE_TAG.search(steps[0].body_template or ""):
         add("amber", "Step 1 does not say where you found them. Add {{source_line}} so people know (UK GDPR Article 14).", "steps")
     if any(k == "email" for k in kinds):
@@ -1403,7 +1403,7 @@ async def set_status(db: AsyncSession, camp: EmailCampaign, status: str, org_id:
                 EmailEnrollment.status == "active", EmailEnrollment.campaign_id != camp.id, EmailCampaign.status == "running",
                 EmailEnrollment.email.in_(mine)))).scalar() or 0
             if clash:
-                raise JourneyError(f"{clash} people here are already in another running journey. Pause that one, or turn off the one-at-a-time setting for this journey.")
+                raise JourneyError(f"{clash} people here are already in another running email campaign. Pause that one, or turn off the one-at-a-time setting for this email campaign.")
         camp.status = "running"
         now = datetime.utcnow()
         for e in (await db.execute(select(EmailEnrollment).where(
@@ -1420,7 +1420,7 @@ async def set_status(db: AsyncSession, camp: EmailCampaign, status: str, org_id:
         camp.status = "paused"
     elif status in ("archived", "unarchived"):
         if camp.status != "completed":
-            raise JourneyError("Only a finished journey can be archived.")
+            raise JourneyError("Only a finished email campaign can be archived.")
         camp.exit_rules = {**(camp.exit_rules or {}), "archived": status == "archived"}  # a new dict, so the change is saved
     elif status == "stopped":
         camp.status = "completed"
@@ -1473,7 +1473,7 @@ async def create(db: AsyncSession, *, name: str, goal: str = "", steps: List[Dic
     s = settings or {}
     clean = clean_steps(steps)
     if not (name or "").strip():
-        raise JourneyError("Give the journey a name.")
+        raise JourneyError("Give the email campaign a name.")
     start, end = s.get("sending_window_start") or "09:00", s.get("sending_window_end") or "17:00"
     if not (_HM.match(start) and _HM.match(end)) or start >= end:  # the same checks as update_settings
         raise JourneyError("Sending hours must be like 09:00 to 17:00.")
@@ -1601,7 +1601,7 @@ def templates() -> List[Dict[str, Any]]:
 async def from_template(db: AsyncSession, key: str, *, name: str = "", owner_id: str = "") -> EmailCampaign:
     t = next((x for x in TEMPLATES if x["key"] == key), None)
     if not t:
-        raise JourneyError("We don't have a ready-made journey called that.")
+        raise JourneyError("We don't have a ready-made email campaign called that.")
     return await create(db, name=name or t["name"], goal=t["goal"], steps=[dict(s) for s in t["steps"]], template_key=key, owner_id=owner_id)
 
 
@@ -1615,7 +1615,7 @@ async def ai_draft(db: AsyncSession, ctx: Dict[str, Any], *, goal: str, audience
 
     goal = (goal or "").strip()
     if not goal:
-        raise JourneyError("Say what the journey is for, in one sentence.")
+        raise JourneyError("Say what the email campaign is for, in one sentence.")
     profile = await EO._profile(db, ctx, need=False)
     await W.spend_allowance(db, ctx["org_id"])  # writing is free but limited each day, the same as the email writer
     drafted = await W.draft_sequence(db, profile, audience or "A list of UK businesses.", count=max(1, min(5, count)), goal=goal)
@@ -1668,7 +1668,7 @@ def changed_steps(current: List[Dict[str, Any]], changes: List[Dict[str, Any]]) 
         except (TypeError, ValueError):
             raise JourneyError("Say which step, as a number.")
         if not 1 <= i <= len(steps):
-            raise JourneyError(f"There is no step {i}. This journey has {len(steps)}.")
+            raise JourneyError(f"There is no step {i}. This email campaign has {len(steps)}.")
         return i - 1
 
     for c in changes or []:

@@ -24,9 +24,9 @@ import { RichText } from "./RichText";
 const GOALS = [
   { id: "prospects", Icon: Sparkles, title: "Find ideal prospects", note: "Companies that fit your business, and why", prompt: "Find the best companies for my business and explain why they fit." },
   { id: "list", Icon: ListPlus, title: "Build a company list", note: "Say who you want, for example software companies in Leeds", prefill: "Find " },
-  { id: "campaign", Icon: Send, title: "Write an email journey", note: "Pick a list, write the emails, send", go: "outreach" },
+  { id: "campaign", Icon: Send, title: "Write an email campaign", note: "Pick a list, write the emails, send", go: "outreach" },
   { id: "leads", Icon: BarChart3, title: "How are my leads doing?", note: "Your saved companies by stage", prompt: "How are my leads doing?" },
-  { id: "perf", Icon: Users, title: "Analyze journey performance", note: "Sent, replied and bounced, per journey", prompt: "How are my journeys doing?" },
+  { id: "perf", Icon: Users, title: "Analyze email campaign performance", note: "Sent, replied and bounced, per email campaign", prompt: "How are my email campaigns doing?" },
   { id: "due", Icon: CalendarClock, title: "Who should I follow up with?", note: "Callbacks due in the next 7 days", prompt: "Who should I follow up with this week?" },
 ];
 // Typed after "/": the same shortcuts Apollo's assistant has. "run" sends the text; "fill" puts it in the box for the person to finish.
@@ -66,7 +66,7 @@ const PLUGINS = {
     id: "leads", short: "Leads", name: "AI Assistant", history: "leadgen_assistant", memory: "leadgen_assistant_memory", leads: true,
     ask: (body, on, signal) => api.assistantStream(body, on, signal), goals: GOALS,
     placeholder: "Ask about leads, or type / for commands",
-    starters: ["Find software companies in Leeds","Find accountants in Manchester with an email", "How are my leads doing?", "How are my journeys doing?", "How many credits do I have left?", "What can you help me with?"],
+    starters: ["Find software companies in Leeds","Find accountants in Manchester with an email", "How are my leads doing?", "How are my email campaigns doing?", "How many credits do I have left?", "What can you help me with?"],
     foot: "Saving, checking and sending only happen when you press the button on a card.",
     get presets() { return PRESETS; },
   },
@@ -171,8 +171,8 @@ const PRESETS = [
     { title: "Write a follow-up after a call", prompt: "Write a short follow-up email to send after a first phone call." }] },
   { id: "analytics", label: "Analytics", Icon: BarChart3, items: [
     { title: "How are my leads doing?", prompt: "How are my leads doing?" },
-    { title: "Analyze journey performance", prompt: "How are my journeys doing?" },
-    { title: "How are replies sorted?", prompt: "How were the replies to my journeys sorted in the last 30 days?" },
+    { title: "Analyze email campaign performance", prompt: "How are my email campaigns doing?" },
+    { title: "How are replies sorted?", prompt: "How were the replies to my email campaigns sorted in the last 30 days?" },
     { title: "Who should I follow up with?", prompt: "Who should I follow up with this week?" }] },
   { id: "deliverability", label: "Deliverability", Icon: Mail, items: [
     { title: "Check my mailbox health", prompt: "Check the health of my sending mailboxes." },
@@ -641,7 +641,7 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onG
         const id = p.params.journey_id;
         let said = "";
         if (p.kind === "journey_edit") { await api.journeyChanges(id, p.params.changes); said = "Changed. People part-way through keep their place."; }
-        else if (p.kind === "journey_people") { const out = await api.journeyPeople(id, { list_id: p.params.list_id, how_many: p.params.how_many }); said = `${addedText(out)} Nothing is sent until the journey is running.`; }
+        else if (p.kind === "journey_people") { const out = await api.journeyPeople(id, { list_id: p.params.list_id, how_many: p.params.how_many }); said = `${addedText(out)} Nothing is sent until the email campaign is running.`; }
         else if (p.kind === "journey_control") {
           const status = { start: "running", pause: "paused", stop: "stopped" }[p.params.action];
           await api.journeyStatus(id, status);

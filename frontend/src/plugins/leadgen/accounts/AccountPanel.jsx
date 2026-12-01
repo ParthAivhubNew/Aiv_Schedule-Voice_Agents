@@ -13,6 +13,7 @@ import { filledSummary } from "../profileState";
 import { niceName } from "../companyLogic";
 import { FindContactButton, SummaryTab, useCompanyProfile } from "../SummaryParts";
 import { Completeness, FoundSummary, SiteLink, TipsCard, muted, text } from "./accountParts";
+import { completenessOf } from "../listLogic";
 import { contactFor, emailFor, hasFindings, phoneFor, sourceWords, tipsFor } from "./accountsLogic";
 
 // A past research run, shown collapsed to its date -- expand to see what that run found, so
@@ -278,12 +279,12 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
             </div>
             {live.completeness ? (
               <div style={{ ...muted, fontSize: 12.5, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 4 }}>
-                <span>Record</span><Completeness c={live.completeness} wide />
-                {live.completeness.missing?.length ? <span>Missing: {live.completeness.missing.join(", ")}</span> : null}
+                <span>Record</span><Completeness c={completenessOf(live)} wide />
+                {completenessOf(live).missing?.length ? <span>Missing: {completenessOf(live).missing.join(", ")}</span> : null}
               </div>
             ) : null}
           </div>
-          {!page && onOpenPage ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Everything about this company on one page: what you gave us, what we found, checks, research, journeys and activity" onClick={() => onOpenPage(live.id)}>Open full profile</button> : null}
+          {!page && onOpenPage ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Everything about this company on one page: what you gave us, what we found, checks, research, email campaigns and activity" onClick={() => onOpenPage(live.id)}>Open full profile</button> : null}
           {page && live.business_record_id && onOpenRegister ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="The register page for this company" onClick={() => onOpenRegister(live.business_record_id)}>Register page</button> : null}
           {page ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Go back to the list" onClick={onClose}>Back</button> : <button type="button" className="ui-icon-btn" aria-label="Close the company panel" title="Close the company panel" onClick={onClose}><X size={18} /></button>}
         </div>

@@ -64,7 +64,7 @@ TOOLS = [
           {**_FILTER_PROPS, "count_only": {"type": "boolean", "description": "Only size the audience; do not list companies."},
            "limit": {"type": "integer", "description": "How many companies to list when the person asked for a number (\"give me 20\"). 1 to 200. Leave out if they gave none."}}),
     _tool("my_data", "USE for any question about the person's OWN account: pipeline (saved companies by stage), campaigns, replies (how replies were sorted), "
-                     "mailboxes (deliverability), follow_ups (due in 7 days), journeys (their journeys and how they are doing), tasks (open journey tasks), company (ONE company from the register by name: what we hold, why to contact it now, its people and contact details; give the name in company) or customer_profile (sectors and towns of their best companies, for lookalikes; "
+                     "mailboxes (deliverability), follow_ups (due in 7 days), email campaigns (their email campaigns and how they are doing), tasks (open email campaign tasks), company (ONE company from the register by name: what we hold, why to contact it now, its people and contact details; give the name in company) or customer_profile (sectors and towns of their best companies, for lookalikes; "
                      "then call search_companies with what it returns). Free. DO NOT use to find new companies.",
           {"topic": {"type": "string", "enum": _TOPICS}, "company": {"type": "string", "description": "topic company: the company's name or id"}}, ["topic"]),
     _tool("show_credits", "USE when the person asks how many credits they have. Free."),
@@ -629,7 +629,7 @@ def _prompt_for(context: str, notes: List[str]) -> str:
 
 
 _DOING = {"search_companies": "Searching the company register", "my_data": "Reading your account", "show_credits": "Checking your credits",
-          "company_details": "Reading the company", "create_workflow": "Writing the workflow", "propose_plan": "Writing the plan", "use_plugin": "Checking the other plugin", "add_to_list": "Preparing the list", "check_list": "Finding your list", "start_campaign": "Finding your list", "journeys": "Working on your journeys", "search_web": "Preparing a web search"}
+          "company_details": "Reading the company", "create_workflow": "Writing the workflow", "propose_plan": "Writing the plan", "use_plugin": "Checking the other plugin", "add_to_list": "Preparing the list", "check_list": "Finding your list", "start_campaign": "Finding your list", "journeys": "Working on your email campaigns", "search_web": "Preparing a web search"}
 
 
 async def _guard(db: AsyncSession) -> None:

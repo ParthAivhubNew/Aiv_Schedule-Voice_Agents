@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from "react";
 import { Spinner, TopBar } from "../../app/Loader";
 import { AlertTriangle, Database, Globe, Mail, Phone, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
 import { ApolloLogo, CompaniesHouseLogo, WebCrawlerLogo } from "./ConnectorLogos";
+import { Logo as ConnectorLogo } from "./ConnectorsView";
 import { GoogleG } from "./SourceMark";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 import { Tooltip } from "../../app/ui";
 import { nothingNew } from "./accounts/accountsLogic";
 import { announceCreditsChanged } from "./CreditsChip";
-import { openPlans } from "../../hooks/useConnections";
+import { openConnectionSettings, openPlans } from "../../hooks/useConnections";
 
 // "Check companies" on Saved Accounts: tick some companies (or all), see the most it could cost,
 // and follow the run. Each company gets a verdict with its reasons. Nothing the user saved is
@@ -61,7 +62,7 @@ export function explainCheck(v) {
     if (r === "Website isn't working" || r.startsWith("Website looks parked")) return "";
     return r;
   }).filter(Boolean);
-  const stop = "Leave it out of journeys. If it now trades under another name, change the name and run Check & improve again.";
+  const stop = "Leave it out of email campaigns. If it now trades under another name, change the name and run Check & improve again.";
   const byVerdict = {
     problem: reasons.some((r) => /permanently closed/i.test(r))
       ? { headline: "Closed for good", means: "The business has shut down, so calls and emails are unlikely to reach anyone.", todo: stop }
@@ -71,7 +72,7 @@ export function explainCheck(v) {
       ? { headline: `${cap(status) || "Active"} on the company register`, means: "This is a real company that is still trading.", todo: "Nothing to do here. Check the phone and email below before you contact them." }
       : { headline: `${cap(status) || "Active"} in our records, not checked live`, means: "Our own records list it as active. That is not a live Companies House answer, and a care, food or ICO listing has no company number to check.", todo: "Run Check & improve to confirm it against the register before you rely on it." },
     looks_ok: { headline: "Exists, but not confirmed as trading", means: "We found signs that it exists, but no register told us it is active, so we can't promise it is.", todo: "Fine to contact. For a firm answer, add its registered name or company number and check again." },
-    mismatch: { headline: "The company number belongs to another company", means: "The number in your file is registered to a different company than the name in your file, so this row may describe the wrong business.", todo: "Correct the number or the name under Details, then run Check & improve again. Leave it out of journeys until then." },
+    mismatch: { headline: "The company number belongs to another company", means: "The number in your file is registered to a different company than the name in your file, so this row may describe the wrong business.", todo: "Correct the number or the name under Details, then run Check & improve again. Leave it out of email campaigns until then." },
     not_found: { headline: "Not found on any register or search", means: "We couldn't confirm that this company exists. The name may be spelt differently, or it may be a sole trader or a trading name.", todo: "Check the spelling, or add the registered name or number under Details, then run Check & improve again." },
     person: { headline: "A person, not a company", means: "There is no company on this row, so only the phone number and email were checked.", todo: "Add the company name or website if you want it checked against the registers too." },
     unclear: { headline: "Couldn't confirm just now", means: "The sources we ask didn't answer, so this says nothing about the company itself.", todo: "Run Check & improve again in a few minutes. Nothing is charged for a source that didn't answer." },
@@ -167,7 +168,7 @@ export function detailChecks(a) {
 
   const em = v.email || {};
   rows.push({ label: "Email", value: a.email || "", ...(!has("email")
-    ? { tone: "missing", word: "Missing", why: "Without an email we can't include this company in an email journey." }
+    ? { tone: "missing", word: "Missing", why: "Without an email we can't include this company in an email campaign." }
     : em.state === "verified" ? { tone: "good", word: "Confirmed", why: "The address was found and confirmed for this contact." }
     : em.state === "found" ? { tone: "good", word: "Verified address found", why: "A verified address for this contact was found, shown under fixes." }
     : em.state === "ok" ? { tone: "good", word: "Looks right", why: em.note || "The format and the mail server look right, so it should not bounce." }
@@ -270,6 +271,7 @@ export function useCompanyCheck({ onToast, reload }) {
   latest.current = { onToast, reload };
   const jobId = job?.job_id;
   const running = job?.status === "running";
+  const queued = useRef(null); // a check asked for while one is running
 
   useEffect(() => {
     let alive = true;
@@ -299,15 +301,28 @@ export function useCompanyCheck({ onToast, reload }) {
     return () => clearInterval(timer);
   }, [jobId, running]);
 
+  useEffect(() => {
+    if (queued.current && job && job.status !== "running") {
+      const body = queued.current;
+      queued.current = null;
+      api.startCompanyCheck(body).then((r) => { setJob(r.job); announceCreditsChanged(); }).catch((e) => latest.current.onToast(e.message || "Couldn't start the queued check."));
+    }
+  }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const begin = async (body) => {
+    const r = await api.startCompanyCheck(body);
+    setJob(r.job);
+    api.latestCompanyCheck().then((l) => setLocked(l.locked_ids)).catch(() => {});
+    latest.current.onToast("Started. You can keep using the app. Companies in the check can be edited but not deleted until it ends.");
+    announceCreditsChanged(); // the credits it holds show straight away
+    return r.job;
+  };
+
   return {
     job,
     start: async (body) => {
-      const r = await api.startCompanyCheck(body);
-      setJob(r.job);
-      api.latestCompanyCheck().then((l) => setLocked(l.locked_ids)).catch(() => {});
-      latest.current.onToast("Started. You can keep using the app. Companies in the check can be edited but not deleted until it ends.");
-      announceCreditsChanged(); // the credits it holds show straight away
-      return r.job;
+      if (running) { queued.current = body; latest.current.onToast("Queued. It starts when the current check finishes."); return null; } // a check asked for while one runs waits its turn
+      return begin(body);
     },
     cancel: async () => {
       if (!jobId) return;
@@ -440,7 +455,42 @@ function LiveFeed({ job }) {
   );
 }
 
-export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNothing }) {
+const FIELD_NAME = { phone: "Phone", email: "Email", website: "Website" };
+const sourceBits = (name) => ({ id: name === "Apollo" ? "apollo" : name === "Google Places" ? "key_google_places" : name, name, logo: name === "Web research" ? "web" : "email" });
+
+// After a run: what was found, with the logo and name of the source that gave each value, so the person can judge whether it is right.
+export function FoundPanel({ job, onMore }) {
+  const found = job.found || [];
+  if (job.status === "running" || !found.length) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: `1px solid ${C.borderLight}`, paddingTop: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", marginRight: "auto" }}>
+          What was found, and where it came from ({found.length})
+        </div>
+        {onMore ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => onMore(job)}>Add more data sources and check again</button> : null}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 8 }}>
+        {found.slice(0, 12).map((c) => (
+          <div key={c.id} style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 10px", minWidth: 0 }}>
+            <div style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.contact && c.contact !== c.name ? `${c.contact} · ${c.name}` : c.name}</div>
+            {c.findings.map((f, i) => (
+              <div key={`${f.field}-${i}`} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, minWidth: 0 }}>
+                <span style={{ ...text, fontSize: 11.5, color: C.slate, width: 52, flex: "none" }}>{FIELD_NAME[f.field] || f.field}</span>
+                <span style={{ ...text, fontSize: 12.5, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }} title={f.value}>{f.value}</span>
+                <span title={`Found by ${f.source}`} style={{ ...text, display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, color: C.slate, flex: "none" }}>
+                  <SourceLogo s={sourceBits(f.source)} size={14} />{f.source}
+                </span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNothing, onMore }) {
   const { job } = check;
   if (!job) return null;
   const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
@@ -455,6 +505,7 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNoth
           {running ? `${job.pause ? "Paused at" : "Checking"} ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : job.status === "done" ? `Checked ${job.done.toLocaleString()} companies${job.nothing_new ? `, ${job.nothing_new.toLocaleString()} searched with nothing new found` : ""}`
             : job.status === "cancelled" ? `Cancelled after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : `Stopped after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`}
         </div>
+        {running && onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Pick more data sources. They run on the same companies right after this check" onClick={() => onMore(job)}>+ Data sources</button> : null}
         {running ? (
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title={job.pause ? "Carry on from where it stopped" : "Hold the check. Nothing more is spent until you resume"} onClick={job.pause ? check.resume : check.pause}>{job.pause ? "Resume" : "Pause"}</button>
         ) : null}
@@ -469,6 +520,7 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNoth
         </div>
       ) : null}
       {running ? <SourceStrip job={job} /> : null}
+      <FoundPanel job={job} onMore={onMore} />
       {running ? <LiveFeed job={job} /> : null}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         {counts.map((k) => (
@@ -491,23 +543,98 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNoth
   );
 }
 
+// ---------------------------------------------------------------- the data sources shown in the box before a run
+const SOURCE_STATE = { connected: ["On", "success"], off: ["Switched off in your company's rules", "slate"], not_connected: ["Not set up", "slate"],
+  not_in_plan: ["Not in your plan", "slate"], no_credit: ["Out of credit", "warning"], paused: ["Paused", "warning"], error: ["Problem", "warning"] };
+
+function SourceLogo({ s, size = 18 }) {
+  if (s.id === "key_google_places") return <GoogleG size={size} title="Google" />;
+  if (s.id === "apollo" || s.id === "key_apollo" || s.name === "Apollo") return <ApolloLogo size={size} />;
+  return <ConnectorLogo name={s.logo} size={size} />;
+}
+
+// One data source: its logo, name and whether it is on. A source that is off says why on hover, so it never just goes missing.
+function SourceChip({ s, picked = null, onToggle = null }) {
+  const [word, tone] = SOURCE_STATE[s.status] || [s.status, "slate"];
+  const on = s.status === "connected";
+  if (onToggle && on) {
+    const yes = picked ? picked.has(s.id) : true;
+    return (
+      <button type="button" role="checkbox" aria-checked={yes} onClick={() => onToggle(s.id)} title={yes ? `${s.name} will be used. Click to leave it out.` : `${s.name} is left out. Click to use it.`}
+        style={{ ...text, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, padding: "3px 9px 3px 6px", borderRadius: 999,
+          border: `1px solid ${yes ? C.cobalt : C.border}`, background: yes ? "var(--ui-accent-soft, #EEF2FE)" : "transparent", color: yes ? C.ink : C.slate }}>
+        <span aria-hidden="true" style={{ width: 14, height: 14, borderRadius: 4, border: `1.5px solid ${yes ? C.cobalt : C.slateLight}`, background: yes ? C.cobalt : "transparent", color: "#fff", fontSize: 10, lineHeight: "11px", textAlign: "center" }}>{yes ? "✓" : ""}</span>
+        <SourceLogo s={s} />
+        <span style={{ fontWeight: 600 }}>{s.name}</span>
+      </button>
+    );
+  }
+  return (
+    <span title={on ? `${s.name}: ${word}` : `${s.name}: ${word}. ${s.why || ""}`}
+      style={{ ...text, display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, padding: "3px 9px 3px 6px", borderRadius: 999, border: `1px solid ${on ? C.border : C.borderLight}`,
+        background: on ? "transparent" : C.paperSoft, color: on ? C.ink : C.slate, opacity: on ? 1 : 0.85 }}>
+      <SourceLogo s={s} />
+      <span style={{ fontWeight: 600 }}>{s.name}</span>
+      <span style={{ color: C[tone] || C.slate }}>{on ? "✓" : `· ${word}`}</span>
+    </span>
+  );
+}
+
+// The sources behind one step. `limit`: how many to name before "+N more".
+function SourceRow({ items, limit = 6, picked = null, onToggle = null }) {
+  if (!items || !items.length) return null;
+  const shown = items.slice(0, limit);
+  return (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+      {shown.map((s) => <SourceChip key={s.id} s={s} picked={picked} onToggle={onToggle} />)}
+      {items.length > limit ? <span style={{ ...text, fontSize: 12, color: C.slate, alignSelf: "center" }}>+{items.length - limit} more</span> : null}
+    </div>
+  );
+}
+
+// One step of the check: its name, what it costs, and the data sources behind it as ticks.
+function StepRow({ label, note, items, limit = 6, picked = null, onToggle = null }) {
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+        <span style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink }}>{label}</span>
+        {note ? <span style={{ ...text, fontSize: 12, color: C.slate }}>{note}</span> : null}
+      </div>
+      <SourceRow items={items} limit={limit} picked={picked} onToggle={onToggle} />
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- the box before a run
-export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode = "check" }) {
+export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode = "check", alreadyUsed = null }) {
   // Phone and email checks are part of every run, not options: a company isn't checked until both are.
   const email = true, phone = true;
   const [web, setWeb] = useState(true);
   const [est, setEst] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [src, setSrc] = useState(null); // the data sources behind each step, from the same statuses as the Connectors screen
+  const [mailOpen, setMailOpen] = useState(true);
+  const [picked, setPicked] = useState(null); // the ids of the data sources ticked for this run; null until the list has loaded
+  const everySource = src ? [...new Map(Object.values(src).flat().map((s) => [s.id, s])).values()] : [];
+  const canUse = everySource.filter((s) => s.status === "connected");
+  const canAdd = everySource.filter((s) => s.status !== "connected");
+  useEffect(() => {
+    if (src && !picked) setPicked(new Set(canUse.filter((s) => !(alreadyUsed || []).includes(s.id)).map((s) => s.id))); // adding more sources starts from the ones not used yet
+  }, [src]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleSource = (id) => setPicked((cur) => { const next = new Set(cur || []); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const pickedList = picked ? [...picked] : undefined;
+  const pickedKey = pickedList ? pickedList.sort().join(",") : "";
+  useEffect(() => { let alive = true; api.companyCheckSources().then((r) => { if (alive) setSrc(r); }).catch(() => {}); return () => { alive = false; }; }, []);
 
   useEffect(() => {
     let alive = true;
     setEst(null);
-    api.estimateCompanyCheck({ ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts" })
+    api.estimateCompanyCheck({ ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts", sources: pickedList })
       .then((r) => { if (alive) setEst(r); })
       .catch((e) => { if (alive) setError(e.message || "Couldn't work out the cost."); });
     return () => { alive = false; };
-  }, [ids, pendingOnly, email, web, phone, mode]);
+  }, [ids, pendingOnly, email, web, phone, mode, pickedKey]);
 
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -521,7 +648,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
     setBusy(true);
     setError("");
     try {
-      await onStart({ ids: fitOnly && affordable > 0 ? ids.slice(0, affordable) : ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts" });
+      await onStart({ ids: fitOnly && affordable > 0 ? ids.slice(0, affordable) : ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts", sources: pickedList });
       onClose();
     } catch (e) {
       setError(e.message || "Couldn't start the check.");
@@ -535,21 +662,9 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
   const contacts = mode === "contacts"; // "Enrich contact": web search is always part of it, and the most it can cost comes first
   const count = est ? est.companies : ids.length;
   const costBox = (
-    <div style={{ background: C.paperSoft, borderRadius: 6, padding: "10px 12px", ...text, fontSize: 13, color: C.textInk }}>
-      {max ? (
-        contacts ? (
-          <>
-            Up to <strong>{max.total.toLocaleString()} credits</strong>, only charged for verified finds
-            <div style={{ ...muted, fontSize: 12, marginTop: 2 }}>{est.rates.check_email} credits per email found, {est.rates.lead_lookup} per web or deep search find, {est.rates.lead_social} per social page found. The rest is given back.</div>
-            <div style={{ ...muted, fontSize: 12, marginTop: 2 }}>Your Leads balance: {est.balance.toLocaleString()} credits.</div>
-          </>
-        ) : (
-          <>
-            The most this could cost is <strong>{max.total.toLocaleString()} credits</strong>. You only pay for what's used, and the rest is given back.
-            <div style={{ ...muted, fontSize: 12, marginTop: 2 }}>Your Leads balance: {est.balance.toLocaleString()} credits.</div>
-          </>
-        )
-      ) : "Working out the cost…"}
+    <div style={{ background: C.paperSoft, borderRadius: 6, padding: "8px 12px", ...text, fontSize: 13, color: C.textInk }}
+      title={est ? "You are charged only for what is found. The rest is given back." : ""}>
+      {max ? <>Up to <strong>{max.total.toLocaleString()} credits</strong> · charged only for finds · balance {est.balance.toLocaleString()}</> : "Working out the cost…"}
     </div>
   );
   return (
@@ -563,24 +678,22 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
           <button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
         {contacts ? costBox : null}
-        <div style={muted}>{contacts ? "Each company is looked up one step at a time, cheapest first. Blanks are filled in, and nothing you already have is overwritten." : "Each company is corrected and completed one step at a time, cheapest first. Blanks are filled in. A value you gave that looks wrong is never overwritten: it is offered as a fix you can accept, with your original kept beside it."}</div>
-        <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
-          <li style={li}><strong>Our records</strong>, plus website and email format checks: free</li>
-          <li style={li}><strong>Outreach register</strong>, asked directly when our records can't settle it: free{est && !est.ready.registry ? " (not set up yet, so skipped)" : ""}</li>
-          <li style={li}><strong>Deep web search</strong>, only if nothing above knows the company: {est ? `${est.rates.google_deep_search} credits each` : "…"}{est && !est.ready.deep ? " (not set up yet, so skipped)" : ""}</li>
-          <li style={li}><strong>Every phone number</strong>, asked of the phone network: {est ? (!est.ready.phone ? "not set up yet, so skipped" : `${est.rates.lead_phone_check} credit${est.rates.lead_phone_check === 1 ? "" : "s"} per 5 numbers, ${est.phone_rows.toLocaleString()} to check. Numbers checked in the last 30 days are free`) : "…"}</li>
-          <li style={li}><strong>Every email</strong>, tested before you send, and the work email of each named contact found or confirmed: {est ? (!est.ready.email ? "not set up yet, so skipped" : `${est.rates.check_email} credits for each verified email found, ${est.with_contact.toLocaleString()} have a contact name to look up`) : "…"}</li>
-          {contacts ? <li style={li}><strong>Web search again</strong>, for every company, even one already looked up. It finds people, phones and emails the earlier search missed: {est ? `${est.rates.lead_lookup} credits for each company where something is found, up to ${est.web_rows.toLocaleString()} companies` : "…"}</li> : null}
-          {contacts ? <li style={li}><strong>Social pages</strong>: LinkedIn, Facebook, X and Instagram. The company's own website is read first, free, then a search for any it doesn't link to: {est ? `${est.rates.lead_social} credits for each page found` : "…"}</li> : null}
-        </ul>
-        {contacts ? null : <label title="A live search of the open web for the company's people, phone numbers and emails" style={{ ...li, display: "flex", gap: 8, alignItems: "flex-start" }}>
-          <input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} style={{ marginTop: 3 }} />
-          <span>
-            Also search the web for each company's people, phones and emails{est ? ` (${est.rates.lead_lookup} credits for each company where something is found)` : ""}
-            <span style={{ ...muted, display: "block", fontSize: 12 }}>
-              {est ? `${est.web_rows.toLocaleString()} of these haven't been looked up yet. Ones already looked up are skipped.` : ""}
-            </span>
-          </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", marginRight: "auto" }}>Data sources</div>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Connect another data source. It joins this list" onClick={() => { onClose(); openConnectionSettings(); }}>+ Add data source</button>
+        </div>
+        <div style={{ display: "grid", gap: 10 }}>
+          <StepRow label="Our records" note="free" items={src && src.records} limit={4} picked={picked} onToggle={toggleSource} />
+          <StepRow label="Register" note="free" items={src && src.register} picked={picked} onToggle={toggleSource} />
+          <StepRow label="Web search" note={est ? `${est.rates.google_deep_search} credits` : ""} items={src && src.web} picked={picked} onToggle={toggleSource} />
+          <StepRow label="Phone" note={est ? `${est.rates.lead_phone_check} credit per 5 numbers` : ""} items={src && [...(src.phone || []), ...(src.screening || [])]} picked={picked} onToggle={toggleSource} />
+          <StepRow label="Email" note={est ? `${est.rates.check_email} credits per find` : ""} items={src && src.email} limit={20} picked={picked} onToggle={toggleSource} />
+          {contacts ? <StepRow label="Web research" note={est ? `${est.rates.lead_lookup} credits per find` : ""} items={src && src.research} picked={picked} onToggle={toggleSource} /> : null}
+          {contacts ? <StepRow label="Social pages" note={est ? `${est.rates.lead_social} credits per page` : ""} items={null} /> : null}
+        </div>
+        {contacts ? null : <label title="A live search of the open web for the company's people, phone numbers and emails" style={{ ...li, display: "flex", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} />
+          <span>Also search the web for people, phones and emails{est ? ` (${est.rates.lead_lookup} credits per find)` : ""}</span>
         </label>}
         {contacts ? null : costBox}
         {short ? (

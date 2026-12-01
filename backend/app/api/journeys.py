@@ -33,13 +33,13 @@ from app.database import get_db
 from app.models.models import EmailApproval, EmailCampaign, EmailEnrollment, EmailMessage, EmailSequenceStep, JourneyTask
 from app.services import journeys as J
 
-router = APIRouter(prefix="/journeys", tags=["Journeys"])
+router = APIRouter(prefix="/journeys", tags=["Email campaigns"])
 
 
 async def _journey(db: AsyncSession, journey_id: str) -> EmailCampaign:
     camp = (await db.execute(select(EmailCampaign).where(EmailCampaign.id == journey_id))).scalars().first()
     if not camp:
-        raise HTTPException(status_code=404, detail="That journey isn't there any more.")
+        raise HTTPException(status_code=404, detail="That email campaign isn't there any more.")
     return camp
 
 
@@ -130,7 +130,7 @@ async def draft(body: DraftIn, request: Request, db: AsyncSession = Depends(get_
     except J.JourneyError as err:
         raise _fail(err)
     except Exception as err:  # the AI being unavailable must not look like a bug: say so and let them use a ready-made journey
-        raise HTTPException(status_code=503, detail=f"The writer isn't available just now ({str(err)[:120]}). Pick a ready-made journey instead.")
+        raise HTTPException(status_code=503, detail=f"The writer isn't available just now ({str(err)[:120]}). Pick a ready-made email campaign instead.")
     await db.commit()
     return {"journey": await J.summary(db, camp, ctx["org_id"])}
 
@@ -295,7 +295,7 @@ async def remove_person(journey_id: str, enrollment_id: str, request: Request, d
     current(request)
     row = (await db.execute(select(EmailEnrollment).where(EmailEnrollment.id == enrollment_id, EmailEnrollment.campaign_id == journey_id))).scalars().first()
     if not row:
-        raise HTTPException(status_code=404, detail="That person isn't in this journey.")
+        raise HTTPException(status_code=404, detail="That person isn't in this email campaign.")
     contacted = (await db.execute(select(EmailMessage.id).where(
         EmailMessage.enrollment_id == row.id, EmailMessage.status.in_(("sent", "delivered", "replied", "bounced"))).limit(1))).first()
     if contacted:  # kept, ended: deleting it would erase the record that they were already emailed, and they could be added and emailed again

@@ -473,7 +473,7 @@ async def test_the_screen_api_start_check_settings_clone_templates_and_delete(cl
     j = await _journey(client, mb, [EMAIL, {"channel": "call", "delay_days": 1}])
     got = (await client.get(f"/api/journeys/{j['id']}")).json()["journey"]
     texts = " | ".join(p["text"] for p in got["preflight"])
-    assert "Nobody is in this journey" in texts and "needs the Voice plan" in texts  # what stands in the way, in words
+    assert "Nobody is in this email campaign" in texts and "needs the Voice plan" in texts  # what stands in the way, in words
     refused = await client.post(f"/api/journeys/{j['id']}/status", json={"status": "running"})
     assert refused.status_code == 400 and "Nobody" in refused.json()["detail"]
     assert (await client.patch(f"/api/journeys/{j['id']}/settings", json={"sending_window_start": "18:00", "sending_window_end": "09:00"})).status_code == 400

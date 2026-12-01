@@ -355,5 +355,5 @@ def brief_text(p: Dict[str, Any]) -> str:
     if people["controllers"]:
         bits.append("Owners: " + "; ".join(f"{c['name']} ({', '.join(c['controls']) or 'significant control'})" for c in people["controllers"][:4]) + ".")
     if p["saved"]:
-        bits.append(f"The person has saved it (stage {p['stage']})" + (f", in lists {', '.join(p['lists'])}" if p["lists"] else "") + (f", and it is in journeys {', '.join(j['name'] for j in p['journeys'])}" if p["journeys"] else "") + ".")
+        bits.append(f"The person has saved it (stage {p['stage']})" + (f", in lists {', '.join(p['lists'])}" if p["lists"] else "") + (f", and it is in email campaigns {', '.join(j['name'] for j in p['journeys'])}" if p["journeys"] else "") + ".")
     return " ".join(bits)

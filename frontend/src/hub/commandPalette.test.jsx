@@ -15,7 +15,7 @@ const labels = (rows) => rows.map((r) => r.label);
 describe("what ⌘K can open", () => {
   it("lists every app's pages and the Settings sections this person may open", () => {
     const items = commandItems(owner);
-    for (const name of ["Find Leads", "Journeys", "Conversations", "Post calendar", "Users", "Company rules", "API keys & webhooks", "Workflows"]) expect(labels(items)).toContain(name);
+    for (const name of ["Find Leads", "Email campaigns", "Conversations", "Post calendar", "Users", "Company rules", "API keys & webhooks", "Workflows"]) expect(labels(items)).toContain(name);
     expect(items.find((i) => i.label === "Users").go).toBe("#/settings/users");
     expect(items.find((i) => i.label === "Calendar & meetings").go).toBe("calendar");
     expect(labels(items)).not.toContain("Leads settings"); // the Apps rows point at pages already listed

@@ -434,6 +434,43 @@ async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
             "countsAt": stats.get("at"), "staff": staff}
 
 
+async def enrich_sources(db, org_id: str) -> Dict[str, Any]:
+    """The data sources behind each step of Enrich contact, with whether each can be used right now: {step: [{id, name, status, why, logo}]}.
+    Steps: records, register, web, research, email, phone, screening. Built from the same statuses as the Connectors screen, so the two agree.
+    The e-mail finders are listed one by one (the owner asked for them to be shown; Apollo, Google and Tavily are named, and so are the finders here)."""
+    from app.providers import registry
+    from app.services import plan_rules
+
+    cat = await catalogue(db, org_id)
+    by_id = {c["id"]: c for c in cat["connectors"]}
+
+    def row(c, name=None):
+        return {"id": c["id"], "name": name or c["name"], "status": c["status"], "why": c.get("statusText") or "", "logo": c.get("logo") or ""}
+
+    empty = await _empty_balances(db)
+    finders = []
+    for p in registry.email_finders():
+        has_key = bool(await p.saved_key())
+        allowed = await plan_rules.provider_allowed(p.manifest.id, org_id)
+        if p.manifest.id == "apollo":
+            apollo = by_id.get("key_apollo")  # Apollo's own entry carries its real status (key, plan, company rules)
+            if apollo:
+                finders.append(row(apollo, "Apollo"))
+            continue
+        status = "connected" if has_key and allowed and p.manifest.id not in (empty or ()) else ("no_credit" if has_key and allowed else ("not_in_plan" if has_key else "not_connected"))
+        why = {"connected": "Ready.", "no_credit": "Out of credit for now.", "not_in_plan": "Your plan doesn't include it.", "not_connected": "No key yet."}[status]
+        finders.append({"id": p.manifest.id, "name": p.label(), "status": status, "why": why, "logo": "email"})
+    return {
+        "records": [row(c) for c in cat["connectors"] if c["group"] == "registers" and c["status"] == "connected"],
+        "register": [row(by_id["companies_house"])] if "companies_house" in by_id else [],
+        "web": [row(by_id["key_google_places"], "Google Places")] if "key_google_places" in by_id else [],
+        "research": [row(by_id["key_tavily"], "Tavily")] if "key_tavily" in by_id else [],
+        "email": finders,
+        "phone": [row(by_id["telnyx_lookup"], "Phone number check")] if "telnyx_lookup" in by_id else [],
+        "screening": [row(by_id["provero_tps"], "TPS and CTPS screening")] if "provero_tps" in by_id else [],
+    }
+
+
 # The AI keys have no provider in app/providers: their check lists the models, which is free.
 AI_CHECKS = {"openai": "https://api.openai.com/v1/models", "deepseek": "https://api.deepseek.com/models"}
 

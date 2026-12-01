@@ -52,7 +52,7 @@ export const leadsConnectorsDoc = {
       id: "ai-models-and-specialization",
       heading: "Leads AI Models & Specialization",
       blocks: [
-        p("Behind the Leads search and journey drafting is a network of specialized neural models. Rather than relying on a single generic model for all tasks, Outreach distributes workload to targeted architectures designed for maximum accuracy and speed:"),
+        p("Behind the Leads search and email campaign drafting is a network of specialized neural models. Rather than relying on a single generic model for all tasks, Outreach distributes workload to targeted architectures designed for maximum accuracy and speed:"),
         {
           type: "steps",
           items: [

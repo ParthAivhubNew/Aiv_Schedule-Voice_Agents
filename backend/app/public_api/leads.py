@@ -719,7 +719,7 @@ async def journey_add_people(journey_id: str, body: JourneyPeopleIn, request: Re
         return {"added": 0, "skipped": {}, "simulated": True, "dry_run": body.dry_run}
     camp = (await db.execute(select(EmailCampaign).where(EmailCampaign.id == journey_id))).scalars().first()
     if camp is None:
-        fail(404, "not_found", "That journey is not there any more.")
+        fail(404, "not_found", "That email campaign is not there any more.")
     try:
         out = await J.enrol(db, camp, body.people, ctx["org_id"], dry_run=body.dry_run)
     except J.JourneyError as err:

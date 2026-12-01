@@ -73,3 +73,15 @@ def test_apollo_is_named_on_the_finder_chip_only_when_it_is_one_of_the_finders()
     without = {s["key"]: s for s in J.run_sources({"sources": [], "deep": False, "finders": ["hunter"]}, {"email": True})}
     assert without["finder"]["providers"] == []
     assert "hunter" not in str(without)  # no other finder is ever named
+
+
+def test_ticked_sources_switch_the_steps_on_and_off():
+    base = lambda: {"sources": [object()], "registry": True, "deep": True, "email": True, "finders": ["hunter", "apollo"], "phone": True}
+    everything = J.apply_selection(base(), None)
+    assert everything["deep"] and everything["registry"] and everything["phone"] and everything["only_finders"] is None
+    some = J.apply_selection(base(), ["companies_house", "key_apollo"])
+    assert some["registry"] and not some["deep"] and not some["phone"] and some["finders"] == ["apollo"] and some["only_finders"] == ["apollo"]
+    assert some["web_on"] is False  # Tavily was not ticked
+    none_of_the_finders = J.apply_selection(base(), ["key_google_places", "key_tavily"])
+    assert none_of_the_finders["email"] is False and none_of_the_finders["deep"] and none_of_the_finders["web_on"] is True
+    assert none_of_the_finders["sources"] == [] and none_of_the_finders["registry"] is False
