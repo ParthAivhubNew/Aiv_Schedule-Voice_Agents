@@ -446,15 +446,20 @@ async def warm_area_pages() -> None:
                     policy = await TP.effective(db)
                     if not policy.cache_key():
                         continue  # no rules and no areas: the shared opening list above is theirs
-                    sort = "fit" if await ICP.context(db) else "best"
-                    if (policy.cache_key(), sort) in done:
-                        continue
-                    done.add((policy.cache_key(), sort))
-                    token = business_records.SEARCH_TIMEOUT.set("120s")  # no one is waiting on this reading
-                    try:
-                        await _search_companies(SearchIn(filters={}, sort=sort, limit=25, offset=0), db)
-                    finally:
-                        business_records.SEARCH_TIMEOUT.reset(token)
+                    # Best fit when the organisation has an ICP, else best match; both are read when there is one, because the
+                    # screen may ask for either. Every page size the screen offers is read, so a person who chose 50 or 100 rows
+                    # is not left with a cold read on their first open.
+                    sorts = ["fit", "best"] if await ICP.context(db) else ["best"]
+                    for sort in sorts:
+                        for size in (25, 50, 100):
+                            if (policy.cache_key(), sort, size) in done:
+                                continue
+                            done.add((policy.cache_key(), sort, size))
+                            token = business_records.SEARCH_TIMEOUT.set("120s")  # no one is waiting on this reading
+                            try:
+                                await _search_companies(SearchIn(filters={}, sort=sort, limit=size, offset=0), db)
+                            finally:
+                                business_records.SEARCH_TIMEOUT.reset(token)
         except Exception as err:
             logger.warning(f"[FindLeads] Area warm-up for {op_id} failed: {err}")
 
@@ -553,8 +558,43 @@ async def search_companies(body: SearchIn, db: AsyncSession = Depends(get_db)):
     try:
         async with _OPENING_LOCKS.setdefault(key, asyncio.Lock()):
             return await _search_companies(body, db)
+    except HTTPException as err:
+        if err.status_code != 504:
+            raise
+        _finish_opening_in_background(body)
+        raise HTTPException(status_code=503, detail="Your list is still being prepared. Try again in a minute.")
     finally:
         business_records.SEARCH_TIMEOUT.reset(token)
+
+
+_OPENING_BG: Dict[str, Any] = {}  # opening-list reads already running in the background, by the same key a page is kept under
+
+
+def _finish_opening_in_background(body: "SearchIn") -> None:
+    """A cold opening read ran out of time for the person waiting. Let it finish with the longer limit, with no one waiting, so it is kept
+    and their next try is served from it. The task copies this request's organisation and person."""
+    from app.database import AsyncSessionLocal
+
+    key = f"{body.sort}:{body.limit}:{body.offset}:{body.drop_terms}"
+    from app.core import tenancy
+
+    key = f"{tenancy.current_org()}:{tenancy.current_actor()}:{key}"
+    running = _OPENING_BG.get(key)
+    if running and not running.done():
+        return
+
+    async def work():
+        token = business_records.SEARCH_TIMEOUT.set("120s")
+        try:
+            async with AsyncSessionLocal() as db:
+                await _search_companies(body.model_copy(), db)
+        except Exception as err:
+            logger.warning(f"[FindLeads] Background opening read failed: {err}")
+        finally:
+            business_records.SEARCH_TIMEOUT.reset(token)
+            _OPENING_BG.pop(key, None)
+
+    _OPENING_BG[key] = asyncio.create_task(work())
 
 
 async def _search_companies(body: SearchIn, db: AsyncSession):
