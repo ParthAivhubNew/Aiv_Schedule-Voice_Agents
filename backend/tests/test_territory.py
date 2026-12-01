@@ -23,6 +23,7 @@ ORG = "org_tt"
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     TP.invalidate()
+    T.forget()
     monkeypatch.setattr(T, "BUILD_INLINE", True)  # the snapshot is built inside the request, so each test reads a ready territory
     yield
     TP.invalidate()
@@ -265,3 +266,23 @@ async def test_the_hourly_refresh_builds_every_advisors_territory_once(db):
     assert await T.refresh_all() == 2  # BN1 (two people share it) and BN2
     assert await T.refresh_all() == 0  # fresh: nothing to do
     assert sorted(s.districts_key for s in await snapshots(db)) == ["BN1", "BN2"]
+
+
+
+async def test_the_worked_out_list_is_reused_and_an_action_clears_it(db, monkeypatch):
+    w = await world(db)
+    calls = []
+    real = T.snapshot_rows
+
+    async def counting(db_, org, snap_id, q="", ids=None):
+        calls.append(ids is None)
+        return await real(db_, org, snap_id, q, ids)
+
+    monkeypatch.setattr(T, "snapshot_rows", counting)
+    async with client(w["t1"]) as c:
+        await page(c)
+        await page(c, tile="call")
+        assert calls.count(True) == 1  # the whole territory was decided once; the second page reused it
+        await c.post("/api/territory/business/b1/do-not-contact", json={})
+        after = await page(c)
+        assert calls.count(True) == 2 and after["counts"]["call"] == 0

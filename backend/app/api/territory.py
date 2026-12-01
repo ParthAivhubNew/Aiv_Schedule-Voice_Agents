@@ -162,6 +162,7 @@ async def check_tps(business_id: str, body: TpsBody, request: Request, db: Async
     if not number:
         raise HTTPException(status_code=404, detail=NO_GOOGLE_NUMBER if body.google else CR.NO_PHONE)
     out = await tps_check.run(tps_check.CheckBody(numbers=[number], wallet="leadgen"), db)
+    T.forget(ctx["org_id"])
     result = {"credits_charged": out.get("credits_charged") or 0, "note": out.get("note") or ""}
     if body.google:
         call = await _google_call(db, biz, number)
@@ -187,6 +188,7 @@ async def permissions(business_id: str, body: PermissionBody, request: Request, 
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
     await db.commit()
+    T.forget(ctx["org_id"])  # the list and tile counts follow at once
     return await _detail(db, ctx, terr, business_id)
 
 
@@ -204,6 +206,7 @@ async def activities(business_id: str, body: ActivityBody, request: Request, db:
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
     await db.commit()
+    T.forget(ctx["org_id"])  # the list and tile counts follow at once
     return await _detail(db, ctx, terr, business_id)
 
 
@@ -217,4 +220,5 @@ async def do_not_contact(business_id: str, body: DncBody, request: Request, db: 
     terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
     await T.mark_dnc(db, biz, reason=body.reason, **_who(ctx))
     await db.commit()
+    T.forget(ctx["org_id"])  # the list and tile counts follow at once
     return await _detail(db, ctx, terr, business_id)

@@ -39,7 +39,7 @@ from app.services import data_policy as DP
 
 logger = logging.getLogger("territory")
 
-CAP = 40_000  # businesses read for one territory; a bigger one is cut here and says so
+CAP = 150_000  # businesses kept for one territory (a whole postcode area such as BN is about 80,000); a bigger one is cut here and says so
 PAGE = 50
 CHUNK = 500
 BATCH = 2000  # facts written per insert while a snapshot is built
@@ -49,6 +49,9 @@ UNUSED_DAYS = 3  # a snapshot nobody's territory has needed for this long is del
 SNAPSHOT_VERSION = 1  # raise when facts_of changes, so every snapshot is rebuilt
 BUILD_INLINE = False  # tests: build in the request instead of in the background
 _TASKS: set = set()
+LIST_TTL = 60.0  # how long the worked-out order and tiles of a territory are reused (cleared at once by any action in the organisation)
+LIST_MAX = 8
+_LISTS: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}  # (org, snapshot id) -> {"order": [ids], "tiles": {id: set}, "counts": {}}
 
 NO_TERRITORY = "No territory is set for you yet. Ask your administrator to add your postcode districts in Administration."
 PICK_PERSON = "Choose an advisor to see their territory."
@@ -385,8 +388,9 @@ async def refresh_loop() -> None:
 
 
 def forget(org: Optional[str] = None) -> None:
-    """Nothing is kept in memory any more (snapshots live in the database); kept for callers and tests."""
-    return None
+    """Drop the worked-out lists of an organisation (or all): called after every action that changes who may be contacted."""
+    for k in [k for k in _LISTS if org is None or k[0] == org]:
+        _LISTS.pop(k, None)
 
 
 # -- this organisation's own state --------------------------------------------------------------------------------------
@@ -527,8 +531,9 @@ async def _org_state(db) -> Dict[str, Any]:
     return {"biz": by_biz, "phone": by_phone, "email": by_email, "domain": by_domain, "perms": perms, "last": last}
 
 
-async def snapshot_rows(db, org: str, snap_id: str, q: str = "") -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
-    """[(facts, overlay)] for every business of a snapshot, with the TPS result, unsubscribes and opt-outs joined in the same query."""
+async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[List[str]] = None) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """[(facts, overlay)] for every business of a snapshot (or only `ids`), with the TPS result, unsubscribes and opt-outs joined in the same
+    query."""
     F, PS = TerritoryFact, PhoneScreening
     suppressed = exists().where(F.email_norm != "", EmailSuppression.email == F.email_norm,
                                 or_(EmailSuppression.org_id == org, EmailSuppression.org_id.is_(None)))
@@ -538,6 +543,8 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "") -> List[Tuple[D
                     F.phone, F.phone_digits, F.email, F.email_norm, F.email_domain, F.google_phone, F.fit_raw,
                     PS.tps_status, PS.ctps, PS.screened_at, suppressed.label("suppressed"), opt_email.label("opt_email"), opt_phone.label("opt_phone"))
              .outerjoin(PS, and_(F.phone_norm != "", PS.number == F.phone_norm)).where(F.snapshot_id == snap_id))
+    if ids is not None:
+        query = query.where(F.business_id.in_(ids or [""]))
     q = (q or "").strip()
     if q:
         like = _like(q)
@@ -570,6 +577,32 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "") -> List[Tuple[D
     return out
 
 
+async def _worked_out(db, org: str, snap_id: str, q: str = "") -> Dict[str, Any]:
+    """Every business of the snapshot decided once: its order (those you can act on first, best fit first, do-not-contact last), the tiles it
+    counts in, and the tile counts. Kept for LIST_TTL seconds per snapshot when there is no search; cleared by forget() after any action."""
+    key = (org, snap_id)
+    hit = _LISTS.get(key) if not q else None
+    if hit and time.monotonic() - hit[0] < LIST_TTL:
+        return hit[1]
+    decided = []
+    counts = {t: 0 for t in CR.TILES}
+    tiles: Dict[str, set] = {}
+    for f, o in await snapshot_rows(db, org, snap_id, q):
+        ch = decide_one(f, o)
+        ts = set(CR.tile_of(ch))
+        for t in ts:
+            counts[t] += 1
+        tiles[f["id"]] = ts
+        decided.append((CR.is_dnc(ch), -f["fit_raw"], f["name"].lower(), f["id"]))
+    decided.sort()
+    out = {"order": [d[3] for d in decided], "tiles": tiles, "counts": counts}
+    if not q:
+        if len(_LISTS) >= LIST_MAX:
+            _LISTS.pop(min(_LISTS, key=lambda k: _LISTS[k][0]), None)
+        _LISTS[key] = (time.monotonic(), out)
+    return out
+
+
 async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", q: str = "", page: int = 1, size: int = PAGE) -> Dict[str, Any]:
     """The territory page: tile counts (they always match the list behind them), one page of rows, and whether the territory was cut. While a
     territory's first snapshot is built, `building` is true and there are no rows yet; the page asks again."""
@@ -583,18 +616,18 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
     base = {"districts": list(districts), "tile": tile, "q": q, "page": page, "size": size, "building": s["building"], "stale": s["stale"]}
     if snap is None:
         return {**base, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [], "built_at": None}
-    rows = []
-    counts = {t: 0 for t in CR.TILES}
-    for f, o in await snapshot_rows(db, org, snap.id, q):
-        ch = decide_one(f, o)
-        tiles = CR.tile_of(ch)
-        for t in tiles:
-            counts[t] += 1
-        if tile in tiles:
-            rows.append((f, ch, o))
-    # Those you can act on first, best fit first within them; a do-not-contact business sinks to the bottom but stays listed.
-    rows.sort(key=lambda r: (CR.is_dnc(r[1]), -r[0]["fit_raw"], r[0]["name"].lower()))
-    chunk = rows[(page - 1) * size: page * size]
+    worked = await _worked_out(db, org, snap.id, q)
+    order = [i for i in worked["order"] if tile in worked["tiles"][i]]
+    page_ids = order[(page - 1) * size: page * size]
+    # The page itself is read fresh, so what is shown is always exact even inside the reuse window.
+    fresh = {f["id"]: (f, o) for f, o in await snapshot_rows(db, org, snap.id, ids=page_ids)} if page_ids else {}
+    chunk = []
+    for i in page_ids:
+        if i in fresh:
+            f, o = fresh[i]
+            chunk.append((f, decide_one(f, o), o))
+    counts = worked["counts"]
+    rows = order
     ctx = await ICP.context(db)
     fits: Dict[str, Any] = {}
     if ctx and chunk:
