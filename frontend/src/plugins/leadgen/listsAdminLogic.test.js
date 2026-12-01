@@ -12,9 +12,9 @@ const lists = [
 ];
 
 describe("admin lists: people", () => {
-  it("recognises the viewer by id, or by name for an older list", () => {
+  it("recognises the viewer by id only: an older list with the same name is not theirs", () => {
     expect(isMine(lists[1], me)).toBe(true);
-    expect(isMine({ owner: "priya shah", owner_id: "" }, me)).toBe(true);
+    expect(isMine({ owner: "priya shah", owner_id: "" }, me)).toBe(false);
     expect(isMine(lists[0], me)).toBe(false);
   });
   it("puts an older list with the same person's newer ones, and the signed-in admin first", () => {

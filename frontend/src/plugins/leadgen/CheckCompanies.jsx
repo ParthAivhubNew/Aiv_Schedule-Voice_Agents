@@ -61,8 +61,11 @@ export function explainCheck(v) {
   const byVerdict = {
     problem: reasons.some((r) => /permanently closed/i.test(r))
       ? { headline: "Closed for good", means: "The business has shut down, so calls and emails are unlikely to reach anyone.", todo: stop }
-      : { headline: `${cap(status) || "Ended"} on the company register`, means: "The company has legally ended or stopped trading, so calls and emails are unlikely to reach anyone.", todo: stop },
-    verified: { headline: `${cap(status) || "Active"} on the company register`, means: "This is a real company that is still trading.", todo: "Nothing to do here. Check the phone and email below before you contact them." },
+      : { headline: `${cap(status) || "Ended"} ${reg ? "on the company register" : "in our records"}`, means: "The company has legally ended or stopped trading, so calls and emails are unlikely to reach anyone.", todo: stop },
+    // Only a live Companies House answer says "on the company register". A status from our own stored records says so plainly: it may be out of date or from a care, food or ICO listing.
+    verified: reg
+      ? { headline: `${cap(status) || "Active"} on the company register`, means: "This is a real company that is still trading.", todo: "Nothing to do here. Check the phone and email below before you contact them." }
+      : { headline: `${cap(status) || "Active"} in our records, not checked live`, means: "Our own records list it as active. That is not a live Companies House answer, and a care, food or ICO listing has no company number to check.", todo: "Run Check & improve to confirm it against the register before you rely on it." },
     looks_ok: { headline: "Exists, but not confirmed as trading", means: "We found signs that it exists, but no register told us it is active, so we can't promise it is.", todo: "Fine to contact. For a firm answer, add its registered name or company number and check again." },
     mismatch: { headline: "The company number belongs to another company", means: "The number in your file is registered to a different company than the name in your file, so this row may describe the wrong business.", todo: "Correct the number or the name under Details, then run Check & improve again. Leave it out of journeys until then." },
     not_found: { headline: "Not found on any register or search", means: "We couldn't confirm that this company exists. The name may be spelt differently, or it may be a sole trader or a trading name.", todo: "Check the spelling, or add the registered name or number under Details, then run Check & improve again." },

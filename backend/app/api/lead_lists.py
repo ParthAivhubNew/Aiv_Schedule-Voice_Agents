@@ -4,7 +4,7 @@ A list only holds company ids (the companies themselves stay in Saved Accounts),
 settings document per organisation.
 
 Lists are private to the person who made them: each person sees and changes only their own, an admin sees and can change all of them.
-A list made before this had only the maker's name (some had none): it is matched by that name, and one with no name is for admins only.
+A list made before this has only the maker's name, which is not enough to tell people apart: it is for admins only until one assigns it (POST /leads/lists/{id}/owner).
 A caller with no signed-in person behind it (the system, a key not tied to a user) is not limited.
 """
 from __future__ import annotations
@@ -58,13 +58,10 @@ async def _caller(db: AsyncSession) -> Optional[Dict[str, Any]]:
 
 
 def _owned(l: Dict[str, Any], c: Optional[Dict[str, Any]]) -> bool:
-    """Made by this person (by id, or for an older list by the name it was saved with)."""
+    """Made by this person, by id. A list with no recorded maker id belongs to nobody until an admin assigns it: two people can share a display name."""
     if c is None:
         return True
-    if l.get("owner_id"):
-        return l["owner_id"] == c["id"]
-    maker = (l.get("owner") or "").strip().lower()
-    return bool(maker) and maker in {c["name"].strip().lower(), c["username"].strip().lower()}
+    return bool(l.get("owner_id")) and l["owner_id"] == c["id"]
 
 
 def _can_see(l: Dict[str, Any], c: Optional[Dict[str, Any]]) -> bool:
@@ -143,6 +140,7 @@ async def put_in_list(db: AsyncSession, list_id: str, list_name: str, ids: List[
     lists = await _load(db)
     who = await _caller(db)
     hit = next((l for l in lists if l["id"] == list_id and _can_see(l, who)), None) if list_id else None
+    created = False
     if not hit and list_name.strip():
         name = _name(list_name)
         hit = next((l for l in lists if l["name"].lower() == name.lower() and _owned(l, who)), None)  # the person's own list of that name
@@ -151,12 +149,13 @@ async def put_in_list(db: AsyncSession, list_id: str, list_name: str, ids: List[
                 raise HTTPException(status_code=400, detail=f"You can keep up to {MAX_LISTS} lists. Delete one first.")
             hit = {"id": f"lst_{uuid.uuid4().hex[:10]}", "name": name, "ids": [], **_stamp(who, owner)}
             lists.insert(0, hit)
+            created = True
     if not hit:
         raise HTTPException(status_code=404, detail="That list doesn't exist any more.")
     hit["ids"] = await _existing(db, hit["ids"] + ids)
     hit["updated_at"] = datetime.utcnow().isoformat() + "Z"
     await _save(db, lists)
-    return {"id": hit["id"], "name": hit["name"], "count": len(hit["ids"])}
+    return {"id": hit["id"], "name": hit["name"], "count": len(hit["ids"]), "created": created}
 
 
 UNSORTED = "Unsorted"
@@ -197,6 +196,24 @@ async def _within_areas(db: AsyncSession, lists: List[Dict[str, Any]]) -> Tuple[
     return out, dropped
 
 
+async def _without_excluded(db: AsyncSession, lists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Companies the organisation's exclusion list leaves out are not part of a list for anyone but an admin. Stored lists are never altered."""
+    from app.services import org_rules
+
+    every = list(dict.fromkeys(i for l in lists for i in l.get("ids", [])))
+    if not every:
+        return lists
+    recs: Dict[str, str] = {}
+    for n in range(0, len(every), CHUNK):
+        for aid, rid in (await db.execute(select(LeadAccount.id, LeadAccount.business_record_id).where(LeadAccount.id.in_(every[n:n + CHUNK]), LeadAccount.business_record_id.isnot(None)))).all():
+            recs[aid] = rid
+    left = await org_rules.excluded_record_ids(db, list(set(recs.values()))) if recs else set()
+    if not left:
+        return lists
+    gone = {a for a, r in recs.items() if r in left}
+    return [{**l, "ids": [i for i in l.get("ids", []) if i not in gone]} for l in lists]
+
+
 @router.get("")
 async def all_lists(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     from app.services import data_access as DA
@@ -205,7 +222,8 @@ async def all_lists(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     lists = await _clean(db, [l for l in await _load(db) if _can_see(l, who)])
     # "Not in any list" cannot be told apart by person (a saved company has no maker), so only admins and person-less callers get it.
     everyone = who is None or who["admin"]
-    shown, dropped = await _within_areas(db, await _with_unsorted(db, lists) if everyone else lists)
+    # An excluded company is in nobody's list view, an admin's included (the stored lists are not changed).
+    shown, dropped = await _within_areas(db, await _without_excluded(db, await _with_unsorted(db, lists) if everyone else lists))
     viewer = {"id": who["id"] if who else "", "name": who["name"] if who else "", "username": who["username"] if who else "", "admin": everyone}
     return {"lists": shown, "viewer": viewer, **({"access_notice": DA.OUTSIDE_NOTICE} if dropped else {})}
 
@@ -274,6 +292,35 @@ async def change(list_id: str, body: ListPatch, db: AsyncSession = Depends(get_d
     hit = shown_list[0]
     return {"list": hit, **({"access_notice": DA.OUTSIDE_NOTICE} if dropped else {}), "added": len([i for i in wanted if i in real and i not in before]),
             "already": len(already_ids), "missing": len([i for i in wanted if i not in real]), "already_items": already_items}
+
+
+class OwnerIn(BaseModel):
+    operator_id: str
+
+
+@router.post("/{list_id}/owner")
+async def assign_owner(list_id: str, body: OwnerIn, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """Admins only: hand a list (often an older one with no recorded maker) to a person of this organisation."""
+    from app.models.models import Operator
+
+    who = await _caller(db)
+    if who is not None and not who["admin"]:
+        raise HTTPException(status_code=403, detail="Only an administrator can give a list to someone.")
+    person = await db.get(Operator, body.operator_id)
+    if person is None:
+        raise HTTPException(status_code=404, detail="That person isn't in this organisation.")
+    await _lock(db)
+    lists = await _load(db)
+    hit = next((l for l in lists if l["id"] == list_id), None)
+    if not hit:
+        raise HTTPException(status_code=404, detail="That list doesn't exist any more.")
+    if any(l["id"] != list_id and l["name"].lower() == hit["name"].lower() and l.get("owner_id") == person.id for l in lists):
+        raise HTTPException(status_code=409, detail=f"{person.name or person.username} already has a list called {hit['name']}.")
+    hit["owner_id"] = person.id
+    hit["owner"] = person.name or person.username or ""
+    hit["updated_at"] = datetime.utcnow().isoformat() + "Z"
+    await _save(db, lists)
+    return {"list": hit}
 
 
 @router.delete("/{list_id}")

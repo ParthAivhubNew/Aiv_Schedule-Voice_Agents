@@ -22,6 +22,7 @@ export function askList({ title, confirm = "Add" }) {
 
 // rows: [[label, value], ...] shown as a tidy two-column summary under the body.
 export function askConfirm({ title, body = "", confirm = "Yes", danger = false, cancel = "Cancel", rows = null, tick = false, notice = false }) {
+  if (!host) console.warn("[dialogs] the dialog host is not mounted, so this falls back to the browser's own box:", title);
   if (!host) return Promise.resolve(window.confirm(`${title}${body ? `\n\n${body}` : ""}${rows ? `\n\n${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}` : ""}`));
   return new Promise((resolve) => host({ kind: "confirm", title, body, confirm, danger, cancel, rows, tick, notice, resolve }));
 }

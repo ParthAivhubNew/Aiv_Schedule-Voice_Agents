@@ -701,6 +701,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
                 ran.add(sig)
                 fresh.append((fn.get("name") or "", args))
         if not fresh:
+            if plan.get("tool_calls") and turn.notes:
+                break  # it only repeated a lookup it already has: its text is "I'll do X", so write the answer from what came back
             reply = clean_reply(plan.get("reply") or "")
             answered = bool(reply)
             break

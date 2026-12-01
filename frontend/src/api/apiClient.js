@@ -242,7 +242,7 @@ export const api = {
     apiRequest('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
   getSections: () => apiRequest('/auth/sections'),
   getUsers: () => apiRequest('/auth/users'),
-  checkUsername: (name) => apiRequest(`/auth/users/username-check?name=${encodeURIComponent(name)}`),
+  checkUsername: (name, email = '') => apiRequest(`/auth/users/username-check?name=${encodeURIComponent(name)}${email ? `&email=${encodeURIComponent(email)}` : ''}`),
   createUser: (data) => apiRequest('/auth/users', { method: 'POST', body: data }),
   updateUser: (id, data) => apiRequest(`/auth/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: data }),
   deleteUser: (id) => apiRequest(`/auth/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -453,6 +453,7 @@ export const api = {
   resumeCompanyCheck: (id) => apiRequest(`/leads/checks/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   listLeadLists: () => apiRequest('/leads/lists'),
   createLeadList: (name, ids) => apiRequest('/leads/lists', { method: 'POST', body: { name, ids } }),
+  assignLeadListOwner: (id, operatorId) => apiRequest(`/leads/lists/${encodeURIComponent(id)}/owner`, { method: 'POST', body: { operator_id: operatorId } }),
   updateLeadList: (id, changes) => apiRequest(`/leads/lists/${encodeURIComponent(id)}`, { method: 'PATCH', body: changes })
     .then((r) => { if (r && r.already > 0) announceDuplicates({ kind: 'list', total: r.already, items: r.already_items || [] }); return r; }),
   // Inbound: web forms

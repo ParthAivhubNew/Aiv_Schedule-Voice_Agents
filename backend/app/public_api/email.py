@@ -700,6 +700,10 @@ async def _entity_for(db: AsyncSession, to: str, body: SendIn) -> str:
         return "individual"
     acc = (await db.execute(select(LeadAccount).where(func.lower(LeadAccount.email) == to).limit(1))).scalars().first()
     if acc is not None:
+        from app.services import org_rules
+
+        if acc.business_record_id and await org_rules.accounts_excluded(db, [acc.id]):
+            fail(403, "excluded", "That company is left out by your organisation's exclusion list, so nothing was sent.")
         biz = await db.get(BusinessRecord, acc.business_record_id) if acc.business_record_id else None
         d = SR.eligibility(acc, biz, address=to)
         if not d["ok"]:

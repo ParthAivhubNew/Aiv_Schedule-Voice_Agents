@@ -680,6 +680,11 @@ async def company_lookup(request: Request, domain: str = "", name: str = "", db:
             matched_by = "name" if rows else ""
         except ValueError:
             rows = []
+    from app.services import org_rules
+
+    left = await org_rules.excluded_record_ids(db, [b.id for b in rows])  # the exclusion list holds for a lookup too
+    rows = [b for b in rows if b.id not in left]
+    matched_by = matched_by if rows else ""
     ids = [b.id for b in rows]
     mine = {a.business_record_id: a for a in (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id.in_(ids)))).scalars().all()} if ids else {}
     return {"matches": [_company_card(b, mine.get(b.id)) for b in rows], "matched_by": matched_by}

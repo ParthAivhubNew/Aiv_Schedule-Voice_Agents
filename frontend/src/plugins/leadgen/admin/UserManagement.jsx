@@ -253,23 +253,24 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
   const [nameTouched, setNameTouched] = useState(false); // once the admin types a username, we stop suggesting one
   const [newAllowed, setNewAllowed] = useState([]);
   // Is the username free? Asked a moment after typing stops. { state: "checking" | "free" | "taken" | "unknown", suggestion }
-  const [uname, setUname] = useState({ state: "", suggestion: "" });
+  const [uname, setUname] = useState({ state: "", suggestion: "", emailTaken: false });
   useEffect(() => {
     if (!adding) return undefined;
     const v = cleanUsername(form.username);
-    if (!usernameOk(v)) { setUname({ state: "", suggestion: "" }); return undefined; }
-    setUname({ state: "checking", suggestion: "" });
+    if (!usernameOk(v)) { setUname({ state: "", suggestion: "", emailTaken: false }); return undefined; }
+    setUname((u) => ({ ...u, state: "checking", suggestion: "" }));
     let live = true;
     const t = setTimeout(() => {
-      api.checkUsername(v).then((r) => { if (live) setUname(r.available ? { state: "free", suggestion: "" } : { state: "taken", suggestion: r.suggestion || "" }); })
-        .catch(() => { if (live) setUname({ state: "unknown", suggestion: "" }); });
+      api.checkUsername(v, /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim()) ? form.email.trim() : "").then((r) => { if (live) setUname({ state: r.available ? "free" : "taken", suggestion: r.available ? "" : r.suggestion || "", emailTaken: !!r.email_taken }); })
+        .catch(() => { if (live) setUname({ state: "unknown", suggestion: "", emailTaken: false }); });
     }, 400);
     return () => { live = false; clearTimeout(t); };
-  }, [adding, form.username]);
+  }, [adding, form.username, form.email]);
   const [newWarning, setNewWarning] = useState("");
   const [active, setActive] = useState(user ? user.is_active !== false : true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [bad, setBad] = useState(""); // which part of the form stopped the save: email, username, roles, areas, password, password2, or "" for a general problem
   const [status, setStatus] = useState("");
   const [parts, setParts] = useState({ user: "", access: "" });
   const [temp, setTemp] = useState(initialTemp);
@@ -282,7 +283,22 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
   const newIsAdmin = adding && roles.some((r) => r.is_admin && ids.includes(r.id));
   const seesAll = adding ? newIsAdmin : isAdminUser(user);
   const showAccess = !seesAll;
-  const clear = () => { setStatus(""); setError(""); setParts({ user: "", access: "" }); };
+  const clear = () => { setStatus(""); setError(""); setBad(""); setParts({ user: "", access: "" }); };
+  // A problem: say it where it is, scroll there and focus it, so the person never has to hunt for what stopped the save.
+  const fail = (key, message) => {
+    setError(message); setBad(key);
+    if (typeof window === "undefined") return;
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(`adm-sec-${key || "error"}`);
+      if (!el) return;
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      const target = el.querySelector("input:not([type=hidden]), select, button");
+      if (target && target.focus) target.focus({ preventScroll: true });
+    });
+  };
+  const keyOf = (m) => (/user ?name/i.test(m) ? "username" : /e-?mail/i.test(m) ? "email" : /password/i.test(m) ? "password" : /role/i.test(m) ? "roles" : /area|postcode/i.test(m) ? "areas" : "");
+  const spot = (k) => (bad === k ? { border: `1.5px solid ${C.red}`, borderRadius: 10, padding: 8 } : undefined);
+  const why = (k) => (bad === k && error ? <div role="alert" style={{ ...text, fontSize: 13, color: C.red, marginTop: 6 }}>{error}</div> : null);
   const draft = useAccessDraft(access, user ? user.id : "", { onTouch: clear });
   const detailChanges = adding ? [] : userChanges(user, { name: form.name, email: form.email, roleIds: ids, active: isMe ? undefined : active }, roles);
   const accessLines = showAccess && (adding || accessState === "ready") ? accessChanges(access, draft) : [];
@@ -326,13 +342,14 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
     e.preventDefault();
     clear();
     if (adding) {
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim())) { setError("Enter their email address. Their sign-in details are sent there."); return; }
-      if (!ids.length) { setError("Pick at least one role."); return; }
-      if (!usernameOk(form.username)) { setError(USERNAME_ERROR); return; }
-      if (uname.state === "taken") { setError(USERNAME_TAKEN(cleanUsername(form.username))); return; }
-      if (showAccess && draft.needsAreas) { setError(NEED_AREAS_LINE); return; }
-      if (!passwordOk(form.password)) { setError("The password breaks one of the rules. Tap the i beside Password to see them."); return; }
-      if (form.password !== confirmPw) { setError("The two passwords do not match."); return; }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim())) { fail("email", "Enter their email address. Their sign-in details are sent there."); return; }
+      if (uname.emailTaken) { fail("email", "This email address is already used by another account."); return; }
+      if (!usernameOk(form.username)) { fail("username", USERNAME_ERROR); return; }
+      if (uname.state === "taken") { fail("username", USERNAME_TAKEN(cleanUsername(form.username))); return; }
+      if (!passwordOk(form.password)) { fail("password", "The password breaks one of the rules. Tap the i beside Password to see them."); return; }
+      if (form.password !== confirmPw) { fail("password2", "The two passwords do not match."); return; }
+      if (!ids.length) { fail("roles", "Pick at least one role."); return; }
+      if (showAccess && draft.needsAreas) { fail("areas", NEED_AREAS_LINE); return; }
       const role_ids = ids;
       const sure = await confirmTwice({
         reviewTitle: "Review the new user", rows: newUserReview(form, role_ids, roles, showAccess ? draft : null), reviewConfirm: "Looks right",
@@ -347,17 +364,18 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
           try { await api.setDataAccess(res.id, draft.body()); } catch { warn = NEW_ACCESS_FAILED; }
         }
         setNewWarning(warn);
-        setTemp({ value: res.temporary_password || form.password, who: res.name, emailed: !!res.emailed });
-        onSaved(`${res.name} added.`);
+        onSaved(`${res.name} added.${warn ? ` ${warn}` : ""}`);
+        onClose(); // done: nothing more to show, the password was emailed
       } catch (err) {
-        setError(err.message || "Couldn't save. Try again.");
+        const m = err.message || "Couldn't save. Try again.";
+        fail(keyOf(m), m);
       } finally {
         setBusy(false);
       }
       return;
     }
-    if (!ids.length) { setError("Everyone needs at least one role."); return; }
-    if (showAccess && accessState === "ready" && draft.needsAreas) { setError(NEED_AREAS_LINE); return; }
+    if (!ids.length) { fail("roles", "Everyone needs at least one role."); return; }
+    if (showAccess && accessState === "ready" && draft.needsAreas) { fail("areas", NEED_AREAS_LINE); return; }
     const name = form.name.trim() || user.name;
     const sure = await confirmTwice({ title: `Save changes to ${name}?`, changes: profileChanges, subject: name, danger: profileDanger });
     if (!sure) return;
@@ -414,7 +432,7 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
   };
 
   return (
-    <DrawerShell title={adding ? "Add user" : `${user.name}'s profile`} subtitle={adding ? "They get the password you set by email." : (user.email || `@${user.username}`)} onClose={onClose}
+    <DrawerShell title={adding ? "Add user" : `${user.name}'s profile`} subtitle={adding ? "" : (user.email || `@${user.username}`)} onClose={onClose}
       footer={temp ? null : (
         <>
           <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={onClose}>Cancel</button>
@@ -441,7 +459,7 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
               <input id="adm-f-name" ref={first} required style={field} value={form.name} onChange={(e) => { clear(); const v = e.target.value; setForm((f) => ({ ...f, name: v, ...(adding && !nameTouched ? { username: suggestUsername({ email: f.email, name: v }) } : {}) })); }} />
             </div>
             {adding ? (
-              <div className="adm-field">
+              <div className="adm-field" id="adm-sec-username" style={spot("username")}>
                 <label htmlFor="adm-f-username">Username<span aria-hidden="true" style={{ color: C.red }}> *</span></label>
                 <input id="adm-f-username" required autoCapitalize="none" autoComplete="off" spellCheck={false} aria-describedby="adm-f-username-help" aria-invalid={!!form.username && !usernameOk(form.username)} style={field} value={form.username} onChange={(e) => { clear(); setNameTouched(true); setForm({ ...form, username: e.target.value }); }} />
                 <span id="adm-f-username-help" role="status" aria-live="polite" style={{ ...muted, fontSize: 12.5, color: form.username && !usernameOk(form.username) ? C.red : uname.state === "taken" ? C.red : uname.state === "free" ? C.successInk : C.slate }}>
@@ -450,27 +468,38 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
                     : uname.state === "taken" ? <>{cleanUsername(form.username)} is already taken. {uname.suggestion ? <>Try <button type="button" className="ui-link" onClick={() => { clear(); setNameTouched(true); setForm((f) => ({ ...f, username: uname.suggestion })); }}>{uname.suggestion}</button>.</> : "Choose another one."}</>
                     : USERNAME_HELP}
                 </span>
+                {why("username")}
               </div>
             ) : null}
-            <div className="adm-field">
+            <div className="adm-field" id="adm-sec-email" style={spot("email")}>
               <label htmlFor="adm-f-email">Email{adding ? <span aria-hidden="true" style={{ color: C.red }}> *</span> : null}</label>
               <input id="adm-f-email" type="email" required={adding} style={field} value={form.email} onChange={(e) => { clear(); const v = e.target.value; setForm((f) => ({ ...f, email: v, ...(adding && !nameTouched ? { username: suggestUsername({ email: v, name: f.name }) } : {}) })); }} />
-              {adding ? <span style={{ ...muted, fontSize: 12.5 }}>Their username and the password you set are emailed here, with a sign-in link.</span> : null}
+              {adding && uname.emailTaken ? <span role="status" style={{ ...muted, fontSize: 12.5, color: C.red }}>This email address is already used by another account.</span> : adding ? <span style={{ ...muted, fontSize: 12.5 }}>Set by the administrator. Sent here with their sign-in link.</span> : null}
+              {why("email")}
             </div>
             {adding ? (
               <>
-                <PasswordField id="adm-f-password" label="Password" required rules value={form.password} onChange={(e) => { clear(); setForm({ ...form, password: e.target.value }); }} />
-                <PasswordField id="adm-f-password2" label="Confirm password" required value={confirmPw} onChange={(e) => { clear(); setConfirmPw(e.target.value); }}
-                  invalid={!!confirmPw && confirmPw !== form.password} hint={confirmPw && confirmPw !== form.password ? "Doesn't match." : ""} />
+                <div id="adm-sec-password" style={spot("password")}>
+                  <PasswordField id="adm-f-password" label="Password" required rules value={form.password} onChange={(e) => { clear(); setForm({ ...form, password: e.target.value }); }} />
+                  {why("password")}
+                </div>
+                <div id="adm-sec-password2" style={spot("password2")}>
+                  <PasswordField id="adm-f-password2" label="Confirm password" required value={confirmPw} onChange={(e) => { clear(); setConfirmPw(e.target.value); }}
+                    invalid={!!confirmPw && confirmPw !== form.password} hint={confirmPw && confirmPw !== form.password ? "Doesn't match." : ""} />
+                  {why("password2")}
+                </div>
                 <label style={{ ...text, display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, color: C.textInk, cursor: "pointer" }}>
                   <input type="checkbox" checked={form.mustChange} onChange={(e) => { clear(); setForm({ ...form, mustChange: e.target.checked }); }} style={{ width: 18, height: 18 }} /> They must change it when they first sign in
                 </label>
               </>
             ) : null}
             </Section>
-            <Section title="Role" hint="What they can open and change. A person can have more than one role.">
-              <RoleChecks roles={roles} ids={ids} onToggle={toggle} idBase="adm-role" sections={sections} />
-            </Section>
+            <div id="adm-sec-roles" style={spot("roles")}>
+              <Section title="Role" hint="What they can open and change. A person can have more than one role.">
+                <RoleChecks roles={roles} ids={ids} onToggle={toggle} idBase="adm-role" sections={sections} />
+              </Section>
+              {why("roles")}
+            </div>
             {!adding ? (
               <Section title="Status">
                 <label htmlFor="adm-f-active" className="adm-opt" data-on={active ? "true" : "false"} style={{ ...text, display: "flex", alignItems: "center", gap: 12, minHeight: 44, padding: "6px 12px", fontSize: 14, cursor: isMe ? "not-allowed" : "pointer" }}>
@@ -502,6 +531,7 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
               </Section>
             ) : null}
             {showAccess ? (
+              <div id="adm-sec-areas" style={spot("areas")}>
               <Section title="Data access" hint="Which postcodes they can search, and what they can do with the data.">
                 {adding ? <AccessEditor draft={draft} allowed={newAllowed} idBase="adm-da-new" disabled={busy} /> : null}
                 {!adding && accessState === "ready" ? <AccessEditor draft={draft} allowed={allowed} idBase={`adm-da-${user.id}`} disabled={busy} /> : null}
@@ -513,12 +543,11 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
                   </div>
                 ) : null}
               </Section>
+              {why("areas")}
+              </div>
             ) : null}
-            <div role="status" aria-live="polite" style={{ display: "grid", gap: 4 }}>
-              {status ? <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.textInk }}>{status}</div> : null}
-              {busy ? <div style={muted}>Saving…</div> : null}
-            </div>
-            {error ? <div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>{error}</div> : null}
+            {status ? <div role="status" aria-live="polite" style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.textInk }}>{status}</div> : null}
+            {error && !bad ? <div id="adm-sec-error" role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>{error}</div> : null}
             {parts.user ? <div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>Details: {parts.user}</div> : null}
             {!adding && parts.access && accessState !== "failed" ?<div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>Data access: {parts.access}</div> : null}
           </form>

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ArrowDown, ArrowUp, Search, Users } from "lucide-react";
 import { C, FONT_BODY } from "../../tokens";
+import { api } from "../../api/apiClient";
 import { SORTS, defaultDir } from "./listsAdminLogic";
 
 // The admin's way round everyone's lists: a People panel (a dropdown on a phone), a search box, a sort and a Group by person switch.
@@ -101,5 +102,39 @@ export function SortHead({ label, k, sort, onSort, right = false, title }) {
         {label}{on ? (sort.dir === "asc" ? <ArrowUp size={12} aria-hidden="true" /> : <ArrowDown size={12} aria-hidden="true" />) : null}
       </button>
     </th>
+  );
+}
+
+// Admins only: hand a list to a person of the organisation. Older lists have no recorded maker and are held by admins until given to someone.
+export function GiveListDialog({ list, onClose, onDone }) {
+  const [people, setPeople] = useState(null);
+  const [pick, setPick] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  React.useEffect(() => {
+    let live = true;
+    api.getUsers().then((r) => { if (live) setPeople((Array.isArray(r) ? r : r?.users || []).filter((u) => u.is_active !== false)); }).catch(() => { if (live) setPeople([]); });
+    return () => { live = false; };
+  }, []);
+  const go = async () => {
+    setBusy(true); setError("");
+    try { const r = await api.assignLeadListOwner(list.id, pick); onDone(r?.list, people.find((u) => u.id === pick)); } catch (e) { setError(e.message || "Couldn't give the list."); setBusy(false); }
+  };
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(15,18,28,0.45)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div role="dialog" aria-label="Give this list to someone" onClick={(e) => e.stopPropagation()} className="ui-card" style={{ width: "min(100%, 420px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ ...box, fontSize: 16, fontWeight: 600, color: C.ink }}>Give "{list.name}" to someone</div>
+        <div style={{ ...box, fontSize: 13, color: C.slate }}>It becomes theirs: they see it and you still see it as an admin.</div>
+        <select className="ui-input" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Person" disabled={!people}>
+          <option value="">{people ? "Choose a person" : "Loading…"}</option>
+          {(people || []).map((u) => <option key={u.id} value={u.id}>{u.name} ({u.username})</option>)}
+        </select>
+        {error ? <div role="alert" style={{ ...box, fontSize: 13, color: C.red }}>{error}</div> : null}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+          <button type="button" className="ui-btn ui-btn--ghost" onClick={onClose}>Cancel</button>
+          <button type="button" className="ui-btn ui-btn--primary" disabled={!pick || busy} onClick={go}>{busy ? "Giving…" : "Give list"}</button>
+        </div>
+      </div>
+    </div>
   );
 }

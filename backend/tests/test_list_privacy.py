@@ -10,10 +10,12 @@ def test_a_list_is_owned_by_id():
     assert not _owned({"owner_id": "u3", "owner": "Asha Patel"}, ASHA)  # same name, another person: the id wins
 
 
-def test_an_older_list_is_matched_by_the_name_it_was_saved_with():
-    assert _owned({"owner": "asha patel"}, ASHA)
-    assert _owned({"owner": "Asha"}, {**ASHA, "username": "asha"})
-    assert not _owned({"owner": "Raj Mehta"}, ASHA)
+def test_an_older_list_is_never_matched_by_name():
+    # two people can share a display name, so a list that has only a maker's name is nobody's until an admin assigns it
+    assert not _owned({"owner": "asha patel"}, ASHA)
+    assert not _owned({"owner": "Asha"}, ASHA)
+    assert not _can_see({"owner": "Asha Patel"}, ASHA)
+    assert _can_see({"owner": "Asha Patel"}, ADMIN)
 
 
 def test_a_list_with_no_maker_is_for_admins_only():

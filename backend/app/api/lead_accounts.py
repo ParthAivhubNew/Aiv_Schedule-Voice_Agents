@@ -1411,6 +1411,12 @@ async def _find_phone(db: AsyncSession, biz: BusinessRecord, hint: str = "") -> 
         return {"found": True, "source": "stored", "charged": 0, "note": "", "company": await RV.mask_one(db, lead_filters.card(biz))}
     if not hint and CC.missed_recently(biz, "phone"):
         return _recent_miss(biz, "phone", await RV.mask_one(db, lead_filters.card(biz)))
+    # An ended company is never looked up: ask the register itself (our copy can be weeks old), and stop before anything is charged.
+    num = (biz.registration_number or "").strip()
+    now_status = ((await company_check.live_status([num], limit=1, seconds=6.0)).get(num, {}).get("status") if num else "") or biz.status
+    if company_check.is_ended(now_status):
+        return {"found": False, "source": "", "charged": 0, "company": await RV.mask_one(db, lead_filters.card(biz)),
+                "note": f"This company has ended ({now_status}). Nothing was looked up and nothing was charged."}
     await _can_research(db)
     charged, note, source = 0, "", ""
     try:
@@ -1758,6 +1764,13 @@ async def list_accounts(retention: bool = False, db: AsyncSession = Depends(get_
             logger.warning("back-fill of the register check failed: %s", err)
             rows = (await db.execute(q)).scalars().all()
     biz_ids = [r.business_record_id for r in rows if r.business_record_id]
+    # The organisation's exclusion list applies to companies already saved too: nobody sees an excluded company, an admin included.
+    from app.services import org_rules as _OR
+
+    left_out = await _OR.excluded_record_ids(db, biz_ids) if biz_ids else set()
+    if left_out:
+        rows = [r for r in rows if r.business_record_id not in left_out]
+        biz_ids = [r.business_record_id for r in rows if r.business_record_id]
     registry_by_id: Dict[str, BusinessRecord] = {}
     if biz_ids:
         biz_rows = (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(biz_ids)))).scalars().all()
@@ -1861,6 +1874,9 @@ async def add_accounts_route(body: AccountsIn, request: Request, db: AsyncSessio
     return await save_accounts(db, body, who.get("name") or who.get("username") or "")
 
 
+EXCLUDED_REASON = "Your organisation's exclusion list leaves this company out, so it was not saved."
+
+
 async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[str, Any]:
     """Save one or many accounts. A company already saved (same website, or same name when there
     is no website) is skipped, so saving a search twice or re-importing a file adds no copies. When the
@@ -1920,6 +1936,10 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
 
     quarantined: List[Dict[str, Any]] = []  # imported rows that failed a hard check: not saved, listed with the reason
     warned = 0
+    from app.services import org_rules as _OR
+
+    left_out = await _OR.excluded_record_ids(db, list(claimed))  # register records this organisation's exclusion list leaves out
+    excluded: List[Dict[str, Any]] = []  # rows not saved because of that list, shown with the reason
     # Company numbers already in use, so a second company with the same number is flagged, not silently saved.
     seen_regno: Dict[str, str] = {
         r[0]: r[1] for r in (await db.execute(select(LeadAccount.registration_number, LeadAccount.name).where(LeadAccount.registration_number != ""))).all() if r[0]}
@@ -1956,6 +1976,12 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             if biz:
                 item.business_record_id = biz.id
                 known_biz.add(biz.id)
+                if biz.id not in left_out and await _OR.excluded_record_ids(db, [biz.id]):
+                    left_out.add(biz.id)
+        if item.business_record_id and item.business_record_id in left_out:
+            skipped += 1
+            excluded.append({"name": name, "reason": EXCLUDED_REASON})
+            continue
         if regno:
             other = seen_regno.get(regno)
             if other is not None and company_check.name_key(other) != company_check.name_key(name):
@@ -2053,13 +2079,27 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
     from app.services import eligibility as _EL
 
     await _EL.classify(db, added + updated)  # free: our own register copy only, so every saved company has its email group at once
+    # A company number is asked of Companies House itself, not of our copy (it holds almost no dissolved companies and is weeks old): one that has
+    # ended is marked so, and the existing screens then leave it out of journeys, calls and sends.
+    ended_now: List[str] = []
+    numbered = {a.registration_number: a for a in added if a.registration_number}
+    if numbered:
+        try:
+            for regno, live in (await company_check.live_status(list(numbered))).items():
+                if company_check.is_ended(live["status"]):
+                    numbered[regno].verification = {"verdict": "problem", "reasons": [f"Company register: {live['status']} (checked live)"], "source": "live_registry",
+                                                    "checked_at": datetime.utcnow().isoformat() + "Z", "pending_registry": False}
+                    ended_now.append(numbered[regno].name)
+        except Exception as err:
+            logger.warning("live status at save failed: %s", err)
     await db.commit()
     from app.core.tenancy import current_org
     from app.services import connections as _C
 
     for a in added[:200]:  # workflows hear about each company saved (the first 200 of a big import)
         _C.emit(current_org(), "lead.created", {"id": a.id, "lead_id": a.id}, a.id)
-    out: Dict[str, Any] = {"added": len(added), "skipped": skipped, "matched": len(matched), "unnamed": unnamed, "repeats": repeats, "quarantined": quarantined, "warned": warned, "accounts": await _outs(db, added),
+    out: Dict[str, Any] = {"added": len(added), "skipped": skipped, "matched": len(matched), "unnamed": unnamed, "repeats": repeats, "quarantined": quarantined, "warned": warned,
+                           "excluded": excluded[:200], "excluded_total": len(excluded), "ended": ended_now[:50], "accounts": await _outs(db, added),
                            "updated": await _outs(db, updated), "duplicates": _duplicate_pairs(dups, added), "duplicates_total": len(dups)}
     scope = await DA.current_scope(db)
     if scope.limited:  # companies saved from the file that sit outside this person's areas: kept, but hidden from them. Say how many and which areas they have.

@@ -75,7 +75,8 @@ def group_of(account: Any, biz: Optional[Any] = None) -> Tuple[str, str]:
         if pecr_corporate(category, number) or not category:
             return READY, f"Active on the company register{f' as a {category}' if category else ''}"
         return OTHER, f"On the register as a {category}, which is treated like a sole trader for email"
-    if verdict == "verified":
+    reasons = (getattr(account, "verification", None) or {}).get("reasons") or []
+    if verdict == "verified" and any(str(r).startswith("Company register") for r in reasons):  # a stored "Our records: Active" is not a register answer
         return READY, "Confirmed on the company register"
     email = str(getattr(account, "email", "") or "").strip()
     if "@" in email and not is_webmail(email):

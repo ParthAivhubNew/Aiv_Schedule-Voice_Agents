@@ -6,7 +6,11 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 
 # The lockfile is made on Windows and lacks the Linux native build of vite's bundler (npm bug 4828), so install fresh.
-RUN rm -f package-lock.json && npm install
+RUN rm -f package-lock.json \
+ && npm config set fetch-retries 6 \
+ && npm config set fetch-retry-mintimeout 20000 \
+ && npm config set fetch-retry-maxtimeout 120000 \
+ && npm install --no-audit --no-fund
 
 COPY . .
 

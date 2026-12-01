@@ -9,9 +9,7 @@ const lower = (v) => String(v || "").trim().toLowerCase();
 // The viewer is { id, name, username } from the lists reply.
 export function isMine(list, viewer) {
   if (!viewer) return false;
-  if (list.owner_id) return list.owner_id === viewer.id;
-  const maker = lower(list.owner);
-  return !!maker && (maker === lower(viewer.name) || maker === lower(viewer.username));
+  return !!list.owner_id && list.owner_id === viewer.id; // never by name: two people can share one
 }
 
 // One key per person, so a newer list (with an id) and an older one (name only) by the same person land together.

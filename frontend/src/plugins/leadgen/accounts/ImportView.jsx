@@ -280,13 +280,15 @@ export function ImportView({ store, onGo, onAskAi }) {
         if (r && r.accounts) total.newIds = [...(total.newIds || []), ...r.accounts.map((a) => a.id)];
         if (!r) throw new Error(`Stopped after ${i.toLocaleString()} of ${rows.length.toLocaleString()} rows. What was imported so far is in the list ${name}.`);
         total.added += r.added; total.matched += r.matched || 0; total.repeats += r.repeats || 0; total.unnamed += r.unnamed || 0; total.warned += r.warned || 0; total.outside += r.outside_access || 0; if (r.areas?.length) total.areas = r.areas; total.quarantined = [...total.quarantined, ...(r.quarantined || [])]; total.list = r.list || total.list;
+        if (r.list?.created) total.made = true; // the first batch makes the list, later ones add to it
+        total.excludedTotal = (total.excludedTotal || 0) + (r.excluded_total || 0); total.excludedRows = [...(total.excludedRows || []), ...(r.excluded || [])].slice(0, 200);
       }
       setDone(total);
       if (fillFree && total.newIds?.length) fillFromRecords(total.newIds.slice(0, 300));
       store.toast(`Imported ${total.added.toLocaleString()} new ${total.added === 1 ? "company" : "companies"} into ${total.list?.name || name}.`);
       resetFile();
       if (total.outside) await askOutside(total);
-      offerIfNew({ list: total.list, added: total.added, matched: total.matched });
+      offerIfNew({ list: total.list ? { ...total.list, created: !!total.made } : null, added: total.added, matched: total.matched, excluded: total.excludedRows, excluded_total: total.excludedTotal });
     } catch (e) {
       setError(e.message || "The import stopped. Try again.");
       store.toast(e.message || "The import stopped. Try again.");

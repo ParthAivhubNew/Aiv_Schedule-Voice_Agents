@@ -254,6 +254,13 @@ async def send_cold_email(
         suppressed, reason = await is_email_suppressed(db, to, org_id)
         if suppressed:
             return {"status": "suppressed", "reason": reason}
+        try:  # the organisation's exclusion list holds for every cold send, journey or not
+            from app.services import org_rules
+
+            if await org_rules.emails_excluded(db, [to]):
+                return {"status": "suppressed", "reason": "This company is left out by your organisation's exclusion list."}
+        except Exception as err:  # a failed lookup must not stop mail that is otherwise allowed
+            logger.warning("exclusion check before sending failed: %s", err)
         if entity_type == "individual":  # the journey engine reaches them another way instead
             return {"status": "blocked_pecr", "reason": "UK PECR: a person's own mailbox needs their consent first."}
         ok, why = await can_start(db, "email_send")

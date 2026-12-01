@@ -798,16 +798,24 @@ async def list_users(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/users/username-check")
-async def username_check(name: str, request: Request, db: AsyncSession = Depends(get_db)):
-    """Is this sign-in name free? Names are unique across every company, so a taken one comes with the nearest free one."""
+async def username_check(name: str, request: Request, email: str = "", db: AsyncSession = Depends(get_db)):
+    """Is this sign-in name free? Names are unique across every company, so the answer is read across all of them (a name used in another
+    organisation is taken too), and a taken one comes with the nearest free one. The email is checked the same way when it is given."""
     await _require_admin_or_team(request)
     username = (name or "").strip().lower()
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,31}", username):
-        return {"valid": False, "available": False, "suggestion": ""}
+        return {"valid": False, "available": False, "suggestion": "", "email_taken": False}
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+
     options = [username] + [f"{username[:30]}{n}" for n in range(2, 10)]
-    used = {u for (u,) in (await db.execute(select(func.lower(Operator.username)).where(func.lower(Operator.username).in_(options)))).all()}
+    mail = (email or "").strip().lower()
+    with system_scope():  # the check must see every organisation, not only this one
+        async with AsyncSessionLocal() as every:
+            used = {u for (u,) in (await every.execute(select(func.lower(Operator.username)).where(func.lower(Operator.username).in_(options)))).all()}
+            email_taken = bool(mail) and (await every.execute(select(Operator.id).where((func.lower(Operator.email) == mail) | (func.lower(Operator.username) == mail)).limit(1))).first() is not None
     free = next((o for o in options if o not in used), "")
-    return {"valid": True, "available": username not in used, "suggestion": "" if username not in used else free}
+    return {"valid": True, "available": username not in used, "suggestion": "" if username not in used else free, "email_taken": email_taken}
 
 
 @router.post("/users")
@@ -820,10 +828,17 @@ async def create_user(body: UserBody, request: Request, db: AsyncSession = Depen
         raise HTTPException(status_code=400, detail="An email address is required: it is where their sign-in details are sent.")
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,31}", username):
         raise HTTPException(status_code=400, detail="Username: 3 to 32 letters, numbers, dots, dashes or underscores. No spaces.")
-    if (await db.execute(select(Operator).where(func.lower(Operator.username) == username))).scalars().first():
-        raise HTTPException(status_code=400, detail="This username is taken.")
     email = (body.email or "").strip().lower()
-    if email and (await db.execute(select(Operator).where((func.lower(Operator.email) == email) | (func.lower(Operator.username) == email)))).scalars().first():
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+
+    with system_scope():  # usernames and emails are unique across every organisation, so look in all of them
+        async with AsyncSessionLocal() as every:
+            name_used = (await every.execute(select(Operator.id).where(func.lower(Operator.username) == username).limit(1))).first() is not None
+            mail_used = bool(email) and (await every.execute(select(Operator.id).where((func.lower(Operator.email) == email) | (func.lower(Operator.username) == email)).limit(1))).first() is not None
+    if name_used:
+        raise HTTPException(status_code=400, detail="This username is taken.")
+    if mail_used:
         raise HTTPException(status_code=400, detail="This e-mail address is already used by another account.")
     from app.services import plan_rules
 

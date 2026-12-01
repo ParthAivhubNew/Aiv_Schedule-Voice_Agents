@@ -409,6 +409,11 @@ async def send_mail(request: Request, payload: str = Form(...), files: List[Uplo
         raise HTTPException(status_code=400, detail=f"That is more than {MAX_RECIPIENTS} people. Send it in smaller groups.")
     if mb.status == "disabled":
         raise HTTPException(status_code=400, detail="This mailbox is switched off.")
+    from app.services import org_rules
+
+    barred = await org_rules.emails_excluded(db, f["to"] + f["cc"] + f["bcc"])
+    if barred:
+        raise HTTPException(status_code=403, detail=f"Not sent: {', '.join(barred[:5])} {'is a company' if len(barred) == 1 else 'are companies'} your organisation's exclusion list leaves out.")
     settings = mailbox_settings(mb)
     if T.missing(settings):
         raise HTTPException(status_code=400, detail="This mailbox is not fully set up to send yet.")

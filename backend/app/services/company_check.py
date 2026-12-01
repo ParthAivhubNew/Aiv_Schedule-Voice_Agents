@@ -399,6 +399,44 @@ async def live_registry(sources: List[Any], paces: Dict[str, Pace], name: str, r
     return {"state": "pending" if throttled else "off"}
 
 
+ENDED_WORDS = ("dissolved", "liquidation", "administration", "receiver", "receivership", "removed", "closed", "converted", "struck off", "insolvency")
+
+
+def is_ended(status: Any) -> bool:
+    """True when a register status means the company has stopped (dissolved, in liquidation, removed...). 'Active' and 'Active - Proposal to Strike off' are not."""
+    s = str(status or "").strip().lower()
+    return bool(s) and not s.startswith(("active", "registered", "open")) and any(w in s for w in ENDED_WORDS)
+
+
+async def live_status(regnos: List[str], limit: int = 40, seconds: float = 20.0) -> Dict[str, Dict[str, str]]:
+    """The register's own current answer for each company number (never our stored copy, which can be weeks old and holds almost no dissolved
+    companies): {number: {name, status}}. Only numbers the register answered for. Asks politely, at most `limit` numbers, within `seconds`."""
+    from app.services import data_source_connector as connector
+
+    out: Dict[str, Dict[str, str]] = {}
+    sources = [s for s in await live_sources() if (s.config or {}).get("profile_endpoint")]
+    numbers = list(dict.fromkeys(n for n in regnos if n))[:limit]
+    if not sources or not numbers:
+        return out
+    paces = {s.id: Pace() for s in sources}
+
+    async def one(regno: str) -> None:
+        for src in sources:
+            if time.monotonic() < paces[src.id].paused_until:
+                continue
+            await paces[src.id].wait(max(REGISTRY_MIN_GAP_S, (getattr(src, "min_delay_ms", 0) or 0) / 1000.0))
+            res = await connector.fetch_by_number(src, regno)
+            if res and res.get("found"):
+                out[regno] = {"name": res.get("name", "") or "", "status": res.get("status", "") or ""}
+                return
+
+    try:
+        await asyncio.wait_for(asyncio.gather(*[one(n) for n in numbers], return_exceptions=True), timeout=seconds)
+    except asyncio.TimeoutError:
+        logger.info("[company_check] live status stopped at the time limit with %s of %s answered", len(out), len(numbers))
+    return out
+
+
 async def number_check(row: Dict[str, Any], sources: List[Any], paces: Dict[str, "Pace"]) -> Optional[Dict[str, Any]]:
     """Look the company up by its number, never by name: our own records first (free), then the register itself.
     Returns {state: match|mismatch|unknown, regno, name, status} or None when there is no number or nobody could answer."""

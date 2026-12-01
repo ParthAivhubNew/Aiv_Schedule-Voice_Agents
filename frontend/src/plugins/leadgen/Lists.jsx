@@ -18,7 +18,7 @@ import { useCallDialog } from "./CallFlow";
 import { LOCK_TIP, useLocked } from "./CheckCompanies";
 import { askConfirm, askText } from "./Dialogs";
 import { offerLists } from "./listOffer";
-import { AdminBar, PeoplePanel, PersonSelect, SortHead } from "./ListsAdmin";
+import { AdminBar, GiveListDialog, PeoplePanel, PersonSelect, SortHead } from "./ListsAdmin";
 import { filterLists, groupByPerson, peopleOf, personLine, sortLists } from "./listsAdminLogic";
 import { ConsentDeclaration } from "./ConsentDeclaration";
 
@@ -100,6 +100,8 @@ function ListName({ list, editing, onEdit, onSave, onStop, size = 15 }) {
 
 export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, canExport = false }) {
   const { lists, loading, reload } = listsStore;
+  // "All companies" is every saved company for an admin, and only the companies in their own lists for anyone else.
+  const allIds = listsStore.viewer?.admin === false ? [...new Set(lists.flatMap((l) => l.ids || []))] : store.accounts.map((a) => a.id);
   const { available: canCall } = useConnection("call_leads");
   const call = useCallDialog(store.toast);
   const icp = useIcp();
@@ -129,6 +131,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   const [find, setFind] = useState("");
   const [sort, setSort] = useState({ key: "edited", dir: "desc" });
   const [grouped, setGrouped] = useState(false);
+  const [giving, setGiving] = useState(null); // the list an admin is handing to someone
   const open = lists.find((l) => l.id === openId);
   useEffect(() => { lastList.id = openId; }, [openId]); // so Back from a company opened in this list comes back here, not to all lists
   const rename = async (id, name) => {
@@ -158,7 +161,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
     const current = openId === "all" || open;
     if (!current || !canCall) { setOpenList("leadgen", null); return undefined; }
     const name = open ? open.name : "All companies";
-    const { members } = open ? listReach(open, store.accounts) : listReach({ ids: store.accounts.map((a) => a.id) }, store.accounts);
+    const { members } = open ? listReach(open, store.accounts) : listReach({ ids: allIds }, store.accounts);
     setOpenList("leadgen", { name, count: members.length, build: () => buildCallList(name, members, phoneFor, contactFor, emailFor) });
     return () => setOpenList("leadgen", null);
   }, [openId, open, canCall, store.accounts]);
@@ -167,7 +170,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   if (loading || store.loading) return <CardsSkeleton count={4} label="Loading your lists" />;
   if (openId === "all" || open) {
     const scope = open ? new Set(open.ids) : null;
-    const { members, withEmail } = open ? listReach(open, store.accounts) : listReach({ ids: store.accounts.map((a) => a.id) }, store.accounts);
+    const { members, withEmail } = open ? listReach(open, store.accounts) : listReach({ ids: allIds }, store.accounts);
     const fixIds = members.filter((a) => openFixes(a).length).map((a) => a.id);
     // Asked only for a list that was imported, or that has someone who could be a sole trader; a list of confirmed register companies has nothing to declare.
     const askHowTheyAgreed = members.some((m) => m.source === "import" || (m.email_route || {}).group !== "ready");
@@ -243,7 +246,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
       </div>
     );
   }
-  const everyone = listReach({ ids: store.accounts.map((a) => a.id) }, store.accounts);
+  const everyone = listReach({ ids: allIds }, store.accounts);
   const rowsAll = [{ id: "all", name: "All companies", ...everyone }, ...lists.map((l) => ({ ...l, ...listReach(l, store.accounts) }))].map((full) => ({ ...full, stats: listStats(full.members) }));
   const showFit = icp.isSet && rowsAll.some((r) => r.stats.avgFit != null); // a column appears only once it has something to show
   const showOwner = rowsAll.some((r) => r.owner);
@@ -328,6 +331,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
                     <Download size={13} /> Export
                   </button>
                 ) : null}
+                {admin && l.id !== "all" ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Give this list to a person" onClick={() => setGiving(l)}>Give to…</button> : null}
                 <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setOpenId(l.id)}>Open</button>
               </span>
             </td>
@@ -368,6 +372,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
           </div>
         );
       })()}
+      {giving ? <GiveListDialog list={giving} onClose={() => setGiving(null)} onDone={(_, who) => { setGiving(null); reload(); store.toast(`Gave the list to ${who ? who.name : "them"}.`); }} /> : null}
       {exportTarget && canExport ? <ExportDialog kind="companies" scope={exportTarget} onClose={() => setExportTarget(null)} /> : null}
       {(store.accounts || []).length ? <LeadSourcesCard /> : null}
       <EnrichmentSourcesModal open={enrichModalOpen} onClose={() => setEnrichModalOpen(false)} />
@@ -407,7 +412,7 @@ export function AddToListDialog({ ids, listsStore, onToast, onClose }) {
       await listsStore.reload();
       onToast(addedMessage(r, ids.length));
       onClose();
-      if (target === "new" && r?.list) offerLists(r.list, ids.length);
+      if (r?.list) offerLists(target === "new" ? r.list : { ...r.list, count: (r.list.ids || []).length }, target === "new" ? ids.length : undefined, { created: target === "new" });
     } catch (e) {
       setError(e.message || "Couldn't add them.");
       setBusy(false);

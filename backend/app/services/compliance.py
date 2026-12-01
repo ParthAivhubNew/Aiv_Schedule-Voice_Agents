@@ -316,6 +316,15 @@ async def check_call_allowed(db, to_number: str, now_utc: Optional[_dt] = None, 
             return gate
     except Exception as err:
         gate.warnings.append(f"Opt-out list could not be checked: {err}")
+    try:  # the organisation's exclusion list holds for calls as it does for searches
+        from app.services import org_rules
+
+        if await org_rules.number_excluded(db, to_number):
+            gate.allowed = False
+            gate.reasons.append("This company is left out by your organisation's exclusion list, so it is not called.")
+            return gate
+    except Exception as err:
+        gate.warnings.append(f"The exclusion list could not be checked: {err}")
     from app.services import call_permission
 
     try:

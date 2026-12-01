@@ -204,9 +204,40 @@ def meaning(kind: str, value: str, mode: str = "exclude") -> str:
     return ""
 
 
+HEALTH_VERSION = 2  # change it when the health reading below changes, so cached pages and counts are made again
+
+# A business the register lists with a service type but no SIC code (CQC, NHS rows) is health when one of its service types starts like this.
+# Matched at the start of each `|`-separated type, never inside a company name, so "Manufacture of medical and dental instruments" stays in.
+# Only what the 86xxx codes in the organisation's list describe: hospitals, GP and dental practices, medical nursing homes and other human health
+# activity. Nothing the list does not already name (pharmacies, opticians and 87xxx care homes are not in it, so they are not touched).
+HEALTH_TYPES = ("doctors?/gps?", "gp practi", "general practi", "dentists?", "dental (practice|care|surgery|clinic)", "clinics?\\y", "hospitals?\\y",
+                "mobile doctors?", "medical (centre|center|practice|clinic|nursing)", "surgery\\y", "physiotherap", "chiropract", "osteopath", "podiatr",
+                "ambulance", "diagnostic (centre|center|imaging|service)", "nursing homes?", "hospice", "urgent care", "walk-in (centre|center)")
+PHARMACY = r"(^|\|)\s*pharmac"  # the NHS register also lists pharmacies: 86xxx does not cover them, so they are not left out
+
+
+def health_on(rules: List[Dict[str, Any]]) -> bool:
+    """True when the organisation excludes health: any enabled SIC rule for a 86xxx code (or the whole 86 division). Health is then left out
+    for rows that carry no SIC code as well (NHS and CQC register rows), which a SIC rule alone can never judge."""
+    return any(r["mode"] == "exclude" and r["kind"] == "sic" and str(r["value"]).startswith("86") for r in rules or [])
+
+
+def health_condition():
+    """SQL that is true for a row that is NOT health. Care homes and homecare agencies are not health: they stay."""
+    from sqlalchemy import and_ as _and, or_ as _or
+
+    B = BusinessRecord
+    industry = func.coalesce(B.industry, "")
+    nhs = _and(func.coalesce(cast(B.sources, String), "").like('%"ds_nhs_ods"%'), ~industry.op("~*")(PHARMACY))
+    kinds = industry.op("~*")(r"(^|\|)\s*(" + "|".join(HEALTH_TYPES) + ")")
+    return ~func.coalesce(_or(nhs, kinds), False)
+
+
 def signature(rules: List[Dict[str, Any]]) -> str:
     """A short digest of the enabled rules, so a cache key changes when any rule does, on every server."""
     basis = sorted((r["kind"], r["value"], r["mode"]) for r in rules)
+    if health_on(rules):
+        basis.append(("health", str(HEALTH_VERSION), "exclude"))
     return hashlib.sha1(json.dumps(basis).encode()).hexdigest()[:12]
 
 
@@ -248,6 +279,8 @@ def conditions(rules: List[Dict[str, Any]]) -> list:
     typed = of("sic", "postcode", "company_number", "category")
     if typed:
         conds += BR._exclusion_items(typed, keep_rx=keep_rx)
+    if health_on(rules):
+        conds.append(health_condition())
     return conds
 
 
@@ -287,3 +320,55 @@ async def excluded_record_ids(db, record_ids: List[str]) -> set:
         rows = await db.execute(select(BusinessRecord.id).where(BusinessRecord.id.in_(chunk), ~func.coalesce(and_(*conds), False)))
         out.update(r[0] for r in rows.all())
     return out
+
+
+# -- the same list, asked from the places that only know a phone number, an email address or a saved company ---------------------------------
+async def _rules_on(db) -> bool:
+    from app.services import tenant_policy as TP
+
+    return bool((await TP.org_effective(db)).org_rules)
+
+
+async def accounts_excluded(db, account_ids: List[str]) -> set:
+    """Which of these saved companies sit on a register record the organisation's exclusion list leaves out (ids of the saved companies)."""
+    from sqlalchemy import select
+
+    from app.models.models import LeadAccount
+
+    ids = [i for i in dict.fromkeys(account_ids or []) if i]
+    if not ids or not await _rules_on(db):
+        return set()
+    rec_of = {a: r for a, r in (await db.execute(select(LeadAccount.id, LeadAccount.business_record_id).where(LeadAccount.id.in_(ids[:2000]), LeadAccount.business_record_id.isnot(None)))).all()}
+    left = await excluded_record_ids(db, list(set(rec_of.values()))) if rec_of else set()
+    return {a for a, r in rec_of.items() if r in left}
+
+
+async def number_excluded(db, number: str) -> bool:
+    """True when a saved company with this phone number is one the exclusion list leaves out (the one gate every call goes through)."""
+    import re as _re
+
+    from sqlalchemy import select
+
+    from app.models.models import LeadAccount
+
+    digits = _re.sub(r"\D", "", str(number or ""))
+    if len(digits) < 7 or not await _rules_on(db):
+        return False
+    tail = digits[-10:]
+    last10 = func.right(func.regexp_replace(func.coalesce(LeadAccount.phone, ""), r"\D", "", "g"), 10)
+    ids = list((await db.execute(select(LeadAccount.id).where(last10 == tail, LeadAccount.business_record_id.isnot(None)).limit(20))).scalars().all())
+    return bool(ids and await accounts_excluded(db, ids))
+
+
+async def emails_excluded(db, addresses: List[str]) -> List[str]:
+    """The addresses (lower case) that belong to a saved company the exclusion list leaves out."""
+    from sqlalchemy import select
+
+    from app.models.models import LeadAccount
+
+    mails = [a for a in dict.fromkeys((str(x or "").strip().lower() for x in addresses or [])) if a]
+    if not mails or not await _rules_on(db):
+        return []
+    rows = (await db.execute(select(LeadAccount.id, func.lower(LeadAccount.email)).where(func.lower(LeadAccount.email).in_(mails), LeadAccount.business_record_id.isnot(None)))).all()
+    gone = await accounts_excluded(db, [r[0] for r in rows])
+    return sorted({r[1] for r in rows if r[0] in gone})

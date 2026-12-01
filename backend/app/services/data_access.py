@@ -214,15 +214,35 @@ def account_condition(scope: Scope) -> Optional[Any]:
     return or_(mine, theirs)
 
 
+EXCLUDED_DETAIL = "This company is left out by your organisation's exclusion list. Ask your administrator if you need it."
+
+
+async def guard_excluded(db, record_id: Any) -> None:
+    """Refuses (403 excluded) a by-id use of a register company that the organisation's exclusion list leaves out, for an admin too. A call with
+    no signed-in person behind it (a job, a key) is not refused here, its own screens apply the list."""
+    from app.core.tenancy import scope_operator
+
+    rid = str(record_id or "")
+    if not rid or not scope_operator():
+        return
+    from app.services import org_rules
+
+    if await org_rules.excluded_record_ids(db, [rid]):
+        raise AccessDenied(403, EXCLUDED_DETAIL, "excluded")
+
+
 async def guard(db, record_or_postcode: Any, *more: Any) -> None:
-    """Refuses (403 outside_access) a by-id read of a company outside the person's areas."""
+    """Refuses (403 outside_access) a by-id read of a company outside the person's areas, and (403 excluded) one the exclusion list leaves out."""
     scope = await current_scope(db)
     if not visible(scope, record_or_postcode, *more):
         raise outside()
+    if not isinstance(record_or_postcode, str) and getattr(record_or_postcode, "registration_number", None) is not None:
+        await guard_excluded(db, getattr(record_or_postcode, "id", ""))
 
 
 async def guard_account(db, account: Any, biz: Any = None) -> None:
     """The same for a saved company: its own postcode or its register record's postcode may put it inside."""
+    await guard_excluded(db, getattr(account, "business_record_id", "") or (getattr(biz, "id", "") if biz is not None else ""))
     scope = await current_scope(db)
     if not scope.limited:
         return
