@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Spinner, TopBar } from "../../app/Loader";
-import { AlertTriangle, Check, Database, Globe, Mail, Minimize2, Pause, Phone, Play, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Database, Globe, Mail, Minimize2, Pause, Phone, Play, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
 import { ApolloLogo, CompaniesHouseLogo, WebCrawlerLogo } from "./ConnectorLogos";
 import { Logo as ConnectorLogo } from "./ConnectorsView";
 import { GoogleG } from "./SourceMark";
@@ -10,6 +10,7 @@ import { Tooltip } from "../../app/ui";
 import { nothingNew } from "./accounts/accountsLogic";
 import { announceCreditsChanged } from "./CreditsChip";
 import { openConnectionSettings, openPlans } from "../../hooks/useConnections";
+import { navigateHash } from "../../utils/route";
 
 // "Check companies" on Saved Accounts: tick some companies (or all), see the most it could cost,
 // and follow the run. Each company gets a verdict with its reasons. Nothing the user saved is
@@ -370,12 +371,12 @@ const plain = (Icon) => function PlainLogo({ size = 24 }) {
   return <span aria-hidden="true" style={{ width: size, height: size, borderRadius: 7, background: C.paperSoft, color: C.slate, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon size={Math.round(size * 0.6)} /></span>;
 };
 const SOURCE_LOGOS = { records: plain(Database), register: CompaniesHouseLogo, web: ({ size }) => <GoogleG size={size} title="Google" />, research: WebCrawlerLogo, website: plain(Globe),
-  email: plain(Mail), phone: plain(Phone), finder: plain(Search), social: plain(Share2) };
+  email: plain(Mail), phone: plain(Phone), finder: plain(Search), social: plain(Share2), screening: plain(ShieldCheck) };
 
 // How many places this run asks, each with its logo and name, and the ones being asked right now lit up with a spinner (one company can be on
 // several at once). Apollo shows by name and logo on the finder when it is one of the finders that can answer.
 // The server counts how many companies each step has been asked about (job.used); this maps those steps onto the sources shown.
-const USED_TO_SOURCE = { registry: ["register"], deep: ["web"], web: ["research"], phone: ["phone"], email: ["email", "finder"] };
+const USED_TO_SOURCE = { registry: ["register"], deep: ["web"], web: ["research"], phone: ["phone"], email: ["email", "finder"], tps: ["screening"] };
 
 // Where each source is: waiting, being asked now, or finished. A quick source can start and end between two polls (the screen asks every
 // 2.5 seconds), so a source that was seen working, or that the server has counted, or that the run has moved past, shows as done and never
@@ -543,7 +544,7 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNoth
           {running ? `${job.pause ? "Paused at" : "Checking"} ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : job.status === "done" ? `Checked ${job.done.toLocaleString()} companies${job.nothing_new ? `, ${job.nothing_new.toLocaleString()} searched with nothing new found` : ""}`
             : job.status === "cancelled" ? `Cancelled after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : `Stopped after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`}
         </div>
-        {running && onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Pick more data sources. They run on the same companies right after this check" onClick={() => onMore(job)}>+ Data sources</button> : null}
+        {running && onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Pick sources this check isn't using. They run on the same companies right after it" onClick={() => onMore(job)}>Try other sources</button> : null}
         {running ? (
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title={job.pause ? "Carry on from where it stopped" : "Hold the check. Nothing more is spent until you resume"} onClick={job.pause ? check.resume : check.pause}>{job.pause ? "Resume" : "Pause"}</button>
         ) : null}
@@ -591,43 +592,45 @@ const NEW_WORDS = { email: "email", phone: "phone", website: "website", contact_
 const CHECK_WORDS = { email: "Email", phone: "Phone", website: "Website" };
 const GOOD = ["ok", "verified", "live", "found"];
 
-// One line per company once it is done: what is new (green, with who gave it) and what was confirmed about what it already had.
+// One line per company once it is done: its name, a tick or a warning for each detail that was checked, how many details are new,
+// and the verdict. Opening the line shows what is new (with who gave it) and what each check said.
 function RunResults({ results, limit = 8 }) {
   return (
-    <div style={{ display: "grid", gap: 2 }}>
+    <div>
       {results.slice(0, limit).map((r) => {
         const v = VERDICTS[r.verdict] || VERDICTS.unclear;
         const checks = Object.entries(r.checks || {});
+        const news = r.new || [];
         return (
-          <div key={r.id} className="cr-feed-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 3, padding: "8px 0", borderBottom: `1px solid ${C.borderLight}` }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+          <details key={r.id} className="cr-co">
+            <summary>
               <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, background: v.color, flex: "none" }} />
-              <b style={{ fontWeight: 600, color: C.ink, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.contact && r.contact !== r.name ? `${r.contact} · ${r.name}` : r.name}</b>
+              <b style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.contact && r.contact !== r.name ? `${r.contact} · ${r.name}` : r.name}</b>
+              {news.length ? <span style={{ ...text, fontSize: 12, fontWeight: 600, color: C.green, flex: "none" }}>+{news.length} new</span> : null}
+              {checks.map(([k, c]) => (
+                <span key={k} title={`${CHECK_WORDS[k]}: ${c.note}`} style={{ ...text, fontSize: 12, color: C.slate, display: "inline-flex", alignItems: "center", gap: 3, flex: "none" }}>
+                  {GOOD.includes(c.state) ? <Check size={12} color={C.green} aria-hidden="true" /> : <AlertTriangle size={12} color={C.amber} aria-hidden="true" />}{CHECK_WORDS[k]}
+                </span>
+              ))}
               <span style={{ fontSize: 12, fontWeight: 600, color: v.color, background: v.bg, borderRadius: 999, padding: "1px 8px", flex: "none" }}>{v.label}</span>
+              <ChevronDown size={14} className="cr-src-more" aria-hidden="true" />
+            </summary>
+            <div style={{ display: "grid", gap: 3, padding: "0 0 8px 16px", fontSize: 12.5, color: C.slate }}>
+              {news.map((f) => (
+                <div key={f.field} style={{ color: C.green }}><b style={{ fontWeight: 600 }}>New {NEW_WORDS[f.field] || f.field}:</b> {f.value}{f.source ? ` · ${f.source}` : ""}</div>
+              ))}
+              {checks.map(([k, c]) => (
+                <div key={k} style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
+                  {GOOD.includes(c.state) ? <Check size={12} color={C.green} aria-hidden="true" style={{ marginTop: 3, flex: "none" }} /> : <AlertTriangle size={12} color={C.amber} aria-hidden="true" style={{ marginTop: 3, flex: "none" }} />}
+                  <span>{CHECK_WORDS[k]}: {c.note}</span>
+                </div>
+              ))}
+              {!news.length && !checks.length && r.note ? <div>{r.note}</div> : null}
             </div>
-            {(r.new || []).length ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, paddingLeft: 16 }}>
-                {r.new.map((f) => (
-                  <span key={f.field} title={f.source ? `Found by ${f.source}` : undefined} style={{ fontSize: 12.5, color: "#14532D", background: "#DCFCE7", borderRadius: 6, padding: "2px 8px", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    <b style={{ fontWeight: 600 }}>New {NEW_WORDS[f.field] || f.field}</b> {f.value}{f.source ? <span style={{ color: "#166534" }}> · {f.source}</span> : null}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            {checks.length ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 12px", paddingLeft: 16, fontSize: 12.5, color: C.slate }}>
-                {checks.map(([k, c]) => (
-                  <span key={k} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    {GOOD.includes(c.state) ? <Check size={12} color="#15803D" aria-hidden="true" /> : <AlertTriangle size={12} color="#B45309" aria-hidden="true" />}
-                    {CHECK_WORDS[k]}: {c.note}
-                  </span>
-                ))}
-              </div>
-            ) : !(r.new || []).length && r.note ? <div style={{ paddingLeft: 16, fontSize: 12.5, color: C.slate }}>{r.note}</div> : null}
-          </div>
+          </details>
         );
       })}
-      {results.length > limit ? <div style={{ ...muted, fontSize: 12.5, paddingTop: 6 }}>And {(results.length - limit).toLocaleString()} more.</div> : null}
+      {results.length > limit ? <div style={{ ...muted, fontSize: 12.5, paddingTop: 6 }}>And {(results.length - limit).toLocaleString()} more. See them all with "See these companies".</div> : null}
     </div>
   );
 }
@@ -686,6 +689,12 @@ const RUN_CSS = `
 .cr-tile b{display:block;font:700 22px ${FONT_BODY};color:${C.ink};font-variant-numeric:tabular-nums}
 .cr-tile b.cr-bump{animation:cr-bump .5s ease}
 .cr-step{display:flex;align-items:center;gap:10px;padding:7px 0;min-width:0}
+.cr-src,.cr-co{border-bottom:1px solid ${C.borderLight}}
+.cr-src>summary,.cr-co>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:8px 0;cursor:pointer;min-width:0}
+.cr-src>summary::-webkit-details-marker,.cr-co>summary::-webkit-details-marker{display:none}
+.cr-src-more{color:${C.slate};flex:none;transition:transform .15s}
+details[open]>summary .cr-src-more{transform:rotate(180deg)}
+.cr-src[data-tone=skip]>summary{opacity:.8}
 .cr-step[data-state=waiting],.cr-step[data-state=skipped]{opacity:.55}
 .cr-feed-row{display:flex;gap:8px;align-items:baseline;padding:5px 0;font:13px ${FONT_BODY};color:${C.textInk};min-width:0;animation:cr-in .45s ease}
 .cr-pill{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:900;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;
@@ -759,6 +768,132 @@ function RunFeed({ feed, running, now }) {
   );
 }
 
+// ---------------------------------------------------------------- what each ticked source did, after a run
+// The server keeps, per step, how many companies each source was asked about, how many it found something for (and by whom),
+// and why it was skipped for the rest (job.trail). job.picked names the sources that were ticked. Together they answer "did it
+// really go through every source I picked, and what did each one give?", one short line per source, with the detail a click away.
+const TRAIL_STEPS = [
+  // [trail step, the box's step its ticked sources come from, title, what it is asked about]
+  ["records", "records", "Our records", "company"],
+  ["register", "register", "Company register", "company"],
+  ["web", "web", "Web search", "company"],
+  ["phone", "phone", "Phone number check", "number"],
+  ["screening", "screening", "TPS and CTPS screening", "number"],
+  ["finder", "email", "Email finders", "company"],
+  ["research", "research", "Web research", "company"],
+  ["social", "", "Social pages", "company"],
+];
+const TRAIL_WHY = {
+  records_recent: "our records were recent enough",
+  already_known: "our records or the register already knew them",
+  register_pending: "the register's answer was still on its way",
+  no_phone: "no phone number on file",
+  bad_phone: "the number on file isn't a usable phone number",
+  no_contact: "no contact name, and no current director on the company register to look up instead",
+  email_on_file: "the email on file already matches the contact",
+  researched_before: "searched before",
+  person: "a person, not a company",
+  checked_recently: "screened recently, so not asked or charged again",
+  couldnt_check: "the service couldn't answer just then",
+  not_set_up: "the screening service isn't set up yet",
+  search_off: "web search is switched off in your company's rules, so only their own websites were read",
+  no_record: "not matched to a register record yet",
+};
+// The same reasons in two or three words, for the status on the right.
+const TRAIL_SHORT = {
+  records_recent: "not needed", already_known: "not needed", register_pending: "waiting on the register", no_phone: "no numbers", bad_phone: "no usable numbers",
+  no_contact: "no contact or director", email_on_file: "email on file", researched_before: "searched before", person: "people only",
+  checked_recently: "checked recently", couldnt_check: "couldn't check", not_set_up: "not set up", search_off: "off in company rules", no_record: "no register match",
+};
+const howMany = (v, unit) => `${v.toLocaleString()} ${v === 1 ? unit : unit === "company" ? "companies" : `${unit}s`}`;
+const FOUND_WORDS = { records: "found in our records", register: "found on the register", web: "found on the web", phone: "answered by the phone network",
+  finder: "with an email found", research: "with something found", social: "with social pages found" };
+
+// The status on the right of a source: {text, tone}. tone: good (found something), warn (found something to act on), none (asked,
+// nothing found), skip (not asked).
+function trailChip(key, t) {
+  if (!t) return { text: "Not used", tone: "skip" };
+  const reasons = Object.keys(t.skipped || {});
+  const skipped = { text: reasons.length === 1 ? `Skipped · ${TRAIL_SHORT[reasons[0]] || reasons[0]}` : "Skipped", tone: "skip" };
+  if (key === "screening") {
+    const r = t.result || {};
+    const parts = [r.listed ? `${r.listed} on TPS` : "", r.ctps ? `${r.ctps} on CTPS` : "", r.clear ? `${r.clear} clear` : ""].filter(Boolean);
+    if (parts.length) return { text: parts.join(" · "), tone: r.listed || r.ctps ? "warn" : "good" };
+    return t.asked ? { text: "Couldn't check", tone: "none" } : skipped;
+  }
+  if (!t.asked) return skipped;
+  if (!t.found) return { text: "None found", tone: "none" };
+  return { text: `${t.found.toLocaleString()} of ${t.asked.toLocaleString()} ${key === "phone" ? "answered" : "found"}`, tone: "good" };
+}
+
+// One entry per step that ran or was ticked: {key, title, names, chip, lines}. lines are the detail shown when the row is opened.
+// Pure, so it can be tested.
+export function trailLines(job) {
+  const trail = job?.trail || {};
+  const picked = job?.picked || [];
+  const out = [];
+  for (const [key, from, title, unit] of TRAIL_STEPS) {
+    const t = trail[key];
+    const names = picked.filter((p) => from && p.step === from).map((p) => p.name).filter((nm) => nm !== title);
+    if (!t && !names.length) continue;
+    const lines = [];
+    if (names.length) lines.push(`Sources: ${names.join(", ")}.`);
+    if (!t) {
+      lines.push("Not asked in this run.");
+    } else if (key === "screening") {
+      const r = t.result || {};
+      const all = (r.clear || 0) + (r.listed || 0) + (r.ctps || 0) + (r.couldnt_check || 0);
+      const parts = [r.clear ? `${r.clear} clear` : "", r.listed ? `${r.listed} on TPS` : "", r.ctps ? `${r.ctps} on CTPS` : "", r.couldnt_check ? `${r.couldnt_check} couldn't be checked` : ""].filter(Boolean);
+      if (all) lines.push(`${howMany(all, "number")}: ${parts.join(", ")}.`);
+      if (t.asked) lines.push(`${howMany(t.asked, "number")} screened in this run.`);
+    } else if (t.asked) {
+      const by = Object.entries(t.by || {}).map(([who, n]) => `${who} ${n}`).join(", ");
+      lines.push(`Asked about ${howMany(t.asked, unit)}: ${t.found.toLocaleString()} ${FOUND_WORDS[key] || "found"}${by ? ` (${by})` : ""}.`);
+      const viaDirector = (t.via || {}).director || 0;
+      if (key === "finder" && viaDirector) lines.push(`${howMany(viaDirector, "company")} had no contact, so a director from Companies House was looked up.`);
+      if (key === "records" && t.found) {
+        const regs = picked.filter((p) => p.step === "records");
+        const held = regs.filter((p) => (t.sources || {})[p.id]).map((p) => `${p.name} ${t.sources[p.id].toLocaleString()}`);
+        const notHeld = regs.filter((p) => !(t.sources || {})[p.id]).map((p) => p.name);
+        if (held.length) lines.push(`Held by ${held.join(" · ")}.`);
+        if (notHeld.length) lines.push(`Not in ${notHeld.join(", ")}.`);
+      }
+    }
+    Object.entries(t?.skipped || {}).forEach(([why, n]) => lines.push(`Not asked for ${howMany(n, unit)}: ${TRAIL_WHY[why] || why}.`));
+    out.push({ key, title, names, chip: trailChip(key, t), lines });
+  }
+  return out;
+}
+
+const CHIP_TONES = { good: [C.green, C.greenSoft], warn: [C.amber, C.amberSoft], none: [C.slate, C.paperSoft], skip: [C.slate, "transparent"] };
+
+function SourceTrail({ job }) {
+  const rows = trailLines(job);
+  if (!rows.length) return null;
+  return (
+    <div>
+      <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 2 }}>Sources</div>
+      {rows.map((r) => {
+        const Logo = SOURCE_LOGOS[r.key] || plain(Search);
+        const [fg, bg] = CHIP_TONES[r.chip.tone] || CHIP_TONES.none;
+        return (
+          <details key={r.key} className="cr-src" data-tone={r.chip.tone}>
+            <summary>
+              <Logo size={22} />
+              <span style={{ ...text, fontSize: 13.5, fontWeight: 600, color: r.chip.tone === "skip" ? C.slate : C.ink, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.title}</span>
+              <span style={{ ...text, fontSize: 12, fontWeight: 600, color: fg, background: bg, border: r.chip.tone === "skip" ? `1px solid ${C.border}` : "none", borderRadius: 999, padding: "2px 9px", whiteSpace: "nowrap", flex: "none" }}>{r.chip.text}</span>
+              <ChevronDown size={14} className="cr-src-more" aria-hidden="true" />
+            </summary>
+            <div style={{ padding: "0 0 8px 32px" }}>
+              {r.lines.map((l) => <div key={l} style={{ ...muted, fontSize: 12.5, lineHeight: 1.5 }}>{l}</div>)}
+            </div>
+          </details>
+        );
+      })}
+    </div>
+  );
+}
+
 // The run window and its pill. openSignal: a number the screen moves on when a run is started, which opens the window.
 export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, onFilter, onNothing, onRecheck, pendingCount = 0, onShowCompanies }) {
   const { job } = check;
@@ -827,10 +962,12 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
         <div role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 6, borderRadius: 3, background: "var(--ui-accent-soft, #EEF2FE)", overflow: "hidden" }}>
           <div style={{ width: `${Math.max(pct, 3)}%`, height: "100%", borderRadius: 3, background: ended ? "#15803D" : "var(--ui-accent, #3457D5)", transition: "width .4s" }} />
         </div>
-        <div className="cr-tiles">
-          {Object.entries(FIND_WORDS).map(([k, [label]]) => <Tile key={k} label={label} n={counts[k]} />)}
-        </div>
-        {(job.sources || []).length ? (
+        {running || foundAll ? (
+          <div className="cr-tiles">
+            {Object.entries(FIND_WORDS).map(([k, [label]]) => <Tile key={k} label={label} n={counts[k]} />)}
+          </div>
+        ) : null}
+        {ended && job.trail && trailLines(job).length ? <SourceTrail job={job} /> : (job.sources || []).length ? (
           <div>
             <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".05em" }}>{ended ? "Checked against" : "Checking against"} {n(job.sources.length, "source", "sources")}</div>
             <RunSteps job={job} />
@@ -838,7 +975,7 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
         ) : null}
         <div style={{ borderTop: `1px solid ${C.borderLight}`, paddingTop: 10 }}>
           <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 2 }}>
-            {(job.results || []).length ? `Company by company · ${n(job.results.length, "done", "done")}` : running ? "Latest finds" : "What was found"}
+            {(job.results || []).length ? `Companies · ${job.results.length.toLocaleString()}` : running ? "Latest finds" : "What was found"}
           </div>
           {(job.results || []).length ? <RunResults results={job.results} /> : <RunFeed feed={feed} running={running && !job.pause} now={job.now} />}
         </div>
@@ -864,7 +1001,7 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
           <span style={{ ...muted, fontSize: 12.5, marginRight: "auto" }}>
             {running ? "Charged only for finds. Unused credits are given back." : job.charged ? (job.charged.total ? `${n(job.charged.total, "credit", "credits")} used` : "No credits used") : ""}
           </span>
-          {onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Pick more data sources. They run on the same companies" onClick={() => { setOpen(false); onMore(job); }}>+ Data sources</button> : null}
+          {onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Run sources you didn't use this time on the same companies. The ones already used stay unticked" onClick={() => { setOpen(false); onMore(job); }}>Try other sources</button> : null}
           {!running && pendingCount > 0 && onRecheck ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => { setOpen(false); onRecheck(); }}><RefreshCw size={13} /> Re-check {pendingCount} pending</button> : null}
           {running ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Stop now. Finished companies keep their results, and unused credits are given back" onClick={check.cancel}>Cancel</button> : null}
           {running ? (
@@ -947,6 +1084,26 @@ function StepRow({ label, note, items, limit = 6, picked = null, onToggle = null
   );
 }
 
+// Social pages are found with a web search; when the company's rules switch web search off, only the companies' own websites are read.
+const searchOff = (src) => Boolean(src && (src.research || []).length && src.research.every((s) => s.status === "off"));
+
+// "Try other sources": what these companies were already run through, so an unticked list isn't a surprise.
+function UsedBefore({ used, more }) {
+  return (
+    <div role="status" style={{ ...text, fontSize: 13, color: C.textInk, background: C.paperSoft, borderRadius: 6, padding: "8px 12px", lineHeight: 1.5 }}>
+      {used.length ? <>Already used on these companies: <strong>{used.map((s) => s.name).join(", ")}</strong>. They are left unticked; tick one to run it again.</> : "Pick the sources to run on these companies."}
+      {more ? null : <> Every source you can use was already used. Connect another with &quot;Add data source&quot;.</>}
+    </div>
+  );
+}
+
+// Connect another source. Inside Leads this is Leads' own Data sources page, so the person stays in the same app and menu;
+// anywhere else (Voice) it is the Connections settings, as before.
+export function addSource(hash = typeof window !== "undefined" ? window.location.hash : "") {
+  if (String(hash || "").startsWith("#/leadgen")) navigateHash("#/leadgen/connectors");
+  else openConnectionSettings();
+}
+
 // ---------------------------------------------------------------- the box before a run
 export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode = "check", alreadyUsed = null }) {
   // Phone and email checks are part of every run, not options: a company isn't checked until both are.
@@ -966,7 +1123,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
   }, [src]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleSource = (id) => setPicked((cur) => { const next = new Set(cur || []); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const pickedList = picked ? [...picked] : undefined;
-  const pickedKey = pickedList ? pickedList.sort().join(",") : "";
+  const pickedKey = pickedList ? `[${pickedList.sort().join(",")}]` : ""; // "[]" (nothing ticked) must differ from "" (the list not loaded yet)
   useEffect(() => { let alive = true; api.companyCheckSources().then((r) => { if (alive) setSrc(r); }).catch(() => {}); return () => { alive = false; }; }, []);
 
   useEffect(() => {
@@ -1015,23 +1172,24 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
         style={{ width: "min(100%, 520px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center" }}>
           <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>
-            {contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
+            {alreadyUsed ? "Try other sources on" : contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
           </div>
           <button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
         {contacts ? costBox : null}
+        {alreadyUsed && src ? <UsedBefore used={everySource.filter((s) => alreadyUsed.includes(s.id))} more={canUse.some((s) => !alreadyUsed.includes(s.id))} /> : null}
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", marginRight: "auto" }}>Data sources</div>
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Connect another data source. It joins this list" onClick={() => { onClose(); openConnectionSettings(); }}>+ Add data source</button>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Opens Data sources, where another source can be connected. It then joins this list" onClick={() => { onClose(); addSource(); }}>+ Add data source</button>
         </div>
         <div style={{ display: "grid", gap: 10 }}>
           <StepRow label="Our records" note="free" items={src && src.records} limit={4} picked={picked} onToggle={toggleSource} />
           <StepRow label="Register" note="free" items={src && src.register} picked={picked} onToggle={toggleSource} />
           <StepRow label="Web search" note={est ? `${est.rates.google_deep_search} credits` : ""} items={src && src.web} picked={picked} onToggle={toggleSource} />
           <StepRow label="Phone" note={est ? `${est.rates.lead_phone_check} credit per 5 numbers` : ""} items={src && [...(src.phone || []), ...(src.screening || [])]} picked={picked} onToggle={toggleSource} />
-          <StepRow label="Email" note={est ? `${est.rates.check_email} credits per find` : ""} items={src && src.email} limit={20} picked={picked} onToggle={toggleSource} />
+          <StepRow label="Email" note={est ? `${est.rates.check_email} credits per find · a director is looked up when there's no contact` : ""} items={src && src.email} limit={20} picked={picked} onToggle={toggleSource} />
           {contacts ? <StepRow label="Web research" note={est ? `${est.rates.lead_lookup} credits per find` : ""} items={src && src.research} picked={picked} onToggle={toggleSource} /> : null}
-          {contacts ? <StepRow label="Social pages" note={est ? `${est.rates.lead_social} credits per page` : ""} items={null} /> : null}
+          {contacts ? <StepRow label="Social pages" note={searchOff(src) ? "free: web search is off in your company's rules, so only their own websites are read" : est ? `${est.rates.lead_social} credits per page` : ""} items={null} /> : null}
         </div>
         {contacts ? null : <label title="A live search of the open web for the company's people, phone numbers and emails" style={{ ...li, display: "flex", gap: 8, alignItems: "center" }}>
           <input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} />

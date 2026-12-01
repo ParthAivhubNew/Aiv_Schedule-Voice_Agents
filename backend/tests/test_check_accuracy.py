@@ -45,8 +45,11 @@ def test_the_deep_search_website_is_dropped_when_it_is_a_directory():
 
 
 async def test_only_a_verified_email_counts_never_a_catch_all_guess(monkeypatch):
-    async def fake(db, org, first, last, company, domain, bill=False):
+    async def fake(db, org, first, last, company, domain, bill=False, only=None):
+        asked.append((first, last))
         return {"found": True, "email": "hemant@aivhub.com", "verification_status": status[0]}
+
+    asked = []
 
     status = ["catch_all"]
     monkeypatch.setattr("app.services.enrichment_waterfall.lookup_person_waterfall", fake)
@@ -55,12 +58,14 @@ async def test_only_a_verified_email_counts_never_a_catch_all_guess(monkeypatch)
     assert await cc._find_email(row, ctx) == ""
     status[0] = "verified"
     assert await cc._find_email(row, ctx) == "hemant@aivhub.com"
+    assert await cc._find_email({**row, "contact_name": ""}, ctx, "Brian Founder") == "hemant@aivhub.com"  # a director looked up by name
+    assert asked[-1] == ("Brian", "Founder")
 
 
 async def test_a_person_is_checked_for_phone_and_email_only_and_the_screen_hears_what_it_is_doing():
     said = []
     ctx = SimpleNamespace(job_id="j", check_phones=False, web_sem=asyncio.Semaphore(1), dns_sem=asyncio.Semaphore(1),
-                          report=lambda row, step: said.append(step), registry_sources=[{"never": "asked"}])
+                          report=lambda row, step, source="": said.append(step), registry_sources=[{"never": "asked"}])
     row = {"id": "a", "name": "Mayur Doshi", "contact_name": "Mayur Doshi", "phone": "+447587200616", "email": "", "website": "", "domain": "", "business_record_id": ""}
     out = await cc.check_row(row, ctx)
     assert out["verdict"] == "person" and out["website"] == {"state": "none"}

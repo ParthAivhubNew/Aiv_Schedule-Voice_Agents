@@ -85,3 +85,101 @@ def test_ticked_sources_switch_the_steps_on_and_off():
     none_of_the_finders = J.apply_selection(base(), ["key_google_places", "key_tavily"])
     assert none_of_the_finders["email"] is False and none_of_the_finders["deep"] and none_of_the_finders["web_on"] is True
     assert none_of_the_finders["sources"] == [] and none_of_the_finders["registry"] is False
+
+
+def test_tps_screening_runs_only_when_ticked_and_is_named_on_the_run():
+    base = lambda: {"sources": [], "registry": False, "deep": False, "email": False, "finders": [], "phone": True, "tps": True}
+    assert J.apply_selection(base(), None)["tps"] is False  # paid for on its own: never part of a run nobody ticked it for
+    assert J.apply_selection(base(), ["telnyx_lookup", "provero_tps"])["tps"] is True
+    assert J.apply_selection(base(), ["telnyx_lookup"])["tps"] is False
+    assert J.apply_selection({**base(), "tps": False}, ["provero_tps"])["tps"] is False  # ticked, but the screening service isn't set up
+    assert "screening" in [s["key"] for s in J.run_sources({"sources": []}, {"tps": True})]
+    assert "screening" not in [s["key"] for s in J.run_sources({"sources": []}, {})]
+
+
+def test_tps_screening_is_priced_per_five_numbers_in_the_most_a_run_can_cost():
+    from app.services import company_check as CC
+
+    rates = {"lead_tps_check": {"credits": 2}}
+    p = CC.price_parts(rates, 3, 0, registry=False, deep=False, email=False, tps_numbers=6)
+    assert p["tps"] == 3 and p["total"] == 3  # 6 numbers = 1.2 units x 2 credits = 2.4 -> 3
+    assert CC.price_parts(rates, 3, 0, registry=False, deep=False, email=False)["tps"] == 0
+
+
+def test_what_each_source_did_is_added_up_per_run():
+    total = {}
+    J.tally_trail(total, {"records": {"state": "asked", "found": True, "sources": ["ds_companies_house", "ds_ico"]},
+                          "finder": {"state": "skipped", "why": "no_contact"},
+                          "phone": {"state": "asked", "found": True}})
+    J.tally_trail(total, {"records": {"state": "asked", "found": False, "sources": []},
+                          "finder": {"state": "asked", "found": True, "by": "Hunter"},
+                          "phone": {"state": "skipped", "why": "no_phone"}})
+    assert total["records"]["asked"] == 2 and total["records"]["found"] == 1
+    assert total["records"]["sources"] == {"ds_companies_house": 1, "ds_ico": 1}
+    assert total["finder"] == {"asked": 1, "found": 1, "skipped": {"no_contact": 1}, "by": {"Hunter": 1}, "sources": {}}
+    assert total["phone"]["asked"] == 1 and total["phone"]["skipped"] == {"no_phone": 1}
+    assert J.tally_trail({}, None) == {}
+
+
+def test_the_phone_check_says_why_a_company_was_not_asked():
+    from app.services import company_check as CC
+
+    assert CC.phone_trail({"state": "ok"}, {"verified": True}) == {"state": "asked", "found": True}
+    assert CC.phone_trail({"state": "ok"}, {"state": "ok"}) == {"state": "asked", "found": False}  # asked, the network had no answer
+    assert CC.phone_trail({"state": "none"}, {}) == {"state": "skipped", "why": "no_phone"}
+    assert CC.phone_trail({"state": "invalid"}, {}) == {"state": "skipped", "why": "bad_phone"}
+    assert CC.record_sources([{"source_id": "ds_ico"}, {"x": 1}, "junk"]) == ["ds_ico"]
+    assert CC.record_sources(None) == []
+
+
+def test_social_pages_say_when_web_search_is_off_instead_of_none_found():
+    assert J.social_trail(True, 2, True) == {"state": "asked", "found": True}
+    assert J.social_trail(True, 1, False) == {"state": "asked", "found": True}  # the company's own website still gave a page
+    assert J.social_trail(True, 0, True) == {"state": "asked", "found": False}
+    assert J.social_trail(True, 0, False) == {"state": "skipped", "why": "search_off"}
+    assert J.social_trail(False, 0, True) == {"state": "skipped", "why": "no_record"}
+
+
+def test_ticking_companies_house_under_our_records_asks_the_live_register():
+    from types import SimpleNamespace
+
+    ch, cqc = SimpleNamespace(id="ds_companies_house"), SimpleNamespace(id="ds_cqc")
+    base = lambda: {"sources": [ch, cqc], "registry": True, "deep": False, "email": False, "finders": [], "phone": False}
+    on = J.apply_selection(base(), ["ds_companies_house", "ds_cqc"])
+    assert on["sources"] == [ch] and on["registry"] is True  # only Companies House is asked live
+    off = J.apply_selection(base(), ["ds_cqc"])
+    assert off["sources"] == [] and off["registry"] is False
+
+
+def test_a_company_with_no_contact_is_looked_up_by_its_longest_serving_director():
+    from app.services import company_check as CC
+
+    officers = [
+        {"name": "NEWER, Anna Jane", "role": "director", "appointed_on": "2022-02-01"},
+        {"name": "FOUNDER, Brian George", "role": "director", "appointed_on": "2015-08-17"},
+        {"name": "LEFT, Carol", "role": "director", "appointed_on": "2010-01-01", "resigned_on": "2020-01-01"},
+        {"name": "ACME SECRETARIES LIMITED", "role": "corporate-secretary", "appointed_on": "2009-01-01"},
+        {"name": "SECRETARY, Dan", "role": "secretary", "appointed_on": "2001-01-01"},
+    ]
+    assert CC.director_contact(officers) == "Brian Founder"  # current, a person, a director, and the longest serving
+    assert CC.director_contact([{"name": "ACME HOLDINGS LTD", "role": "corporate-director"}]) == ""
+    assert CC.director_contact(None) == ""
+
+
+def test_the_director_becomes_the_contact_only_with_the_email_found_for_them():
+    from app.services import company_check as CC
+
+    free = {"phone": {}}
+    blank = CC.build_fixes({"email": "", "contact_name": ""}, None, free, "brian@acme.co.uk", director="Brian Founder")
+    assert [(f["field"], f["kind"]) for f in blank] == [("email", "fill"), ("contact_name", "fill")]
+    held = CC.build_fixes({"email": "info@acme.co.uk", "contact_name": ""}, None, free, "brian@acme.co.uk", director="Brian Founder")
+    assert [(f["field"], f["kind"]) for f in held] == [("email", "fix"), ("contact_name", "fix")]  # offered together, never half-applied
+    assert CC.build_fixes({"email": "", "contact_name": ""}, None, free, "", director="Brian Founder") == []
+    named = CC.build_fixes({"email": "", "contact_name": "Zoe Smith"}, None, free, "zoe@acme.co.uk")
+    assert [f["field"] for f in named] == ["email"]
+
+
+def test_finders_asked_by_a_directors_name_are_counted():
+    total = J.tally_trail({}, {"finder": {"state": "asked", "found": True, "by": "Hunter", "via": "director"}})
+    J.tally_trail(total, {"finder": {"state": "asked", "found": False, "via": ""}})
+    assert total["finder"]["asked"] == 2 and total["finder"]["via"] == {"director": 1}

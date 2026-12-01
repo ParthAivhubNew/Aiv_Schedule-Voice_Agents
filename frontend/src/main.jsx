@@ -6,6 +6,8 @@ import { BrandProvider } from './brand/BrandContext';
 import './app/global.css';
 import { upgradeLegacyHashUrl } from './utils/route';
 import { installDomGuard } from './utils/domGuard';
+import { UpdateNotice } from './app/UpdateNotice';
+import { reloadOnStaleBuild } from './app/updateCheck';
 
 // Translators and extensions that rewrite text nodes must not crash React (removeChild errors).
 installDomGuard();
@@ -136,9 +138,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <App />
       </BrandProvider>
       <Tooltips />
+      <UpdateNotice />
     </RootErrorBoundary>
   </React.StrictMode>
 );
+
+// A tab left open across a release: reload once if a piece of the old build is gone (app/updateCheck.js).
+if (import.meta.env.PROD) reloadOnStaleBuild();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {

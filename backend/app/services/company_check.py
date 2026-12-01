@@ -521,7 +521,20 @@ async def store_check(db, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     fresh = bool(when and when >= datetime.utcnow() - timedelta(days=FRESH_DAYS))
     return {"id": rec.id, "name": rec.name, "status": rec.status or "", "tier": rec.confidence_tier or "",
             "strong": strong, "fresh": fresh, "ago": _ago(when), "registration_number": rec.registration_number or "", "phone": rec.phone or "",
-            "postcode": rec.postcode or ""}
+            "postcode": rec.postcode or "", "sources": record_sources(rec.sources)}
+
+
+def record_sources(sources: Any) -> List[str]:
+    """The registers that confirmed a stored company (their ids, e.g. ds_companies_house), for "what each source did" after a run."""
+    return [str(s["source_id"]) for s in (sources if isinstance(sources, list) else []) if isinstance(s, dict) and s.get("source_id")]
+
+
+def phone_trail(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    """What the phone network check did for one company: asked (and whether the network answered), or why it was skipped."""
+    state = (before or {}).get("state")
+    if state == "ok":
+        return {"state": "asked", "found": (after or {}).get("verified") is not None}
+    return {"state": "skipped", "why": "no_phone" if state in (None, "", "none") else "bad_phone"}
 
 
 async def save_register_answer(db, reg: Dict[str, Any], store: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -551,6 +564,9 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     spent = {"registry": 0, "deep": 0, "email": 0, "phone": 0}
     ev: Dict[str, Any] = {}
     findings: List[Dict[str, str]] = []  # what each source gave, with who gave it, shown to the person after the run
+    # What each source did for this company: {step: {state: asked | skipped, found, why, by, sources}}. Added up per run, so the person
+    # can see that every source they ticked was asked, what it found, or why it wasn't needed.
+    trail: Dict[str, Dict[str, Any]] = {}
     say = getattr(ctx, "report", None) or (lambda *_: None)  # tells the screen what this company is waiting on right now
     if is_person(row.get("name"), row.get("contact_name"), row.get("domain"), row.get("website"), row.get("business_record_id")):
         return await _check_person(row, ctx, say)
@@ -575,6 +591,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
         logger.warning(f"[company_check] records lookup failed for {row['name']}: {err}")
     stages.append("our_records")
     ev["store"] = store
+    trail["records"] = {"state": "asked", "found": bool(store), "sources": (store or {}).get("sources") or []}
     row_pc = normalise_postcode(row.get("postcode"))
     ev["identity"] = bool(
         (num and num["state"] == "match")
@@ -584,12 +601,15 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     # B. the register, asked directly -- skipped when our own copy is solid and recent
     settled_by_store = bool(store and store["strong"] and store["fresh"] and status_class(store["status"]))
     link_id = None
+    if ctx.registry_sources and settled_by_store:
+        trail["register"] = {"state": "skipped", "why": "records_recent"}
     if ctx.registry_sources and not settled_by_store:
         say(row, "Asking the company register", "register")
         reg = await live_registry(ctx.registry_sources, ctx.paces, row["name"], row.get("registration_number") or "")
         ev["registry"] = reg
         if reg.get("found") and not ev["identity"] and row_pc and normalise_postcode(reg.get("postcode")) == row_pc:
             ev["identity"] = True
+        trail["register"] = {"state": "asked", "found": bool(reg.get("found"))}
         if reg.get("found") or reg.get("asked"):
             stages.append("registry")
             spent["registry"] = 1
@@ -623,6 +643,9 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
                     findings.append({"field": fld, "value": str(place[fld]), "source": "Google Places"})
     elif not known and not pending and not ctx.deep_ready:
         ev["deep"] = {"state": "off"}
+    if ctx.deep_ready:
+        trail["web"] = ({"state": "asked", "found": bool((ev.get("deep") or {}).get("found"))} if not known and not pending
+                        else {"state": "skipped", "why": "register_pending" if pending else "already_known"})
     # No website of its own anywhere: the company's exact page on a directory or social site, shown beside the row, never put in its website field.
     listing: Dict[str, Any] = {}
     if ctx.deep_ready and not (row.get("website") or row.get("domain")) and not (ev.get("deep") or {}).get("website"):
@@ -635,11 +658,14 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
 
     say(row, "Checking the website, email and phone number", "website,email,phone")
     free = await free_task
+    phone_before = dict(free["phone"])
     if getattr(ctx, "check_phones", False) and free["phone"].get("state") == "ok":
         free["phone"], asked = await verify_phone(row, free["phone"], ctx)
         spent["phone"] = asked
         if free["phone"].get("verified") is not None:
             stages.append("phone_lookup")
+    if getattr(ctx, "check_phones", False):
+        trail["phone"] = phone_trail(phone_before, free["phone"])
     site_phones = free["website"].pop("phones", None) or []
     if free["phone"].get("state") == "ok":
         own = phone_ownership(row.get("phone") or "", site=site_phones, place=(ev.get("deep") or {}).get("phone", ""), record=(store or {}).get("phone", ""))
@@ -651,15 +677,28 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     # E. contact email finder (optional)
     email = free["email"]
     found_email = ""
-    if ctx.find_emails and len((row.get("contact_name") or "").split()) >= 2:
+    # The finders look up a named person's own address. With no contact on the company, its longest-serving current director
+    # from Companies House is looked up instead (reading the register is free; only a verified find is charged).
+    contact = (row.get("contact_name") or "").strip()
+    via = ""
+    if ctx.find_emails and len(contact.split()) < 2:
+        say(row, "Looking up a director on the company register", "finder")
+        director = await _director_for(row, ctx, (store or {}).get("id") or link_id or "")
+        if director:
+            contact, via = director, "director"
+    if ctx.find_emails and len(contact.split()) < 2:
+        trail["finder"] = {"state": "skipped", "why": "no_contact"}
+    if ctx.find_emails and len(contact.split()) >= 2:
         # The address we already hold for this company is used first when it is plainly the contact's
         # own and its mail server is real: nothing is paid for it.
-        if email.get("state") == "ok" and email_matches_person(row.get("email") or "", row["contact_name"]):
+        if email.get("state") == "ok" and email_matches_person(row.get("email") or "", contact):
             email = {**email, "note": "On file, matches the contact and the mail server looks right"}
             found = ""
+            trail["finder"] = {"state": "skipped", "why": "email_on_file"}
         else:
-            say(row, "Looking for this contact's own email", "finder")
-            found = await _find_email(row, ctx)
+            say(row, f"Looking for {contact}'s own email" if via else "Looking for this contact's own email", "finder")
+            found = await _find_email(row, ctx, contact)
+            trail["finder"] = {"state": "asked", "found": bool(found), "by": row.get("_finder", "") if found else "", "via": via}
         found_email = found
         if found:
             findings.append({"field": "email", "value": found, "source": row.get("_finder", "Email finder")})
@@ -672,7 +711,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     if ev.get("deep"):
         ev["deep"] = {k: v for k, v in ev["deep"].items() if k in ("found", "state")}  # the verdict is made; Google's details are not kept
     out = {
-        "verdict": decision["verdict"], "reasons": decision["reasons"], "stages": stages,
+        "verdict": decision["verdict"], "reasons": decision["reasons"], "stages": stages, "trail": trail,
         "email": email, "phone": free["phone"], "website": dict(free["website"]),
         "pending_registry": pending, "spent": spent,
         "checked_at": datetime.utcnow().isoformat() + "Z", "job_id": ctx.job_id,
@@ -683,7 +722,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
         out["findings"] = findings
     if listing:
         out["listing"] = {k: listing[k] for k in ("url", "site", "kind", "confirmed", "why") if k in listing}
-    fixes = build_fixes(row, ev.get("deep"), free, found_email)
+    fixes = build_fixes(row, ev.get("deep"), free, found_email, director=contact if via == "director" else "")
     if fixes:
         out["fixes"] = fixes
     return out
@@ -695,16 +734,24 @@ async def _check_person(row: Dict[str, Any], ctx: "Context", say) -> Dict[str, A
     free = await _free_checks(row, ctx)
     spent = {"registry": 0, "deep": 0, "email": 0, "phone": 0}
     stages: List[str] = []
+    # A person: nothing to look up in our records, a register, on the web or with the finders. Only the phone is asked.
+    trail: Dict[str, Dict[str, Any]] = {"records": {"state": "skipped", "why": "person"}}
+    for step, on in (("register", getattr(ctx, "registry_sources", None)), ("web", getattr(ctx, "deep_ready", False)), ("finder", getattr(ctx, "find_emails", False))):
+        if on:
+            trail[step] = {"state": "skipped", "why": "person"}
+    phone_before = dict(free["phone"])
     if getattr(ctx, "check_phones", False) and free["phone"].get("state") == "ok":
         say(row, "Confirming the phone number with the network", "phone")
         free["phone"], asked = await verify_phone(row, free["phone"], ctx)
         spent["phone"] = asked
         if free["phone"].get("verified") is not None:
             stages.append("phone_lookup")
+    if getattr(ctx, "check_phones", False):
+        trail["phone"] = phone_trail(phone_before, free["phone"])
     free["website"].pop("phones", None)
     stages.extend(s for s in ("email", "phone") if free.get(s) and free[s].get("state") not in (None, "none", "unchecked"))
     bad = free["email"].get("state") == "invalid" or free["phone"].get("state") == "invalid"
-    return {"verdict": "person", "stages": stages, "spent": spent, "email": free["email"], "phone": free["phone"], "website": {"state": "none"},
+    return {"verdict": "person", "stages": stages, "trail": trail, "spent": spent, "email": free["email"], "phone": free["phone"], "website": {"state": "none"},
             "reasons": ["A person, not a company, so only the phone number and email were checked." + (" One of them doesn't look usable." if bad else "")],
             "pending_registry": False, "checked_at": datetime.utcnow().isoformat() + "Z", "job_id": ctx.job_id}
 
@@ -781,7 +828,7 @@ def _host(url: str) -> str:
     return re.sub(r"^https?://(www\.)?", "", (url or "").strip().lower()).split("/")[0]
 
 
-def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[str, Any], found_email: str) -> List[Dict[str, Any]]:
+def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[str, Any], found_email: str, director: str = "") -> List[Dict[str, Any]]:
     """What the check learned that differs from what the user saved. A blank field it can fill is filled
     (kind "fill"). A value the user gave that looks wrong is never overwritten: it is offered as a fix
     (kind "fix") that stays open until accepted. Each entry keeps the original value beside the new one."""
@@ -798,7 +845,64 @@ def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[
     cur_email = (row.get("email") or "").strip()
     if found_email and found_email.lower() != cur_email.lower():
         add("email", cur_email, found_email.lower(), "A verified address was found for this contact")
+    if found_email and director and not (row.get("contact_name") or "").strip():
+        # The director whose address was found becomes the contact: filled with the email when the email is filled, otherwise
+        # offered beside it, so a company never shows a director's name next to someone else's address without being asked.
+        out.append({"field": "contact_name", "from": "", "to": director, "kind": "fill" if not cur_email or found_email.lower() == cur_email.lower() else "fix",
+                    "applied": False, "why": "A director on the company register, whose own email was found"})
     return out
+
+
+def director_contact(officers: Any) -> str:
+    """The person to look up when a company has no contact: its longest-serving current director who is a person (not a firm),
+    as "First Last". "" when there is none."""
+    from app.services.company_contacts import active_officers, split_officer_name
+
+    people = [o for o in active_officers(officers if isinstance(officers, list) else []) if "director" in str(o.get("role") or "").lower()]
+    people.sort(key=lambda o: str(o.get("appointed_on") or "9999"))  # longest serving first: in a small company, usually the owner
+    for o in people:
+        name = split_officer_name(o.get("name") or "")
+        if name["first_name"] and name["last_name"]:
+            return f"{name['first_name']} {name['last_name']}"
+    return ""
+
+
+async def _director_for(row: Dict[str, Any], ctx: "Context", record_id: str) -> str:
+    """The director to look up for a company with no contact (director_contact). The officers kept on its register record are used;
+    a record that has never had its officers read gets them from the register now (free) when the register is part of the run,
+    and they are kept for next time. Never raises."""
+    from app.database import AsyncSessionLocal
+    from app.models.models import BusinessRecord
+    from app.services import company_contacts as CO
+    from app.services import data_source_connector as connector
+
+    rec_id = row.get("business_record_id") or record_id
+    if not rec_id:
+        return ""
+    try:
+        async with AsyncSessionLocal() as db:
+            biz = await db.get(BusinessRecord, rec_id)
+            if not biz:
+                return ""
+            if isinstance(biz.officers, list) and (biz.officers or biz.people_checked_at):
+                return director_contact(biz.officers)
+            src = next((s for s in (getattr(ctx, "registry_sources", None) or []) if (s.config or {}).get("officers_endpoint")), None)
+            if not src or not biz.registration_number:
+                return ""
+            pace = (getattr(ctx, "paces", None) or {}).get(src.id)
+            if pace:
+                await pace.wait(REGISTRY_MIN_GAP_S)
+            got = await connector.fetch_people(src, biz.registration_number)
+            people = got.get("officers") or []
+            for o in people:
+                o["v"] = CO.PEOPLE_V
+            biz.officers = people
+            biz.people_checked_at = datetime.utcnow()
+            await db.commit()
+            return director_contact(people)
+    except Exception as err:
+        logger.warning(f"[company_check] director lookup skipped for {row.get('name')}: {err}")
+        return ""
 
 
 async def _free_checks(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
@@ -826,11 +930,11 @@ async def _free_checks(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     return {"website": w, "email": m, "phone": {"state": p, "note": "Not a usable number" if p == "invalid" else ""}}
 
 
-async def _find_email(row: Dict[str, Any], ctx: "Context") -> str:
+async def _find_email(row: Dict[str, Any], ctx: "Context", contact: str = "") -> str:
     from app.database import AsyncSessionLocal
     from app.services.enrichment_waterfall import lookup_person_waterfall
 
-    parts = row["contact_name"].split()
+    parts = (contact or row.get("contact_name") or "").split()
     async with ctx.email_sem:
         try:
             async with AsyncSessionLocal() as db:
@@ -893,7 +997,7 @@ async def live_sources() -> List[Any]:
     return out
 
 
-def price_parts(rates: Dict[str, Dict[str, Any]], rows: int, with_contact: int, *, registry: bool, deep: bool, email: bool, web_rows: int = 0, phone_rows: int = 0, social_pages: int = 0) -> Dict[str, int]:
+def price_parts(rates: Dict[str, Dict[str, Any]], rows: int, with_contact: int, *, registry: bool, deep: bool, email: bool, web_rows: int = 0, phone_rows: int = 0, social_pages: int = 0, tps_numbers: int = 0) -> Dict[str, int]:
     """The most a run could cost, in whole credits, per paid step (a run is charged once per step,
     rounded up). Used for the cost shown before the run and for the credits held while it runs."""
     import math
@@ -906,6 +1010,8 @@ def price_parts(rates: Dict[str, Dict[str, Any]], rows: int, with_contact: int, 
            "email": cost("check_email", with_contact) if email else 0,
            "web": cost("lead_lookup", web_rows),
            "phone": int(math.ceil(phone_rows / 5 * float(rates["lead_phone_check"]["credits"]))) if phone_rows > 0 and "lead_phone_check" in rates else 0,
-           "social": cost("lead_social", social_pages)}
-    out["total"] = out["registry"] + out["deep"] + out["email"] + out["web"] + out["phone"] + out["social"]
+           "social": cost("lead_social", social_pages),
+           # TPS/CTPS screening, when ticked: charged per 5 numbers that get an answer, like the TPS check on its own
+           "tps": int(math.ceil(tps_numbers / 5 * float(rates["lead_tps_check"]["credits"]))) if tps_numbers > 0 and "lead_tps_check" in rates else 0}
+    out["total"] = out["registry"] + out["deep"] + out["email"] + out["web"] + out["phone"] + out["social"] + out["tps"]
     return out
