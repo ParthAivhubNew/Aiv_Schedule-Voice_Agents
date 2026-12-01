@@ -4,7 +4,7 @@ import { Spinner } from "../../app/Loader";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { askConfirm } from "./Dialogs";
-import { weeklyLabel } from "./savedSearchLogic";
+import { EVERY_CHOICES, everyOf, weeklyLabel } from "./savedSearchLogic";
 
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.45 };
@@ -23,7 +23,7 @@ export function SavedSearches({ filters, hasFilters, onApply, icpFilters = null 
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState("");
   const [name, setName] = useState("");
-  const [weekly, setWeekly] = useState(true);
+  const [every, setEvery] = useState("weekly");
   const [msg, setMsg] = useState("");
   const box = useRef(null);
 
@@ -46,7 +46,7 @@ export function SavedSearches({ filters, hasFilters, onApply, icpFilters = null 
     setBusy("");
   };
   const save = () => act("new", async () => {
-    const r = await api.saveSearch({ name: name.trim(), filters, list_name: name.trim(), weekly });
+    const r = await api.saveSearch({ name: name.trim(), filters, list_name: name.trim(), every, weekly: Boolean(every) });
     setName("");
     return r;
   }, (r) => `Saved. ${r.last_added || 0} companies are in the list "${r.name}".`);
@@ -62,9 +62,13 @@ export function SavedSearches({ filters, hasFilters, onApply, icpFilters = null 
           <div style={{ display: "grid", gap: 6 }}>
             <label style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate }} htmlFor="ss-name">Save this search as a list</label>
             <input id="ss-name" className="ui-input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Leeds accountants" disabled={!hasFilters} />
-            <label style={{ ...text, fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6, minHeight: 40 }}>
-              <input type="checkbox" checked={weekly} onChange={(e) => setWeekly(e.target.checked)} /> Keep it updated weekly
+            <label style={{ ...text, fontSize: 13, display: "inline-flex", alignItems: "center", gap: 8, minHeight: 40 }}>
+              Add new companies to the list
+              <select className="ui-input" style={{ width: "auto", height: 32 }} value={every} onChange={(e) => setEvery(e.target.value)}>
+                {EVERY_CHOICES.map(([v, words]) => <option key={v || "off"} value={v}>{words}</option>)}
+              </select>
             </label>
+            {every ? <span style={muted}>We email you when it finds new companies.</span> : null}
             <button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 40 }} disabled={!hasFilters || !name.trim() || busy === "new"} onClick={save}>
               {busy === "new" ? <Spinner size={13} /> : null} Save the search and make the list
             </button>
@@ -90,9 +94,10 @@ export function SavedSearches({ filters, hasFilters, onApply, icpFilters = null 
                   onClick={() => act(s.id, () => api.runSavedSearch(s.id), (r) => `${r.last_added || 0} new ${r.last_added === 1 ? "company" : "companies"} added to the list.`)}>
                   {busy === s.id ? <Spinner size={13} /> : <Play size={13} />} Run now
                 </button>
-                <label style={{ ...text, fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6, minHeight: 40 }}>
-                  <input type="checkbox" checked={!!s.weekly} onChange={(e) => act(s.id, () => api.updateSavedSearch(s.id, { weekly: e.target.checked }))} /> Weekly
-                </label>
+                <select className="ui-input" aria-label={`How often ${s.name} adds new companies`} style={{ width: "auto", height: 32 }} disabled={busy === s.id}
+                  value={everyOf(s)} onChange={(e) => act(s.id, () => api.updateSavedSearch(s.id, { every: e.target.value }))}>
+                  {EVERY_CHOICES.map(([v, words]) => <option key={v || "off"} value={v}>{words}</option>)}
+                </select>
                 <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 40, marginLeft: "auto" }} aria-label={`Delete ${s.name}`}
                   onClick={async () => { if (await askConfirm({ title: `Delete "${s.name}"?`, body: "The list it filled stays.", confirm: "Delete", danger: true })) act(s.id, () => api.deleteSavedSearch(s.id)); }}>
                   <Trash2 size={14} /> Delete

@@ -286,3 +286,33 @@ async def test_the_worked_out_list_is_reused_and_an_action_clears_it(db, monkeyp
         await c.post("/api/territory/business/b1/do-not-contact", json={})
         after = await page(c)
         assert calls.count(True) == 2 and after["counts"]["call"] == 0
+
+
+async def test_new_in_your_areas_lists_new_companies_and_new_directors_newest_first(db):
+    # plan 16, step 1.3: registered, or a director appointed, in the last 30 days; only the territory's own businesses; newest first.
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    w = await world(db)
+    today = datetime.utcnow().date()
+    await db.execute(update(B).where(B.id == "b1").values(incorporated_on=today - timedelta(days=10)))
+    await db.execute(update(B).where(B.id == "b4").values(officers=[{"name": "NEW, Person", "appointed_on": (today - timedelta(days=5)).isoformat()},
+                                                                  {"name": "OLD, Person", "appointed_on": "2010-01-01"}]))
+    await db.execute(update(B).where(B.id == "b2").values(incorporated_on=today - timedelta(days=100),  # not new
+                                                          officers=[{"name": "GONE, Person", "appointed_on": (today - timedelta(days=3)).isoformat(),
+                                                                     "resigned_on": (today - timedelta(days=1)).isoformat()}]))  # resigned: not new
+    await db.execute(update(B).where(B.id.in_(["b3", "b5"])).values(incorporated_on=today - timedelta(days=2)))  # a member, and BN2
+    await db.commit()
+    async with client(w["t1"]) as c:
+        out = await page(c)
+        new = out["new_in_area"]
+        assert new["days"] == 30 and new["total"] == 2
+        assert [r["id"] for r in new["rows"]] == ["b4", "b1"]
+        assert new["rows"][0]["why"].startswith("New director ") and new["rows"][1]["why"].startswith("Registered ")
+        assert (await page(c, page=2))["new_in_area"] is None  # only with the first page
+    with org_scope(ORG):
+        facts = {f.business_id: f for f in (await db.execute(select(TerritoryFact))).scalars().all()}
+    assert facts["b1"].incorporated_on == today - timedelta(days=10)
+    assert facts["b4"].new_director_on == (today - timedelta(days=5)).isoformat()
+    assert facts["b2"].new_director_on == ""  # the only recent one resigned

@@ -1431,6 +1431,13 @@ async def _territory_business_dnc(conn: AsyncConnection) -> None:
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_do_not_contact_business_id ON do_not_contact (business_id)"))
 
 
+async def _territory_new_dates(conn: AsyncConnection) -> None:
+    """My territory's "New in your areas" (plan 16, step 1.3) reads when each business was registered and its newest director appointment from
+    the snapshot. Snapshots are rebuilt with them (territory.SNAPSHOT_VERSION 2)."""
+    await conn.execute(text("ALTER TABLE territory_facts ADD COLUMN IF NOT EXISTS incorporated_on DATE"))
+    await conn.execute(text("ALTER TABLE territory_facts ADD COLUMN IF NOT EXISTS new_director_on VARCHAR DEFAULT ''"))
+
+
 STEPS: List[Tuple[str, Step]] = [
     ("2026_10_01_operators_auth_columns", _operators_auth_columns),
     ("2026_10_01_hash_plain_passwords", _hash_plain_passwords),
@@ -1528,6 +1535,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_18_cqc_matches_companies", _cqc_matches_companies),
     ("2026_12_19_ownerless_lists_to_admin", _ownerless_lists_to_admin),
     ("2026_12_20_territory_business_dnc", _territory_business_dnc),
+    ("2026_12_21_territory_new_dates", _territory_new_dates),
 ]
 
 

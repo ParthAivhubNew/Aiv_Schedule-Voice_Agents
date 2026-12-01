@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { MapPin, Search } from "lucide-react";
+import { MapPin, Search, Sparkles } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
-import { CHANNELS, STALE_LINE, errorText, lastLine, readyLine, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
+import { CHANNELS, STALE_LINE, errorText, lastLine, newHeading, newMoreText, newRows, readyLine, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 
 // My territory: one row per business in the advisor's postcode districts, four tiles that filter the list, and a side panel per business.
@@ -39,6 +39,32 @@ function Row({ row, onOpen }) {
   );
 }
 
+// "New in your areas" (plan 16, step 1.3): businesses registered, or with a new director, in the last 30 days, newest first. A few show; the
+// rest open with "Show all". Each opens the same side panel as the list.
+function NewInArea({ info, onOpen }) {
+  const [all, setAll] = useState(false);
+  const rows = newRows(info, all);
+  const more = newMoreText(info, all);
+  return (
+    <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, background: C.surface, display: "grid", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13.5, fontWeight: 700, color: C.textInk }}>
+        <Sparkles size={15} aria-hidden="true" style={{ color: C.cobalt }} /> {newHeading(info)}
+      </div>
+      {rows.map((r) => (
+        <button key={r.id} type="button" className="tr-row" onClick={() => onOpen(r.id)} aria-label={`${r.name}. ${r.why}`}>
+          <span style={{ minWidth: 0 }}>
+            <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{r.name}</span>
+            <span style={{ display: "block", ...muted }}>{[r.type, r.postcode].filter(Boolean).join(" · ")}</span>
+          </span>
+          <span style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{r.why}</span>
+        </button>
+      ))}
+      {more ? (all ? <div style={muted}>{more}</div>
+        : <div><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => setAll(true)}>{more}</button></div>) : null}
+    </section>
+  );
+}
+
 export function TerritoryView({ isAdmin, canEdit = true, toast }) {
   const [people, setPeople] = useState(null);
   const [forId, setForId] = useState("");
@@ -70,7 +96,8 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
     try {
       const r = await api.getTerritory(territoryQuery({ tile, q, page: nextPage, forId: isAdmin ? forId : "" }));
       if (mine !== asked.current) return;
-      setData(r);
+      // Only the first page carries "New in your areas"; a later page keeps the one already shown.
+      setData((prev) => (keep && prev && r.new_in_area == null ? { ...r, new_in_area: prev.new_in_area } : r));
       setPage(nextPage);
       setRows((prev) => (keep ? [...prev, ...(r.rows || [])] : r.rows || []));
     } catch (e) {
@@ -126,6 +153,8 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
           <span>{person ? `${person.name}'s territory: ` : "Your territory: "}{data.districts.join(", ")}. Existing members are left out.</span>
         </div>
       ) : null}
+
+      {data?.counts && data.new_in_area && !q ? <NewInArea key={`${forId}:${data.built_at || ""}`} info={data.new_in_area} onOpen={setOpenId} /> : null}
 
       {data?.counts ? <FilterCards cards={tileCards(data.counts)} active={tile} onPick={(id) => setTile(id)} /> : null}
 

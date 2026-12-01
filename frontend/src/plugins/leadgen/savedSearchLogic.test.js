@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanFilters, coversText, nearFromReply, toggleIn, weeklyLabel } from "./savedSearchLogic";
+import { cleanFilters, coversText, everyOf, nearFromReply, toggleIn, weeklyLabel } from "./savedSearchLogic";
 
 describe("saved search helpers", () => {
   it("keeps the radius and signals when saving, and drops them when empty", () => {
@@ -25,5 +25,14 @@ describe("saved search helpers", () => {
     expect(weeklyLabel({ weekly: true, last_run_at: "2026-11-03T08:00:00Z", last_added: 4 })).toMatch(/^Updates weekly\. Last run .*, 4 new\.$/);
     expect(weeklyLabel({ weekly: false, last_run_at: "2026-11-03T08:00:00Z", last_added: 0 })).toMatch(/nothing new/);
     expect(weeklyLabel({ weekly: false })).toBe("Runs when you ask.");
+  });
+
+  it("says how often a search tops up its list, reading searches saved before daily existed", () => {
+    expect(everyOf({ weekly: true })).toBe("weekly");
+    expect(everyOf({ every: "daily", weekly: true })).toBe("daily");
+    expect(everyOf({ every: "", weekly: false })).toBe("");
+    expect(weeklyLabel({ every: "daily" })).toBe("Updates daily.");
+    expect(weeklyLabel({ every: "weekly" })).toBe("Updates weekly.");
+    expect(weeklyLabel({ every: "" })).toBe("Runs when you ask.");
   });
 });

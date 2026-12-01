@@ -2,7 +2,7 @@
 
 GET    /leads/saved-searches
 POST   /leads/saved-searches            save the current filters, run once, make the list
-PATCH  /leads/saved-searches/{id}       rename, or switch the weekly top-up
+PATCH  /leads/saved-searches/{id}       rename, or change how often it tops up its list (daily, weekly, or only when run)
 DELETE /leads/saved-searches/{id}       forget the search (its list stays)
 POST   /leads/saved-searches/{id}/run   add the companies it has not shown before
 """
@@ -26,11 +26,13 @@ class SearchIn(BaseModel):
     filters: Dict[str, Any] = {}
     list_name: str = ""
     weekly: bool = False
+    every: Optional[str] = None  # "daily" | "weekly" | "" (only when run by hand); wins over `weekly` when given
 
 
 class SearchPatch(BaseModel):
     name: Optional[str] = None
     weekly: Optional[bool] = None
+    every: Optional[str] = None
 
 
 @router.get("")
@@ -42,7 +44,8 @@ async def list_searches(db: AsyncSession = Depends(get_db)):
 async def create_search(body: SearchIn, request: Request, db: AsyncSession = Depends(get_db)):
     who = current(request)
     try:
-        s = await SS.create(db, body.name, body.filters, body.list_name, body.weekly, who.get("name") or who.get("username") or "")
+        s = await SS.create(db, body.name, body.filters, body.list_name, body.weekly, who.get("name") or who.get("username") or "",
+                            every=body.every, owner_id=str(who.get("operator_id") or ""))
     except SS.SavedSearchError as err:
         raise HTTPException(status_code=400, detail=str(err))
     return SS.public(s)
@@ -59,8 +62,10 @@ async def update_search(search_id: str, body: SearchPatch, db: AsyncSession = De
         if not name:
             raise HTTPException(status_code=400, detail="Give the search a name.")
         s["name"] = name
-    if body.weekly is not None:
-        s["weekly"] = body.weekly
+    if body.every is not None:
+        SS.set_every(s, body.every)
+    elif body.weekly is not None:
+        SS.set_every(s, "weekly" if body.weekly else "")
     await SS._save(db, searches)
     return SS.public(s)
 

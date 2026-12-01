@@ -176,6 +176,44 @@ async def test_weekly_runs_once_per_7_days(store, monkeypatch):
     assert await SS.weekly(db, "org_t", t0 + timedelta(days=7, minutes=1)) == 1
 
 
+async def test_a_daily_search_runs_each_day_and_tells_the_person_who_saved_it(store, monkeypatch):
+    # plan 16, step 1.3: every day, and the email goes to its maker only (the admins' summary is for searches saved before makers were kept).
+    db, docs = store
+    rows, saved = [biz(1)], []
+    stub_search(monkeypatch, rows, saved)
+    SS._ran_day.clear()
+    sent = []
+
+    async def fake_notify(event, subject, lines, button=None, only_user_ids=None):
+        sent.append((event, subject, lines, only_user_ids))
+
+    from app.core import notify
+
+    monkeypatch.setattr(notify, "notify", fake_notify)
+    t0 = datetime(2026, 12, 2, 6, 0)
+    s = await SS.create(db, "New in BN1", {"sic_codes": ["69201"]}, "", False, "Ann", every="daily", owner_id="op_ann")
+    assert SS.every_of(s) == "daily" and s["weekly"] is True
+    shown = SS.public(s)
+    assert shown["every"] == "daily" and "created_by_id" not in shown and "seen_ids" not in shown
+    s["last_run_at"] = (t0 - timedelta(days=1)).isoformat() + "Z"
+    await SS._save(db, [s], "org_t")
+    rows.append(biz(2))
+    assert await SS.weekly(db, "org_t", t0) == 1
+    assert sent == [("saved_search_new", "1 new company from your saved searches", ["<b>1</b> new company in New in BN1"], ["op_ann"])]
+    rows.append(biz(3))
+    assert await SS.weekly(db, "org_t", t0 + timedelta(days=1)) == 1  # the next day, not a week later
+    assert await SS.weekly(db, "org_t", t0 + timedelta(days=1, hours=2)) == 0  # once a day
+
+
+def test_how_often_reads_old_searches_and_takes_only_known_choices():
+    assert SS.every_of({"weekly": True}) == "weekly" and SS.every_of({"weekly": False}) == "" and SS.every_of({}) == ""
+    s = {"weekly": True}
+    SS.set_every(s, "daily")
+    assert s == {"weekly": True, "every": "daily"}
+    SS.set_every(s, "hourly")  # not a choice: only when run by hand
+    assert SS.every_of(s) == "" and s["weekly"] is False
+
+
 async def test_run_keeps_a_rename_made_while_it_ran(store, monkeypatch):
     db, docs = store
     rows, saved = [biz(1)], []

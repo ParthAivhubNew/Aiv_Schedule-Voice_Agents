@@ -1830,6 +1830,10 @@ class TerritoryFact(Base):
     email_source = Column(String, default="")
     google_phone = Column(Boolean, default=False)
     fit_raw = Column(Float, default=0.0)
+    # "New in your areas" (plan 16, step 1.3): when the business was registered, and the newest appointment of a current director
+    # (ISO text, as the register gives it), copied when the snapshot is built.
+    incorporated_on = Column(Date, nullable=True)
+    new_director_on = Column(String, default="")
 
 
 class BusinessActivity(Base):

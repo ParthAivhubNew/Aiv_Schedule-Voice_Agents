@@ -29,7 +29,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import and_, delete, exists, func, insert, or_, select, text, update
+from sqlalchemy import and_, delete, exists, func, insert, literal_column, or_, select, text, update
 
 from app.models.models import (BusinessActivity, BusinessRecord, ContactPermission, DoNotContact, EmailSuppression, FsbImportRow,
                                Operator, OperatorDataScope, PhoneScreening, PlatformOptOut, SuppressedCompany, TerritoryFact,
@@ -46,12 +46,16 @@ BATCH = 2000  # facts written per insert while a snapshot is built
 FRESH_HOURS = 20  # a snapshot older than this is rebuilt (the old one is served meanwhile)
 BUILD_DEAD_S = 900  # a build still "building" after this is taken as lost (a restart) and started again
 UNUSED_DAYS = 3  # a snapshot nobody's territory has needed for this long is deleted
-SNAPSHOT_VERSION = 1  # raise when facts_of changes, so every snapshot is rebuilt
+SNAPSHOT_VERSION = 2  # raise when facts_of changes, so every snapshot is rebuilt (2: registration and newest director dates)
 BUILD_INLINE = False  # tests: build in the request instead of in the background
 _TASKS: set = set()
 LIST_TTL = 60.0  # how long the worked-out order and tiles of a territory are reused (cleared at once by any action in the organisation)
 LIST_MAX = 8
 _LISTS: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}  # (org, snapshot id) -> {"order": [ids], "tiles": {id: set}, "counts": {}}
+
+NEW_DAYS = 30  # "New in your areas": registered, or a new director appointed, in this many days (plan 16, step 1.3)
+NEW_SHOWN = 50  # the newest this many are listed; the count covers them all
+NEW_READ = 2000  # at most this many are read to sort
 
 NO_TERRITORY = "No territory is set for you yet. Ask your administrator to add your postcode districts in Administration."
 PICK_PERSON = "Choose an advisor to see their territory."
@@ -190,7 +194,8 @@ def facts_of(row: Any) -> Dict[str, Any]:
         region = region.title()
     return {"id": row.id, "name": row.name or "", "registration_number": getattr(row, "registration_number", "") or "", **t, **c,
             "postcode": postcode, "district": postcode.split(" ")[0] if postcode else "", "region": region,
-            "address": bool(postcode or str(getattr(row, "address", "") or "").strip()), "fit_raw": float(getattr(row, "fit_raw", 0) or 0)}
+            "address": bool(postcode or str(getattr(row, "address", "") or "").strip()), "fit_raw": float(getattr(row, "fit_raw", 0) or 0),
+            "incorporated_on": getattr(row, "incorporated_on", None), "new_director_on": str(getattr(row, "new_director_on", "") or "")[:10]}
 
 
 def _fact_row(org: str, snap_id: str, f: Dict[str, Any]) -> Dict[str, Any]:
@@ -205,7 +210,14 @@ def _fact_row(org: str, snap_id: str, f: Dict[str, Any]) -> Dict[str, Any]:
             "phone_norm": normalize_phone(f["phone"]) if f["phone"] else "", "phone_digits": normalize_phone_digits(f["phone"]) if f["phone"] else "",
             "phone_key": phone_key(f["phone"]) if f["phone"] else "", "phone_source": f["phone_source"], "email": f["email"], "email_norm": em,
             "email_domain": em.split("@")[-1] if "@" in em else "", "email_source": f["email_source"], "google_phone": bool(f["google_phone"]),
-            "fit_raw": float(f["fit_raw"] or 0)}
+            "fit_raw": float(f["fit_raw"] or 0), "incorporated_on": f.get("incorporated_on"), "new_director_on": f.get("new_director_on") or ""}
+
+
+# The newest appointment date of a current (not resigned) officer, worked out in the database while a snapshot is built. Officers are a JSON
+# list filled per company, so only companies whose directors were read have one; the dates are ISO text, so max() is the newest.
+NEWEST_DIRECTOR = literal_column(
+    "(SELECT max(o->>'appointed_on') FROM json_array_elements(CASE WHEN json_typeof(business_records.officers) = 'array' "
+    "THEN business_records.officers ELSE '[]'::json END) o WHERE o->>'resigned_on' IS NULL)")
 
 
 def districts_key(districts: Sequence[str]) -> str:
@@ -263,7 +275,8 @@ async def build_snapshot(org: str, snap_id: str, districts: Sequence[str]) -> No
                 where, _ = await territory_where(rd, org, districts)
                 ctx = await ICP.context(rd)
                 B = BusinessRecord
-                cols = [B.id, B.name, B.company_category, B.registration_number, B.postcode, B.address, B.region, B.phone, B.email, B.raw_data]
+                cols = [B.id, B.name, B.company_category, B.registration_number, B.postcode, B.address, B.region, B.phone, B.email, B.raw_data,
+                        B.incorporated_on, NEWEST_DIRECTOR.label("new_director_on")]
                 if ctx:
                     cols.append(BR.fit_order(ctx[0], ctx[1]).label("fit_raw"))
                 await rd.execute(text("SET LOCAL statement_timeout = '600s'"))
@@ -603,6 +616,43 @@ async def _worked_out(db, org: str, snap_id: str, q: str = "") -> Dict[str, Any]
     return out
 
 
+def _day(d: Any) -> str:
+    return f"{d.day} {d.strftime('%b %Y')}"
+
+
+def _iso_day(value: Any) -> Any:
+    try:
+        return datetime.strptime(str(value or "")[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+async def new_in_area(db, snap_id: str, *, days: int = NEW_DAYS, today: Any = None) -> Dict[str, Any]:
+    """"New in your areas" (plan 16, step 1.3): the territory's businesses registered in the last `days` days, or with a director appointed in
+    them, newest first. Read from the snapshot (rebuilt daily), so it opens as fast as the list, and it holds only what the list holds."""
+    today = today or datetime.utcnow().date()
+    since = today - timedelta(days=days)
+    F = TerritoryFact
+    rows = (await db.execute(
+        select(F.business_id, F.name, F.label, F.postcode, F.district, F.incorporated_on, F.new_director_on)
+        .where(F.snapshot_id == snap_id, or_(F.incorporated_on >= since, F.new_director_on >= since.isoformat())).limit(NEW_READ))).all()
+    items = []
+    for r in rows:
+        why, on = [], None
+        if r.incorporated_on and since <= r.incorporated_on <= today:
+            why.append(f"Registered {_day(r.incorporated_on)}")
+            on = r.incorporated_on
+        appointed = _iso_day(r.new_director_on)
+        if appointed and since <= appointed <= today:
+            why.append(f"New director {_day(appointed)}")
+            on = max(on, appointed) if on else appointed
+        if on:
+            items.append({"id": r.business_id, "name": r.name or "", "type": r.label or "", "postcode": r.postcode or r.district or "",
+                          "on": on.isoformat(), "why": " · ".join(why)})
+    items.sort(key=lambda x: (x["on"], x["name"]), reverse=True)
+    return {"days": days, "total": len(items), "rows": items[:NEW_SHOWN]}
+
+
 async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", q: str = "", page: int = 1, size: int = PAGE) -> Dict[str, Any]:
     """The territory page: tile counts (they always match the list behind them), one page of rows, and whether the territory was cut. While a
     territory's first snapshot is built, `building` is true and there are no rows yet; the page asks again."""
@@ -615,7 +665,7 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
     snap = s["snapshot"]
     base = {"districts": list(districts), "tile": tile, "q": q, "page": page, "size": size, "building": s["building"], "stale": s["stale"]}
     if snap is None:
-        return {**base, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [], "built_at": None}
+        return {**base, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [], "built_at": None, "new_in_area": None}
     worked = await _worked_out(db, org, snap.id, q)
     order = [i for i in worked["order"] if tile in worked["tiles"][i]]
     page_ids = order[(page - 1) * size: page * size]
@@ -635,6 +685,7 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
         fits = {c["id"]: (c.get("fit") or {}).get("score") for c in scored}
     return {**base, "counts": counts, "total": len(rows), "capped": bool(snap.capped), "notice": TOO_BIG.format(n=CAP) if snap.capped else "",
             "fit_on": bool(ctx), "built_at": snap.built_at.isoformat() + "Z" if snap.built_at else None,
+            "new_in_area": await new_in_area(db, snap.id) if page == 1 else None,
             "rows": [row_view(f, ch, o, fits.get(f["id"])) for f, ch, o in chunk]}
 
 

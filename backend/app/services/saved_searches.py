@@ -20,6 +20,8 @@ MAX_SEARCHES = 50
 MAX_ADDS_PER_RUN = 200
 MAX_SEEN = 20_000
 WEEKLY_EVERY = timedelta(days=7)
+DAILY_EVERY = timedelta(hours=20)  # the runner itself comes once a day per organisation, so a little under a day apart
+EVERY = {"daily": DAILY_EVERY, "weekly": WEEKLY_EVERY}  # plan 16, step 1.3: a search can top up its list every day
 MAX_NAME = 80
 _MAX_PAGES = 5
 _ran_day: Dict[str, str] = {}
@@ -43,9 +45,24 @@ async def _save(db, searches: List[Dict[str, Any]], org_id: Optional[str] = None
     await db.commit()
 
 
+def every_of(s: Dict[str, Any]) -> str:
+    """How often a search tops up its list: "daily", "weekly", or "" (only when someone presses Run now). A search saved before daily
+    existed has only `weekly: true`."""
+    every = str(s.get("every") or "")
+    if every in EVERY:
+        return every
+    return "weekly" if s.get("weekly") is True else ""
+
+
+def set_every(s: Dict[str, Any], every: Optional[str]) -> None:
+    every = every if every in EVERY else ""
+    s["every"] = every
+    s["weekly"] = bool(every)  # kept for anything that still reads the old flag
+
+
 def public(s: Dict[str, Any]) -> Dict[str, Any]:
     """What the screen needs: never the long list of seen ids."""
-    return {k: v for k, v in s.items() if k != "seen_ids"} | {"seen": len(s.get("seen_ids") or [])}
+    return {k: v for k, v in s.items() if k not in ("seen_ids", "created_by_id")} | {"seen": len(s.get("seen_ids") or []), "every": every_of(s)}
 
 
 def _account(row: Any) -> Any:
@@ -103,7 +120,8 @@ async def _store_run(db, s: Dict[str, Any], org_id: Optional[str] = None) -> Dic
     return cur
 
 
-async def create(db, name: str, filters: Dict[str, Any], list_name: str, weekly: bool, owner: str) -> Dict[str, Any]:
+async def create(db, name: str, filters: Dict[str, Any], list_name: str, weekly: bool, owner: str, *, every: Optional[str] = None,
+                 owner_id: str = "") -> Dict[str, Any]:
     from app.services import business_records as BR
 
     searches = await load(db)
@@ -122,8 +140,9 @@ async def create(db, name: str, filters: Dict[str, Any], list_name: str, weekly:
     from app.api.lead_lists import put_in_list
 
     made = await put_in_list(db, "", (list_name or name), [], owner=owner)
-    s = {"id": f"ss_{uuid.uuid4().hex[:10]}", "name": name, "filters": clean, "list_id": made["id"], "weekly": bool(weekly), "seen_ids": [],
-         "last_run_at": None, "last_added": 0, "created_by": owner, "created_at": datetime.utcnow().isoformat() + "Z"}
+    s = {"id": f"ss_{uuid.uuid4().hex[:10]}", "name": name, "filters": clean, "list_id": made["id"], "seen_ids": [],
+         "last_run_at": None, "last_added": 0, "created_by": owner, "created_by_id": owner_id, "created_at": datetime.utcnow().isoformat() + "Z"}
+    set_every(s, every if every is not None else ("weekly" if weekly else ""))
     await run_one(db, s)
     searches = await load(db)
     searches.insert(0, s)
@@ -141,7 +160,8 @@ async def run_by_id(db, search_id: str) -> Dict[str, Any]:
 
 
 async def weekly(db, org_id: str, now: Optional[datetime] = None) -> int:
-    """Once a day per organisation, runs each weekly search that last ran 7 or more days ago, then tells the admins what was added."""
+    """Once a day per organisation, runs each search that is due (daily: about a day since its last run; weekly: 7 days), then tells each
+    person who saved one what it added. A search saved before its maker was recorded is reported to the admins, as before."""
     now = now or datetime.utcnow()
     day = now.date().isoformat()
     if _ran_day.get(org_id) == day or org_id in _running:
@@ -157,12 +177,16 @@ async def _weekly_run(db, org_id: str, now: datetime, day: str) -> int:
     searches = await load(db, org_id)
     total = 0
     lines: List[str] = []
+    owners: Dict[str, List[str]] = {}
+    owner_total: Dict[str, int] = {}
+    unowned = 0
     failed = False
     for s in searches:
-        if not s.get("weekly"):
+        every = every_of(s)
+        if not every:
             continue
         last = s.get("last_run_at")
-        if last and now - datetime.fromisoformat(str(last).rstrip("Z")) < WEEKLY_EVERY:
+        if last and now - datetime.fromisoformat(str(last).rstrip("Z")) < EVERY[every]:
             continue
         try:
             n = await run_one(db, s, now)
@@ -173,14 +197,26 @@ async def _weekly_run(db, org_id: str, now: datetime, day: str) -> int:
         await _store_run(db, s, org_id)
         total += n
         if n:
-            lines.append(f"<b>{n}</b> new {'company' if n == 1 else 'companies'} in {s['name']}")
+            line = f"<b>{n}</b> new {'company' if n == 1 else 'companies'} in {s['name']}"
+            owner = str(s.get("created_by_id") or "")
+            if owner:
+                owners.setdefault(owner, []).append(line)
+                owner_total[owner] = owner_total.get(owner, 0) + n
+            else:
+                lines.append(line)
+                unowned += n
     if not failed:
         _ran_day[org_id] = day  # a day with a failed search is tried again on the next visit
-    if lines:
+    if lines or owners:
         from app.core.notify import notify
         from app.config import settings
 
         base = (getattr(settings, "PUBLIC_BASE_URL", "") or "").rstrip("/")
-        await notify("weekly_summary", f"{total} new {'company' if total == 1 else 'companies'} from your saved searches", lines,
-                     {"text": "Open the list", "label": "Open the list", "url": base + "/#/leadgen/lists"} if base else None)
+        button = {"text": "Open the list", "label": "Open the list", "url": base + "/#/leadgen/lists"} if base else None
+        for owner, mine in owners.items():  # each person hears about their own searches
+            n = owner_total[owner]
+            await notify("saved_search_new", f"{n} new {'company' if n == 1 else 'companies'} from your saved searches", mine, button,
+                         only_user_ids=[owner])
+        if lines:
+            await notify("weekly_summary", f"{unowned} new {'company' if unowned == 1 else 'companies'} from your saved searches", lines, button)
     return total

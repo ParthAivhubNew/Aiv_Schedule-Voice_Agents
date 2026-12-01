@@ -47,10 +47,18 @@ export function cleanFilters(filters) {
   return out;
 }
 
+// How often a saved search tops up its list (plan 16, step 1.3). "" means only when someone presses Run now.
+export const EVERY_CHOICES = [["daily", "Every day"], ["weekly", "Every week"], ["", "Only when I run it"]];
+export const everyOf = (s) => (s && ["daily", "weekly"].includes(s.every) ? s.every : s && s.every === undefined && s.weekly ? "weekly" : "");
+
 export function weeklyLabel(s) {
   if (!s) return "";
   const on = s.last_run_at ? new Date(s.last_run_at).toLocaleDateString([], { day: "numeric", month: "short" }) : "";
   const added = s.last_added ? `${s.last_added} new` : "nothing new";
-  if (s.weekly) return on ? `Updates weekly. Last run ${on}, ${added}.` : "Updates weekly.";
+  const every = everyOf(s);
+  if (every) {
+    const word = every === "daily" ? "daily" : "weekly";
+    return on ? `Updates ${word}. Last run ${on}, ${added}.` : `Updates ${word}.`;
+  }
   return on ? `Last run ${on}, ${added}.` : "Runs when you ask.";
 }

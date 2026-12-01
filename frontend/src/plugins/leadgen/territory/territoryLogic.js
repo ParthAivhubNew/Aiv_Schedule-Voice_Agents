@@ -104,3 +104,24 @@ export function readyLine(districts) {
 }
 
 export const STALE_LINE = "Showing your territory as it was earlier today. It is being refreshed and updates by itself.";
+
+// "New in your areas" (plan 16, step 1.3): the heading over the server's list, and how many rows show before "Show all".
+export const NEW_FIRST = 5;
+export function newHeading(info) {
+  if (!info) return "";
+  const days = info.days || 30;
+  const n = Number(info.total || 0);
+  if (!n) return `Nothing new in your areas in the last ${days} days.`;
+  return `${n.toLocaleString()} new in your areas in the last ${days} days`;
+}
+export function newRows(info, all = false) {
+  const rows = (info && info.rows) || [];
+  return all ? rows : rows.slice(0, NEW_FIRST);
+}
+export function newMoreText(info, all = false) {
+  const rows = (info && info.rows) || [];
+  const total = Number((info && info.total) || 0);
+  if (!all && rows.length > NEW_FIRST) return `Show all ${rows.length.toLocaleString()}`;
+  if (all && total > rows.length) return `The ${rows.length.toLocaleString()} newest are listed.`;
+  return "";
+}

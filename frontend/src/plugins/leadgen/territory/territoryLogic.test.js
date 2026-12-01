@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, lastLine, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
+import { NEW_FIRST, ago, lastLine, newHeading, newMoreText, newRows, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 
 describe("My territory page logic", () => {
   it("draws each pill from the server's answer: tick, question mark, struck through, or Google", () => {
@@ -40,5 +40,18 @@ describe("My territory page logic", () => {
 
   it("says the territory is being got ready on its first open", () => {
     expect(readyLine(["BN1", "BN2"])).toBe("Getting your territory (BN1, BN2) ready. The first time takes about half a minute; this page fills in by itself.");
+  });
+
+  it("heads New in your areas with the count, shows a few first, then all", () => {
+    expect(newHeading(null)).toBe("");
+    expect(newHeading({ days: 30, total: 0, rows: [] })).toBe("Nothing new in your areas in the last 30 days.");
+    const rows = Array.from({ length: 50 }, (_, i) => ({ id: `b${i}` }));
+    const info = { days: 30, total: 120, rows };
+    expect(newHeading(info)).toBe("120 new in your areas in the last 30 days");
+    expect(newRows(info)).toHaveLength(NEW_FIRST);
+    expect(newMoreText(info)).toBe("Show all 50");
+    expect(newRows(info, true)).toHaveLength(50);
+    expect(newMoreText(info, true)).toBe("The 50 newest are listed.");
+    expect(newMoreText({ days: 30, total: 3, rows: rows.slice(0, 3) })).toBe("");
   });
 });
