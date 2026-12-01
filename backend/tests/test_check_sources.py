@@ -130,3 +130,11 @@ def test_the_phone_check_says_why_a_company_was_not_asked():
     assert CC.phone_trail({"state": "invalid"}, {}) == {"state": "skipped", "why": "bad_phone"}
     assert CC.record_sources([{"source_id": "ds_ico"}, {"x": 1}, "junk"]) == ["ds_ico"]
     assert CC.record_sources(None) == []
+
+
+def test_social_pages_say_when_web_search_is_off_instead_of_none_found():
+    assert J.social_trail(True, 2, True) == {"state": "asked", "found": True}
+    assert J.social_trail(True, 1, False) == {"state": "asked", "found": True}  # the company's own website still gave a page
+    assert J.social_trail(True, 0, True) == {"state": "asked", "found": False}
+    assert J.social_trail(True, 0, False) == {"state": "skipped", "why": "search_off"}
+    assert J.social_trail(False, 0, True) == {"state": "skipped", "why": "no_record"}

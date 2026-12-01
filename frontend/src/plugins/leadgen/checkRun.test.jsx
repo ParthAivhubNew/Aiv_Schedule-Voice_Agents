@@ -105,28 +105,37 @@ describe("after a run, what each ticked source did", () => {
     },
   };
 
-  it("names every ticked source and says what it found", () => {
+  it("gives every ticked source one line with a short status, and the detail behind it", () => {
     const rows = Object.fromEntries(trailLines(DONE).map((r) => [r.key, r]));
-    expect(rows.records.names).toEqual(["Companies House (UK)", "ICO register of fee payers"]);
-    expect(rows.records.lines).toEqual(["Asked about 2 companies: 2 found in our records.", "Held by: Companies House (UK) 2 · ICO register of fee payers 0."]);
-    expect(rows.phone.lines).toEqual(["Asked about 2 numbers: 2 answered by the phone network."]);
+    expect(rows.records.chip).toEqual({ text: "2 of 2 found", tone: "good" });
+    expect(rows.records.lines).toEqual(["Sources: Companies House (UK), ICO register of fee payers.", "Asked about 2 companies: 2 found in our records.",
+      "Held by Companies House (UK) 2.", "Not in ICO register of fee payers."]);
+    expect(rows.phone.names).toEqual([]); // "Phone number check" is the title already: not said twice
+    expect(rows.phone.chip).toEqual({ text: "2 of 2 answered", tone: "good" });
+    expect(rows.screening.chip).toEqual({ text: "2 clear", tone: "good" });
     expect(rows.screening.lines).toEqual(["2 numbers: 2 clear.", "2 numbers screened in this run."]);
-    expect(rows.screening.tone).toBe("found");
   });
 
   it("says why a ticked source wasn't asked, instead of leaving it out", () => {
     const finders = trailLines(DONE).find((r) => r.key === "finder");
     expect(finders.names).toEqual(["Icypeas", "Hunter"]);
-    expect(finders.lines).toEqual(["Not asked for 2 companies: no contact person's name (the finders look up a named person's own email)."]);
-    expect(finders.tone).toBe("skipped");
-    const ticketOnly = trailLines({ picked: [{ id: "key_tavily", name: "Tavily", step: "research" }], trail: {} });
-    expect(ticketOnly).toEqual([{ key: "research", title: "Web research", names: ["Tavily"], lines: ["Not asked in this run."], tone: "skipped" }]);
+    expect(finders.chip).toEqual({ text: "Skipped · no contact names", tone: "skip" });
+    expect(finders.lines[1]).toContain("Not asked for 2 companies: no contact person's name.");
+    const social = trailLines({ trail: { social: { asked: 0, found: 0, skipped: { search_off: 2 } } } })[0];
+    expect(social.chip).toEqual({ text: "Skipped · off in company rules", tone: "skip" });
+    expect(social.lines).toEqual(["Not asked for 2 companies: web search is switched off in your company's rules, so only their own websites were read."]);
+    const tpsListed = trailLines({ trail: { screening: { asked: 2, found: 2, skipped: {}, result: { clear: 1, listed: 1 } } } })[0];
+    expect(tpsListed.chip).toEqual({ text: "1 on TPS · 1 clear", tone: "warn" });
+    const tickedOnly = trailLines({ picked: [{ id: "key_tavily", name: "Tavily", step: "research" }], trail: {} });
+    expect(tickedOnly).toEqual([{ key: "research", title: "Web research", names: ["Tavily"], chip: { text: "Not used", tone: "skip" }, lines: ["Sources: Tavily.", "Not asked in this run."] }]);
     expect(trailLines(null)).toEqual([]);
   });
 
   it("shows the list once the run is over, renames '+ Data sources', and keeps Add data source inside Leads", () => {
     const src = read("./CheckCompanies.jsx");
     expect(src).toContain("{ended && job.trail && trailLines(job).length ? <SourceTrail job={job} /> :");
+    expect(src).toContain("{running || foundAll ? ("); // nothing found: no row of zeros
+    expect(src).toContain('<details key={r.id} className="cr-co">'); // one line per company, opened for the detail
     expect(src).not.toContain("+ Data sources");
     expect(src).toContain(">Try other sources</button>");
     expect(src).toContain('if (String(hash || "").startsWith("#/leadgen")) navigateHash("#/leadgen/connectors");');

@@ -12,7 +12,7 @@ import logging
 import time
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import select
 
@@ -204,6 +204,28 @@ def run_sources(ready: Dict[str, Any], options: Dict[str, Any]) -> List[Dict[str
     return out
 
 
+async def search_on() -> bool:
+    """Whether this company's rules let a web search engine be used. Social pages are found by a web search, so with it off
+    only the company's own website is read (free), and the most a run can cost leaves social pages out."""
+    try:
+        from app.services.enrichment_service import _source_allowed
+
+        return bool(await _source_allowed("search_engines"))
+    except Exception:
+        return True
+
+
+def social_trail(record_found: bool, pages: int, searching: bool) -> Dict[str, Any]:
+    """What the social pages step did for one company: found pages (from any source), searched and found none, or why it couldn't search."""
+    if not record_found:
+        return {"state": "skipped", "why": "no_record"}
+    if pages:
+        return {"state": "asked", "found": True}
+    if not searching:
+        return {"state": "skipped", "why": "search_off"}
+    return {"state": "asked", "found": False}
+
+
 async def _uk_numbers(db, account_ids: List[str]) -> List[str]:
     """Every UK number held on these companies (their own and the ones research found), each once, as TPS screening needs them."""
     from app.api.lead_accounts import card_numbers
@@ -222,7 +244,7 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
     with_contact = sum(1 for a in accounts if len((a.contact_name or "").split()) >= 2)
     web_rows = (len(accounts) if web_all else sum(1 for a in accounts if not a.researched_at)) if include_web else 0  # Enrich contact searches again even where a search ran before
     phone_rows = sum(1 for a in accounts if cc.phone_shape(a.phone or "") == "ok") if include_phone and ready.get("phone") else 0
-    social_pages = len(accounts) * SOCIAL_PER_COMPANY if include_social else 0
+    social_pages = len(accounts) * SOCIAL_PER_COMPANY if include_social and await search_on() else 0  # no web search: nothing to pay for
     # TPS screening, when ticked: the most it can cost is every UK number on file now (numbers checked recently aren't charged)
     tps_numbers = len(await _uk_numbers(db, [a.id for a in accounts])) if ready.get("tps") else 0
     parts = cc.price_parts(rates, len(accounts), with_contact, registry=ready["registry"], deep=ready["deep"],
@@ -404,8 +426,7 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                         trail["research"] = {"state": "skipped", "why": "researched_before"}
                     if doc["options"].get("social"):
                         report(row, "Looking for social pages", "social")
-                        result.setdefault("spent", {})["social"] = await _find_socials(row["id"], row.get("business_record_id") or result.get("record_id") or "")
-                        trail["social"] = {"state": "asked", "found": bool(result["spent"]["social"])}
+                        result.setdefault("spent", {})["social"], trail["social"] = await _find_socials(row["id"], row.get("business_record_id") or result.get("record_id") or "")
                     tally_trail(doc.setdefault("trail", {}), trail)
                     now.pop(row["id"], None)
                     doc["now"] = list(now.values())
@@ -487,9 +508,10 @@ async def _web_research(account_id: str, result: Dict[str, Any]) -> int:
         return 0
 
 
-async def _find_socials(account_id: str, record_id: str) -> int:
+async def _find_socials(account_id: str, record_id: str) -> Tuple[int, Dict[str, Any]]:
     """Look for the company's LinkedIn, Facebook, X and Instagram pages, one search each, after reading its own website's links (free).
-    Returns how many pages were found by a new search: the only case that is charged. A failure never fails the company's check."""
+    Returns how many pages were found by a new search (the only case that is charged) and what the step did (social_trail).
+    A failure never fails the company's check."""
     from app.api import lead_accounts as LA
     from app.database import AsyncSessionLocal
     from app.models.models import BusinessRecord, LeadAccount
@@ -497,14 +519,16 @@ async def _find_socials(account_id: str, record_id: str) -> int:
     from app.services import social_lookup as SL
 
     found = 0
+    pages = 0
     try:
+        searching = await search_on()
         async with AsyncSessionLocal() as db:
             if not record_id:
                 acc = (await db.execute(select(LeadAccount).where(LeadAccount.id == account_id))).scalars().first()
                 record_id = (acc.business_record_id if acc else "") or ""
             biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == record_id))).scalars().first() if record_id else None
             if not biz:
-                return 0
+                return 0, social_trail(False, 0, searching)
             try:
                 await SL.read_own_site(biz)
             except Exception as err:
@@ -515,6 +539,8 @@ async def _find_socials(account_id: str, record_id: str) -> int:
                 except Exception as err:
                     logger.warning(f"[company_check] {network} lookup failed for {biz.name}: {err}")
                     continue
+                if r.get("url"):
+                    pages += 1
                 if r.get("url") and r.get("searched"):
                     found += 1
             await db.commit()
@@ -525,7 +551,8 @@ async def _find_socials(account_id: str, record_id: str) -> int:
             LA.forget_pages()
     except Exception as err:
         logger.warning(f"[company_check] social pages failed for {account_id}: {err}")
-    return found
+        return found, {"state": "skipped", "why": "couldnt_check"}
+    return found, social_trail(True, pages, searching)
 
 
 _WATCHED = ("name", "website", "phone", "email", "contact_name")
