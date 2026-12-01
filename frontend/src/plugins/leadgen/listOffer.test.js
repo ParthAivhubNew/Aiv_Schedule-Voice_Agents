@@ -36,3 +36,14 @@ describe("a list made just now", () => {
     expect(isNewList(null)).toBe(false);
   });
 });
+
+describe("one dialog after a save, whatever was left out", () => {
+  it("says what was hidden by areas and left out by the exclusion list in plain lines", async () => {
+    const { importNotes } = await import("./listOffer");
+    const lines = importNotes({ outside: 12, rows: 40, areas: ["HA0", "LS1"], excludedTotal: 2, excludedRows: [{ name: "Sunny Care" }, { name: "Oak Homes" }] });
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/12 of 40 companies are outside your areas \(HA0, LS1\)/);
+    expect(lines[1]).toMatch(/2 companies were left out by your organisation's exclusion list: Sunny Care, Oak Homes/);
+    expect(importNotes({})).toEqual([]);
+  });
+});

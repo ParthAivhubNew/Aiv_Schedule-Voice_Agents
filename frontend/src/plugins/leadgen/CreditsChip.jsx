@@ -51,7 +51,7 @@ export function priceLines(rates) {
   const r = rates || {};
   const tile = (key, label, per, note) => (r[key] ? [label, creditWord(r[key].credits), per, note] : null);
   return [
-    ["Company register", "Free", "", "Search every registered company"],
+    ["Outreach register", "Free", "", "Search every registered company"],
     tile("lead_lookup", "Web search", " per company found", "Companies from the open web"),
     tile("google_deep_search", "Deep web search", " if it finds something", "Finds a missing phone or website"),
     r.lead_phone_check ? ["Phone check", creditWord(r.lead_phone_check.credits), ` per ${r.lead_phone_check.unit}`, "Is the number real and live"] : null,

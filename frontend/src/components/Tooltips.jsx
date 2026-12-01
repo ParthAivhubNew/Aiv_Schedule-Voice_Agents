@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-// One tooltip for the whole app. Anything with a `title` shows it in a styled bubble on hover or keyboard
+// One tooltip for the whole app, in the same white card as the richer hover cards (app/ui.jsx Tooltip). Anything with a `title` shows it in a styled bubble on hover or keyboard
 // focus (the browser's own one is slow and never shows on a touch screen), and a button with only an icon
 // and an aria-label gets that label as its tooltip. Mounted once; no component has to opt in.
 const SHOW_DELAY = 250;
@@ -21,7 +21,7 @@ export function Tooltips() {
   useEffect(() => {
     const bubble = document.createElement("div");
     bubble.setAttribute("role", "tooltip");
-    bubble.style.cssText = "position:fixed;z-index:2147483000;pointer-events:none;max-width:280px;padding:6px 10px;border-radius:8px;background:#111827;color:#fff;font:500 12px/1.4 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.25);opacity:0;transition:opacity .12s;white-space:normal;overflow-wrap:anywhere";
+    bubble.style.cssText = "position:fixed;z-index:2147483000;pointer-events:none;max-width:300px;padding:8px 12px;border-radius:10px;background:var(--ui-surface,#fff);color:var(--ui-ink,#1F2937);border:1px solid var(--ui-line,#E5E7EB);font:400 12.5px/1.45 system-ui,sans-serif;box-shadow:0 8px 24px rgba(15,23,42,.18);opacity:0;transition:opacity .12s;white-space:normal;overflow-wrap:anywhere";
     document.body.appendChild(bubble);
     let timer = 0;
     let current = null;

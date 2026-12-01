@@ -7,7 +7,7 @@ vi.mock("../../api/apiClient", () => ({ api: new Proxy({}, { get: () => () => ne
 vi.mock("../../brand/brandApi", () => ({ getOrgPolicy: () => new Promise(() => {}) }));
 
 import { FieldMark, SourceMark, ENRICHMENT_NOTE, GOOGLE_NOTE } from "./SourceMark";
-import { ExportBody, ExportDialog, countFrom, exportError, fileNameFrom, primaryLabel, successText, withheldLine, FIELDS } from "./ExportDialog";
+import { EMPTY_CELLS_NOTE, ExportBody, ExportDialog, countFrom, exportError, fileNameFrom, primaryLabel, successText, withheldLine, FIELDS } from "./ExportDialog";
 import { SalesforceBody, SalesforceDialog, sfCounts } from "./SalesforceDialog";
 import { GoogleViewBody, GoogleCard, googleAllowed, googleError, statusWord, IDLE_LINE, NOT_FOUND } from "./GoogleView";
 
@@ -47,8 +47,9 @@ describe("export helpers", () => {
   it("reads counts and words the result", () => {
     expect(countFrom(new Headers({ "X-Withheld-Count": "4" }), "X-Withheld-Count")).toBe(4);
     expect(countFrom(null, "X")).toBe(0);
-    expect(successText(1200, 3)).toBe("Exported 1,200 rows. 3 values were left out.");
-    expect(successText(1, 1)).toBe("Exported 1 row. 1 value was left out.");
+    expect(successText(1200, 3)).toMatch(/^Exported 1,200 rows\. 3 values were left out\. Those cells are empty in the file: details from Google or from enrichment data \(Apollo\)/);
+    expect(successText(1, 1)).toMatch(/^Exported 1 row\. 1 value was left out\. Those cells are empty/);
+    expect(successText(5, 0)).toBe("Exported 5 rows. 0 values were left out.");
     expect(withheldLine({ phone: 3, website: 1, email: 0 })).toBe("Left out of the file: 3 phone numbers, 1 website.");
     expect(withheldLine({ phone: 0 })).toBe("");
   });
@@ -163,5 +164,15 @@ describe("wiring", () => {
   });
   it("keeps Google details out of storage and logs", () => {
     expect(src("GoogleView.jsx")).not.toMatch(/localStorage|sessionStorage|console\./);
+  });
+});
+
+describe("the empty-cells note", () => {
+  it("is shown before every download", () => {
+    const h = html(<ExportBody kind="companies" preview={{ rows: 4, withheld_fields: {} }} fields={FIELDS.companies} format="wide" busy={false} message="" onToggle={noop} onFormat={noop} onClose={noop} onGo={noop} />);
+    expect(h).toContain("Some cells in the file may stay empty");
+    expect(h).toContain("Google");
+    expect(h).toContain("Apollo");
+    expect(EMPTY_CELLS_NOTE).toContain("not allowed to be downloaded");
   });
 });

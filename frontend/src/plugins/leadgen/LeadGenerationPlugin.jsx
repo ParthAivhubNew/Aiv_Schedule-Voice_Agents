@@ -59,8 +59,8 @@ import { RetentionReview } from "./RetentionReview";
 import { MemberList } from "./MemberList";
 import { DataAccess } from "./DataAccess";
 import { AdministrationView } from "./admin/AdministrationView";
-import { AccessNotice } from "./AccessNotice";
-import { accessFlags, EXPORT_OFF_LINE } from "./accessLogic";
+import { AccessNotice, useAccessNotice } from "./AccessNotice";
+import { accessFlags, EXPORT_OFF_LINE, savedAccessText } from "./accessLogic";
 import { useBrand } from "../../brand/BrandContext";
 import { ImportMatchView } from "./ImportMatch";
 import { MonthlyChangesView } from "./MonthlyChanges";
@@ -234,6 +234,7 @@ export default function LeadGenerationPlugin({
   }, [showToast]);
   const listsStore = useLeadLists(showToast);
   const store = useLeadAccounts(showToast, listsStore.reload);
+  const savedNotice = useAccessNotice((store.accessNotice || listsStore.accessNotice) ? savedAccessText(access.districts) : "");
   const savedPeopleCount = useMemo(() => peopleOf(store.accounts).length, [store.accounts]);
   const outreach = useOutreachData();
   // Home links straight to a company: open its panel once the companies have loaded.
@@ -420,7 +421,7 @@ export default function LeadGenerationPlugin({
 
           {view === "saved_people" && <SavedPeople store={store} onOpen={setOpenAccount} onGo={goTo} />}
 
-          {(view === "saved_companies" || view === "lists") ? <AccessNotice message={store.accessNotice || listsStore.accessNotice} /> : null}
+          {(view === "saved_companies" || view === "lists") ? <AccessNotice message={savedNotice.first ? savedAccessText(access.districts) : ""} /> : null}
           {(view === "saved_companies" || view === "lists") && access.exportOff ? <p role="status" style={{ margin: "0 0 10px", fontSize: 13, color: "#4B5260" }}>{EXPORT_OFF_LINE}</p> : null}
 
           {view === "saved_companies" && <AccountsView canExport={isAdminOperator(operator) || !access.exportOff} store={store} listsStore={listsStore} onOpen={setOpenAccount} onAdd={() => setShowAddModal(true)} onGo={goTo} onCampaign={startJourney} onOpenJourney={openJourney} />}

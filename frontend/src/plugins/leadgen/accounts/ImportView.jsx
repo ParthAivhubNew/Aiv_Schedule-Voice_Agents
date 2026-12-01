@@ -1,11 +1,12 @@
 import React, { useState, useRef, useEffect } from "react";
 import { ImportProgress } from "./ImportProgress";
-import { offerIfNew, askOutside } from "../listOffer";
+import { offerIfNew } from "../listOffer";
 import { Spinner } from "../../../app/Loader";
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import { Check, X, FileSpreadsheet, Upload } from "lucide-react";
 import { api } from "../../../api/apiClient";
+import { askConfirm } from "../Dialogs";
 import { EnrichmentBanner, EnrichmentSourcesModal } from "../EnrichmentSourcesModal";
 import { C } from "../../../tokens";
 import { ImportMapper } from "../ImportMapper";
@@ -190,7 +191,6 @@ export function ImportView({ store, onGo, onAskAi }) {
   const [done, setDone] = useState(null);
   const [listName, setListName] = useState(""); // the list this file is saved into
   const [progress, setProgress] = useState(null); // { done, total } while a big file is going in
-  const [onExisting, setOnExisting] = useState("fill"); // a company already saved: fill its blanks, leave it, or overwrite it from the file
   const [fillFree, setFillFree] = useState(true); // after saving, fill what our own records already know (free)
   const [enrichModalOpen, setEnrichModalOpen] = useState(false);
   const [reading, setReading] = useState(""); // the file name while the browser is opening a big file
@@ -273,6 +273,24 @@ export function ImportView({ store, onGo, onAskAi }) {
     const rows = usable.map((x) => ({ ...x, source: "import", source_url: file?.name ? `file:${file.name}`.slice(0, 500) : "" }));  // which file it came from
     const total = { added: 0, matched: 0, repeats: 0, quarantined: [], outside: 0, areas: [], warned: 0, unnamed: fields.length - usable.length, list: null, rows: rows.length, file: file?.name || "", blanks: blanks(rows), custom: customColumns(fields) };
     try {
+      // Count the companies already saved first (nothing is written), and ask once whether the file's values replace them.
+      let already = 0;
+      for (let i = 0; i < rows.length; i += IMPORT_BATCH) {
+        setProgress({ done: i, total: rows.length });
+        const p = await api.previewLeadAccounts(rows.slice(i, i + IMPORT_BATCH));
+        already += p?.matched || 0;
+      }
+      let onExisting = "skip"; // saved companies stay exactly as they are unless the person says the file should replace them
+      if (already) {
+        setProgress(null);
+        const replace = await askConfirm({
+          title: `${already.toLocaleString()} of ${rows.length.toLocaleString()} ${rows.length === 1 ? "company is" : "companies are"} already saved`,
+          body: "Do you want your file to replace what is saved for them (phone, email, contact, postcode, address and the rest)? New companies are added either way, and all of them go into the list.",
+          confirm: "Replace with my file",
+          cancel: "Keep what is saved",
+        });
+        onExisting = replace ? "update" : "skip";
+      }
       // In batches, so a big file shows how far it has got and never hits the size limit of one request.
       for (let i = 0; i < rows.length; i += IMPORT_BATCH) {
         setProgress({ done: i, total: rows.length });
@@ -287,8 +305,7 @@ export function ImportView({ store, onGo, onAskAi }) {
       if (fillFree && total.newIds?.length) fillFromRecords(total.newIds.slice(0, 300));
       store.toast(`Imported ${total.added.toLocaleString()} new ${total.added === 1 ? "company" : "companies"} into ${total.list?.name || name}.`);
       resetFile();
-      if (total.outside) await askOutside(total);
-      offerIfNew({ list: total.list ? { ...total.list, created: !!total.made } : null, added: total.added, matched: total.matched, excluded: total.excludedRows, excluded_total: total.excludedTotal });
+      offerIfNew({ list: total.list ? { ...total.list, created: !!total.made } : null, added: total.added, matched: total.matched, excluded: total.excludedRows, excluded_total: total.excludedTotal, outside: total.outside, areas: total.areas, rows: total.rows }); // one dialog: the list, and what was left out or hidden
     } catch (e) {
       setError(e.message || "The import stopped. Try again.");
       store.toast(e.message || "The import stopped. Try again.");
@@ -368,13 +385,7 @@ export function ImportView({ store, onGo, onAskAi }) {
             <span style={{ fontSize: 12 }}>A list with this name is reused if you already have one.</span>
           </label>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <label style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>If a company is already saved
-              <select className="ui-input" style={{ width: "auto", maxWidth: 360 }} value={onExisting} onChange={(e) => setOnExisting(e.target.value)} aria-label="If a company is already saved">
-                <option value="fill">Fill its blanks from my file, keep what is saved</option>
-                <option value="skip">Leave it exactly as it is</option>
-                <option value="update">Update it with my file's values</option>
-              </select>
-            </label>
+            <div style={{ ...muted, fontSize: 12.5 }}>New companies are always added. If some are already saved, you are asked before anything saved is changed.</div>
             <label style={{ ...muted, display: "flex", gap: 8, alignItems: "center" }} title="Reads our own company records only. Nothing is charged.">
               <input type="checkbox" checked={fillFree} onChange={(e) => setFillFree(e.target.checked)} /> After saving, fill in what our company records already know: website, size, sector. Free.
             </label>

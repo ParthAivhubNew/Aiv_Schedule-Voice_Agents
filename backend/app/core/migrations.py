@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime
-from typing import Awaitable, Callable, List, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -1382,6 +1382,48 @@ async def _clear_register_copy_verified(conn: AsyncConnection) -> None:
         "UPDATE lead_accounts SET verification = NULL WHERE verification IS NOT NULL AND (verification::jsonb)->>'source' = 'register_copy'"))
 
 
+def give_ownerless_lists(lists: List[Dict[str, Any]], admin_id: str, admin_name: str) -> int:
+    """Every list with no recorded maker becomes the administrator's. A list is skipped when that administrator already has one of the same name.
+    Returns how many were handed over."""
+    taken = {str(l.get("name", "")).lower() for l in lists if l.get("owner_id") == admin_id}
+    given = 0
+    for l in lists:
+        if l.get("owner_id"):
+            continue
+        name = str(l.get("name", "")).lower()
+        if name in taken:
+            continue
+        l["owner_id"], l["owner"] = admin_id, admin_name
+        taken.add(name)
+        given += 1
+    return given
+
+
+async def _ownerless_lists_to_admin(conn: AsyncConnection) -> None:
+    """Lists made before a list kept who made it have no owner, and the People panel showed them as "No owner recorded". They belong to the
+    organisation's administrator (the longest-standing active one); lists made from now on carry their maker. Savepointed per organisation."""
+    rows = (await conn.execute(text("SELECT id, data FROM app_settings WHERE id LIKE 'leadlists:%'"))).all()
+    for key, data in rows:
+        org = key.split(":", 1)[1]
+        try:
+            async with conn.begin_nested():
+                doc = data if isinstance(data, dict) else json.loads(data or "{}")
+                lists = list(doc.get("lists") or [])
+                if not any(not l.get("owner_id") for l in lists):
+                    continue
+                admin = (await conn.execute(text(
+                    "SELECT o.id, o.name, o.username FROM operators o JOIN operator_roles r ON r.operator_id = o.id JOIN roles ro ON ro.id = r.role_id "
+                    "WHERE ro.is_admin AND ro.is_active AND ro.org_id = :org AND o.is_active IS NOT FALSE "
+                    "ORDER BY o.created_at NULLS LAST, o.id LIMIT 1"), {"org": org})).first()
+                if admin is None:
+                    continue
+                if give_ownerless_lists(lists, admin[0], admin[1] or admin[2] or ""):
+                    doc["lists"] = lists
+                    await conn.execute(text("UPDATE app_settings SET data = CAST(:d AS JSON) WHERE id = :k"), {"d": json.dumps(doc), "k": key})
+        except Exception as err:
+            logger.warning(f"Lists with no maker were not handed to an administrator for {org}: {err}")
+
+
 STEPS: List[Tuple[str, Step]] = [
     ("2026_10_01_operators_auth_columns", _operators_auth_columns),
     ("2026_10_01_hash_plain_passwords", _hash_plain_passwords),
@@ -1477,6 +1519,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_16_ico_matches_companies", _ico_matches_companies),
     ("2026_12_17_membership_advisor_role", _membership_advisor_role),
     ("2026_12_18_cqc_matches_companies", _cqc_matches_companies),
+    ("2026_12_19_ownerless_lists_to_admin", _ownerless_lists_to_admin),
 ]
 
 

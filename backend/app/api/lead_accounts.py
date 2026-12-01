@@ -65,6 +65,7 @@ class AccountsIn(BaseModel):
     list_id: str = ""  # put every saved or already-saved company in this list...
     list_name: str = ""  # ...or in the list with this name (made if it doesn't exist yet)
     on_existing: str = "fill"  # a company already saved, when it comes from an import: "fill" its blanks, "skip" it untouched, or "update" it from the file
+    dry_run: bool = False  # only count what would be added and what is already saved: nothing is written
 
 
 class AccountPatch(BaseModel):
@@ -200,6 +201,21 @@ def fill_blanks(item: "AccountIn", held: Dict[str, str]) -> List[str]:
             setattr(item, field, value)
             filled.append(field)
     return filled
+
+
+def apply_place_from_file(row: Any, item: Any, overwrite: bool) -> List[str]:
+    """Where a company is, taken from the file row onto a company that was already saved. The postcode decides which areas can see the company, so a
+    file with corrected postcodes must be able to move it: blanks are always filled, and "update from the file" overwrites. The company number is only
+    ever filled when blank. Returns the fields changed."""
+    changed: List[str] = []
+    wanted = (("postcode", normalise.postcode(item.postcode), True), ("address", _clean(item.address, 300), True), ("country", _clean(item.country, 60), True),
+              ("linkedin_url", _clean(item.linkedin_url, 300), True), ("registration_number", normalise.company_number(item.registration_number), False))
+    for field, value, may_overwrite in wanted:
+        have = (getattr(row, field) or "").strip()
+        if value and value != have and (not have or (overwrite and may_overwrite)):
+            setattr(row, field, value)
+            changed.append(field)
+    return changed
 
 
 def completeness(values: Dict[str, Any]) -> Dict[str, Any]:
@@ -2066,6 +2082,7 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
                 setattr(row, field, value.lower() if field == "email" else value)
                 if field in ("phone", "email"):
                     _set_source(row, field, "import")
+        apply_place_from_file(row, item, overwrite)
         site = _clean(item.website)
         if site and (overwrite or not (row.website or "").strip()):
             row.domain = _domain(site)
@@ -2076,6 +2093,9 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             row.source = "import"
         row.updated_at = datetime.utcnow()
         updated.append(row)
+    if body.dry_run:
+        await db.rollback()
+        return {"dry_run": True, "added": len(added), "matched": len(matched), "skipped": skipped, "excluded_total": len(excluded), "quarantined": len(quarantined)}
     from app.services import eligibility as _EL
 
     await _EL.classify(db, added + updated)  # free: our own register copy only, so every saved company has its email group at once

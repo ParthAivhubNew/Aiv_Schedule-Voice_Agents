@@ -121,6 +121,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const stateOf = (a) => checkState(a, lastRun, nowIds);
   const newRows = base.filter((a) => stateOf(a) === "new");
   const nowRows = base.filter((a) => stateOf(a) === "now");
+  const pinned = !narrow && !picksOnly;
   const q = filter.trim().toLowerCase();
   const buckets = { all: [], ready: [], needs: [], other: [], contacted: [] };
   base.forEach((a) => { buckets[bucket(a)].push(a); buckets.all.push(a); });
@@ -282,7 +283,8 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
       <CheckProgress check={check} pendingCount={pendingCount} onFilter={(k) => focusFilter(`v_${k}`)} onNothing={() => focusFilter("nothing")}
         onRecheck={() => setChecking({ ids: base.filter((a) => a.verification?.pending_registry).map((a) => a.id), pendingOnly: true })} />
 
-      <div className="ui-card" style={{ overflow: "hidden" }}>
+      {/* On a wide screen the card fills the window: the search, filters, tabs and column headings stay put and only the rows scroll under them. */}
+      <div className="ui-card" style={pinned ? { overflow: "clip", display: "flex", flexDirection: "column", height: "calc(100vh - 24px)", minHeight: 420 } : { overflow: "hidden" }}>
         <div style={{ padding: "10px 12px", borderBottom: `1px solid ${C.border}`, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <SearchField value={filter} onChange={setFilter} placeholder="Filter by name, website, contact or place" label="Filter saved accounts" height={42} style={{ flex: "1 1 320px" }} />
           {/* Plan 13, step 6: the list's filters in one Filters menu, as on Find Leads, instead of a row of coloured pills and drop-downs. */}
@@ -438,7 +440,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
             <button type="button" className="ui-btn ui-btn--secondary" onClick={onAdd}><Plus size={14} /> Add a row</button>
           </div>
         ) : null}
-        <div className="ui-scroll" style={{ overflowX: "auto", display: picks || narrow ? "none" : undefined }}>
+        <div className="ui-scroll" style={{ overflowX: "auto", display: picks || narrow ? "none" : undefined, ...(pinned ? { flex: 1, minHeight: 0, overflow: "auto" } : null) }}>
           <table className="ui-table acc-stick" style={{ minWidth: 520 + 120 * (columnCount - 3) }}>
             <thead>
               <tr>
@@ -472,7 +474,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                   boxShadow: stateOf(a) === "now" ? `inset 3px 0 0 ${C.cobalt}` : stateOf(a) === "new" ? `inset 3px 0 0 ${C.success}` : undefined }}>
                   <td style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}><label className="row-tick" title="Select this company"><input type="checkbox" checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} aria-label={`Select ${a.name}`} /></label></td>
                   <td>
-                    <button type="button" title={a.name} onClick={() => onOpen(a)} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5 }}>{displayName(a.name)}</button>
+                    <button type="button" title={a.name} onClick={() => onOpen(a)} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5, display: "inline-block", maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}>{displayName(a.name)}</button>
                     {a.excluded ? <span title={a.excluded} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.red, border: `1px solid ${C.red}`, borderRadius: 6, padding: "0 5px" }}>Excluded</span> : null}
                     {a.favourite || a.pinned ? <span title="Pinned favourite" style={{ color: C.warningBright, marginLeft: 5 }}>★</span> : null}
                     {a.registration_number ? <span title="Verified registration" style={{ color: C.success, marginLeft: 4, fontWeight: 700 }}>✓</span> : null}
@@ -536,15 +538,13 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                   ) : null}
                   {showing("quality") ? <td>{a.completeness ? <Completeness c={a.completeness} /> : wasLookedUp(a) ? <QualityBar found={a.found} /> : <span style={{ color: C.slateLight }}>—</span>}</td> : null}
                   {showing("check") ? (
-                    <td>
-                      <VerdictBadge verification={a.verification} withWhy note={stateOf(a) === "new" ? "just checked" : stateOf(a) === "before" ? `checked ${checkedOn(a)}` : ""} />
-                      {bucket(a) === "needs" && stateOf(a) !== "now" ? (() => {
-                        const miss = missingOf(a).map((k) => (MISSING.find(([m]) => m === k) || [])[1]).filter(Boolean);
-                        return miss.length ? <div style={{ ...text, fontSize: 11.5, color: C.warning, marginTop: 3 }} title={miss.join(", ")}>Missing: {miss.slice(0, 2).join(", ")}{miss.length > 2 ? ` +${miss.length - 2}` : ""}</div> : null;
-                      })() : null}
-                      {stateOf(a) === "now" ? <div style={{ ...text, fontSize: 11.5, fontWeight: 600, color: C.cobalt, marginTop: 3, display: "flex", alignItems: "center", gap: 5 }}><Spinner size={11} /> Checking: {stepOf[a.id] || "starting"}</div> : null}
+                    <td style={{ width: 240, maxWidth: 240 }}>
+                      <VerdictBadge verification={a.verification} withWhy
+                        note={stateOf(a) === "new" ? "just checked" : stateOf(a) === "before" ? `checked ${checkedOn(a)}` : ""}
+                        missing={bucket(a) === "needs" ? missingOf(a).map((k) => (MISSING.find(([m]) => m === k) || [])[1]).filter(Boolean) : []}
+                        checking={stateOf(a) === "now" ? stepOf[a.id] || "starting" : ""} />
                       {openFixes(a).map((f) => (
-                        <div key={f.field} style={{ fontSize: 12, marginTop: 3, color: C.textInk }} title={f.why}>
+                        <div key={f.field} style={{ fontSize: 12, marginTop: 3, color: C.textInk, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.why}>
                           <span style={{ color: C.slate }}>{f.field}:</span> {f.from || "—"} → <strong>{f.to}</strong>{" "}
                           <button title="Use the suggested value in place of the one you entered. Your original is kept beside it" type="button" className="ui-link" onClick={() => acceptFixes([a.id], [f.field])}>Accept</button>
                         </div>

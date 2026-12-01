@@ -2,6 +2,7 @@ import React from "react";
 import { MapPin } from "lucide-react";
 import { C } from "../../tokens";
 import { Tooltip } from "../../app/ui";
+import { ApolloLogo } from "./ConnectorLogos";
 
 export const GOOGLE_NOTE = "From Google. You can see and use it in Outreach, but it can't be downloaded.";
 export const ENRICHMENT_NOTE = "From our enrichment data. You can see and use it in Outreach, but it can't be downloaded.";
@@ -70,7 +71,7 @@ export function SourceList({ sources }) {
   if (!rows.length) return <span style={{ color: C.slateLight }} title="No source is recorded for this company's details yet">—</span>;
   return (
     <div style={{ display: "grid", gap: 2, fontSize: 12, lineHeight: 1.35 }}>
-      {rows.map((r) => <div key={r.field} style={{ whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 5 }}><span style={{ color: C.slate }}>{r.field}:</span> {r.label === "Google" ? <GoogleG size={12} /> : null}{r.label}</div>)}
+      {rows.map((r) => <div key={r.field} style={{ whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 5 }}><span style={{ color: C.slate }}>{r.field}:</span> {r.label === "Google" ? <GoogleG size={12} /> : r.label === "Apollo" ? <ApolloLogo size={13} /> : null}{r.label}</div>)}
     </div>
   );
 }

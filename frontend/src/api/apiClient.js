@@ -381,6 +381,7 @@ export const api = {
   linkCallList: (rows, listName) => apiRequest('/leads/call-list/link', { method: 'POST', body: { rows, list_name: listName || '' }, timeoutMs: 120000 }),
   pullCallList: (ids) => apiRequest('/leads/call-list/pull', { method: 'POST', body: { ids }, timeoutMs: 60000 }),
   getContactPoints: (companyId) => apiRequest(`/leads/companies/${encodeURIComponent(companyId)}/contact-points?_=${Date.now()}`),
+  previewLeadAccounts: (accounts) => apiRequest('/leads/accounts', { method: 'POST', body: { accounts, dry_run: true, on_existing: 'skip' } }),
   saveLeadAccounts: (accounts, listName, onExisting) => apiRequest('/leads/accounts', { method: 'POST', body: { accounts, list_name: listName || '', ...(onExisting ? { on_existing: onExisting } : {}) } })
     .then((r) => { if (r && r.duplicates_total > 0) announceDuplicates({ kind: 'save', total: r.duplicates_total, pairs: r.duplicates || [] }); return r; }),
   updateLeadAccount: (id, changes) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: changes }),

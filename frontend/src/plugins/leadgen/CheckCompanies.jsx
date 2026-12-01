@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Spinner, TopBar } from "../../app/Loader";
-import { AlertTriangle, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Database, Globe, Mail, Phone, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
+import { ApolloLogo, CompaniesHouseLogo, WebCrawlerLogo } from "./ConnectorLogos";
+import { GoogleG } from "./SourceMark";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 import { Tooltip } from "../../app/ui";
@@ -26,7 +28,7 @@ export const VERDICTS = {
 };
 export const VERDICT_ORDER = ["verified", "looks_ok", "problem", "mismatch", "not_found", "unclear", "person"];
 
-const STAGE_LABEL = { web: "Web research", our_records: "Our records", registry: "Company register", website: "Website", email: "Email", phone: "Phone", deep_search: "Deep web search", email_finder: "Email finder", listing: "Directory page" };
+const STAGE_LABEL = { web: "Web research", our_records: "Our records", registry: "Outreach register", website: "Website", email: "Email", phone: "Phone", deep_search: "Deep web search", email_finder: "Email finder", listing: "Directory page" };
 const STATE_WORDS = {
   email: { verified: "Confirmed", found: "A verified address was found", ok: "Looks right", invalid: "Not working", none: "None given", unchecked: "Couldn't check" },
   phone: { ok: "Looks right", unconfirmed: "Not a normal phone line", invalid: "Not a usable number", none: "None given", unchecked: "Couldn't check" },
@@ -45,14 +47,14 @@ export function explainCheck(v) {
   const status = ((reg && reg[1]) || (store && store[1]) || "").trim();
   const found = reasons.map((r) => {
     let m;
-    if ((m = r.match(/^Company register: (.+?) \(checked live\)$/))) return `The company register${when ? ` (checked live on ${when})` : ""} lists it as ${m[1].toLowerCase()}.`;
+    if ((m = r.match(/^Company register: (.+?) \(checked live\)$/))) return `The Outreach register${when ? ` (checked live on ${when})` : ""} lists it as ${m[1].toLowerCase()}.`;
     if ((m = r.match(/^Our records said (.+?); the register is newer/))) return `Our own records still said ${m[1].toLowerCase()}, but the register is more up to date, so we trust the register.`;
     if ((m = r.match(/^Our records: ([^,]+)(?:, updated (.+))?$/))) return `Our own records list it as ${m[1].toLowerCase()}${m[2] ? `, last updated ${m[2]}` : ""}.`;
     if (r === "Found on a register but its status isn't clear") return "It is on a register, but the register doesn't say whether it is still trading.";
     if (r === "Deep web search: permanently closed") return "A web search found the business, and it is marked as permanently closed.";
     if (r.startsWith("Deep web search: found as a working")) return "A web search found it as a business that is open and working.";
     if (r.startsWith("Deep web search: found, temporarily")) return "A web search found it, but it is marked as temporarily closed.";
-    if (r.startsWith("Company register check pending")) return "The company register hadn't answered yet.";
+    if (r.startsWith("Company register check pending")) return "The Outreach register had not answered yet.";
     if (r.startsWith("Website works and shows")) return "Its website works and shows the company name. No register or search matched it.";
     if (r.startsWith("No register or search could")) return "We couldn't reach any register or search just now.";
     if (r.startsWith("No register, record")) return "No register, record or search result matched this name.";
@@ -81,32 +83,45 @@ export function explainCheck(v) {
   return { ...base, found, also };
 }
 
-export function VerdictBadge({ verification, withWhy = false, note = "" }) {
+const clamp = { display: "block", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+
+// The Check cell: a few short lines that always stay inside it, each cut with "…" when long, and the whole story in one white card on hover.
+// `missing`: labels of what stops the company being Ready. `checking`: the step a check is on right now. `note`: "just checked" or "checked 3 Nov".
+export function VerdictBadge({ verification, withWhy = false, note = "", missing = [], checking = "" }) {
   const v = verification?.verdict && VERDICTS[verification.verdict];
-  if (!v) return <span style={{ color: C.slateLight }}>Not checked</span>;
-  const why = explainCheck(verification);
-  const bad = verification.verdict === "problem";
-  const when = verification.checked_at ? new Date(verification.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+  const why = v ? explainCheck(verification) : null;
+  const bad = verification?.verdict === "problem";
   const nothing = nothingNew(verification);
-  const badge = (
-    <span style={{ ...text, display: "inline-block", fontSize: bad ? 13 : 12, fontWeight: bad ? 700 : 600, padding: bad ? "3px 11px" : "2px 8px", borderRadius: 999, background: v.bg, color: v.color, border: bad ? `1px solid ${v.color}` : "none" }}>
+  const when = verification?.checked_at ? new Date(verification.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+  const badge = v ? (
+    <span style={{ ...text, display: "inline-block", maxWidth: "100%", ...clamp, fontSize: bad ? 13 : 12, fontWeight: bad ? 700 : 600, padding: bad ? "3px 11px" : "2px 8px", borderRadius: 999, background: v.bg, color: v.color, border: bad ? `1px solid ${v.color}` : "none" }}>
       {v.label}
+    </span>
+  ) : <span style={{ ...clamp, color: C.slateLight }}>Not checked</span>;
+  const shortMissing = missing.length ? `Missing: ${missing.slice(0, 2).join(", ")}${missing.length > 2 ? ` +${missing.length - 2}` : ""}` : "";
+  const card = [
+    why ? <div key="h" style={{ fontWeight: 700, color: C.ink }}>{why.headline}</div> : <div key="h" style={{ fontWeight: 700, color: C.ink }}>Not checked yet</div>,
+    why?.means ? <div key="m" style={{ marginTop: 3 }}>{why.means}</div> : null,
+    why?.found?.length ? <ul key="f" style={{ margin: "8px 0 0", paddingLeft: 16, display: "grid", gap: 3 }}>{why.found.map((f) => <li key={f}>{f}</li>)}</ul> : null,
+    why?.todo ? <div key="t" style={{ marginTop: 8, color: C.slate }}>{why.todo}</div> : null,
+    missing.length ? <div key="x" style={{ marginTop: 8 }}><span style={{ color: C.warning, fontWeight: 600 }}>Missing before Ready: </span>{missing.join(", ")}</div> : null,
+    nothing ? <div key="n" style={{ marginTop: 8 }}>Searched {nothing.sources.join(", ")} on {nothing.when}. Nothing new found, and nothing was charged.</div> : null,
+    verification?.email?.found_by ? <div key="b" style={{ marginTop: 8 }}>Email found by {verification.email.found_by}.</div> : null,
+    when ? <div key="w" style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${C.border}`, color: C.slate }}>Checked on {when}</div> : null,
+  ];
+  const trigger = (
+    <span style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "flex-start", minWidth: 0, width: "100%" }}>
+      {badge}
+      {withWhy && why?.headline ? <span style={{ ...text, ...clamp, fontSize: 11.5, color: bad ? C.red : C.slate, fontWeight: bad ? 600 : 400, lineHeight: 1.3 }}>{why.headline}{note ? ` · ${note}` : ""}</span> : null}
+      {nothing ? <span style={{ ...text, ...clamp, fontSize: 11.5, color: C.slate }}>Searched {nothing.sources.length} sources, nothing new found</span> : null}
+      {shortMissing ? <span style={{ ...text, ...clamp, fontSize: 11.5, color: C.warning }}>{shortMissing}</span> : null}
+      {checking ? <span style={{ ...text, ...clamp, fontSize: 11.5, fontWeight: 600, color: C.cobalt }}>Checking: {checking}</span> : null}
     </span>
   );
   return (
-    <span style={{ display: "inline-flex", flexDirection: "column", gap: 2, alignItems: "flex-start" }}>
-      <Tooltip trigger={badge} width={340} label={[why.headline + ".", ...why.found, why.todo].filter(Boolean).join(" ")} triggerStyle={{ minWidth: 0, minHeight: 0, borderRadius: 999 }}>
-        <div style={{ fontWeight: 700, color: C.ink }}>{why.headline}</div>
-        {why.means ? <div style={{ marginTop: 3 }}>{why.means}</div> : null}
-        {why.found.length ? <ul style={{ margin: "8px 0 0", paddingLeft: 16, display: "grid", gap: 3 }}>{why.found.map((f) => <li key={f}>{f}</li>)}</ul> : null}
-        {why.todo ? <div style={{ marginTop: 8, color: C.slate }}>{why.todo}</div> : null}
-        {nothing ? <div style={{ marginTop: 8 }}>Searched {nothing.sources.join(", ")} on {nothing.when}. Nothing new found, and nothing was charged.</div> : null}
-        {verification.email?.found_by ? <div style={{ marginTop: 8 }}>Email found by {verification.email.found_by}.</div> : null}
-        {when ? <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${C.border}`, color: C.slate }}>Checked on {when}</div> : null}
-      </Tooltip>
-      {withWhy && why.headline ? <span style={{ ...text, fontSize: 11.5, color: bad ? C.red : C.slate, fontWeight: bad ? 600 : 400, lineHeight: 1.3 }}>{why.headline}{note ? <span style={{ color: C.slate, fontWeight: 400 }}> · {note}</span> : null}</span> : null}
-      {nothing ? <span style={{ ...text, fontSize: 11.5, color: C.slate }}>Searched {nothing.sources.length} sources, nothing new found</span> : null}
-    </span>
+    <Tooltip trigger={trigger} width={340} label={why ? [why.headline + ".", ...why.found, why.todo].filter(Boolean).join(" ") : "Not checked yet"} triggerStyle={{ minWidth: 0, minHeight: 0, width: "100%", display: "flex", justifyContent: "flex-start", borderRadius: 6 }}>
+      {card}
+    </Tooltip>
   );
 }
 
@@ -316,7 +331,7 @@ export function useCompanyCheck({ onToast, reload }) {
 }
 
 // What the run is doing right now, in plain words, from how much of each step has been done so far.
-const USED_WORDS = [["registry", "asked the company register"], ["deep", "searched the web for"], ["phone", "checked the phone network for"],
+const USED_WORDS = [["registry", "asked the Outreach register"], ["deep", "searched the web for"], ["phone", "checked the phone network for"],
   ["web", "researched"], ["email", "found emails for"]];
 function liveLine(job) {
   const bits = USED_WORDS.filter(([k]) => job.used?.[k]).map(([k, w]) => `${w} ${job.used[k].toLocaleString()} ${job.used[k] === 1 ? "company" : "companies"}`);
@@ -336,24 +351,42 @@ export const sourcesInUse = (job) => {
   return live;
 };
 
+// A logo for each place a check asks. A plain tinted icon where the place has no logo of its own.
+const plain = (Icon) => function PlainLogo({ size = 24 }) {
+  return <span aria-hidden="true" style={{ width: size, height: size, borderRadius: 7, background: C.paperSoft, color: C.slate, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon size={Math.round(size * 0.6)} /></span>;
+};
+const SOURCE_LOGOS = { records: plain(Database), register: CompaniesHouseLogo, web: ({ size }) => <GoogleG size={size} title="Google" />, research: WebCrawlerLogo, website: plain(Globe),
+  email: plain(Mail), phone: plain(Phone), finder: plain(Search), social: plain(Share2) };
+
+// How many places this run asks, each with its logo and name, and the ones being asked right now lit up with a spinner (one company can be on
+// several at once). Apollo shows by name and logo on the finder when it is one of the finders that can answer.
 function SourceStrip({ job }) {
   const sources = job.sources || [];
   if (!sources.length || job.pause) return null;
   const live = sourcesInUse(job);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6, borderTop: `1px solid ${C.borderLight}`, paddingTop: 10 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: `1px solid ${C.borderLight}`, paddingTop: 10 }}>
       <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em" }}>
         Checking against {sources.length} {sources.length === 1 ? "source" : "sources"}
       </div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} aria-live="polite">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 8 }} aria-live="polite">
         {sources.map((s) => {
           const on = live.has(s.key);
+          const Logo = SOURCE_LOGOS[s.key] || plain(Search);
+          const apollo = (s.providers || []).includes("apollo");
           return (
-            <span key={s.key} data-on={on || undefined} title={on ? `Being asked now: ${s.label}` : s.label}
-              style={{ ...text, display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: on ? 600 : 500, padding: "3px 10px", borderRadius: 999,
-                border: `1px solid ${on ? C.cobalt : C.border}`, background: on ? "var(--ui-accent-soft, #EEF2FE)" : "transparent", color: on ? C.ink : C.slate }}>
-              {on ? <Spinner size={11} /> : null}{s.label}
-            </span>
+            <div key={s.key} data-on={on || undefined}
+              style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, padding: "8px 10px", borderRadius: 10, border: `1px solid ${on ? C.cobalt : C.border}`,
+                background: on ? "var(--ui-accent-soft, #EEF2FE)" : "transparent", opacity: on ? 1 : 0.85, transition: "background .15s, border-color .15s" }}>
+              <Logo size={28} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.label}</div>
+                <div style={{ ...text, fontSize: 11.5, color: on ? C.cobalt : C.slate, display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                  {on ? <><Spinner size={11} /> Searching now</> : "Waiting its turn"}
+                </div>
+                {apollo ? <div style={{ ...text, fontSize: 11.5, color: C.slate, display: "flex", alignItems: "center", gap: 5, marginTop: 2 }}><ApolloLogo size={14} /> Includes Apollo</div> : null}
+              </div>
+            </div>
           );
         })}
       </div>
@@ -533,7 +566,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
         <div style={muted}>{contacts ? "Each company is looked up one step at a time, cheapest first. Blanks are filled in, and nothing you already have is overwritten." : "Each company is corrected and completed one step at a time, cheapest first. Blanks are filled in. A value you gave that looks wrong is never overwritten: it is offered as a fix you can accept, with your original kept beside it."}</div>
         <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
           <li style={li}><strong>Our records</strong>, plus website and email format checks: free</li>
-          <li style={li}><strong>Company register</strong>, asked directly when our records can't settle it: free{est && !est.ready.registry ? " (not set up yet, so skipped)" : ""}</li>
+          <li style={li}><strong>Outreach register</strong>, asked directly when our records can't settle it: free{est && !est.ready.registry ? " (not set up yet, so skipped)" : ""}</li>
           <li style={li}><strong>Deep web search</strong>, only if nothing above knows the company: {est ? `${est.rates.google_deep_search} credits each` : "…"}{est && !est.ready.deep ? " (not set up yet, so skipped)" : ""}</li>
           <li style={li}><strong>Every phone number</strong>, asked of the phone network: {est ? (!est.ready.phone ? "not set up yet, so skipped" : `${est.rates.lead_phone_check} credit${est.rates.lead_phone_check === 1 ? "" : "s"} per 5 numbers, ${est.phone_rows.toLocaleString()} to check. Numbers checked in the last 30 days are free`) : "…"}</li>
           <li style={li}><strong>Every email</strong>, tested before you send, and the work email of each named contact found or confirmed: {est ? (!est.ready.email ? "not set up yet, so skipped" : `${est.rates.check_email} credits for each verified email found, ${est.with_contact.toLocaleString()} have a contact name to look up`) : "…"}</li>

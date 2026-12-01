@@ -41,3 +41,18 @@ def test_a_new_list_is_stamped_with_its_maker_and_both_dates():
     assert s["owner_id"] == "u2" and s["owner"] == "Asha Patel"
     assert s["created_at"] == s["updated_at"]
     assert _stamp(None, "Fallback")["owner"] == "Fallback"
+
+
+def test_lists_with_no_maker_go_to_the_administrator_and_names_stay_unique():
+    from app.core.migrations import give_ownerless_lists
+
+    lists = [
+        {"id": "a", "name": "Old one", "owner": "", "owner_id": ""},
+        {"id": "b", "name": "Mine", "owner": "Parth", "owner_id": "op_me"},
+        {"id": "c", "name": "mine", "owner": "", "owner_id": ""},  # same name as one the administrator already has: left as it is
+        {"id": "d", "name": "Asha's", "owner": "Asha", "owner_id": "op_asha"},
+    ]
+    assert give_ownerless_lists(lists, "op_me", "Parth") == 1
+    assert lists[0]["owner_id"] == "op_me" and lists[0]["owner"] == "Parth"
+    assert lists[2]["owner_id"] == "" and lists[3]["owner_id"] == "op_asha"
+    assert give_ownerless_lists(lists, "op_me", "Parth") == 0  # a second run changes nothing

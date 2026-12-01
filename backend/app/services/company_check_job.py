@@ -121,7 +121,8 @@ async def readiness() -> Dict[str, Any]:
     sources = await cc.live_sources()
     from app.services.telnyx_client import platform_key
 
-    return {"sources": sources, "registry": bool(sources), "deep": bool(await google_places_key()), "email": bool(await finder_keys()),
+    finders = list(await finder_keys())  # the finders with a key, in the order they are tried
+    return {"sources": sources, "registry": bool(sources), "deep": bool(await google_places_key()), "email": bool(finders), "finders": finders,
             "phone": bool(platform_key())}
 
 
@@ -137,7 +138,8 @@ def run_sources(ready: Dict[str, Any], options: Dict[str, Any]) -> List[Dict[str
         out.append({"key": "research", "label": "Web research"})
     out += [{"key": "website", "label": "Company website"}, {"key": "email", "label": "Email address"}, {"key": "phone", "label": "Phone number"}]
     if options.get("email"):
-        out.append({"key": "finder", "label": "Contact email finder"})
+        # Apollo is named where it is one of the finders that can answer (the owner asked, 2026-12-01); any other finder stays unnamed.
+        out.append({"key": "finder", "label": "Contact email finder", "providers": ["apollo"] if "apollo" in (ready.get("finders") or []) else []})
     if options.get("social"):
         out.append({"key": "social", "label": "Social pages"})
     return out

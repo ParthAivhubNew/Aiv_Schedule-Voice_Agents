@@ -65,3 +65,11 @@ def test_a_search_that_finds_nothing_is_marked_and_a_find_is_not():
     assert CC.nothing_new({"spent": {"web": 0, "email": 1}}) is False  # an email was found
     assert CC.nothing_new({"spent": {"registry": 1}}) is False  # the web was never searched, so nothing can be said
     assert CC.nothing_new({}) is False
+
+
+def test_apollo_is_named_on_the_finder_chip_only_when_it_is_one_of_the_finders():
+    with_apollo = {s["key"]: s for s in J.run_sources({"sources": [], "deep": False, "finders": ["hunter", "apollo"]}, {"email": True})}
+    assert with_apollo["finder"]["providers"] == ["apollo"]
+    without = {s["key"]: s for s in J.run_sources({"sources": [], "deep": False, "finders": ["hunter"]}, {"email": True})}
+    assert without["finder"]["providers"] == []
+    assert "hunter" not in str(without)  # no other finder is ever named

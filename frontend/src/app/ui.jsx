@@ -11,7 +11,8 @@ import {
   Radio,
   X,
 } from "lucide-react";
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dedupeNotifications, notificationActionLabel, notificationFingerprint, resolveNotificationTarget } from "../tokens";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER, STATUS_MAP } from "./constants";
 
@@ -534,32 +535,48 @@ export function Tooltip({ trigger, label, children, width = 300, defaultOpen = f
   const [pos, setPos] = useState(null);
   const id = useId();
   const btn = useRef(null);
+  const card = useRef(null);
   const show = () => {
     const r = btn.current?.getBoundingClientRect?.();
     if (r && typeof window !== "undefined") {
       const w = Math.min(width, window.innerWidth - 32);
       const left = Math.max(16, Math.min(r.left, window.innerWidth - w - 16));
-      const below = r.bottom + 6;
-      setPos(below + 220 > window.innerHeight && r.top > 240 ? { left, bottom: window.innerHeight - r.top + 6, width: w } : { left, top: below, width: w });
+      setPos({ left, top: r.bottom + 6, width: w, anchorTop: r.top, anchorBottom: r.bottom });
     }
     setOpen(true);
   };
+  // Once the card is drawn its real height is known: it opens below the button when it fits, above when that has more room, and is kept
+  // inside the screen with its own scroll when it is taller than either, so no part of it is ever cut off.
+  useLayoutEffect(() => {
+    if (!open || !pos || pos.placed || !card.current) return;
+    const h = card.current.offsetHeight;
+    const room = { below: window.innerHeight - pos.anchorBottom - 14, above: pos.anchorTop - 14 };
+    const below = h <= room.below || room.below >= room.above;
+    const space = below ? room.below : room.above;
+    const top = below ? pos.anchorBottom + 6 : Math.max(8, pos.anchorTop - 6 - Math.min(h, space));
+    setPos({ ...pos, top, maxHeight: Math.max(120, space), placed: true });
+  }, [open, pos]);
+  const cardEl = (
+    <span id={id} role="tooltip" ref={card}
+      style={open ? { position: pos ? "fixed" : "absolute", zIndex: 1400, ...(pos ? { left: pos.left, top: pos.top, width: pos.width, visibility: pos.placed ? "visible" : "hidden" } : { left: 0, top: "100%", width: Math.min(width, 300) }), boxSizing: "border-box", maxWidth: "calc(100vw - 32px)",
+        maxHeight: pos?.maxHeight || "60vh", overflowY: "auto", padding: "10px 12px", borderRadius: 10, background: "#fff", color: C.textInk, border: `1px solid ${C.border}`,
+        boxShadow: "0 8px 24px rgba(15,23,42,.18)", fontFamily: FONT_BODY, fontSize: 12.5, lineHeight: 1.45, fontWeight: 400, whiteSpace: "normal", textAlign: "left" } : SR_ONLY}>
+      {children}
+    </span>
+  );
+  // Drawn on the page itself once placed, so a table cell, a scrolling panel or a transformed parent can never clip or shift it.
+  const portal = !!(open && pos && typeof document !== "undefined");
   return (
-    <span style={{ position: "relative", display: "inline-flex", verticalAlign: "middle" }} onMouseEnter={show} onMouseLeave={() => setOpen(false)} onClick={(e) => e.stopPropagation()}>
+    <span style={{ position: "relative", display: "inline-flex", verticalAlign: "middle", maxWidth: "100%", minWidth: 0 }} onMouseEnter={show} onMouseLeave={() => { setOpen(false); setPos(null); }} onClick={(e) => e.stopPropagation()}>
       <button ref={btn} type="button" aria-describedby={id} aria-expanded={open}
-        onClick={(e) => { e.stopPropagation(); if (open) setOpen(false); else show(); }}
-        onFocus={show} onBlur={() => setOpen(false)}
-        onKeyDown={(e) => { if (e.key === "Escape") { setOpen(false); e.stopPropagation(); } }}
-        style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4, minWidth: 24, minHeight: 24, padding: 0, border: 0, background: "transparent", color: C.slate, cursor: "help", borderRadius: 6, ...triggerStyle }}>
+        onClick={(e) => { e.stopPropagation(); if (open) { setOpen(false); setPos(null); } else show(); }}
+        onFocus={show} onBlur={() => { setOpen(false); setPos(null); }}
+        onKeyDown={(e) => { if (e.key === "Escape") { setOpen(false); setPos(null); e.stopPropagation(); } }}
+        style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4, minWidth: 24, minHeight: 24, maxWidth: "100%", padding: 0, border: 0, background: "transparent", color: C.slate, cursor: "help", borderRadius: 6, textAlign: "left", ...triggerStyle }}>
         {trigger}
         {label ? <span style={SR_ONLY}>{label}</span> : null}
       </button>
-      <span id={id} role="tooltip"
-        style={open ? { position: pos ? "fixed" : "absolute", zIndex: 1400, ...(pos || { left: 0, top: "100%", width: Math.min(width, 300) }), boxSizing: "border-box", maxWidth: "calc(100vw - 32px)",
-          maxHeight: "60vh", overflowY: "auto", padding: "10px 12px", borderRadius: 10, background: "#fff", color: C.textInk, border: `1px solid ${C.border}`,
-          boxShadow: "0 8px 24px rgba(15,23,42,.18)", fontFamily: FONT_BODY, fontSize: 12.5, lineHeight: 1.45, fontWeight: 400, whiteSpace: "normal", textAlign: "left" } : SR_ONLY}>
-        {children}
-      </span>
+      {portal ? createPortal(cardEl, document.body) : cardEl}
     </span>
   );
 }

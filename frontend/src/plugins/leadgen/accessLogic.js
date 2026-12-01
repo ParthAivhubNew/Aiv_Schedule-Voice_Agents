@@ -23,4 +23,11 @@ export function noticeLines(detail) {
   return /administrator|admin\b/i.test(text) ? [text] : [text, CONTACT_LINE];
 }
 
+// What the saved views say when some of the person's companies are hidden: a search outside their areas, a company they imported or saved
+// from elsewhere, or a list that came from a colleague. `districts` are the postcodes their account covers, when it has a limit.
+export function savedAccessText(districts) {
+  const areas = (districts || []).length ? ` Your account covers ${districts.join(", ")}.` : "";
+  return `Some companies are outside the postcodes your account covers, so they are not shown. This includes companies you searched for, imported or added from elsewhere.${areas} Ask your administrator to widen your access.`;
+}
+
 export const limitedLine = (districts) => `Your account is limited to: ${(districts || []).join(", ")}. Ask your administrator to change this.`;

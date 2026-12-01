@@ -187,7 +187,7 @@ export function checkedOn(a) {
 }
 
 // What each saved step of a check is called on screen.
-const STAGE_NAMES = { our_records: "Our records", company_number: "Company number", registry: "Company register", deep_search: "Web search (Google)", listing: "Directory page",
+const STAGE_NAMES = { our_records: "Our records", company_number: "Company number", registry: "Outreach register", deep_search: "Web search (Google)", listing: "Directory page",
   website: "Company website", email: "Email address", phone: "Phone number", phone_lookup: "Phone network", email_finder: "Email finder", web: "Web research" };
 
 // A company the web was searched for in its last check, where nothing was found: { sources: [names], when }. null otherwise.

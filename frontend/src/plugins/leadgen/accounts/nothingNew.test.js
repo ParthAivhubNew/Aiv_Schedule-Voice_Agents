@@ -6,7 +6,7 @@ const v = (extra = {}) => ({ checked_at: "2026-12-01T10:00:00Z", stages: ["our_r
 describe("a search that found nothing new", () => {
   it("names the sources searched and the day", () => {
     const n = nothingNew(v());
-    expect(n.sources).toEqual(["Our records", "Company register", "Company website", "Email address", "Web research"]);
+    expect(n.sources).toEqual(["Our records", "Outreach register", "Company website", "Email address", "Web research"]);
     expect(n.when).toMatch(/1 Dec 2026/);
   });
   it("says nothing when something was found, when the web was not searched, or when nothing was checked", () => {

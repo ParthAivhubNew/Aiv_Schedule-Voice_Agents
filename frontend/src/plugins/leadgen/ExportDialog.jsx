@@ -23,7 +23,10 @@ export const FORMAT_WORDS = {
 const WITHHELD_WORD = { phone: ["phone number", "phone numbers"], website: ["website", "websites"], email: ["email", "emails"] };
 
 export const rowsWord = (n) => `${Number(n || 0).toLocaleString("en-GB")} ${n === 1 ? "row" : "rows"}`;
-export const successText = (rows, left) => `Exported ${Number(rows || 0).toLocaleString("en-GB")} ${rows === 1 ? "row" : "rows"}. ${Number(left || 0).toLocaleString("en-GB")} ${left === 1 ? "value was" : "values were"} left out.`;
+export const successText = (rows, left) => `Exported ${Number(rows || 0).toLocaleString("en-GB")} ${rows === 1 ? "row" : "rows"}. ${Number(left || 0).toLocaleString("en-GB")} ${left === 1 ? "value was" : "values were"} left out.${left ? " Those cells are empty in the file: details from Google or from enrichment data (Apollo) are not allowed to be downloaded." : ""}`;
+
+// Said before every download: some cells will be empty, and why.
+export const EMPTY_CELLS_NOTE = "Some cells in the file may stay empty. Details that came from Google or from enrichment data (Apollo) can be used inside the app but are not allowed to be downloaded, so they are left blank.";
 
 // "Left out: 3 phone numbers, 1 website", only the fields that lost something.
 export function withheldLine(fields) {
@@ -131,6 +134,7 @@ export function PreviewNotes({ preview }) {
   return (
     <div style={{ display: "grid", gap: 8 }}>
       {popup ? <div role="note" style={{ ...body, background: C.warningBg, border: "1px solid #F0D9A0", borderRadius: 8, padding: "10px 12px", whiteSpace: "pre-line" }}>{popup}</div> : null}
+      <div role="note" style={{ ...small, background: C.paper, border: `1px solid ${C.borderLight}`, borderRadius: 8, padding: "10px 12px" }}>{EMPTY_CELLS_NOTE}</div>
       {screening ? <div role="note" style={{ ...body, background: C.paper, border: `1px solid ${C.borderLight}`, borderRadius: 8, padding: "10px 12px" }}>{screening}</div> : null}
       {unscreened || listed ? (
         <div style={small}>

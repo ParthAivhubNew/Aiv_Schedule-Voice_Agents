@@ -410,3 +410,13 @@ export function MarketLocationLogo({ size = 24 }) {
     </svg>
   );
 }
+
+// A simple mark for Apollo, shown beside data that came from it.
+export function ApolloLogo({ size = 24 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label="Apollo" xmlns="http://www.w3.org/2000/svg" style={{ display: "block", flexShrink: 0 }}>
+      <rect width="32" height="32" rx="7" fill="#1F2937" />
+      <path d="M16 6.5 25 25.5h-4.6l-1.5-3.4h-5.8l-1.5 3.4H7L16 6.5zm0 7.6-1.9 4.3h3.8L16 14.1z" fill="#FACC15" fillRule="evenodd" />
+    </svg>
+  );
+}

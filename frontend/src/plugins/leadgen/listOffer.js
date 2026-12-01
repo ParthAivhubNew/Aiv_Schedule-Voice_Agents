@@ -22,13 +22,29 @@ export function isNewList(r, extra = 0) {
   return typeof list.count === "number" && put > 0 && list.count <= put;
 }
 
-// Let the person choose: open the list in the Lists window, or carry on where they are.
-export async function offerLists(list, count, { created = true } = {}) {
+// What to tell the person about companies the save could not give them: left out by the exclusion list, or outside their areas. Plain lines,
+// folded into the one dialog that follows a save, so nobody has to click through two boxes.
+export function importNotes({ excludedTotal = 0, excludedRows = [], outside = 0, rows = 0, areas = [] } = {}) {
+  const n = (x) => x.toLocaleString();
+  const lines = [];
+  if (outside) {
+    lines.push(`${n(outside)}${rows ? ` of ${n(rows)}` : ""} ${outside === 1 ? "company is" : "companies are"} outside your areas${areas.length ? ` (${areas.join(", ")})` : ""}. ${outside === 1 ? "It is" : "They are"} saved, but you can't see or work with ${outside === 1 ? "it" : "them"}. Ask your administrator for more areas.`);
+  }
+  if (excludedTotal) {
+    const names = excludedRows.slice(0, 5).map((e) => e.name).filter(Boolean);
+    lines.push(`${n(excludedTotal)} ${excludedTotal === 1 ? "company was" : "companies were"} left out by your organisation's exclusion list${names.length ? `: ${names.join(", ")}${excludedTotal > names.length ? ` and ${n(excludedTotal - names.length)} more` : ""}` : ""}.`);
+  }
+  return lines;
+}
+
+// One dialog after a save: what went into the list, anything left out or hidden, and the choice to open the list or carry on.
+export async function offerLists(list, count, { created = true, notes = [] } = {}) {
   const n = typeof count === "number" ? count : list?.count;
   const what = typeof n === "number" ? ` with ${n.toLocaleString()} ${n === 1 ? "company" : "companies"}` : "";
+  const first = `${created ? "It is saved" : "The list now holds " + (typeof list?.count === "number" ? list.count.toLocaleString() + " " + (list.count === 1 ? "company" : "companies") : "them")}${created ? what : ""}.`;
   const go = await askConfirm({
     title: created ? `Your list "${list?.name || "New list"}" is made` : `Saved to your list "${list?.name || "list"}"`,
-    body: `${created ? "It is saved" : "The list now holds " + (typeof list?.count === "number" ? list.count.toLocaleString() + " " + (list.count === 1 ? "company" : "companies") : "them")}${created ? what : ""}. Do you want to go to the Lists window, or keep working where you are?`,
+    body: [first, ...notes, "Do you want to go to the Lists window, or keep working where you are?"].join("\n\n"),
     confirm: "Go to Lists",
     cancel: "Keep working here",
   });
@@ -38,10 +54,12 @@ export async function offerLists(list, count, { created = true } = {}) {
   return true;
 }
 
-// After any save or import: say what the exclusion list left out, then offer the list.
+// After any save or import: ONE dialog. With a list to offer it also carries what was left out or hidden; with none, it is a single notice.
 export async function offerIfNew(r, extra = 0) {
-  if (r?.excluded_total) await askExcluded({ excluded: r.excluded || [], total: r.excluded_total });
-  return offersList(r) ? offerLists(r.list, undefined, { created: isNewList(r, extra) }) : false;
+  const notes = importNotes({ excludedTotal: r?.excluded_total, excludedRows: r?.excluded, outside: r?.outside ?? r?.outside_access, rows: r?.rows, areas: r?.areas });
+  if (offersList(r)) return offerLists(r.list, undefined, { created: isNewList(r, extra), notes });
+  if (notes.length) await askConfirm({ title: "Saved, with a note", body: notes.join("\n\n"), confirm: "OK, I understand", notice: true });
+  return false;
 }
 
 // Shown in the middle of the screen after an import that brought in companies from places this person is not allowed to see.

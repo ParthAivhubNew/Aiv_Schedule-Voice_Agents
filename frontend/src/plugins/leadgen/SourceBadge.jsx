@@ -4,6 +4,7 @@ import { C } from "../../tokens";
 import { Tooltip } from "../../app/ui";
 import { describeSources } from "./sourceBadgeLogic";
 import { GoogleG } from "./SourceMark";
+import { ApolloLogo } from "./ConnectorLogos";
 
 const ICONS = { register: Landmark, website: Globe, user: User, import: FileUp, web: Search, check: Phone, google_places: MapPin, apollo: Database, research: BookOpen, licensed: BadgeCheck, scrape: Code2, record: FileText };
 
@@ -43,7 +44,7 @@ export function SourceBadge({ account, defaultOpen = false }) {
               {d.fields.map((f) => (
                 <React.Fragment key={f.field}>
                   <span style={{ color: C.slate }}>{f.field}</span>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 500 }}>{f.key === "google_places" ? <GoogleG size={12} /> : null}{f.label}</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 500 }}>{f.key === "google_places" ? <GoogleG size={12} /> : f.key === "apollo" ? <ApolloLogo size={13} /> : null}{f.label}</span>
                 </React.Fragment>
               ))}
             </div>
@@ -59,7 +60,7 @@ export function SourceBadge({ account, defaultOpen = false }) {
         const gave = d.fields.filter((f) => f.label === s.label).map((f) => f.field.toLowerCase());
         return (
           <Tooltip key={s.label} width={250} label={`${s.label}: ${gave.join(", ")}`} triggerStyle={chip}
-            trigger={s.key === "google_places" ? <GoogleG size={13} title="" /> : <Icon size={12} aria-hidden="true" />}>
+            trigger={s.key === "google_places" ? <GoogleG size={13} title="" /> : s.key === "apollo" ? <ApolloLogo size={14} /> : <Icon size={12} aria-hidden="true" />}>
             <div style={{ fontWeight: 600, marginBottom: 2 }}>{s.label}</div>
             <div style={{ color: C.slate, marginBottom: 4 }}>Gave us the {gave.join(" and ")}.</div>
             <div>{ABOUT[s.key] || "Recorded as the source for this detail."}</div>
