@@ -8,6 +8,7 @@ import { useCallDialog } from "../CallFlow";
 import { useConnection } from "../../../hooks/useConnections";
 import { announceCreditsChanged } from "../CreditsChip";
 import { asAccount } from "./findLogic";
+import { numbersToCheck } from "../phoneNumbers";
 
 // Find Leads contact actions: free reveals, one-click web look-ups for a missing website or phone, calling, and Enrich contact for many companies. Moved out of FindLeadsSearch unchanged; it takes what it uses and returns what the screen uses.
 export function useContactActions({ setCompanies, setOpenCo, store, tab, view }) {
@@ -88,10 +89,13 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
   // What each enriched row is doing, so it can be coloured and stay where it is: "enriching" while the check runs, then "problem" for a company
   // that has ended (dissolved) or "done" once it has been checked.
   const rowStates = {};
+  const newOn = {}; // row on screen -> the details Enrich filled in from blank ("website", "phone", "email"), shown with a NEW tag
   const runningNow = contactCheck.job?.status === "running";
   for (const [savedId, rowId] of Object.entries(marked)) {
     const a = store.accounts.find((x) => x.id === savedId);
     rowStates[rowId] = a?.verification?.verdict === "problem" ? "problem" : locked.has(savedId) && runningNow ? "enriching" : "done";
+    const filled = (a?.found?.filled || []).map((f) => f.field);
+    if (filled.length) newOn[rowId] = filled;
   }
   // When an Enrich run ends and the saved companies are reloaded, the rows on screen take what was found: before this they kept showing their old, empty values.
   useEffect(() => {
@@ -131,6 +135,28 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
       setPreparing(false);
     }
   };
+  // Check TPS/CTPS for the ticked companies: the ones not saved yet are saved to Unsorted first, so each result stays with its company.
+  const [tpsNumbers, setTpsNumbers] = useState(null);
+  const openTps = async (list) => {
+    if (!list.some((c) => c.phone)) { store.toast("None of the ticked companies has a phone number yet. Use Enrich contact first."); return; }
+    const savedOf = (c, pool) => pool.find((a) => (a.business_record_id && a.business_record_id === c.id) || (domainOf(c.website) && a.domain === domainOf(c.website)) || a.name.toLowerCase() === String(c.name || "").toLowerCase());
+    setPreparing(true);
+    try {
+      const missing = list.filter((c) => c.phone && !savedOf(c, store.accounts));
+      let fresh = [];
+      if (missing.length) {
+        const r = await store.save(missing.map(asAccount), "Unsorted", { quiet: true });
+        if (!r) return;
+        fresh = r.accounts || [];
+      }
+      const pool = [...fresh, ...store.accounts];
+      const numbers = numbersToCheck(list.map((c) => savedOf(c, pool)).filter(Boolean));
+      if (numbers.length) setTpsNumbers(numbers);
+      else store.toast("Couldn't get these numbers ready. Try again.");
+    } finally {
+      setPreparing(false);
+    }
+  };
   const callAll = async (list) => {
     const withPhone = list.filter((c) => c.phone);
     if (!withPhone.length) { store.toast("None of these companies has a phone number yet."); return; }
@@ -148,5 +174,5 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
     if (rows.length) call.open({ kind: "selected", ids: [...new Set(rows.map((r) => r.id))], name: `${rows.length.toLocaleString()} ${rows.length === 1 ? "company" : "companies"} from your search` });
     else store.toast("Couldn't save these companies for calling. Try again.");
   };
-  return { rowStates, applyCompany, call, callAll, callOne, canCall, checking, lastRun, setLastRun, contactCheck, findSite, getContacts, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
+  return { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, lastRun, setLastRun, contactCheck, findSite, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
 }

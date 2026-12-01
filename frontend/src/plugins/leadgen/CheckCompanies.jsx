@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Spinner, TopBar } from "../../app/Loader";
-import { AlertTriangle, Check, Database, Globe, Mail, Phone, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, Database, Globe, Mail, Minimize2, Pause, Phone, Play, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
 import { ApolloLogo, CompaniesHouseLogo, WebCrawlerLogo } from "./ConnectorLogos";
 import { Logo as ConnectorLogo } from "./ConnectorsView";
 import { GoogleG } from "./SourceMark";
@@ -313,7 +313,6 @@ export function useCompanyCheck({ onToast, reload }) {
     const r = await api.startCompanyCheck(body);
     setJob(r.job);
     api.latestCompanyCheck().then((l) => setLocked(l.locked_ids)).catch(() => {});
-    latest.current.onToast("Started. You can keep using the app. Companies in the check can be edited but not deleted until it ends.");
     announceCreditsChanged(); // the credits it holds show straight away
     return r.job;
   };
@@ -578,6 +577,310 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNoth
       </div>
       {job.status === "stalled" ? <div style={{ ...muted, color: C.red }}>The check stopped (the server restarted). Companies already checked keep their results; credits held for the rest are given back.</div> : null}
       {job.error ? <div role="alert" style={{ ...muted, color: C.red }}>{job.error}</div> : null}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- the run, in its own window
+// After Start the same window shows the run: a ring and a bar, what has been found so far, each data source ticking off, and each find
+// as it arrives with the source that gave it. "Run in background" folds it into a small pill at the foot of the screen; the pill opens
+// it again. The server adds each company's finds to job.found as it finishes, so the counts move while the run goes.
+
+const FIND_WORDS = { email: ["Emails", "email"], phone: ["Phones", "phone"], website: ["Websites", "website"] };
+const NEW_WORDS = { email: "email", phone: "phone", website: "website", contact_name: "contact", linkedin_url: "LinkedIn" };
+const CHECK_WORDS = { email: "Email", phone: "Phone", website: "Website" };
+const GOOD = ["ok", "verified", "live", "found"];
+
+// One line per company once it is done: what is new (green, with who gave it) and what was confirmed about what it already had.
+function RunResults({ results, limit = 8 }) {
+  return (
+    <div style={{ display: "grid", gap: 2 }}>
+      {results.slice(0, limit).map((r) => {
+        const v = VERDICTS[r.verdict] || VERDICTS.unclear;
+        const checks = Object.entries(r.checks || {});
+        return (
+          <div key={r.id} className="cr-feed-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 3, padding: "8px 0", borderBottom: `1px solid ${C.borderLight}` }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, background: v.color, flex: "none" }} />
+              <b style={{ fontWeight: 600, color: C.ink, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.contact && r.contact !== r.name ? `${r.contact} · ${r.name}` : r.name}</b>
+              <span style={{ fontSize: 12, fontWeight: 600, color: v.color, background: v.bg, borderRadius: 999, padding: "1px 8px", flex: "none" }}>{v.label}</span>
+            </div>
+            {(r.new || []).length ? (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, paddingLeft: 16 }}>
+                {r.new.map((f) => (
+                  <span key={f.field} title={f.source ? `Found by ${f.source}` : undefined} style={{ fontSize: 12.5, color: "#14532D", background: "#DCFCE7", borderRadius: 6, padding: "2px 8px", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <b style={{ fontWeight: 600 }}>New {NEW_WORDS[f.field] || f.field}</b> {f.value}{f.source ? <span style={{ color: "#166534" }}> · {f.source}</span> : null}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {checks.length ? (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 12px", paddingLeft: 16, fontSize: 12.5, color: C.slate }}>
+                {checks.map(([k, c]) => (
+                  <span key={k} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    {GOOD.includes(c.state) ? <Check size={12} color="#15803D" aria-hidden="true" /> : <AlertTriangle size={12} color="#B45309" aria-hidden="true" />}
+                    {CHECK_WORDS[k]}: {c.note}
+                  </span>
+                ))}
+              </div>
+            ) : !(r.new || []).length && r.note ? <div style={{ paddingLeft: 16, fontSize: 12.5, color: C.slate }}>{r.note}</div> : null}
+          </div>
+        );
+      })}
+      {results.length > limit ? <div style={{ ...muted, fontSize: 12.5, paddingTop: 6 }}>And {(results.length - limit).toLocaleString()} more.</div> : null}
+    </div>
+  );
+}
+
+// What the run has found so far: a count per kind, and the finds (each with its company and the source that gave it). The server's
+// per-company results (job.results: each detail that was blank and is filled now) are the full picture; job.found, the finders'
+// own answers, is what older runs have.
+export function runFinds(job) {
+  const counts = { email: 0, phone: 0, website: 0 };
+  const feed = [];
+  if (job?.results) {
+    for (const c of [...job.results].reverse()) {
+      for (const f of c.new || []) {
+        if (counts[f.field] !== undefined) counts[f.field] += 1;
+        feed.push({ key: `${c.id}:${f.field}:${f.value}`, company: c.name, field: f.field, value: f.value, source: f.source || "Our records" });
+      }
+    }
+    return { counts, feed };
+  }
+  for (const c of job?.found || []) {
+    for (const f of c.findings || []) {
+      if (counts[f.field] !== undefined) counts[f.field] += 1;
+      feed.push({ key: `${c.id}:${f.field}:${f.value}`, company: c.name, field: f.field, value: f.value, source: f.source });
+    }
+  }
+  return { counts, feed };
+}
+
+// "about 2 min left", once a few companies have been through (before that any guess is noise).
+export function runEta(job, now = Date.now()) {
+  if (!job || job.status !== "running" || job.pause || !job.started_at || job.done < 1) return "";
+  const started = new Date(job.started_at + (String(job.started_at).endsWith("Z") ? "" : "Z")).getTime();
+  const left = Math.max(0, Math.round(((now - started) / job.done) * (job.total - job.done) / 1000));
+  return left < 45 ? "less than a minute left" : left < 90 ? "about a minute left" : `about ${Math.round(left / 60)} min left`;
+}
+
+function Ring({ pct, done }) {
+  const r = 20, c = 2 * Math.PI * r;
+  return (
+    <span className="cr-ring" aria-hidden="true">
+      <svg width="52" height="52" viewBox="0 0 52 52">
+        <circle cx="26" cy="26" r={r} fill="none" stroke="var(--ui-accent-soft, #EEF2FE)" strokeWidth="5" />
+        <circle cx="26" cy="26" r={r} fill="none" stroke={done ? "#15803D" : "var(--ui-accent, #3457D5)"} strokeWidth="5" strokeLinecap="round"
+          strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} transform="rotate(-90 26 26)" style={{ transition: "stroke-dashoffset .5s ease" }} />
+      </svg>
+      <span className="cr-ring-num">{done ? <Check size={18} /> : `${pct}%`}</span>
+    </span>
+  );
+}
+
+const RUN_CSS = `
+.cr-ring{position:relative;width:52px;height:52px;flex:none;display:inline-flex}
+.cr-ring-num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:600 12.5px ${FONT_BODY};color:${C.ink}}
+.cr-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cr-tile{background:${C.paperSoft};border-radius:10px;padding:10px 12px}
+.cr-tile b{display:block;font:700 22px ${FONT_BODY};color:${C.ink};font-variant-numeric:tabular-nums}
+.cr-tile b.cr-bump{animation:cr-bump .5s ease}
+.cr-step{display:flex;align-items:center;gap:10px;padding:7px 0;min-width:0}
+.cr-step[data-state=waiting],.cr-step[data-state=skipped]{opacity:.55}
+.cr-feed-row{display:flex;gap:8px;align-items:baseline;padding:5px 0;font:13px ${FONT_BODY};color:${C.textInk};min-width:0;animation:cr-in .45s ease}
+.cr-pill{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:900;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;
+  background:#fff;border:1px solid ${C.border};border-radius:999px;box-shadow:0 10px 30px rgba(15,18,28,.16);font:13px ${FONT_BODY};color:${C.ink};cursor:pointer;animation:cr-in .3s ease}
+.cr-pill:hover{border-color:${C.cobalt}}
+.cr-pill-bar{width:90px;height:5px;border-radius:3px;background:var(--ui-accent-soft,#EEF2FE);overflow:hidden}
+.cr-pill-bar>i{display:block;height:100%;background:var(--ui-accent,#3457D5);transition:width .4s}
+@keyframes cr-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.cr-pill{animation-name:cr-pill-in}
+@keyframes cr-pill-in{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes cr-bump{0%{transform:scale(1)}40%{transform:scale(1.18);color:#15803D}100%{transform:scale(1)}}
+@media (prefers-reduced-motion: reduce){.cr-feed-row,.cr-pill,.cr-tile b.cr-bump{animation:none}}
+`;
+
+function Tile({ label, n }) {
+  const last = useRef(n);
+  const [bump, setBump] = useState(false);
+  useEffect(() => {
+    if (n > last.current) { setBump(true); const t = setTimeout(() => setBump(false), 520); last.current = n; return () => clearTimeout(t); }
+    last.current = n;
+    return undefined;
+  }, [n]);
+  return <div className="cr-tile"><span style={{ ...muted, fontSize: 12 }}>{label} found</span><b className={bump ? "cr-bump" : undefined}>{n.toLocaleString()}</b></div>;
+}
+
+function RunSteps({ job }) {
+  const seen = useRef(new Set());
+  const idRef = useRef(job.job_id);
+  if (idRef.current !== job.job_id) { idRef.current = job.job_id; seen.current = new Set(); }
+  const states = sourceStates(job, seen.current);
+  const at = {}; // which company each source is busy with right now
+  (job.now || []).forEach((n) => String(n.source || "").split(",").filter(Boolean).forEach((k) => { at[k] = n.contact && n.contact !== n.name ? `${n.contact} · ${n.name}` : n.name; }));
+  return (
+    <div aria-live="polite">
+      {(job.sources || []).map((s) => {
+        const st = states[s.key] || { state: "waiting" };
+        const Logo = SOURCE_LOGOS[s.key] || plain(Search);
+        return (
+          <div key={s.key} className="cr-step" data-state={st.state}>
+            <Logo size={24} />
+            <span style={{ ...text, fontSize: 13.5, fontWeight: st.state === "on" ? 600 : 500, color: st.state === "on" ? C.cobalt : C.ink, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {s.label}{(s.providers || []).includes("apollo") ? <span style={{ ...muted, fontSize: 12 }}> · with Apollo</span> : null}
+            </span>
+            <span style={{ ...muted, fontSize: 12.5, display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "55%", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
+              {st.state === "on" ? <><Spinner size={12} /> {at[s.key] ? `Checking ${at[s.key]}` : "Searching now"}</>
+                : st.state === "done" ? <><Check size={14} color="#15803D" /> {st.n ? `Done · ${st.n.toLocaleString()} ${st.n === 1 ? "company" : "companies"}` : "Done"}</>
+                : st.state === "skipped" ? "Not needed" : "Waiting"}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function RunFeed({ feed, running, now }) {
+  if (!feed.length) {
+    const first = (now || [])[0];
+    return <div style={{ ...muted, fontSize: 12.5, padding: "4px 0" }}>{running ? (first ? `${first.step || "Working"} for ${first.name}…` : "Getting the first company ready…") : "Nothing new was found for these companies. Nothing was charged for them."}</div>;
+  }
+  return (
+    <div>
+      {feed.slice(-5).reverse().map((f) => (
+        <div key={f.key} className="cr-feed-row">
+          <span style={{ color: "#15803D", fontWeight: 600, flex: "none" }}>+ {(FIND_WORDS[f.field] || [f.field, f.field])[1]}</span>
+          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><b style={{ fontWeight: 600 }}>{f.value}</b> <span style={{ color: C.slate }}>· {f.company}</span></span>
+          <span style={{ ...muted, fontSize: 12, flex: "none", display: "inline-flex", alignItems: "center", gap: 4 }}><SourceLogo s={sourceBits(f.source)} size={13} /> {f.source}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// The run window and its pill. openSignal: a number the screen moves on when a run is started, which opens the window.
+export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, onFilter, onNothing, onRecheck, pendingCount = 0, onShowCompanies }) {
+  const { job } = check;
+  const [open, setOpen] = useState(false);
+  const [, tick] = useState(0);
+  useEffect(() => { if (openSignal) setOpen(true); }, [openSignal]);
+  const running = job?.status === "running";
+  useEffect(() => { // the time left moves on between polls
+    if (!running) return undefined;
+    const t = setInterval(() => tick((n) => n + 1), 5000);
+    return () => clearInterval(t);
+  }, [running]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  if (!job) return null;
+  const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
+  const { counts, feed } = runFinds(job);
+  const foundAll = counts.email + counts.phone + counts.website;
+  const eta = runEta(job);
+  const n = (v, one, many) => `${v.toLocaleString()} ${v === 1 ? one : many}`;
+  const ended = !running;
+  const head = running
+    ? (job.pause ? `Paused at ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : `${title} ${n(job.total, "company", "companies")}`)
+    : job.status === "done" ? `Finished ${n(job.done, "company", "companies")}` : job.status === "cancelled" ? `Cancelled after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : `Stopped after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`;
+  const sub = running
+    ? (job.pause ? "Nothing more is spent until you resume." : [`${job.done.toLocaleString()} of ${job.total.toLocaleString()} done`, eta].filter(Boolean).join(" · "))
+    : foundAll ? `Found ${n(foundAll, "new detail", "new details")}.` : (job.results || []).some((r) => Object.keys(r.checks || {}).length)
+      ? "Nothing new to add: the details they already had were checked." : "Nothing new was found.";
+  const verdicts = VERDICT_ORDER.filter((k) => job.counts?.[k]);
+
+  if (!open) {
+    return (
+      <>
+        <style>{RUN_CSS}</style>
+        <div className="cr-pill" role="button" tabIndex={0} aria-label={`${head}. Open to see progress`} onClick={() => setOpen(true)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(true)}>
+          {running && !job.pause ? <Spinner size={14} /> : ended ? <Check size={15} color="#15803D" /> : <Pause size={14} />}
+          <span style={{ fontWeight: 600 }}>{running ? `${title} · ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : head}</span>
+          {running ? <span className="cr-pill-bar" aria-hidden="true"><i style={{ width: `${Math.max(pct, 4)}%` }} /></span> : null}
+          {foundAll ? <span style={{ color: "#15803D", fontWeight: 600 }}>{n(foundAll, "find", "finds")}</span> : null}
+          {ended ? <button type="button" className="ui-icon-btn" aria-label="Dismiss" onClick={(e) => { e.stopPropagation(); check.dismiss(); }}><X size={14} /></button> : null}
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <div onClick={() => setOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(15,18,28,0.45)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <style>{RUN_CSS}</style>
+      <div role="dialog" aria-label={head} onClick={(e) => e.stopPropagation()} className="ui-card"
+        style={{ width: "min(100%, 540px)", maxHeight: "calc(100vh - 32px)", overflowY: "auto", padding: 20, display: "flex", flexDirection: "column", gap: 14, position: "relative" }}>
+        {running && !job.pause ? <TopBar /> : null}
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <Ring pct={pct} done={ended && job.status === "done"} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink }}>{head}</div>
+            <div style={{ ...muted, fontSize: 12.5 }}>{sub}</div>
+          </div>
+          <button type="button" className="ui-icon-btn" aria-label={running ? "Run in background" : "Close"} title={running ? "Keep it running and close this window" : "Close"} onClick={() => setOpen(false)}>
+            {running ? <Minimize2 size={16} /> : <X size={18} />}
+          </button>
+        </div>
+        <div role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 6, borderRadius: 3, background: "var(--ui-accent-soft, #EEF2FE)", overflow: "hidden" }}>
+          <div style={{ width: `${Math.max(pct, 3)}%`, height: "100%", borderRadius: 3, background: ended ? "#15803D" : "var(--ui-accent, #3457D5)", transition: "width .4s" }} />
+        </div>
+        <div className="cr-tiles">
+          {Object.entries(FIND_WORDS).map(([k, [label]]) => <Tile key={k} label={label} n={counts[k]} />)}
+        </div>
+        {(job.sources || []).length ? (
+          <div>
+            <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".05em" }}>{ended ? "Checked against" : "Checking against"} {n(job.sources.length, "source", "sources")}</div>
+            <RunSteps job={job} />
+          </div>
+        ) : null}
+        <div style={{ borderTop: `1px solid ${C.borderLight}`, paddingTop: 10 }}>
+          <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 2 }}>
+            {(job.results || []).length ? `Company by company · ${n(job.results.length, "done", "done")}` : running ? "Latest finds" : "What was found"}
+          </div>
+          {(job.results || []).length ? <RunResults results={job.results} /> : <RunFeed feed={feed} running={running && !job.pause} now={job.now} />}
+        </div>
+        {ended && (verdicts.length || job.nothing_new) ? (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {verdicts.map((k) => (
+              <button key={k} type="button" disabled={!onFilter} onClick={() => { setOpen(false); onFilter?.(k); }} title={onFilter ? `Show ${VERDICTS[k].label.toLowerCase()} companies` : undefined}
+                style={{ ...text, border: "none", cursor: onFilter ? "pointer" : "default", fontSize: 12.5, fontWeight: 600, padding: "3px 10px", borderRadius: 999, background: VERDICTS[k].bg, color: VERDICTS[k].color }}>
+                {VERDICTS[k].label} {job.counts[k]}
+              </button>
+            ))}
+            {job.nothing_new ? (
+              <button type="button" disabled={!onNothing} onClick={() => { setOpen(false); onNothing?.(); }}
+                style={{ ...text, border: "none", cursor: onNothing ? "pointer" : "default", fontSize: 12.5, fontWeight: 600, padding: "3px 10px", borderRadius: 999, background: C.paperSoft, color: C.slate }}>
+                Nothing new {job.nothing_new.toLocaleString()}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {job.status === "stalled" ? <div style={{ ...muted, color: C.red }}>The run stopped (the server restarted). Finished companies keep their results; credits held for the rest are given back.</div> : null}
+        {job.error ? <div role="alert" style={{ ...muted, color: C.red }}>{job.error}</div> : null}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: `1px solid ${C.borderLight}`, paddingTop: 12 }}>
+          <span style={{ ...muted, fontSize: 12.5, marginRight: "auto" }}>
+            {running ? "Charged only for finds. Unused credits are given back." : job.charged ? (job.charged.total ? `${n(job.charged.total, "credit", "credits")} used` : "No credits used") : ""}
+          </span>
+          {onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Pick more data sources. They run on the same companies" onClick={() => { setOpen(false); onMore(job); }}>+ Data sources</button> : null}
+          {!running && pendingCount > 0 && onRecheck ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => { setOpen(false); onRecheck(); }}><RefreshCw size={13} /> Re-check {pendingCount} pending</button> : null}
+          {running ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Stop now. Finished companies keep their results, and unused credits are given back" onClick={check.cancel}>Cancel</button> : null}
+          {running ? (
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={job.pause ? check.resume : check.pause}>
+              {job.pause ? <><Play size={13} /> Resume</> : <><Pause size={13} /> Pause</>}
+            </button>
+          ) : null}
+          {onShowCompanies && (job.results || []).length ? (
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Open these companies in Lists, Companies, with what was found and checked for each"
+              onClick={() => { setOpen(false); onShowCompanies(job.results.map((r) => r.id), job); }}>See these companies</button>
+          ) : null}
+          {running
+            ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Keep it running and carry on working. It shows at the foot of the screen" onClick={() => setOpen(false)}>Run in background</button>
+            : <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={() => { setOpen(false); check.dismiss(); }}>Done</button>}
+        </div>
+      </div>
     </div>
   );
 }

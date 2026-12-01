@@ -18,7 +18,7 @@ import { useCallDialog } from "./CallFlow";
 import { LOCK_TIP, useLocked } from "./CheckCompanies";
 import { askConfirm, askText } from "./Dialogs";
 import { offerLists } from "./listOffer";
-import { AdminBar, GiveListDialog, PeoplePanel, PersonSelect, SortHead } from "./ListsAdmin";
+import { AdminBar, GiveListDialog, PersonSelect, SortHead } from "./ListsAdmin";
 import { filterLists, groupByPerson, peopleOf, personLine, sortLists } from "./listsAdminLogic";
 import { ConsentDeclaration } from "./ConsentDeclaration";
 
@@ -362,11 +362,9 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         if (!admin) return table;
         return (
           <div className="lad">
-            <PeoplePanel people={people} total={mine.length} person={person} onPick={setPerson} />
             <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
-              <PersonSelect people={people} total={mine.length} person={person} onPick={setPerson} />
               {who ? <div style={{ ...text, fontSize: 14, fontWeight: 600, color: C.ink }}>{person === "me" ? "Your lists" : `${who.label}'s lists`} · {who.lists} · {who.companies.toLocaleString("en-GB")} companies <button type="button" className="ui-link" style={{ fontWeight: 500, marginLeft: 6 }} onClick={() => setPerson("all")}>Show everyone</button></div> : null}
-              <AdminBar q={find} onQ={setFind} sort={sort} onSort={setSort} group={grouped} onGroup={setGrouped} />
+              <AdminBar lead={<PersonSelect people={people} total={mine.length} person={person} onPick={setPerson} />} q={find} onQ={setFind} sort={sort} onSort={setSort} group={grouped} onGroup={setGrouped} />
               {table}
             </div>
           </div>

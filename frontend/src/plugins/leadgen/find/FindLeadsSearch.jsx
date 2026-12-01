@@ -1,5 +1,7 @@
 import { detailMissing, hiddenNow, isLate, searchKey, skipRepeat } from "../searchGuard";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useHeadSlot, useWideHead } from "../../../hub/headSlot";
 import { PickOptions, SOCIAL } from "../PickOptions";
 import { Spinner, TableSkeleton, TopBar } from "../../../app/Loader";
 import { Building2, Check, List, Map as MapIcon, SlidersHorizontal, Plus, RefreshCw, RotateCcw, Search, Sparkles, Star, Upload, Users, X, ArrowLeft } from "lucide-react";
@@ -60,6 +62,12 @@ const CHAT_CSS = `
 .fl-filters.ui-card{background:${C.surfaceCool};border-color:${C.border}}
 .fl-filters .fl-pin{background:${C.surfaceCool};border-bottom-color:${C.lineStrong}}
 .fl-main{flex:1 1 560px;min-width:0}
+.app-head-slot .fl-toolbar{gap:8px;flex-wrap:nowrap;width:100%;margin-left:14px}
+.app-head-slot .fl-toolbar .ui-btn{height:36px !important}
+.app-head-slot .search-field{height:36px !important}
+[data-wf-anchor]:has(.app-head-slot .fl-toolbar) .acct-bar > .hide-xs{min-width:0 !important}
+[data-wf-anchor]:has(.app-head-slot .fl-toolbar) .acct-bar > .hide-xs > span{display:none}
+.app-page.fl-fit{padding-top:14px !important}
 @media (max-width:820px){.fl-filters{flex-basis:100%;position:static;max-height:none}}
 .fl-bar{position:absolute;top:0;left:0;right:0;height:3px;overflow:hidden;z-index:5;background:var(--ui-accent-soft,#EEF2FE)}
 .fl-bar::after{content:"";position:absolute;top:0;bottom:0;width:35%;background:var(--ui-accent,#3457D5);animation:flBar 1s ease-in-out infinite}
@@ -540,7 +548,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   };
 
   const pinCount = companies.filter((c) => points[c.id]).length;
-  const { rowStates, applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ setCompanies, setOpenCo, store, tab, view });
+  const { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ setCompanies, setOpenCo, store, tab, view });
   // Favourites are an ordinary list called Favourites, so they can be enriched and emailed like any other.
   const { isFavourite } = useFavourites({ listsStore, store });
   const statusOf = (c) => ({ saved: isSaved(c), favourite: isFavourite(c) });
@@ -583,7 +591,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   // What a closed group shows under its name: its values as chips, each removing just that value.
   const chipsFor = (k) => summaryChips(k, form, sicLabels).map((c) => ({ id: c.id, text: c.text, onRemove: () => setForm((f) => ({ ...f, ...c.patch(f) })) }));
   companies.forEach((c) => cardsById.current.set(c.id, c));
-  const { bulkSave, pickedRows, selectAllMatching, selectReach, selectedWord } = useSelectionActions({ cardsById, companies, excludedRef, inArea, lastQuery, runId, sel, selKeyRef, setSelecting, store, total });
+  const { bulkSave, pickedRows, selectAllMatching, selectReach, selectedWord } = useSelectionActions({ cardsById, companies, excludedRef, inArea, lastQuery, runId, sel, selKeyRef, setSelecting, store, total, capped });
   const field = { display: "flex", flexDirection: "column", gap: 4, flex: "1 1 0", minWidth: 0 };
   const label = { ...text, fontSize: 12, fontWeight: 600, color: C.slate };
   const check = (k, t) => (
@@ -617,6 +625,10 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       ) : null}
     </>
   );
+  // On a wide screen the search, Filters and Saved searches sit in the top bar beside the page's name (hub/headSlot), not in a band of their own.
+  const headSlot = useHeadSlot();
+  const wideHead = useWideHead();
+  const portalTo = (node) => (headSlot && wideHead ? createPortal(node, headSlot) : node);
   const more = [
     onImport ? { id: "import", label: "Import a spreadsheet", icon: Upload, title: "Import a spreadsheet of customer records", onClick: onImport } : null,
     { id: "reset", label: "Clear and start again", icon: RotateCcw, title: "Clear every filter, the drawn area and the results", onClick: resetSearch },
@@ -644,6 +656,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
         panes={[{ id: "chat", label: "Search" }, { id: "results", label: "Results", badge: searched && total ? total.toLocaleString() : "" }]} />
       <style>{CHAT_CSS}</style>
       <>
+      {portalTo(
       <div className="fl-toolbar" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
         <button type="button" className="ui-btn ui-btn--secondary hide-mobile" style={{ height: 40 }} aria-expanded={filtersShown} title="Filter by trade, place, size and more" onClick={toggleFilters}>
           <SlidersHorizontal size={15} /> Filters{filterCount ? <span className="fl-count">{filterCount}</span> : null}
@@ -653,7 +666,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
         </form>
         {tab === "companies" ? <SavedSearches filters={formToFilters(form)} hasFilters={Object.keys(formToFilters(form)).some((k) => ["keyword", "sector", "sic_codes", "industry_types", "towns", "postcode_prefixes", "name_contains", "near", "signals"].includes(k))} onApply={applySaved} icpFilters={icp.isSet ? icp.filters : null} /> : null}
         {showResults || firstLoad ? null : lookFor}
-      </div>
+      </div>)}
       {activeChips.length ? (
         <div className="fl-chips hide-mobile" aria-label="Filters in use">
           {activeChips.map((c) => (
@@ -714,7 +727,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave }} contacts={{ rowStates, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
       </div>
       </div>

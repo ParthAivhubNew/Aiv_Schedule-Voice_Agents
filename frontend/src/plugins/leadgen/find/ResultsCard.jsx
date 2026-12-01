@@ -2,7 +2,10 @@ import React from "react";
 import { Spinner, TopBar } from "../../../app/Loader";
 import { List, Map as MapIcon, Plus, ShieldCheck, Star, Users, X } from "lucide-react";
 import { C } from "../../../tokens";
-import { CheckDialog, CheckProgress } from "../CheckCompanies";
+import { CheckDialog, CheckRun } from "../CheckCompanies";
+import { TpsCheckDialog } from "../TpsCheckDialog";
+import { pendingRun } from "../openList";
+import { navigateHash } from "../../../utils/route";
 import { nameAsKeywordTown } from "../companyLogic";
 import { LeadsMap } from "../LeadsMap";
 import { PAGE_SIZES, amountChoices, typedAmount } from "../drawShape";
@@ -24,11 +27,12 @@ export function ResultsCard({
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave },
-  contacts: { rowStates, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
+  contacts: { store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
   onSetIcp,
   controls,
   more,
 }) {
+  const [runShown, setRunShown] = React.useState(0); // moves on at each Start, which opens the run window
   return (
     <div className="ui-card fl-card" data-map={view === "map" ? "true" : undefined} style={{ overflow: "hidden", position: "relative" }}>
       <TopBar show={busy} />
@@ -47,10 +51,17 @@ export function ResultsCard({
           </span>
         </div>
       ) : null}
-      {/* Plan 13, step 6: two calm rows instead of one that wraps. First what you're looking at and how (Companies / People,
-          List / Map) with the view tools on the right; then the count, as tabs. */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: `1px solid ${C.borderLight}`, flexWrap: "wrap" }}>
+      {/* One row: what you're looking at (Companies / People, List / Map), the count as tabs, and the view tools on the right. */}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 12px", minHeight: 48, boxSizing: "border-box", borderBottom: `1px solid ${C.border}`, flexWrap: "wrap" }}>
         {controls}
+        <span aria-hidden="true" style={{ width: 1, height: 22, background: C.border, margin: "0 4px" }} />
+        <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.ink, display: "flex", alignItems: "center", minWidth: 0 }}>
+          {areaPending ? (areaStep.phase === "counting" ? "Looking at your area…" : "Your area is ready") : tab === "people" ? (
+            <>{people.length.toLocaleString()} {people.length === 1 ? "person" : "people"} <span style={{ fontWeight: 400, color: C.slate }}>&nbsp;· at {peopleTotal.toLocaleString()}{capped ? "+" : ""} {peopleTotal === 1 ? "company" : "companies"}</span></>
+          ) : searched && !area ? (
+            <CountTiles total={total} capped={capped} saved={savedTotal} filter={form.saved} onPick={(v) => pickSaved(form.saved === v ? "" : v)} busy={busy} />
+          ) : null}
+        </div>
         {tab === "companies" && !icp.loading && !icp.isSet && onSetIcp ? <IcpPrompt onSet={onSetIcp} compact /> : null}
         <span style={{ flex: 1 }} />
         {sort === "best" && !ranked && !area ? <span style={{ ...muted, fontSize: 12 }} title="Best match puts the companies with the most details first. It needs the register to be ranked once on the server (scripts/rank_business_records.py). Until then the newest companies come first. The Details we hold filter still works.">Newest first · ranking not run yet</span> : null}
@@ -61,15 +72,6 @@ export function ResultsCard({
             onSort={changeSort} pageSize={pageSize} pageSizes={PAGE_SIZES} onPageSize={changePageSize} />
         ) : null}
         <MoreMenu items={more} label="More: import, start again" />
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: tab === "companies" && searched && !area ? "0 14px" : "10px 14px", minHeight: 44, borderBottom: `1px solid ${C.border}` }}>
-        <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.ink }}>
-          {areaPending ? (areaStep.phase === "counting" ? "Looking at your area…" : "Your area is ready") : tab === "people" ? (
-            <>{people.length.toLocaleString()} {people.length === 1 ? "person" : "people"} <span style={{ fontWeight: 400, color: C.slate }}>· at {peopleTotal.toLocaleString()}{capped ? "+" : ""} {peopleTotal === 1 ? "company" : "companies"}</span></>
-          ) : searched && !area ? (
-            <CountTiles total={total} capped={capped} saved={savedTotal} filter={form.saved} onPick={(v) => pickSaved(form.saved === v ? "" : v)} busy={busy} />
-          ) : null}
-        </div>
       </div>
       {broadenedNote && !busy ? (
         <div role="status" style={{ ...muted, fontSize: 12.5, padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>{broadenedNote}.</div>
@@ -209,15 +211,23 @@ export function ResultsCard({
                 <ShieldCheck size={14} /> {preparing ? "Getting ready…" : `Enrich contact (${pickedRows.length.toLocaleString()})`}
               </button>
             ) : null}
+            {pickedRows.length ? (
+              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={preparing || !pickedRows.some((c) => c.phone)}
+                title="Check every phone number on the ticked companies against the TPS and CTPS registers. You see the cost first."
+                onClick={() => openTps(pickedRows)}>
+                <ShieldCheck size={14} /> Check TPS/CTPS
+              </button>
+            ) : null}
             {pickedRows.some((c) => Object.keys(c.closed || {}).length) ? (
               <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Show the website, phone and email we hold for the ticked companies. Free." onClick={() => revealMany(pickedRows)}>Reveal {pickedRows.filter((c) => Object.keys(c.closed || {}).length).length.toLocaleString()}</button>
             ) : null}
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!pickedRows.some((c) => c.phone)} title="Save them and have your AI caller phone the ones with a number" onClick={() => callAll(pickedRows)}>Call</button>
             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Hide the ticked companies from this search" onClick={() => { const n = pickedRows.length; pickedRows.forEach(removeCompany); sel.clear(); notice(`Hid ${n.toLocaleString()} ${n === 1 ? "company" : "companies"} from this search.`); }}><X size={14} /> Remove</button>
           </SelectionBar>
-          <CheckProgress check={contactCheck} pendingCount={0} onRecheck={() => {}} onFilter={() => {}}
-            onMore={(job) => lastRun && setChecking({ ids: lastRun.ids, alreadyUsed: job.selected || null })} />
-          {checking ? <CheckDialog ids={checking.ids} mode="contacts" alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastRun({ ids: b.ids }); return contactCheck.start(b); }} onClose={() => setChecking(null)} /> : null}
+          <CheckRun check={contactCheck} openSignal={runShown} title="Enriching" onShowCompanies={(ids) => { pendingRun.ids = ids; navigateHash("#/leadgen/saved_companies"); }}
+            onMore={lastRun ? (job) => setChecking({ ids: lastRun.ids, alreadyUsed: job.selected || null }) : undefined} />
+          {tpsNumbers ? <TpsCheckDialog numbers={tpsNumbers} wallet="leadgen" onClose={() => setTpsNumbers(null)} onDone={() => store.reload()} /> : null}
+          {checking ? <CheckDialog ids={checking.ids} mode="contacts" alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastRun({ ids: b.ids }); setRunShown((k) => k + 1); return contactCheck.start(b); }} onClose={() => setChecking(null)} /> : null}
           {inArea ? (
             <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 14px", borderBottom: `1px solid ${C.border}` }}>
               <MapIcon size={14} aria-hidden="true" /> <span>Showing the {companies.length.toLocaleString()} {companies.length === 1 ? "company" : "companies"} the map found.</span>
@@ -225,9 +235,9 @@ export function ResultsCard({
               <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setView("map")}>Back to the map</button>
             </div>
           ) : null}
-          <SelectAllNotice sel={sel} pageIds={companies.map((c) => c.id)} total={inArea ? companies.length : total} capped={!inArea && capped} reach={selectReach} busy={selecting} onSelectAll={selectAllMatching} />
+          <SelectAllNotice sel={sel} pageIds={companies.map((c) => c.id)} total={inArea ? companies.length : total} capped={!inArea && capped} reach={selectReach} busy={selecting} onSelectAll={selectAllMatching} quiet />
           {companies.length ? (
-            <CompaniesTable rowStates={rowStates} onGetContacts={getContacts} busy={busy} rows={companies} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
+            <CompaniesTable rowStates={rowStates} newOn={newOn} onGetContacts={getContacts} busy={busy} rows={companies} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
               showFit={icpSet} fitSorted={sort === "fit"} onSortFit={area ? undefined : () => changeSort("fit")}
               onPick={sel.toggle}
               onPickAll={() => sel.togglePage(companies.map((c) => c.id))}

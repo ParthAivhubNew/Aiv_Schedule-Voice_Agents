@@ -1,0 +1,90 @@
+import { readFileSync } from "node:fs";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { CheckRun, runEta, runFinds } from "./CheckCompanies";
+import { SelectAllNotice } from "../../components/SelectAllNotice";
+
+const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
+const JOB = {
+  job_id: "j1", status: "running", done: 1, total: 2, started_at: "2026-12-01T10:00:00", sources: [{ key: "records", label: "Our records" }, { key: "email", label: "Email address" }],
+  now: [{ id: "b", name: "Fordingbridge", step: "Asking Hunter", source: "email" }],
+  found: [{ id: "a", name: "Southern Water", findings: [{ field: "email", value: "sales@sw.co.uk", source: "Hunter" }, { field: "phone", value: "0330 303 0368", source: "Google Places" }] }],
+};
+const check = (job) => ({ job, pause() {}, resume() {}, cancel() {}, dismiss() {} });
+
+describe("Enrich contact runs in its own window", () => {
+  it("counts what has been found so far, newest last, with who found it", () => {
+    const { counts, feed } = runFinds(JOB);
+    expect(counts).toEqual({ email: 1, phone: 1, website: 0 });
+    expect(feed.map((f) => [f.field, f.value, f.source])).toEqual([["email", "sales@sw.co.uk", "Hunter"], ["phone", "0330 303 0368", "Google Places"]]);
+    expect(runFinds(null).feed).toEqual([]);
+  });
+
+  it("says how long is left only once a company is through, and never for a paused or finished run", () => {
+    const tenSecondsIn = new Date("2026-12-01T10:00:10Z").getTime();
+    expect(runEta(JOB, tenSecondsIn)).toBe("less than a minute left");
+    expect(runEta({ ...JOB, done: 0 }, tenSecondsIn)).toBe("");
+    expect(runEta({ ...JOB, pause: true }, tenSecondsIn)).toBe("");
+    expect(runEta({ ...JOB, status: "done" }, tenSecondsIn)).toBe("");
+    expect(runEta({ ...JOB, done: 1, total: 20 }, new Date("2026-12-01T10:01:00Z").getTime())).toBe("about 19 min left");
+  });
+
+  it("shows a small pill at the foot of the screen until it is opened", () => {
+    const html = renderToStaticMarkup(<CheckRun check={check(JOB)} title="Enriching" />);
+    expect(html).toContain('class="cr-pill"');
+    expect(html).toContain("Enriching · 1 of 2");
+    expect(html).toContain("2 finds");
+    expect(renderToStaticMarkup(<CheckRun check={check(null)} />)).toBe("");
+  });
+
+  it("opens the run window from Start in Find Leads and on saved Companies, in place of the panel over the list", () => {
+    const results = read("./find/ResultsCard.jsx");
+    expect(results).toContain("<CheckRun check={contactCheck} openSignal={runShown}");
+    expect(results).toContain("setRunShown((k) => k + 1); return contactCheck.start(b);");
+    expect(results).not.toContain("<CheckProgress");
+    const saved = read("./accounts/AccountsView.jsx");
+    expect(saved).toContain("<CheckRun check={check} openSignal={runShown}");
+    expect(saved).not.toContain("<CheckProgress");
+  });
+});
+
+describe("a tighter top of Find Leads", () => {
+  it("puts the search, Filters and Saved searches in the top bar on a wide screen", () => {
+    const search = read("./find/FindLeadsSearch.jsx");
+    expect(search).toContain("headSlot && wideHead ? createPortal(node, headSlot) : node");
+    expect(read("./LeadGenerationPlugin.jsx")).toContain('slot={view === "find_leads" && !isLocked}');
+    expect(read("../../hub/PluginShell.jsx")).toContain('ref={setHeadSlot} className="app-head-slot"');
+  });
+
+  it("shows the count once, on the selection bar, and the line under it only to offer selecting every match", () => {
+    const sel = { count: 2, everything: false, ids: new Set(["a", "b"]), clear() {} };
+    expect(renderToStaticMarkup(<SelectAllNotice sel={sel} pageIds={["a", "b", "c"]} total={10000} capped quiet />)).toBe("");
+    const page = renderToStaticMarkup(<SelectAllNotice sel={{ ...sel, ids: new Set(["a", "b", "c"]), count: 3 }} pageIds={["a", "b", "c"]} total={10000} quiet onSelectAll={() => {}} />);
+    expect(page).toContain("Select all 10,000");
+    expect(read("./find/useSelectionActions.js")).toContain("} selected`;");
+  });
+});
+
+describe("what a run did, company by company", () => {
+  const RESULTS = { ...JOB, status: "done", found: null, results: [
+    { id: "a2", name: "Hydro Hotel", verdict: "verified", new: [], checks: { phone: { state: "ok", note: "BT landline" } } },
+    { id: "a1", name: "Fordingbridge", verdict: "verified", new: [{ field: "email", value: "info@fb.co.uk", source: "Hunter" }, { field: "website", value: "https://fb.co.uk", source: "" }], checks: {} },
+  ] };
+
+  it("counts new details from each company's result, with who gave them", () => {
+    const { counts, feed } = runFinds(RESULTS);
+    expect(counts).toEqual({ email: 1, phone: 0, website: 1 });
+    expect(feed.map((f) => [f.company, f.field, f.source])).toEqual([["Fordingbridge", "email", "Hunter"], ["Fordingbridge", "website", "Our records"]]);
+  });
+
+  it("opens the run's companies in Lists, Companies, and tags new details in both tables", () => {
+    expect(read("./find/ResultsCard.jsx")).toContain('onShowCompanies={(ids) => { pendingRun.ids = ids; navigateHash("#/leadgen/saved_companies"); }}');
+    const saved = read("./accounts/AccountsView.jsx");
+    expect(saved).toContain("useState(takePendingRun)");
+    expect(saved).toContain(".filter((a) => !runOnly || runOnly.includes(a.id))");
+    expect(saved).toContain('{isNew(a, "website") ? <NewTag /> : null}');
+    expect(read("./FindLeadsParts.jsx").match(/\(newOn\[c\.id\] \|\| \[\]\)\.includes\("(website|phone|email)"\) \? <NewTag \/>/g)).toHaveLength(3);
+  });
+});
+

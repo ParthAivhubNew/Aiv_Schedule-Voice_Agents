@@ -6,10 +6,8 @@ import { SORTS, defaultDir } from "./listsAdminLogic";
 
 // The admin's way round everyone's lists: a People panel (a dropdown on a phone), a search box, a sort and a Group by person switch.
 const CSS = `
-.lad{display:grid;grid-template-columns:220px minmax(0,1fr);gap:14px;align-items:start}
-.lad-rail{display:block;position:sticky;top:8px}
-.lad-pick{display:none}
-@media (max-width:820px){.lad{grid-template-columns:minmax(0,1fr)}.lad-rail{display:none}.lad-pick{display:block}}
+.lad{display:block}
+.lad-pick{display:inline-flex;align-items:center;gap:6px}
 .lad-p{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border:0;border-radius:8px;background:transparent;cursor:pointer;font:500 13px ${FONT_BODY};color:${C.textInk};min-height:36px}
 .lad-p:hover{background:${C.paperSoft}}
 .lad-p[aria-pressed="true"]{background:${C.cobaltSoft};color:${C.cobaltDeep};font-weight:700}
@@ -55,8 +53,8 @@ export function PeoplePanel({ people, total, person, onPick }) {
 export function PersonSelect({ people, total, person, onPick }) {
   return (
     <label className="lad-pick" style={{ ...box, fontSize: 12.5, color: C.slate }}>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 4, marginBottom: 4 }}><Users size={13} aria-hidden="true" /> Whose lists</span>
-      <select className="ui-input" value={person} onChange={(e) => onPick(e.target.value)} style={{ width: "100%" }}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Users size={13} aria-hidden="true" /> People</span>
+      <select className="ui-input" value={person} onChange={(e) => onPick(e.target.value)} style={{ height: 36, width: "auto", minWidth: 150 }}>
         <option value="all">Everyone ({total})</option>
         {people.some((p) => p.me) ? <option value="me">Me</option> : null}
         {people.filter((p) => !p.me).map((p) => <option key={p.key} value={p.key}>{p.label} ({p.lists})</option>)}
@@ -66,10 +64,11 @@ export function PersonSelect({ people, total, person, onPick }) {
 }
 
 // Search, Group by person and Sort, in one row above the table.
-export function AdminBar({ q, onQ, sort, onSort, group, onGroup }) {
+export function AdminBar({ q, onQ, sort, onSort, group, onGroup, lead = null }) {
   const flip = () => onSort({ key: sort.key, dir: sort.dir === "asc" ? "desc" : "asc" });
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      {lead}
       <label style={{ position: "relative", flex: "1 1 200px", maxWidth: 320 }}>
         <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Search lists</span>
         <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />

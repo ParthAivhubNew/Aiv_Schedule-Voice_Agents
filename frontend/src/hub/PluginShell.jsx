@@ -13,6 +13,7 @@ import { WORKFLOWS_HEADER, useWorkflowsOpen } from "../workflows/openWorkflows";
 import { useBrand } from "../brand/BrandContext";
 import { SidebarAccountBadge } from "./SidebarAccountBadge";
 import { settingsNavItem } from "./settingsNav";
+import { setHeadSlot } from "./headSlot";
 
 export { settingsNavItem };
 
@@ -195,7 +196,7 @@ export const headerTint = (accent) => (accent ? { background: `color-mix(in srgb
 
 // The bar across the top of every app, the same as Voice's: the page's name, a short line about it, then
 // anything the page needs (children), your credits, notifications and profile (accountBar).
-export function PluginHeader({ nav, title, sub, children, accountBar, assistant = true, assistantPlugin = "leads", accent }) {
+export function PluginHeader({ nav, title, sub, children, accountBar, assistant = true, assistantPlugin = "leads", accent, slot = false }) {
   const workflows = useWorkflowsOpen();
   useEffect(() => { if (workflows) nav?.close?.(); }, [workflows]); // eslint-disable-line react-hooks/exhaustive-deps -- the phone menu closes when Workflows opens over the page
   if (workflows) [title, sub] = WORKFLOWS_HEADER;
@@ -203,7 +204,9 @@ export function PluginHeader({ nav, title, sub, children, accountBar, assistant 
     <div data-wf-anchor="" style={{ minHeight: 56, padding: "8px 16px 8px 24px", boxSizing: "border-box", borderBottom: `1px solid ${C.border}`, ...headerTint(accent), display: "flex", alignItems: "center", gap: 12, position: "relative", zIndex: 60, overflow: "visible", flexShrink: 0 }}>
       <MobileNavButton nav={nav} />
       <h1 style={{ margin: 0, fontWeight: 600, fontSize: 16, letterSpacing: "-0.01em", color: C.textInk, whiteSpace: "nowrap" }}>{title}</h1>
-      <div className="hide-mobile" style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.slate, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</div>
+      {slot && !workflows
+        ? <div ref={setHeadSlot} className="app-head-slot" style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center" }} />
+        : <div className="hide-mobile" style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.slate, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</div>}
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
         {workflows ? null : children}
         {assistant ? <GlobalAssistant plugin={assistantPlugin} /> : null}

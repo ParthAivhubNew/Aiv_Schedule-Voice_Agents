@@ -1,3 +1,4 @@
+import { NewTag } from "./accounts/accountParts";
 import React, { useEffect, useRef, useState } from "react";
 import { GridTools } from "../../components/GridTools";
 import { openPhone } from "../../utils/humanCall";
@@ -247,7 +248,7 @@ export function FilterGroup({ title, active = 0, onClear, open, onToggle, childr
   );
 }
 
-const th = { ...text, fontSize: 11.5, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", textAlign: "left", padding: "9px 12px", background: C.neutralBg, borderBottom: `1px solid ${C.border}`, position: "sticky", top: 0, zIndex: 3, whiteSpace: "nowrap" };
+const th = { ...text, fontSize: 11.5, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", textAlign: "left", padding: "7px 12px", background: C.neutralBg, borderBottom: `1px solid ${C.border}`, position: "sticky", top: 0, zIndex: 3, whiteSpace: "nowrap" };
 const td = { ...text, fontSize: 13, color: C.textInk, padding: "5px 12px", borderBottom: `1px solid ${C.borderLight}`, verticalAlign: "middle" };
 const pinned = (left, z = 2) => ({ position: "sticky", left, zIndex: z, background: C.surface });
 // Pinned by default through GridTools, so the person can unpin them and the unpin is remembered.
@@ -434,7 +435,7 @@ const ROW_CSS = `
 @media (prefers-reduced-motion:reduce){.fl-name-live,.fl-row--enriching .fl-state{animation:none}.fl-name-live{-webkit-text-fill-color:currentColor}}
 `;
 
-export function CompaniesTable({ rowStates = {}, onGetContacts, rows, picked, onPick, onPickAll, onOpen, isSaved, onSave, tiers, capped, grouped, activeId, onFindSite, onReveal, onRevealRow, lookups, busy, showFit = false, fitSorted = false, onSortFit }) {
+export function CompaniesTable({ rowStates = {}, newOn = {}, onGetContacts, rows, picked, onPick, onPickAll, onOpen, isSaved, onSave, tiers, capped, grouped, activeId, onFindSite, onReveal, onRevealRow, lookups, busy, showFit = false, fitSorted = false, onSortFit }) {
   const narrow = useNarrow();
   if (narrow) return <CompanyCards rows={rows} picked={picked} onPick={onPick} onOpen={onOpen} isSaved={isSaved} onSave={onSave} tiers={tiers} grouped={grouped} activeId={activeId} showFit={showFit} onFindSite={onFindSite} onReveal={onReveal} onGetContacts={onGetContacts} lookups={lookups} busy={busy} />;
   const allOn = rows.length > 0 && rows.every((c) => picked.has(c.id));
@@ -498,8 +499,11 @@ export function CompaniesTable({ rowStates = {}, onGetContacts, rows, picked, on
                           {c.tier === "premises_listing" ? <span title="Listed as a premises (for example a food register), not matched to a company number" style={{ ...text, fontSize: 11, color: C.slate }}>Premises listing</span> : c.tier !== "verified_registry" ? <span title="Found on the web, not read from the official registry" style={{ ...text, fontSize: 11, color: C.slate }}>Web</span> : null}
                           {grouped ? null : <ProfileBadge profile={c.profile} />}
                         </div>
-                        {c.registration_number ? <div style={{ ...muted, fontSize: 11, lineHeight: 1.25, whiteSpace: "nowrap" }}>{regNumberLabel(c.registration_number)}</div> : null}
-                        <div onClick={(e) => e.stopPropagation()} style={{ marginTop: 1 }}><SourceBadge account={c} /></div>
+                        {/* The company number and where its details came from share one line, so a row is two lines, not three. */}
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, marginTop: 1 }}>
+                          {c.registration_number ? <span style={{ ...muted, fontSize: 11, lineHeight: 1.25, whiteSpace: "nowrap" }}>{regNumberLabel(c.registration_number)}</span> : null}
+                          <span onClick={(e) => e.stopPropagation()} style={{ display: "inline-flex", minWidth: 0 }}><SourceBadge account={c} /></span>
+                        </div>
                         {c.signals?.length ? <div style={{ marginTop: 3 }}><SignalTags signals={c.signals} /></div> : null}
                       </div>
                     </div>
@@ -507,9 +511,9 @@ export function CompaniesTable({ rowStates = {}, onGetContacts, rows, picked, on
                   {showFit ? <Cell style={{ maxWidth: 240 }}><FitBadge fit={c.fit} /></Cell> : null}
                   <Cell style={{ maxWidth: 210, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={plainSector(c.industry)}>{plainSector(c.industry) || "–"}</Cell>
                   <Cell style={{ whiteSpace: "nowrap" }}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}</Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:website`}>{link(c.website) || <Reach value="" kind="website" quiet first={firstMissing(c) === "website"} onGet={() => onGetContacts?.([c])} listing={c.listing_page} web={c.confirmed_website || c.web_website} confirmed={Boolean(c.confirmed_website)} closed={(c.closed || {}).website} onOpen={() => onReveal(c, "website")} state={(lookups || {})[`${c.id}:website`]} missed={(c.missed || {}).website} onFind={() => onFindSite(c, "website")} />}<FieldMark flags={c.restricted} field="website" /></span></Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach value={c.phone} who={c.name} kind="phone" quiet first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" /></span></Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:email`}><Reach value={c.email} kind="email" quiet first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span></Cell>
+                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:website`}>{link(c.website) || <Reach value="" kind="website" quiet first={firstMissing(c) === "website"} onGet={() => onGetContacts?.([c])} listing={c.listing_page} web={c.confirmed_website || c.web_website} confirmed={Boolean(c.confirmed_website)} closed={(c.closed || {}).website} onOpen={() => onReveal(c, "website")} state={(lookups || {})[`${c.id}:website`]} missed={(c.missed || {}).website} onFind={() => onFindSite(c, "website")} />}<FieldMark flags={c.restricted} field="website" /></span>{(newOn[c.id] || []).includes("website") ? <NewTag /> : null}</Cell>
+                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach value={c.phone} who={c.name} kind="phone" quiet first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" /></span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}</Cell>
+                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:email`}><Reach value={c.email} kind="email" quiet first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>{(newOn[c.id] || []).includes("email") ? <NewTag /> : null}</Cell>
                   <Cell style={{ whiteSpace: "nowrap" }}><LinksCell c={c} onFind={onFindSite} onReveal={onReveal} lookups={lookups} /></Cell>
                   <Cell>{c.size_band && c.size_band !== "unknown" ? SIZE_LABEL[c.size_band] || c.size_band : "–"}</Cell>
                   <Cell style={{ textAlign: "right", whiteSpace: "nowrap" }}>
@@ -634,7 +638,7 @@ export function Pager({ page, size, total, capped, shown, onPage, busy, unit }) 
 export function SelectionBar({ count, label, onClear, children }) {
   if (!count) return null;
   return (
-    <div role="toolbar" aria-label="Selected companies" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "8px 14px", background: C.cobaltSoft, borderBottom: `1px solid ${C.border}` }}>
+    <div role="toolbar" aria-label="Selected companies" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "6px 12px", background: C.cobaltSoft, borderBottom: `1px solid ${C.border}` }}>
       <span style={{ ...text, fontSize: 13, fontWeight: 600, color: C.cobaltDeep }}>{label || `${count.toLocaleString()} selected`}</span>
       {children}
       <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ marginLeft: "auto" }} onClick={onClear}>Clear</button>

@@ -33,6 +33,9 @@ _STEPS = (("registry", "check_registry", "Registry check"), ("deep", "google_dee
           ("phone", "lead_phone_check", "Phone check"), ("social", "lead_social", "Social pages"))
 
 
+RESULTS_KEPT = 300  # the companies a run window lists one by one; a bigger run shows its totals and the first 300
+
+
 def _key(org_id: str, job_id: str) -> str:
     return f"checkjob:{org_id}:{job_id}"
 
@@ -254,7 +257,8 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                         return
                     batch, pending[:] = list(pending), []
                     if batch:
-                        await _save_results(batch, snapshot)
+                        # each company's outcome, newest first, for the run window and "See these companies"
+                        doc["results"] = (list(reversed(await _save_results(batch, snapshot))) + (doc.get("results") or []))[:RESULTS_KEPT]
                     cur = await _read(key)
                     if cur.get("cancel"):
                         state["cancelled"] = True
@@ -410,12 +414,37 @@ async def _find_socials(account_id: str, record_id: str) -> int:
 _WATCHED = ("name", "website", "phone", "email", "contact_name")
 
 
-async def _save_results(batch: List[tuple], snapshot: Optional[Dict[str, Dict[str, Any]]] = None) -> None:
+_NEW_FIELDS = ("website", "phone", "email", "contact_name", "linkedin_url")
+_SOURCE_WORDS = {"check": "Company website", "web": "Web research", "deep": "Google Places", "research": "Web research"}
+
+
+def company_outcome(acc: Any, was: Dict[str, Any], result: Dict[str, Any]) -> Dict[str, Any]:
+    """What one run did for one company, for the run window: each detail that was blank before and is filled now (with who gave it),
+    and what was confirmed about the details it already had (the mail server answers, the phone network knows the line, the site is up)."""
+    found_by = {f.get("field"): f.get("source") for f in result.get("findings") or []}
+    sources = getattr(acc, "field_sources", None) or {}
+    new = []
+    for f in _NEW_FIELDS:
+        now = (getattr(acc, f, "") or "").strip()
+        if now and not (was.get(f) or "").strip():
+            src = found_by.get(f) or sources.get(f) or ""
+            new.append({"field": f, "value": now, "source": _SOURCE_WORDS.get(src, src)})
+    checks = {}
+    for f in ("email", "phone", "website"):
+        part = result.get(f) or {}
+        if part.get("note") and part.get("state") not in (None, "", "unchecked", "skipped"):
+            checks[f] = {"state": part.get("state"), "note": part["note"]}
+    return {"id": acc.id, "name": acc.name or "", "contact": acc.contact_name or "", "verdict": result.get("verdict", "unclear"),
+            "note": (result.get("reasons") or [""])[0], "new": new, "checks": checks}
+
+
+async def _save_results(batch: List[tuple], snapshot: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     from app.database import AsyncSessionLocal
     from app.models.models import LeadAccount
 
     ids = [i for i, _ in batch]
     batch_spent = {i: (r.get("spent") or {}) for i, r in batch}
+    outcomes: List[Dict[str, Any]] = []
     async with AsyncSessionLocal() as db:
         rows = {a.id: a for a in (await db.execute(select(LeadAccount).where(LeadAccount.id.in_(ids)))).scalars().all()}
         for acc_id, result in batch:
@@ -444,7 +473,9 @@ async def _save_results(batch: List[tuple], snapshot: Optional[Dict[str, Dict[st
             acc.verification = result
             if result.get("record_id") and not acc.business_record_id:
                 acc.business_record_id = result["record_id"]
+            outcomes.append(company_outcome(acc, was, result))
         await db.commit()
+    return outcomes
 
 
 async def _settle(job_id: str, refs: List[str], doc: Dict[str, Any]) -> None:

@@ -5,7 +5,7 @@ import { SELECT_ALL_LIMIT, asAccount } from "./findLogic";
 import { offerIfNew } from "../listOffer";
 
 // Find Leads ticked companies: what is picked, select-all across pages, and saving the picked ones. Moved out of FindLeadsSearch unchanged; it takes what it uses and returns what the screen uses.
-export function useSelectionActions({ cardsById, companies, excludedRef, inArea, lastQuery, runId, sel, selKeyRef, setSelecting, store, total }) {
+export function useSelectionActions({ cardsById, companies, excludedRef, inArea, lastQuery, runId, sel, selKeyRef, setSelecting, store, total, capped = false }) {
   const pickedRows = [...sel.ids].map((id) => cardsById.current.get(id)).filter(Boolean);
   // A drawn area holds every company it found on screen; a normal search is resolved on the server, up to the limit.
   const selectReach = inArea ? companies.length : Math.min(total, SELECT_ALL_LIMIT);
@@ -25,7 +25,8 @@ export function useSelectionActions({ cardsById, companies, excludedRef, inArea,
       setSelecting(false);
     }
   };
-  const selectedWord = sel.everything ? `All ${sel.count.toLocaleString()} selected` : `${sel.count.toLocaleString()} selected`;
+  // "2 of 10,000+ selected": the count and what it is out of, on the selection bar itself (it used to take a second line under it).
+  const selectedWord = sel.everything ? `All ${sel.count.toLocaleString()} selected` : `${sel.count.toLocaleString()} of ${inArea ? companies.length.toLocaleString() : `${Number(total || 0).toLocaleString()}${capped ? "+" : ""}`} selected`;
   const bulkSave = async (listName) => {
     const rows = pickedRows;
     if (!rows.length) return;

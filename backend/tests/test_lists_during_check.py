@@ -125,3 +125,27 @@ async def test_two_people_at_one_company_are_two_records_and_the_same_person_is_
         assert r["added"] == 2 and r["repeats"] == 1 and r["list"]["count"] == 2
         again = (await c.post("/api/leads/accounts", json={"list_name": "People", "accounts": rows})).json()
         assert again["added"] == 0 and again["matched"] == 2
+
+
+def test_a_run_reports_what_is_new_and_what_it_confirmed_for_each_company():
+    """The run window lists each company: the details that were blank and are filled now (with who gave them), and what was confirmed about
+    the ones it already had. Fordingbridge had all three, so nothing is new and three checks are listed."""
+    from types import SimpleNamespace
+
+    from app.services import company_check_job as job
+
+    had = SimpleNamespace(id="a1", name="FORDINGBRIDGE PLC", contact_name="", website="http://www.fordingbridge.co.uk/", phone="01243 554455",
+                          email="info@fordingbridge.co.uk", linkedin_url="", field_sources={})
+    was = {"website": had.website, "phone": had.phone, "email": had.email, "contact_name": "", "linkedin_url": ""}
+    result = {"verdict": "verified", "reasons": ["Company number 02450755 matches the name on the register"],
+              "email": {"state": "ok", "note": "Format and mail server look right"}, "phone": {"state": "ok", "note": "Confirmed by the phone network: landline on BT"},
+              "website": {"state": "live", "note": "Site is up"}}
+    out = job.company_outcome(had, was, result)
+    assert out["new"] == [] and out["verdict"] == "verified"
+    assert set(out["checks"]) == {"email", "phone", "website"}
+
+    filled = SimpleNamespace(**{**had.__dict__, "email": "sales@x.co.uk", "field_sources": {"email": "check"}})
+    out = job.company_outcome(filled, {**was, "email": ""}, {**result, "findings": [{"field": "email", "value": "sales@x.co.uk", "source": "Hunter"}]})
+    assert out["new"] == [{"field": "email", "value": "sales@x.co.uk", "source": "Hunter"}]
+    out = job.company_outcome(filled, {**was, "email": ""}, result)
+    assert out["new"][0]["source"] == "Company website"  # no finder answer: the source the field was saved with, in words

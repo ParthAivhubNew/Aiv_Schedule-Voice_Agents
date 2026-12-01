@@ -865,7 +865,8 @@ def _account_row(a) -> Dict[str, Any]:
     return {"id": a.id, "name": a.name or "", "website": a.website or "", "domain": a.domain or "", "phone": a.phone or "",
             "email": a.email or "", "contact_name": a.contact_name or "", "region": a.region or "",
             "business_record_id": a.business_record_id or "", "researched": bool(a.researched_at),
-            "registration_number": getattr(a, "registration_number", "") or "", "postcode": getattr(a, "postcode", "") or ""}
+            "registration_number": getattr(a, "registration_number", "") or "", "postcode": getattr(a, "postcode", "") or "",
+            "linkedin_url": getattr(a, "linkedin_url", "") or ""}
 
 
 async def live_sources() -> List[Any]:

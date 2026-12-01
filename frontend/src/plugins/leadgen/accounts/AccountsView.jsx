@@ -3,6 +3,7 @@ import { GridTools } from "../../../components/GridTools";
 import { writeEmail } from "../../../utils/writeEmail";
 import { pagePicked, useBulkSelect } from "../../../components/bulkSelect";
 import { SelectAllNotice } from "../../../components/SelectAllNotice";
+import { takePendingRun } from "../openList";
 import { Spinner } from "../../../app/Loader";
 import { openPhone } from "../../../utils/humanCall";
 import { Building2, Download, Megaphone, Mail, PhoneCall, Plus, Search, ShieldCheck } from "lucide-react";
@@ -18,7 +19,7 @@ import { numbersToCheck } from "../phoneNumbers";
 import { C } from "../../../tokens";
 import { AddToListDialog } from "../Lists";
 import { TpsCheckDialog } from "../TpsCheckDialog";
-import { CheckDialog, CheckProgress, LOCK_TIP, VerdictBadge, VERDICTS, VERDICT_ORDER, useCompanyCheck, useLocked } from "../CheckCompanies";
+import { CheckDialog, CheckRun, LOCK_TIP, VerdictBadge, VERDICTS, VERDICT_ORDER, useCompanyCheck, useLocked } from "../CheckCompanies";
 import { askConfirm, askText } from "../Dialogs";
 import { CallButton, useCallDialog } from "../CallFlow";
 import { StageBadge } from "../LeadActivity";
@@ -68,7 +69,9 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const [tpsOnly, setTpsOnly] = useState(false); // the "TPS checked" pill: only companies whose phone has a TPS/CTPS result
   const [fromSource, setFromSource] = useState(""); // the "Data from" select: one source key, "" = any
   const [fromOrigin, setFromOrigin] = useState(""); // the "Came from" select: one origin key (Find Leads, your file...), "" = any
+  const [runOnly, setRunOnly] = useState(takePendingRun); // "See these companies" from a run window: only that run's companies
   const [lastCheck, setLastCheck] = useState(null); // { ids, mode } of the last check started here
+  const [runShown, setRunShown] = useState(0); // moves on at each Start, which opens the run window
   const [missingSel, setMissingSel] = useState([]); // keys of MISSING ticked under the Needs Attention tab: a company must have every one
   const [viewOnly, setViewOnly] = useState(""); // "" | "now" | "new": only the companies being checked now, or the latest run's
   const [picksOnly, setPicksOnly] = useState(() => { try { const go = sessionStorage.getItem("aivhub_open_picks") === "1"; if (go) sessionStorage.removeItem("aivhub_open_picks"); return go; } catch { return false; } }); // the bell's Review opens here
@@ -163,9 +166,11 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
     activeSource ? { key: "source", text: `Data from: ${(sourceChoices.find((o) => o.key === activeSource) || {}).label || activeSource}`, onRemove: () => setFromSource("") } : null,
     activeOrigin ? { key: "origin", text: `Came from: ${(originChoices.find((o) => o.key === activeOrigin) || {}).label || activeOrigin}`, onRemove: () => setFromOrigin("") } : null,
     activeChip ? { key: "more", text: activeChip[1], onRemove: () => setMoreFilter("") } : null,
+    runOnly ? { key: "run", text: `From your last run: ${runOnly.length.toLocaleString()} ${runOnly.length === 1 ? "company" : "companies"}`, onRemove: () => setRunOnly(null) } : null,
   ].filter(Boolean);
-  const clearFilters = () => { setGoogleOnly(false); setTpsOnly(false); setFromSource(""); setFromOrigin(""); setMoreFilter(""); };
+  const clearFilters = () => { setGoogleOnly(false); setTpsOnly(false); setFromSource(""); setFromOrigin(""); setMoreFilter(""); setRunOnly(null); };
   const matching = inTab
+    .filter((a) => !runOnly || runOnly.includes(a.id))
     .filter((a) => !missingOn.length || missingOn.every((k) => missingOf(a).includes(k)))
     .filter((a) => !activeOrigin || originKey(a.source) === activeOrigin)
     .filter(activeChip ? activeChip[2] : () => true)
@@ -282,7 +287,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
         </div>
       ) : null}
       {tpsOnly ? <TpsNote /> : null}
-      <CheckProgress check={check} pendingCount={pendingCount} onFilter={(k) => focusFilter(`v_${k}`)} onNothing={() => focusFilter("nothing")}
+      <CheckRun check={check} openSignal={runShown} title={lastCheck?.mode === "check" ? "Checking" : "Enriching"} pendingCount={pendingCount} onFilter={(k) => focusFilter(`v_${k}`)} onNothing={() => focusFilter("nothing")} onShowCompanies={(ids) => { clearFilters(); setTabPref(""); setRunOnly(ids); }}
         onMore={(job) => lastCheck && setChecking({ ids: lastCheck.ids, mode: lastCheck.mode || "contacts", alreadyUsed: job.selected || null })}
         onRecheck={() => setChecking({ ids: base.filter((a) => a.verification?.pending_registry).map((a) => a.id), pendingOnly: true })} />
 
@@ -532,7 +537,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                     <td>
                       {contactFor(a)
                         ? <>{contactFor(a).text}{contactFor(a).title ? <span style={{ color: C.slate }}> · {contactFor(a).title}</span> : null}
-                          {contactFor(a).fromResearch ? <span style={{ color: C.slateLight, fontSize: 11.5 }}> · from research</span> : null}</>
+                          {contactFor(a).fromResearch ? <span style={{ color: C.slateLight, fontSize: 11.5 }}> · from research</span> : null}{isNew(a, "contact_name") ? <NewTag /> : null}</>
                         : a.registry_contact ? <>{a.registry_contact.name}{a.registry_contact.role ? <span style={{ color: C.slate }}> · {a.registry_contact.role}</span> : null}<span style={{ color: C.slateLight, fontSize: 11.5 }}> · from the register</span></>
                         : <Empty a={a} />}
                     </td>
@@ -559,7 +564,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                       ))}
                     </td>
                   ) : null}
-                  {showing("website") ? <td style={{ whiteSpace: "nowrap", fontSize: 12.5 }}><SiteLink account={a} /></td> : null}
+                  {showing("website") ? <td style={{ whiteSpace: "nowrap", fontSize: 12.5 }}><SiteLink account={a} />{isNew(a, "website") ? <NewTag /> : null}</td> : null}
                   {shownOwn.map((n) => (
                     <td key={n} title={a.custom?.[n] || ""} style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {a.custom?.[n] || <span style={{ color: C.slateLight }}>—</span>}
@@ -604,7 +609,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
         ) : null}
       </div>
       {checking ? (
-        <CheckDialog ids={checking.ids} pendingOnly={checking.pendingOnly} mode={checking.mode} alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastCheck({ ids: b.ids, mode: checking.mode }); return check.start(b); }} onClose={() => setChecking(null)} />
+        <CheckDialog ids={checking.ids} pendingOnly={checking.pendingOnly} mode={checking.mode} alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastCheck({ ids: b.ids, mode: checking.mode }); setRunShown((k) => k + 1); return check.start(b); }} onClose={() => setChecking(null)} />
       ) : null}
       {listing && listsStore ? <AddToListDialog ids={pickedIds} listsStore={listsStore} onToast={store.toast} onClose={() => setListing(false)} /> : null}
       {tpsNumbers ? <TpsCheckDialog numbers={tpsNumbers} wallet="leadgen" onClose={() => setTpsNumbers(null)} onDone={() => store.reload()} /> : null}
