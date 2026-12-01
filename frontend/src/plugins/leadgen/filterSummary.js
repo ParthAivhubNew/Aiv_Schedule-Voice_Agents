@@ -1,4 +1,4 @@
-import { SIGNAL_OPTIONS, coversText } from "./savedSearchLogic";
+import { SIGNAL_OPTIONS, coversText, signalName } from "./savedSearchLogic";
 import { SOURCE_LABELS } from "./SourceMark";
 
 // What a closed filter group shows under its name: one small chip per value that is on, each able to remove just that value.
@@ -44,7 +44,7 @@ export function summaryChips(group, form, sicLabels = {}) {
         ...(form.near?.districts?.length ? [{ id: "near", text: `${form.near.miles || ""} mi of ${form.near.postcode || "postcode"} · ${coversText(form.near).replace("Covers ", "")}`, patch: () => ({ near: null, nearPostcode: "", nearError: "" }) }] : []),
       ];
     case "signals":
-      return fromArray(form, "signals", Object.fromEntries(SIGNAL_OPTIONS.map(([k, n]) => [k, n])));
+      return fromArray(form, "signals", Object.fromEntries(SIGNAL_OPTIONS.map(([k]) => [k, signalName(form, k)])));
     case "size":
       return fromArray(form, "sizes", SIZE_NAMES);
     case "company":

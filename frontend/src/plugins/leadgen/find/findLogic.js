@@ -1,3 +1,4 @@
+import { SIGNAL_WINDOWS } from "../savedSearchLogic";
 
 
 // The most rows one "Select all" ticks across pages; the server holds the same cap (lead_accounts.SELECT_ALL_CAP).
@@ -6,10 +7,10 @@ export const SELECT_ALL_LIMIT = 2000;
 export const FAVOURITES = "Favourites";
 
 export const SIZE_OPTIONS = [["micro", "Micro"], ["small", "Small"], ["medium_large", "Medium / large"], ["dormant", "Dormant"]];
-export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", title: "", nearPostcode: "", nearMiles: "5", near: null, nearError: "", signals: [], keep: {} };
+export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", title: "", nearPostcode: "", nearMiles: "5", near: null, nearError: "", signals: [], newCompanyDays: "365", newDirectorDays: "90", keep: {} };
 export const FIRST_KEY = "aivhub_find_first";
-export const GROUP_KEYS = { name: ["name"], industry: ["sector", "sic", "industryTypes", "notSector", "includeSecondary", "includeNonBusiness"], location: ["town", "postcode", "notTown", "nearPostcode", "near", "nearError"], signals: ["signals"], size: ["sizes"], company: ["category", "types", "noCharities", "excludeItems", "legalForm", "recordSources", "notCategory", "googleData", "dataFrom"], status: ["minAge", "maxAge", "includeClosed"], contact: ["hasWebsite", "hasPhone", "hasEmail", "tpsChecked", "tpsStatus"], lists: ["saved"], person: ["title"] };
-export const isOn = (form, k) => (k === "nearPostcode" || k === "nearError" ? false : k === "tpsStatus" ? false : k === "near" ? Boolean(form.near?.districts?.length) : Array.isArray(form[k]) ? form[k].length > 0 : typeof form[k] === "boolean" ? form[k] : String(form[k] || "").trim() !== "");
+export const GROUP_KEYS = { name: ["name"], industry: ["sector", "sic", "industryTypes", "notSector", "includeSecondary", "includeNonBusiness"], location: ["town", "postcode", "notTown", "nearPostcode", "near", "nearError"], signals: ["signals", "newCompanyDays", "newDirectorDays"], size: ["sizes"], company: ["category", "types", "noCharities", "excludeItems", "legalForm", "recordSources", "notCategory", "googleData", "dataFrom"], status: ["minAge", "maxAge", "includeClosed"], contact: ["hasWebsite", "hasPhone", "hasEmail", "tpsChecked", "tpsStatus"], lists: ["saved"], person: ["title"] };
+export const isOn = (form, k) => (k === "nearPostcode" || k === "nearError" || k === "newCompanyDays" || k === "newDirectorDays" ? false : k === "tpsStatus" ? false : k === "near" ? Boolean(form.near?.districts?.length) : Array.isArray(form[k]) ? form[k].length > 0 : typeof form[k] === "boolean" ? form[k] : String(form[k] || "").trim() !== "");
 export const FORM_OPTIONS = [["", "Any"], ["company", "Registered company"], ["sole", "Sole trader / no company number"]];
 export const SOURCE_OPTIONS = [["food", "Food hygiene register"], ["care", "Care register"], ["ico", "Data protection register (ICO)"], ["nhs", "NHS practices"], ["other", "Imported or web-found"]];
 export const TYPE_OPTIONS = [["ltd", "Ltd"], ["plc", "PLC"], ["llp", "LLP"], ["cic", "CIC"], ["guarantee", "By guarantee"], ["partnership", "Partnership"]];
@@ -64,6 +65,10 @@ export function formToFilters(f) {
   if (f.saved === "only" || f.saved === "exclude") out.saved = f.saved;
   if (f.near?.districts?.length) out.near = f.near;
   if ((f.signals || []).length) out.signals = f.signals;
+  // A chosen window goes with its own signal; the default is left out (plan 16, step 1.2).
+  Object.entries(SIGNAL_WINDOWS).forEach(([signal, w]) => {
+    if ((f.signals || []).includes(signal) && f[w.key] && f[w.key] !== w.choices[0][0]) out[w.filter] = Number(f[w.key]);
+  });
   return out;
 }
 
@@ -84,6 +89,7 @@ export function filtersToForm(fl) {
     notSector: (fl.not_keyword || []).join(", "), notTown: (fl.not_towns || []).join(", "), notCategory: (fl.not_company_category || []).join(", "),
     saved: fl.saved || "", title: "",
     near: fl.near || null, nearPostcode: fl.near?.postcode || "", nearMiles: fl.near ? String(fl.near.miles) : "5", nearError: "", signals: fl.signals || [],
+    newCompanyDays: fl.new_company_days ? String(fl.new_company_days) : "365", newDirectorDays: fl.new_director_days ? String(fl.new_director_days) : "90",
     keep: keptFrom(fl),
   };
 }

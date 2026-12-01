@@ -80,7 +80,7 @@ _SEARCH_HINT = re.compile(
 
 
 # Filters the model's schema has no field for: the person's own picks are kept when it returns the full set without them.
-_CARRY = ("industry_types", "near", "signals", "saved", "record_sources", "site",
+_CARRY = ("industry_types", "near", "signals", "new_company_days", "new_director_days", "saved", "record_sources", "site",
           "tps_checked", "tps_status", "has_google_data", "data_from")
 
 
@@ -263,7 +263,9 @@ def describe(filters: Dict[str, Any]) -> List[str]:
     if filters.get("signals"):
         from app.services import fit_score as FS
 
-        days = {"new_director": f" ({FS.NEW_DIRECTOR_DAYS} days)", "accounts_due": f" ({FS.DUE_SOON_DAYS} days)"}
+        days = {"new_director": f" ({filters.get('new_director_days') or FS.NEW_DIRECTOR_DAYS} days)", "accounts_due": f" ({FS.DUE_SOON_DAYS} days)"}
+        if filters.get("new_company_days"):  # plan 16, step 1.2: a window other than the year
+            days["new_company"] = f" ({filters['new_company_days']} days)"
         names = {"new_director": "New director", "accounts_due": "Accounts due soon", "filed_late": "Accounts overdue", "new_company": "New company"}
         chips += [names[k] + days.get(k, "") for k in filters["signals"] if k in names]
     if filters.get("site"):

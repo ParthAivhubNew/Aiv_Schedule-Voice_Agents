@@ -42,6 +42,20 @@ def test_signals_filter_sql_builds():
     assert BR.has_narrowing(BR.normalize_filters({"near": {"postcode": "LS1 4AP", "miles": 5, "districts": ["LS1"]}}))
 
 
+def test_signal_windows_are_kept_only_beside_their_signal():
+    # plan 16, step 1.2: "New company" can look back 30, 90 or 365 days and "New director" 30 or 90.
+    out = BR.normalize_filters({"signals": ["new_company", "new_director"], "new_company_days": "30", "new_director_days": 30})
+    assert out["new_company_days"] == 30 and out["new_director_days"] == 30
+    assert "new_company_days" not in BR.normalize_filters({"signals": ["accounts_due"], "new_company_days": 30})  # no signal, no window
+    assert "new_company_days" not in BR.normalize_filters({"signals": ["new_company"], "new_company_days": 7})  # not a window offered
+    assert "new_director_days" not in BR.normalize_filters({"signals": ["new_director"], "new_director_days": 365})
+    assert "new_company_days" not in BR.normalize_filters({"signals": ["new_company"], "new_company_days": "junk"})
+    from app.services import lead_filters
+
+    chips = lead_filters.describe(BR.normalize_filters({"signals": ["new_company", "new_director"], "new_company_days": 30, "new_director_days": 30}))
+    assert "New company (30 days)" in chips and "New director (30 days)" in chips
+
+
 def test_filed_late_condition_uses_past_due():
     today = date(2026, 11, 11)
     cond = BR._signal_condition("filed_late", today).compile(dialect=postgresql.dialect())
@@ -259,3 +273,7 @@ async def test_signal_and_radius_filters_run_on_postgres(db):
     assert await ids({"near": {"postcode": "LS1 4AP", "miles": 5, "districts": ["LS1", "LS2"]}}) >= {"r1", "r2", "r5"}
     assert not await ids({"near": {"postcode": "LS1 4AP", "miles": 5, "districts": ["LS1", "LS2"]}, "signals": ["new_company"]})
     assert await ids({"near": {"postcode": "M1 1AA", "miles": 5, "districts": ["M1"]}, "signals": ["new_company"]}) == {"r7"}
+    # plan 16, step 1.2: a shorter window. r7 was incorporated 30 days ago, so the last 30 days leave it out and 90 keep it.
+    assert await ids({"signals": ["new_company"], "new_company_days": 30}) == set()
+    assert await ids({"signals": ["new_company"], "new_company_days": 90}) == {"r7"}
+    assert await ids({"signals": ["new_director"], "new_director_days": 30}) == {"r1"}  # appointed 10 days ago

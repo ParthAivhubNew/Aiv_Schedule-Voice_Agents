@@ -5,7 +5,7 @@ import { C } from "../../../tokens";
 import { FilterGroup, LabelTip } from "../FindLeadsParts";
 import ExclusionBox from "../ExclusionBox";
 import IndustryPicker from "../IndustryPicker";
-import { RADIUS_MILES, SIGNAL_OPTIONS, coversText, toggleIn } from "../savedSearchLogic";
+import { RADIUS_MILES, SIGNAL_OPTIONS, SIGNAL_WINDOWS, coversText, signalName, toggleIn } from "../savedSearchLogic";
 import { DATA_FROM_OPTIONS, TPS_OPTIONS } from "../filterSummary";
 import { FORM_OPTIONS, SIZE_OPTIONS, SOURCE_OPTIONS, TYPE_OPTIONS, splitList } from "./findLogic";
 import { CHECK_TIPS, DistrictPicker, muted, text } from "./findParts";
@@ -14,7 +14,7 @@ import { StandingChip } from "../../../brand/StandingChip";
 // Find Leads' filter panel (the left column): name, trade, place, size, signals and the rest, with Search and Clear. Moved out of FindLeadsSearch unchanged; every value it uses comes in as a prop of the same name.
 // On a wide screen it is a panel that slides over the page from the left (plan 13, step 6): open, onClose. On a phone it is the
 // Search pane, as before.
-export function FilterPanel({ open = false, onClose, isAdmin = false, onSeeRules, activeIn, busy, check, chipsFor, clearGroup, field, fillFromWords, filterCount, form, groups, label, lookRadius, resetSearch, search, searchPeople, setExcluded, setField, setForm, setGroup, setSicLabels, setWords, sicLabels, tab, toggleSize, words, wordsBusy }) {
+export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = false, onSeeRules, activeIn, busy, check, chipsFor, clearGroup, field, fillFromWords, filterCount, form, groups, label, lookRadius, resetSearch, search, searchPeople, setExcluded, setField, setForm, setGroup, setSicLabels, setWords, sicLabels, tab, toggleSize, words, wordsBusy }) {
   return (
     <aside data-pane="chat" aria-label="Filters" className="ui-card fl-filters" data-open={open} style={{ padding: "4px 14px 0", display: "flex", flexDirection: "column" }}>
       <form onSubmit={(e) => { setExcluded([]); if (tab === "people") searchPeople(e); else search(e); onClose?.(); }}>
@@ -80,11 +80,25 @@ export function FilterPanel({ open = false, onClose, isAdmin = false, onSeeRules
           </div>
         </FilterGroup>
         <FilterGroup title="Reasons to get in touch now" active={activeIn("signals")} open={groups.signals} onToggle={() => setGroup("signals")} onClear={() => clearGroup("signals")} chips={chipsFor("signals")}>
-          {SIGNAL_OPTIONS.map(([key, name, tip]) => (
-            <label key={key} title={tip} style={{ ...text, fontSize: 13, display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", minHeight: 40 }}>
-              <input type="checkbox" checked={form.signals.includes(key)} onChange={() => setField("signals", toggleIn(form.signals, key))} /> {name}
-            </label>
-          ))}
+          {SIGNAL_OPTIONS.map(([key, name, tip]) => {
+            const w = SIGNAL_WINDOWS[key];
+            const on = form.signals.includes(key);
+            // New company and New director pick how far back they look (plan 16, step 1.2). Ticking New company lists the newest first.
+            const toggle = () => { setField("signals", toggleIn(form.signals, key)); if (!on && key === "new_company") onNewestFirst?.(); };
+            return (
+              <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minHeight: 40 }}>
+                <label title={tip} style={{ ...text, fontSize: 13, display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                  <input type="checkbox" checked={on} onChange={toggle} /> {w && on ? w.base : w ? signalName(form, key) : name}
+                </label>
+                {w && on ? (
+                  <select className="ui-input" aria-label={`${w.base}: how far back`} value={form[w.key] || w.choices[0][0]} onChange={(e) => setField(w.key, e.target.value)}
+                    style={{ height: 30, width: "auto", padding: "0 6px", fontSize: 12.5 }}>
+                    {w.choices.map(([d, words]) => <option key={d} value={d}>{words}</option>)}
+                  </select>
+                ) : null}
+              </div>
+            );
+          })}
         </FilterGroup>
         <FilterGroup title="Size / accounts type" active={activeIn("size")} open={groups.size} onToggle={() => setGroup("size")} onClear={() => clearGroup("size")} chips={chipsFor("size")}>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} title="From each company's filed accounts category. It is not a headcount.">

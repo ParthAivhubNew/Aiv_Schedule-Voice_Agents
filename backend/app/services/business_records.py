@@ -570,6 +570,8 @@ FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "
                "company_types", "exclude_charities", "legal_form", "record_sources", "exclude_items", "industry_types",
                # Phase 4: radius, register signals; Phase 7d: website signals
                "near", "signals", "site",
+               # plan 16, step 1.2: how far back "New company" and "New director" look
+               "new_company_days", "new_director_days",
                # which source gave the phone, email or website, and whether the number has a TPS/CTPS result
                "tps_checked", "tps_status", "has_google_data", "data_from")
 COUNT_CAP = 10_000
@@ -597,6 +599,8 @@ DIRECTORY_SITES = ("food.gov.uk", "facebook.com", "yell.com", "tripadvisor.", "l
                    "company-information.service.gov.uk", "google.com/maps", "192.com", "yelp.")
 _NEEDS_ONE_OF = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "name_contains", "near", "signals")
 SIGNAL_KEYS = ("new_director", "accounts_due", "filed_late", "new_company")
+# The windows offered for "New company" and "New director" (plan 16, step 1.2). Without one, fit_score's defaults stay (365 and 90 days).
+SIGNAL_WINDOWS = {"new_company": ("new_company_days", (30, 90, 365)), "new_director": ("new_director_days", (30, 90))}
 SITE_KEYS = ("mtd", "hiring", "software")
 _DISTRICT = re.compile(r"[A-Z]{1,2}\d[A-Z\d]?")
 MAX_DISTRICTS = 120
@@ -714,6 +718,14 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
         picked = [v for v in dict.fromkeys(_as_list((filters or {}).get(key))) if v in allowed]
         if picked:
             out[key] = picked
+    # A window is kept only beside its own signal, and only as one of the windows offered, so a stray value never splits a cache key.
+    for signal, (key, allowed) in SIGNAL_WINDOWS.items():
+        try:
+            days = int((filters or {}).get(key) or 0)
+        except (TypeError, ValueError):
+            days = 0
+        if days in allowed and signal in out.get("signals", []):
+            out[key] = days
     if str((filters or {}).get("saved") or "") in ("only", "exclude"):  # your own lists: only companies already in one, or none of them
         out["saved"] = str(filters["saved"])
     # Exactly "Active" unless the caller deliberately asks for something else or "any".
@@ -904,7 +916,7 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     if f.get("near"):
         conds.append(or_(*[_postcode_match(d) for d in f["near"]["districts"]]))
     if f.get("signals"):
-        conds.append(or_(*[_signal_condition(k, today) for k in f["signals"]]))
+        conds.append(or_(*[_signal_condition(k, today, f) for k in f["signals"]]))
     if f.get("site"):  # reads a JSON field with no index: only sensible behind a narrowing filter
         conds.append(or_(*[_site_condition(k) for k in f["site"]]))
     if f.get("saved"):
@@ -915,9 +927,12 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     return conds
 
 
-def _signal_condition(key: str, today: Any) -> Any:
-    """One "reason to get in touch now", on the same windows fit_score.signals uses. Closed companies never match."""
+def _signal_condition(key: str, today: Any, f: Optional[Dict[str, Any]] = None) -> Any:
+    """One "reason to get in touch now", on the same windows fit_score.signals uses unless the search chose its own
+    (new_company_days, new_director_days). Closed companies never match."""
     from app.services import fit_score as FS
+
+    f = f or {}
 
     B = BusinessRecord
     if key == "accounts_due":
@@ -925,10 +940,10 @@ def _signal_condition(key: str, today: Any) -> Any:
     if key == "filed_late":
         return and_(func.lower(func.coalesce(B.status, "")) == "active", or_(B.accounts_due_on < today, B.confstmt_due_on < today))
     if key == "new_company":
-        return B.incorporated_on > today - timedelta(days=FS.NEW_COMPANY_DAYS)
+        return B.incorporated_on > today - timedelta(days=f.get("new_company_days") or FS.NEW_COMPANY_DAYS)
     # new_director: officers is a JSON list filled per company, so only companies whose directors were already read can match.
     # Dates are ISO strings, so a string comparison is exact and needs no cast.
-    since = (today - timedelta(days=FS.NEW_DIRECTOR_DAYS)).isoformat()
+    since = (today - timedelta(days=f.get("new_director_days") or FS.NEW_DIRECTOR_DAYS)).isoformat()
     return text(
         "EXISTS (SELECT 1 FROM json_array_elements(CASE WHEN json_typeof(business_records.officers) = 'array' "
         "THEN business_records.officers ELSE '[]'::json END) o "

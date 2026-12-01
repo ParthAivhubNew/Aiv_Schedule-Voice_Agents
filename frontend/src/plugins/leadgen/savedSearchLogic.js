@@ -7,6 +7,21 @@ export const SIGNAL_OPTIONS = [
   ["new_company", "New company (last 12 months)", "Incorporated in the last year."],
 ];
 
+// How far back "New company" and "New director" look (plan 16, step 1.2): the form field, the filter it becomes, and the choices,
+// the default first. A default window is never sent, so searches saved before the choice existed keep their key.
+export const SIGNAL_WINDOWS = {
+  new_company: { base: "New company", key: "newCompanyDays", filter: "new_company_days", choices: [["365", "last 12 months"], ["90", "last 90 days"], ["30", "last 30 days"]] },
+  new_director: { base: "New director", key: "newDirectorDays", filter: "new_director_days", choices: [["90", "last 90 days"], ["30", "last 30 days"]] },
+};
+
+// A signal's name with the window the form has chosen: "New company (last 30 days)".
+export function signalName(form, key) {
+  const w = SIGNAL_WINDOWS[key];
+  if (!w) return (SIGNAL_OPTIONS.find(([k]) => k === key) || [key, key])[1];
+  const picked = w.choices.find(([d]) => d === String(form?.[w.key] || "")) || w.choices[0];
+  return `${w.base} (${picked[1]})`;
+}
+
 export const RADIUS_MILES = [1, 3, 5, 10, 25];
 
 // What a radius lookup answered, as the form's `near` value (kept with the typed text so it can be shown again).
