@@ -138,3 +138,48 @@ def test_social_pages_say_when_web_search_is_off_instead_of_none_found():
     assert J.social_trail(True, 0, True) == {"state": "asked", "found": False}
     assert J.social_trail(True, 0, False) == {"state": "skipped", "why": "search_off"}
     assert J.social_trail(False, 0, True) == {"state": "skipped", "why": "no_record"}
+
+
+def test_ticking_companies_house_under_our_records_asks_the_live_register():
+    from types import SimpleNamespace
+
+    ch, cqc = SimpleNamespace(id="ds_companies_house"), SimpleNamespace(id="ds_cqc")
+    base = lambda: {"sources": [ch, cqc], "registry": True, "deep": False, "email": False, "finders": [], "phone": False}
+    on = J.apply_selection(base(), ["ds_companies_house", "ds_cqc"])
+    assert on["sources"] == [ch] and on["registry"] is True  # only Companies House is asked live
+    off = J.apply_selection(base(), ["ds_cqc"])
+    assert off["sources"] == [] and off["registry"] is False
+
+
+def test_a_company_with_no_contact_is_looked_up_by_its_longest_serving_director():
+    from app.services import company_check as CC
+
+    officers = [
+        {"name": "NEWER, Anna Jane", "role": "director", "appointed_on": "2022-02-01"},
+        {"name": "FOUNDER, Brian George", "role": "director", "appointed_on": "2015-08-17"},
+        {"name": "LEFT, Carol", "role": "director", "appointed_on": "2010-01-01", "resigned_on": "2020-01-01"},
+        {"name": "ACME SECRETARIES LIMITED", "role": "corporate-secretary", "appointed_on": "2009-01-01"},
+        {"name": "SECRETARY, Dan", "role": "secretary", "appointed_on": "2001-01-01"},
+    ]
+    assert CC.director_contact(officers) == "Brian Founder"  # current, a person, a director, and the longest serving
+    assert CC.director_contact([{"name": "ACME HOLDINGS LTD", "role": "corporate-director"}]) == ""
+    assert CC.director_contact(None) == ""
+
+
+def test_the_director_becomes_the_contact_only_with_the_email_found_for_them():
+    from app.services import company_check as CC
+
+    free = {"phone": {}}
+    blank = CC.build_fixes({"email": "", "contact_name": ""}, None, free, "brian@acme.co.uk", director="Brian Founder")
+    assert [(f["field"], f["kind"]) for f in blank] == [("email", "fill"), ("contact_name", "fill")]
+    held = CC.build_fixes({"email": "info@acme.co.uk", "contact_name": ""}, None, free, "brian@acme.co.uk", director="Brian Founder")
+    assert [(f["field"], f["kind"]) for f in held] == [("email", "fix"), ("contact_name", "fix")]  # offered together, never half-applied
+    assert CC.build_fixes({"email": "", "contact_name": ""}, None, free, "", director="Brian Founder") == []
+    named = CC.build_fixes({"email": "", "contact_name": "Zoe Smith"}, None, free, "zoe@acme.co.uk")
+    assert [f["field"] for f in named] == ["email"]
+
+
+def test_finders_asked_by_a_directors_name_are_counted():
+    total = J.tally_trail({}, {"finder": {"state": "asked", "found": True, "by": "Hunter", "via": "director"}})
+    J.tally_trail(total, {"finder": {"state": "asked", "found": False, "via": ""}})
+    assert total["finder"]["asked"] == 2 and total["finder"]["via"] == {"director": 1}

@@ -33,6 +33,7 @@ _STEPS = (("registry", "check_registry", "Registry check"), ("deep", "google_dee
           ("phone", "lead_phone_check", "Phone check"), ("social", "lead_social", "Social pages"), ("tps", "lead_tps_check", "TPS/CTPS check"))
 PER_FIVE = ("phone", "tps")  # steps priced per 5 numbers
 TPS_SOURCE = "provero_tps"  # the TPS and CTPS screening source in the data sources list
+CH_REGISTER = "ds_companies_house"  # Companies House as the data sources list names it under our records
 
 
 def tally_trail(total: Dict[str, Any], trail: Dict[str, Any]) -> Dict[str, Any]:
@@ -42,6 +43,9 @@ def tally_trail(total: Dict[str, Any], trail: Dict[str, Any]) -> Dict[str, Any]:
         row = total.setdefault(step, {"asked": 0, "found": 0, "skipped": {}, "by": {}, "sources": {}})
         if t.get("state") == "asked":
             row["asked"] += 1
+            if t.get("via"):
+                via = row.setdefault("via", {})
+                via[t["via"]] = via.get(t["via"], 0) + 1
             if t.get("found"):
                 row["found"] += 1
                 if t.get("by"):
@@ -167,9 +171,11 @@ def apply_selection(ready: Dict[str, Any], selected: Optional[List[str]]) -> Dic
         ready["tps"] = False  # TPS screening is paid for on its own, so it runs only when ticked
         return ready
     chosen = set(selected)
+    # Companies House can be ticked by its connector id or by its register id (ds_companies_house, the one the box lists under our
+    # records). Ticked by its register id, only Companies House itself is asked live, not the other registers.
     if "companies_house" not in chosen:
-        ready["sources"] = []
-        ready["registry"] = False
+        ready["sources"] = [s for s in ready.get("sources") or [] if getattr(s, "id", "") == CH_REGISTER and CH_REGISTER in chosen]
+        ready["registry"] = bool(ready["sources"])
     if "key_google_places" not in chosen:
         ready["deep"] = False
     if "telnyx_lookup" not in chosen:
@@ -226,6 +232,27 @@ def social_trail(record_found: bool, pages: int, searching: bool) -> Dict[str, A
     return {"state": "asked", "found": False}
 
 
+async def _director_rows(db, accounts: List[Any], register_on: bool) -> int:
+    """How many companies with no contact the finders can still look up by a director: a director is kept on their register
+    record, or (with the register in the run) the record's officers have never been read and will be read during the run."""
+    if db is None or not accounts:
+        return 0
+    from app.models.models import BusinessRecord
+
+    ids = [a.business_record_id for a in accounts if getattr(a, "business_record_id", None)]
+    if not ids:
+        return 0
+    rows = (await db.execute(select(BusinessRecord.id, BusinessRecord.officers, BusinessRecord.people_checked_at, BusinessRecord.registration_number)
+                             .where(BusinessRecord.id.in_(ids)))).all()
+    n = 0
+    for _id, officers, checked, number in rows:
+        if isinstance(officers, list) and (officers or checked):
+            n += 1 if cc.director_contact(officers) else 0
+        elif register_on and number:
+            n += 1
+    return n
+
+
 async def _uk_numbers(db, account_ids: List[str]) -> List[str]:
     """Every UK number held on these companies (their own and the ones research found), each once, as TPS screening needs them."""
     from app.api.lead_accounts import card_numbers
@@ -242,6 +269,8 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
     include_web = include_web and ready.get("web_on", True)
     rates = await credit.rates(db)
     with_contact = sum(1 for a in accounts if len((a.contact_name or "").split()) >= 2)
+    if include_email and ready.get("email"):
+        with_contact += await _director_rows(db, [a for a in accounts if len((a.contact_name or "").split()) < 2], bool(ready.get("sources")))
     web_rows = (len(accounts) if web_all else sum(1 for a in accounts if not a.researched_at)) if include_web else 0  # Enrich contact searches again even where a search ran before
     phone_rows = sum(1 for a in accounts if cc.phone_shape(a.phone or "") == "ok") if include_phone and ready.get("phone") else 0
     social_pages = len(accounts) * SOCIAL_PER_COMPANY if include_social and await search_on() else 0  # no web search: nothing to pay for

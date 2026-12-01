@@ -119,8 +119,11 @@ describe("after a run, what each ticked source did", () => {
   it("says why a ticked source wasn't asked, instead of leaving it out", () => {
     const finders = trailLines(DONE).find((r) => r.key === "finder");
     expect(finders.names).toEqual(["Icypeas", "Hunter"]);
-    expect(finders.chip).toEqual({ text: "Skipped · no contact names", tone: "skip" });
-    expect(finders.lines[1]).toContain("Not asked for 2 companies: no contact person's name.");
+    expect(finders.chip).toEqual({ text: "Skipped · no contact or director", tone: "skip" });
+    expect(finders.lines[1]).toBe("Not asked for 2 companies: no contact name, and no current director on the company register to look up instead.");
+    const byDirector = trailLines({ trail: { finder: { asked: 2, found: 1, skipped: {}, by: { Hunter: 1 }, via: { director: 2 } } } })[0];
+    expect(byDirector.chip).toEqual({ text: "1 of 2 found", tone: "good" });
+    expect(byDirector.lines).toEqual(["Asked about 2 companies: 1 with an email found (Hunter 1).", "2 companies had no contact, so a director from Companies House was looked up."]);
     const social = trailLines({ trail: { social: { asked: 0, found: 0, skipped: { search_off: 2 } } } })[0];
     expect(social.chip).toEqual({ text: "Skipped · off in company rules", tone: "skip" });
     expect(social.lines).toEqual(["Not asked for 2 companies: web search is switched off in your company's rules, so only their own websites were read."]);

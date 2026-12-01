@@ -789,7 +789,7 @@ const TRAIL_WHY = {
   register_pending: "the register's answer was still on its way",
   no_phone: "no phone number on file",
   bad_phone: "the number on file isn't a usable phone number",
-  no_contact: "no contact person's name. The finders look up a named person's own email, so add a contact name first",
+  no_contact: "no contact name, and no current director on the company register to look up instead",
   email_on_file: "the email on file already matches the contact",
   researched_before: "searched before",
   person: "a person, not a company",
@@ -802,7 +802,7 @@ const TRAIL_WHY = {
 // The same reasons in two or three words, for the status on the right.
 const TRAIL_SHORT = {
   records_recent: "not needed", already_known: "not needed", register_pending: "waiting on the register", no_phone: "no numbers", bad_phone: "no usable numbers",
-  no_contact: "no contact names", email_on_file: "email on file", researched_before: "searched before", person: "people only",
+  no_contact: "no contact or director", email_on_file: "email on file", researched_before: "searched before", person: "people only",
   checked_recently: "checked recently", couldnt_check: "couldn't check", not_set_up: "not set up", search_off: "off in company rules", no_record: "no register match",
 };
 const howMany = (v, unit) => `${v.toLocaleString()} ${v === 1 ? unit : unit === "company" ? "companies" : `${unit}s`}`;
@@ -849,6 +849,8 @@ export function trailLines(job) {
     } else if (t.asked) {
       const by = Object.entries(t.by || {}).map(([who, n]) => `${who} ${n}`).join(", ");
       lines.push(`Asked about ${howMany(t.asked, unit)}: ${t.found.toLocaleString()} ${FOUND_WORDS[key] || "found"}${by ? ` (${by})` : ""}.`);
+      const viaDirector = (t.via || {}).director || 0;
+      if (key === "finder" && viaDirector) lines.push(`${howMany(viaDirector, "company")} had no contact, so a director from Companies House was looked up.`);
       if (key === "records" && t.found) {
         const regs = picked.filter((p) => p.step === "records");
         const held = regs.filter((p) => (t.sources || {})[p.id]).map((p) => `${p.name} ${t.sources[p.id].toLocaleString()}`);
@@ -1185,7 +1187,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
           <StepRow label="Register" note="free" items={src && src.register} picked={picked} onToggle={toggleSource} />
           <StepRow label="Web search" note={est ? `${est.rates.google_deep_search} credits` : ""} items={src && src.web} picked={picked} onToggle={toggleSource} />
           <StepRow label="Phone" note={est ? `${est.rates.lead_phone_check} credit per 5 numbers` : ""} items={src && [...(src.phone || []), ...(src.screening || [])]} picked={picked} onToggle={toggleSource} />
-          <StepRow label="Email" note={est ? `${est.rates.check_email} credits per find` : ""} items={src && src.email} limit={20} picked={picked} onToggle={toggleSource} />
+          <StepRow label="Email" note={est ? `${est.rates.check_email} credits per find · a director is looked up when there's no contact` : ""} items={src && src.email} limit={20} picked={picked} onToggle={toggleSource} />
           {contacts ? <StepRow label="Web research" note={est ? `${est.rates.lead_lookup} credits per find` : ""} items={src && src.research} picked={picked} onToggle={toggleSource} /> : null}
           {contacts ? <StepRow label="Social pages" note={searchOff(src) ? "free: web search is off in your company's rules, so only their own websites are read" : est ? `${est.rates.lead_social} credits per page` : ""} items={null} /> : null}
         </div>

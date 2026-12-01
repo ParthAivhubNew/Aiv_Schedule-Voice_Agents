@@ -677,19 +677,28 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     # E. contact email finder (optional)
     email = free["email"]
     found_email = ""
-    if ctx.find_emails and len((row.get("contact_name") or "").split()) < 2:
-        trail["finder"] = {"state": "skipped", "why": "no_contact"}  # the finders look up a named person's own address
-    if ctx.find_emails and len((row.get("contact_name") or "").split()) >= 2:
+    # The finders look up a named person's own address. With no contact on the company, its longest-serving current director
+    # from Companies House is looked up instead (reading the register is free; only a verified find is charged).
+    contact = (row.get("contact_name") or "").strip()
+    via = ""
+    if ctx.find_emails and len(contact.split()) < 2:
+        say(row, "Looking up a director on the company register", "finder")
+        director = await _director_for(row, ctx, (store or {}).get("id") or link_id or "")
+        if director:
+            contact, via = director, "director"
+    if ctx.find_emails and len(contact.split()) < 2:
+        trail["finder"] = {"state": "skipped", "why": "no_contact"}
+    if ctx.find_emails and len(contact.split()) >= 2:
         # The address we already hold for this company is used first when it is plainly the contact's
         # own and its mail server is real: nothing is paid for it.
-        if email.get("state") == "ok" and email_matches_person(row.get("email") or "", row["contact_name"]):
+        if email.get("state") == "ok" and email_matches_person(row.get("email") or "", contact):
             email = {**email, "note": "On file, matches the contact and the mail server looks right"}
             found = ""
             trail["finder"] = {"state": "skipped", "why": "email_on_file"}
         else:
-            say(row, "Looking for this contact's own email", "finder")
-            found = await _find_email(row, ctx)
-            trail["finder"] = {"state": "asked", "found": bool(found), "by": row.get("_finder", "") if found else ""}
+            say(row, f"Looking for {contact}'s own email" if via else "Looking for this contact's own email", "finder")
+            found = await _find_email(row, ctx, contact)
+            trail["finder"] = {"state": "asked", "found": bool(found), "by": row.get("_finder", "") if found else "", "via": via}
         found_email = found
         if found:
             findings.append({"field": "email", "value": found, "source": row.get("_finder", "Email finder")})
@@ -713,7 +722,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
         out["findings"] = findings
     if listing:
         out["listing"] = {k: listing[k] for k in ("url", "site", "kind", "confirmed", "why") if k in listing}
-    fixes = build_fixes(row, ev.get("deep"), free, found_email)
+    fixes = build_fixes(row, ev.get("deep"), free, found_email, director=contact if via == "director" else "")
     if fixes:
         out["fixes"] = fixes
     return out
@@ -727,7 +736,7 @@ async def _check_person(row: Dict[str, Any], ctx: "Context", say) -> Dict[str, A
     stages: List[str] = []
     # A person: nothing to look up in our records, a register, on the web or with the finders. Only the phone is asked.
     trail: Dict[str, Dict[str, Any]] = {"records": {"state": "skipped", "why": "person"}}
-    for step, on in (("register", ctx.registry_sources), ("web", ctx.deep_ready), ("finder", ctx.find_emails)):
+    for step, on in (("register", getattr(ctx, "registry_sources", None)), ("web", getattr(ctx, "deep_ready", False)), ("finder", getattr(ctx, "find_emails", False))):
         if on:
             trail[step] = {"state": "skipped", "why": "person"}
     phone_before = dict(free["phone"])
@@ -819,7 +828,7 @@ def _host(url: str) -> str:
     return re.sub(r"^https?://(www\.)?", "", (url or "").strip().lower()).split("/")[0]
 
 
-def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[str, Any], found_email: str) -> List[Dict[str, Any]]:
+def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[str, Any], found_email: str, director: str = "") -> List[Dict[str, Any]]:
     """What the check learned that differs from what the user saved. A blank field it can fill is filled
     (kind "fill"). A value the user gave that looks wrong is never overwritten: it is offered as a fix
     (kind "fix") that stays open until accepted. Each entry keeps the original value beside the new one."""
@@ -836,7 +845,64 @@ def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[
     cur_email = (row.get("email") or "").strip()
     if found_email and found_email.lower() != cur_email.lower():
         add("email", cur_email, found_email.lower(), "A verified address was found for this contact")
+    if found_email and director and not (row.get("contact_name") or "").strip():
+        # The director whose address was found becomes the contact: filled with the email when the email is filled, otherwise
+        # offered beside it, so a company never shows a director's name next to someone else's address without being asked.
+        out.append({"field": "contact_name", "from": "", "to": director, "kind": "fill" if not cur_email or found_email.lower() == cur_email.lower() else "fix",
+                    "applied": False, "why": "A director on the company register, whose own email was found"})
     return out
+
+
+def director_contact(officers: Any) -> str:
+    """The person to look up when a company has no contact: its longest-serving current director who is a person (not a firm),
+    as "First Last". "" when there is none."""
+    from app.services.company_contacts import active_officers, split_officer_name
+
+    people = [o for o in active_officers(officers if isinstance(officers, list) else []) if "director" in str(o.get("role") or "").lower()]
+    people.sort(key=lambda o: str(o.get("appointed_on") or "9999"))  # longest serving first: in a small company, usually the owner
+    for o in people:
+        name = split_officer_name(o.get("name") or "")
+        if name["first_name"] and name["last_name"]:
+            return f"{name['first_name']} {name['last_name']}"
+    return ""
+
+
+async def _director_for(row: Dict[str, Any], ctx: "Context", record_id: str) -> str:
+    """The director to look up for a company with no contact (director_contact). The officers kept on its register record are used;
+    a record that has never had its officers read gets them from the register now (free) when the register is part of the run,
+    and they are kept for next time. Never raises."""
+    from app.database import AsyncSessionLocal
+    from app.models.models import BusinessRecord
+    from app.services import company_contacts as CO
+    from app.services import data_source_connector as connector
+
+    rec_id = row.get("business_record_id") or record_id
+    if not rec_id:
+        return ""
+    try:
+        async with AsyncSessionLocal() as db:
+            biz = await db.get(BusinessRecord, rec_id)
+            if not biz:
+                return ""
+            if isinstance(biz.officers, list) and (biz.officers or biz.people_checked_at):
+                return director_contact(biz.officers)
+            src = next((s for s in (getattr(ctx, "registry_sources", None) or []) if (s.config or {}).get("officers_endpoint")), None)
+            if not src or not biz.registration_number:
+                return ""
+            pace = (getattr(ctx, "paces", None) or {}).get(src.id)
+            if pace:
+                await pace.wait(REGISTRY_MIN_GAP_S)
+            got = await connector.fetch_people(src, biz.registration_number)
+            people = got.get("officers") or []
+            for o in people:
+                o["v"] = CO.PEOPLE_V
+            biz.officers = people
+            biz.people_checked_at = datetime.utcnow()
+            await db.commit()
+            return director_contact(people)
+    except Exception as err:
+        logger.warning(f"[company_check] director lookup skipped for {row.get('name')}: {err}")
+        return ""
 
 
 async def _free_checks(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
@@ -864,11 +930,11 @@ async def _free_checks(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     return {"website": w, "email": m, "phone": {"state": p, "note": "Not a usable number" if p == "invalid" else ""}}
 
 
-async def _find_email(row: Dict[str, Any], ctx: "Context") -> str:
+async def _find_email(row: Dict[str, Any], ctx: "Context", contact: str = "") -> str:
     from app.database import AsyncSessionLocal
     from app.services.enrichment_waterfall import lookup_person_waterfall
 
-    parts = row["contact_name"].split()
+    parts = (contact or row.get("contact_name") or "").split()
     async with ctx.email_sem:
         try:
             async with AsyncSessionLocal() as db:
