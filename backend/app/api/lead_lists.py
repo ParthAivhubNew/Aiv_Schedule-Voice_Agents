@@ -179,21 +179,14 @@ async def _with_unsorted(db: AsyncSession, lists: List[Dict[str, Any]]) -> List[
 
 
 async def _within_areas(db: AsyncSession, lists: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
-    """The lists as this person may see them: companies outside their own areas are left out (and counted). Nothing changes for a person
-    with no personal area limit. The stored lists are never altered, only the copy that is returned."""
+    """The lists as this person sees them: every company stays in, inside their own areas or not. Returns how many are outside, so the
+    screen can say they are listed but can't be enriched or contacted. Nothing changes for a person with no personal area limit."""
     from app.services import data_access as DA
 
     if not (await DA.current_scope(db)).limited:
         return lists, 0
     every = list(dict.fromkeys(i for l in lists for i in l.get("ids", [])))
-    kept, _ = await DA.visible_account_ids(db, every)
-    keep = set(kept)
-    out, dropped = [], 0
-    for l in lists:
-        shown = [i for i in l.get("ids", []) if i in keep]
-        dropped += len(l.get("ids", [])) - len(shown)
-        out.append({**l, "ids": shown})
-    return out, dropped
+    return lists, len(await DA.outside_account_ids(db, every))
 
 
 async def _without_excluded(db: AsyncSession, lists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -225,7 +218,7 @@ async def all_lists(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     # An excluded company is in nobody's list view, an admin's included (the stored lists are not changed).
     shown, dropped = await _within_areas(db, await _without_excluded(db, await _with_unsorted(db, lists) if everyone else lists))
     viewer = {"id": who["id"] if who else "", "name": who["name"] if who else "", "username": who["username"] if who else "", "admin": everyone}
-    return {"lists": shown, "viewer": viewer, **({"access_notice": DA.OUTSIDE_NOTICE} if dropped else {})}
+    return {"lists": shown, "viewer": viewer, **({"access_notice": DA.OUTSIDE_SAVED_NOTICE} if dropped else {})}
 
 
 @router.post("")
@@ -290,7 +283,7 @@ async def change(list_id: str, body: ListPatch, db: AsyncSession = Depends(get_d
 
     shown_list, dropped = await _within_areas(db, [hit])
     hit = shown_list[0]
-    return {"list": hit, **({"access_notice": DA.OUTSIDE_NOTICE} if dropped else {}), "added": len([i for i in wanted if i in real and i not in before]),
+    return {"list": hit, **({"access_notice": DA.OUTSIDE_SAVED_NOTICE} if dropped else {}), "added": len([i for i in wanted if i in real and i not in before]),
             "already": len(already_ids), "missing": len([i for i in wanted if i not in real]), "already_items": already_items}
 
 

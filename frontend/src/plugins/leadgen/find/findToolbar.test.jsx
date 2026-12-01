@@ -18,6 +18,15 @@ describe("a calmer Find Leads", () => {
     expect(plugin).toContain('(view === "lists" || view === "saved_companies") && !isLocked && !embedViews ? (');
   });
 
+  it("opens on no filters with an ideal customer, and offers its filters under Saved searches instead", () => {
+    const search = read("./FindLeadsSearch.jsx");
+    expect(search).toContain('search(null, EMPTY_FORM, 0, null, undefined, "fit", true)'); // ranked by the ICP, nothing hidden
+    expect(search).toContain("icpFilters={icp.isSet ? icp.filters : null}");
+    const saved = read("../SavedSearches.jsx");
+    expect(saved).toContain("Your ideal customer");
+    expect(saved).toContain("onApply(icpFilters)");
+  });
+
   it("moves Companies / People and List / Map onto the results header once there are results", () => {
     const search = read("./FindLeadsSearch.jsx");
     expect(search).toContain("{showResults || firstLoad ? null : lookFor}");

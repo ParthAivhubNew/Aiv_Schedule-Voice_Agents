@@ -138,7 +138,9 @@ async def make_user(db, username, role="Operator", password="Str0ng-pass!", org_
                   hashed_password=hash_password(password), is_active=True, must_change_password=must_change)
     db.add(op)
     await db.flush()
-    await assign_roles(db, op, [roles[role].id])
+    from app.core.permissions import LEGACY_ROLE_NAMES
+
+    await assign_roles(db, op, [roles[LEGACY_ROLE_NAMES.get(role.lower(), role)].id])  # "Operator" is now "Membership advisor"
     sid = f"ses_{uuid.uuid4().hex}"
     db.add(AuthSession(id=sid, operator_id=op.id, refresh_jti="x", expires_at=datetime.utcnow() + timedelta(days=1)))
     await db.commit()

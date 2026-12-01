@@ -23,11 +23,14 @@ export function noticeLines(detail) {
   return /administrator|admin\b/i.test(text) ? [text] : [text, CONTACT_LINE];
 }
 
-// What the saved views say when some of the person's companies are hidden: a search outside their areas, a company they imported or saved
-// from elsewhere, or a list that came from a colleague. `districts` are the postcodes their account covers, when it has a limit.
+// What the saved views say when some of the person's companies are outside their areas: imported, saved from elsewhere, or in a colleague's
+// list. They are still listed; only enriching, checking and contacting them is refused. `districts` are the postcodes their account covers.
 export function savedAccessText(districts) {
   const areas = (districts || []).length ? ` Your account covers ${districts.join(", ")}.` : "";
-  return `Some companies are outside the postcodes your account covers, so they are not shown. This includes companies you searched for, imported or added from elsewhere.${areas} Ask your administrator to widen your access.`;
+  return `Some saved companies are outside the postcodes your account covers. They are listed, marked "Outside your area", but you can't enrich, check or contact them.${areas} Ask your administrator to widen your access.`;
 }
+
+export const OUTSIDE_TAG = "Outside your area";
+export const OUTSIDE_TIP = "Outside the postcodes your account covers: you can see it, but you can't enrich, check or contact it.";
 
 export const limitedLine = (districts) => `Your account is limited to: ${(districts || []).join(", ")}. Ask your administrator to change this.`;

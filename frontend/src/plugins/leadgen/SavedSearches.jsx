@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, ChevronDown, Play, Trash2 } from "lucide-react";
+import { Bookmark, ChevronDown, Play, Target, Trash2 } from "lucide-react";
 import { Spinner } from "../../app/Loader";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
@@ -16,8 +16,9 @@ const CSS = `
 .ss-row{display:grid;gap:6px;padding:8px 0;border-top:1px solid var(--ui-line-soft)}
 `;
 
-// The Find Leads toolbar dropdown: saved searches to apply, and "save this search as a list".
-export function SavedSearches({ filters, hasFilters, onApply }) {
+// The Find Leads toolbar dropdown: saved searches to apply, and "save this search as a list". When the organisation has set its ideal
+// customer, its filters come first: Find Leads no longer opens on them (the ICP only ranks), so this is where a person applies them.
+export function SavedSearches({ filters, hasFilters, onApply, icpFilters = null }) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState("");
@@ -70,6 +71,15 @@ export function SavedSearches({ filters, hasFilters, onApply }) {
             {!hasFilters ? <span style={muted}>Set an industry, a place or a reason to get in touch first.</span> : null}
           </div>
           {msg ? <div role="status" style={{ ...muted, color: C.ink }}>{msg}</div> : null}
+          {icpFilters && Object.keys(icpFilters).length ? (
+            <div className="ss-row">
+              <button type="button" className="ui-btn ui-btn--ghost" style={{ justifyContent: "flex-start", textAlign: "left", minHeight: 40, fontWeight: 600 }}
+                onClick={() => { onApply(icpFilters); setOpen(false); }}>
+                <Target size={14} aria-hidden="true" /> Your ideal customer
+              </button>
+              <span style={muted}>Applies your ideal customer's industries, area and size as filters.</span>
+            </div>
+          ) : null}
           {rows.length ? <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate }}>Your saved searches</div> : null}
           {rows.map((s) => (
             <div key={s.id} className="ss-row">
@@ -90,7 +100,7 @@ export function SavedSearches({ filters, hasFilters, onApply }) {
               </div>
             </div>
           ))}
-          {!rows.length ? <span style={muted}>No saved searches yet.</span> : null}
+          {!rows.length && !(icpFilters && Object.keys(icpFilters).length) ? <span style={muted}>No saved searches yet.</span> : null}
         </div>
       ) : null}
     </div>

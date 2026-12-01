@@ -6,6 +6,7 @@ import { notice } from "../../utils/notice";
 import { C, FONT_BODY } from "../../tokens";
 import { Spinner } from "../../app/Loader";
 import { NOTE_MAX, batches, cleanNote, companyRef, countWords, isAddShortcut, noteByline, noteProblem, oneLine, personKey, personRef } from "./notesLogic";
+import { SESSION_SET_EVENT } from "../../api/authStore";
 
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
@@ -25,6 +26,8 @@ function emit() {
   version += 1;
   listeners.forEach((fn) => fn());
 }
+// Note counts belong to one organisation's people: a new sign-in in this tab counts afresh.
+try { window.addEventListener(SESSION_SET_EVENT, () => { cache.clear(); emit(); }); } catch (_) { /* no window */ }
 
 async function flush() {
   timer = null;

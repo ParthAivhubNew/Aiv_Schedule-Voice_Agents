@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/apiClient";
 import { BILLING_CHANGED } from "../hub/BillingReturnBanner";
 import { navigateHash } from "../utils/route";
+import { SESSION_SET_EVENT } from "../api/authStore";
 
 // Which plugins this organisation has, and which links between them it can use. One answer for the whole
 // app, from the server (the same rule the server uses), looked at again after a payment.
@@ -17,6 +18,9 @@ function publish(next) {
   cache = next;
   listeners.forEach((fn) => fn(next));
 }
+
+// Which plugins are connected belongs to one organisation: a new sign-in in this tab reads it afresh.
+try { window.addEventListener(SESSION_SET_EVENT, () => { cache = null; inflight = null; loadConnections(true); }); } catch (_) { /* no window */ }
 
 export function loadConnections(force = false) {
   if (cache && !force) return Promise.resolve(cache);

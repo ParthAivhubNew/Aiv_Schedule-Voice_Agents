@@ -233,3 +233,18 @@ def test_a_company_number_typed_in_the_search_box_finds_that_company():
     assert br._number_forms("cafe") == [] and br._number_forms("2024") == []
     sql = str(br._by_name_or_number("17492624", br.BusinessRecord.name).compile(compile_kwargs={"literal_binds": True}))
     assert "registration_number IN ('17492624')" in sql
+
+
+async def test_a_district_reads_only_its_own_postcodes(db):
+    await BR.bulk_upsert(db, source_id="ds_ch", rows=[
+        _row("011", "Brighton One Ltd", CAFE, "BRIGHTON", "BN1 4AB"),
+        _row("012", "Brighton Bare Ltd", CAFE, "BRIGHTON", "BN1"),
+        _row("013", "Worthing Ltd", CAFE, "WORTHING", "BN13 3NX"),
+        _row("014", "City Cafe Ltd", CAFE, "LONDON", "EC1A 1BB"),
+        _row("015", "Islington Cafe Ltd", CAFE, "LONDON", "EC11 1AA"),
+    ])
+    await db.commit()
+    got = {r.name for r in (await BR.search_filtered(db, {"postcode_prefixes": ["BN1"]}))["rows"]}
+    assert got == {"Brighton One Ltd", "Brighton Bare Ltd"}  # never BN13
+    got = {r.name for r in (await BR.search_filtered(db, {"postcode_prefixes": ["EC1"]}))["rows"]}
+    assert got == {"City Cafe Ltd"}  # EC1 still takes its lettered districts (EC1A), never EC11

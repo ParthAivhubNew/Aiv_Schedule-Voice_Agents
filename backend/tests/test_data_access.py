@@ -21,7 +21,7 @@ pytestmark = pytest.mark.db
 
 ORG = "org_da"
 LOCK = {"geo": {"districts": ["BN1", "BN2", "BN3"]}}
-OUTSIDE = ("This company is outside the areas you have access to. You don't have the rights to view it. Ask your administrator to give you access.")
+OUTSIDE = DA.OUTSIDE_DETAIL  # enriching, checking or contacting a company outside the areas
 NOTICE = ("Some of what you searched for is outside the areas you have access to, so it is not shown. Ask your administrator to give you access.")
 
 
@@ -190,13 +190,16 @@ async def test_by_id_read_outside_the_areas_is_a_clear_403(db):
     async with client(w["adm"]) as a:
         await limit(a, w["u1"].id, districts=["BN1"])
     async with client(w["t1"]) as c:
+        # A saved company outside the person's areas can be read (its page, its stored contacts), but not enriched.
         for url in ("/api/leads/companies/b3/contact-points", "/api/leads/accounts/la_3/registry", "/api/leads/companies/b3/profile"):
-            r = await c.get(url)
-            assert r.status_code == 403 and r.json() == {"detail": OUTSIDE, "code": "outside_access"}, url
+            assert (await c.get(url)).status_code != 403, url
+        r = await c.post("/api/leads/accounts/la_3/quick-check")
+        assert r.status_code == 403 and r.json() == {"detail": OUTSIDE, "code": "outside_access"}
         assert (await c.get("/api/leads/companies/b1/contact-points")).status_code != 403
         assert (await c.get("/api/leads/accounts/la_1/registry")).status_code == 200
         saved = (await c.get("/api/leads/accounts")).json()
-        assert [x["id"] for x in saved["accounts"]] == ["la_1"] and saved["access_notice"] == NOTICE
+        assert {x["id"]: bool(x.get("outside_area")) for x in saved["accounts"]} == {"la_1": False, "la_3": True}
+        assert saved["access_notice"] == DA.OUTSIDE_SAVED_NOTICE
     async with client(w["t2"]) as c:
         assert (await c.get("/api/leads/accounts/la_3/registry")).status_code == 200
 
@@ -216,21 +219,22 @@ async def test_a_search_wholly_outside_the_areas_is_empty_with_a_notice(db):
         assert "access_notice" not in await search(c, {"postcode_prefixes": ["BN3"]})
 
 
-async def test_a_saved_list_drops_outside_companies_with_a_notice(db):
+async def test_a_saved_list_keeps_outside_companies_with_a_notice(db):
     w = await world(db)
     with org_scope(ORG):
         db.add_all([LeadAccount(id="la_3", name="Gamma Plumbing Ltd", postcode="BN3 3AA", business_record_id="b3"),
                     LeadAccount(id="la_1", name="Alpha Plumbing Ltd", postcode="BN1 1AA", business_record_id="b1")])
         await db.commit()
+    async with client(w["t1"]) as c:  # lists are private to the person who made them
+        made = (await c.post("/api/leads/lists", json={"name": "Mine", "ids": ["la_1", "la_3"]})).json()["list"]["id"]
     async with client(w["adm"]) as a:
-        made = (await a.post("/api/leads/lists", json={"name": "Mine", "ids": ["la_1", "la_3"]})).json()["list"]["id"]
         await limit(a, w["u1"].id, districts=["BN1"])
     async with client(w["t1"]) as c:
         got = (await c.get("/api/leads/lists")).json()
         lst = next(l for l in got["lists"] if l["id"] == made)
-        assert lst["ids"] == ["la_1"] and got["access_notice"] == NOTICE
-    async with client(w["t2"]) as c:
-        got = (await c.get("/api/leads/lists")).json()
+        assert lst["ids"] == ["la_1", "la_3"] and got["access_notice"] == DA.OUTSIDE_SAVED_NOTICE  # listed, with a warning
+    async with client(w["adm"]) as a:  # an admin is never limited: the same list, no warning
+        got = (await a.get("/api/leads/lists")).json()
         assert next(l for l in got["lists"] if l["id"] == made)["ids"] == ["la_1", "la_3"] and "access_notice" not in got
 
 
@@ -311,16 +315,16 @@ async def test_the_admin_api_is_admin_only_and_stays_in_the_organisation(db):
         assert (await a.get(f"/api/org/data-access/{other.id}/preview")).status_code == 404
         assert (await a.get(f"/api/org/data-access/op_nobody/preview")).status_code == 404
         got = (await a.get("/api/org/data-access")).json()
-        assert got["districts_allowed"] == ["BN1", "BN2", "BN3"] and {r["name"] for r in got["roles"]} >= {"Admin", "Operator"}
+        assert got["districts_allowed"] == ["BN1", "BN2", "BN3"] and {r["name"] for r in got["roles"]} >= {"Admin", "Membership advisor"}
         ids = [u["id"] for u in got["users"]]
         assert other.id not in ids and w["u1"].id in ids
         one = next(u for u in got["users"] if u["id"] == w["u1"].id)
         assert one == {"id": w["u1"].id, "name": "One", "username": "one", "email": "", "is_admin": False, "active": True,
-                       "roles": [{"id": one["roles"][0]["id"], "name": "Operator"}], "districts": [], "allow_export": True, "allow_google": True}
+                       "roles": [{"id": one["roles"][0]["id"], "name": "Membership advisor"}], "districts": [], "allow_export": True, "allow_google": True}
         prev = (await a.get(f"/api/org/data-access/{w['u2'].id}/preview")).json()
-        assert prev == {"companies": 3, "districts": []}
+        assert prev == {"companies": 3, "districts": [], "capped": False}  # the preview now says when its count stopped at the cap
         await limit(a, w["u1"].id, districts=["BN1", "BN2"])
-        assert (await a.get(f"/api/org/data-access/{w['u1'].id}/preview")).json() == {"companies": 2, "districts": ["BN1", "BN2"]}
+        assert (await a.get(f"/api/org/data-access/{w['u1'].id}/preview")).json() == {"companies": 2, "districts": ["BN1", "BN2"], "capped": False}
         adm_id = next(u["id"] for u in got["users"] if u["is_admin"])
         assert (await a.put(f"/api/org/data-access/{adm_id}", json={"allow_export": False})).status_code == 400
         assert (await a.put(f"/api/org/data-access/{adm_id}", json={"role_id": got["roles"][0]["id"]})).status_code == 400  # an admin's role is not changed here

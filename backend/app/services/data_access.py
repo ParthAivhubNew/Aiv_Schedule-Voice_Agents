@@ -18,8 +18,13 @@ from sqlalchemy import and_, exists, func, or_, select
 
 logger = logging.getLogger(__name__)
 
-OUTSIDE_DETAIL = ("This company is outside the areas you have access to. You don't have the rights to view it. "
+OUTSIDE_DETAIL = ("This company is outside the areas you have access to, so you can't enrich, check or contact it. "
                   "Ask your administrator to give you access.")
+OUTSIDE_VIEW = ("This company is outside the areas you have access to. You don't have the rights to view it. "
+                "Ask your administrator to give you access.")
+# Saved companies are always listed, inside the person's areas or not: the area limit stops enriching, checking and contacting them.
+OUTSIDE_SAVED_NOTICE = ("Some saved companies are outside the postcodes your account covers. They are listed, but you can't enrich, check "
+                        "or contact them.")
 OUTSIDE_NOTICE = ("Some of what you searched for is outside the areas you have access to, so it is not shown. "
                   "Ask your administrator to give you access.")
 EXPORT_OFF = "Export is switched off for your account. Ask your administrator to turn it on."
@@ -238,6 +243,27 @@ async def guard(db, record_or_postcode: Any, *more: Any) -> None:
         raise outside()
     if not isinstance(record_or_postcode, str) and getattr(record_or_postcode, "registration_number", None) is not None:
         await guard_excluded(db, getattr(record_or_postcode, "id", ""))
+
+
+async def guard_view(db, record: Any) -> None:
+    """Refuses (403) only READING a register company the person can't see: outside their areas and not saved to this organisation's lists.
+    A saved company is always readable (its page, stored contacts, logo, news); enriching it still goes through guard()."""
+    scope = await current_scope(db)
+    if not visible(scope, record):
+        from app.models.models import LeadAccount
+
+        rid = str(getattr(record, "id", "") or "")
+        saved = bool(rid) and (await db.execute(select(LeadAccount.id).where(LeadAccount.business_record_id == rid).limit(1))).first()
+        if not saved:
+            raise AccessDenied(403, OUTSIDE_VIEW, "outside_access")
+    if getattr(record, "registration_number", None) is not None:
+        await guard_excluded(db, getattr(record, "id", ""))
+
+
+async def outside_account_ids(db, ids: Iterable[str]) -> set:
+    """The saved companies among these ids that are outside the person's areas (none when there is no limit). They are listed all the same."""
+    kept, dropped = await visible_account_ids(db, ids)
+    return set(ids) - set(kept) if dropped else set()
 
 
 async def guard_account(db, account: Any, biz: Any = None) -> None:
