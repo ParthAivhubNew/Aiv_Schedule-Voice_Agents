@@ -30,7 +30,7 @@ import { summaryChips } from "../filterSummary";
 import { filterNarrowed } from "../filterNarrowed";
 import { AccessNotice } from "../AccessNotice";
 import { isOutsideAccess, limitedLine } from "../accessLogic";
-import { appliedWords, asAccount, EMPTY_FORM, FAVOURITES, filtersToForm, FIRST_KEY, formToFilters, GROUP_KEYS, isOn, SELECT_ALL_LIMIT, splitList } from "./findLogic";
+import { appliedWords, asAccount, EMPTY_FORM, FAVOURITES, filtersToForm, FIRST_KEY, formToFilters, GROUP_KEYS, isOn, SELECT_ALL_LIMIT, splitList, summaryKey } from "./findLogic";
 import { CHECK_TIPS, muted, text } from "./findParts";
 import { ContactsPanel } from "./ContactsPanel";
 import { useMapArea } from "./useMapArea";
@@ -155,6 +155,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   // Every search can be cancelled: a newer run id makes the older one's answer be ignored when it arrives.
   const runId = useRef(0);
   const runSig = useRef(""); // the search now running
+  const lastSummary = useRef(""); // the search the figures on screen were counted for
   const [didYouMean, setDidYouMean] = useState({}); // a mistyped town and the town it probably meant
   const pausedRef = useRef(false);
   const [paused, setPaused] = useState(false);
@@ -342,7 +343,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     try {
       r = await api.searchCompanies({ ...query, limit: pageRef.current, offset });
     } catch (err) {
-      if (myRun === runId.current) searchHold.settle(() => { if (myRun !== runId.current) return; setCompanies([]); setTotal(0); setTiers(null); if (isOutsideAccess(err)) { setAccessNotice(err.message); } else { setError(err.message || "The search didn't finish. Try again."); } setBusy(false); });
+      if (myRun === runId.current) searchHold.settle(() => { if (myRun !== runId.current) return; lastSummary.current = ""; setCompanies([]); setTotal(0); setTiers(null); if (isOutsideAccess(err)) { setAccessNotice(err.message); } else { setError(err.message || "The search didn't finish. Try again."); } setBusy(false); });
       return;
     }
     if (myRun !== runId.current) return; // cancelled while it was running
@@ -355,14 +356,25 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       setPage(Math.floor(offset / pageRef.current) + 1);
       lastQuery.current = query;
       setSelKey(JSON.stringify([query.filters, query.sort, query.drop_terms]));
-      setTiers(r.tiers || null);
       setAccessNotice(r.access_notice || "");
       setRanked(r.ranked !== false);
-      setSavedTotal(r.saved_total ?? null);
-      setTotal(r.total_all ?? r.total);
-      setCapped(r.total_all == null && r.total_capped);
-      // The slower figures (real total, group counts, saved) arrive a moment after the page is already on screen.
-      loadSummary(r.query_filters || formToFilters(f), hiddenNow(query.exclude_ids, excludedRef.current)); // counted on the filters the search really ran, so the figures match the list shown
+      // The slower figures (real total, group counts, saved) arrive a moment after the page is already on screen. They belong to the
+      // search, not the page: another page of the same search keeps the figures already shown and doesn't count them again
+      // (counting took 10-15 s on live, and asking on every page slowed paging for everyone).
+      const sumFilters = r.query_filters || formToFilters(f); // counted on the filters the search really ran, so the figures match the list shown
+      const sumExclude = hiddenNow(query.exclude_ids, excludedRef.current);
+      const sumKey = summaryKey(sumFilters, sumExclude, store.accounts.length);
+      if (sumKey !== lastSummary.current) {
+        lastSummary.current = sumKey;
+        setTiers(r.tiers || null);
+        setSavedTotal(r.saved_total ?? null);
+        setTotal(r.total_all ?? r.total);
+        setCapped(r.total_all == null && r.total_capped);
+        loadSummary(sumFilters, sumExclude);
+      }
+      // The next page is read ahead, quietly, so "Next" shows at once (the server keeps it for a few minutes).
+      const next = offset + pageRef.current;
+      if (next < Math.min(r.total_all ?? r.total ?? 0, 10000)) api.searchCompanies({ ...query, limit: pageRef.current, offset: next }).catch(() => {});
       setApplied(r.filters);
       setChips(r.chips || []);
       setDidYouMean(r.did_you_mean || {});
@@ -410,6 +422,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     setFillIds([]);
     setTiers(null);
     setSavedTotal(0);
+    lastSummary.current = "";
     sel.clear();
     lastQuery.current = null;
     setSelKey("");

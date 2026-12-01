@@ -1552,14 +1552,42 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
     return out
 
 
+_SUMMARIES: Dict[str, Any] = {}  # one search's figures -> (when, figures, how long they're good for)
+_SUMMARY_TTL = 300.0
+_SUMMARY_MISS_TTL = 120.0  # figures where a count ran out of time are tried again sooner
+
+
 async def search_summary(db: AsyncSession, filters: Dict[str, Any], exclude_ids: Optional[List[str]] = None, *, apply_policy: bool = True) -> Dict[str, Any]:
     """The figures that sit beside a page of results but are slower to count: the real total (past 10,000), how many are Full,
     Partial and Basic, and how many are already in this organisation's lists. Asked for after the page is on screen, with the
-    filters the search actually ran (see /search "query_filters"), so the figures describe the list that is shown."""
+    filters the search actually ran (see /search "query_filters"), so the figures describe the list that is shown.
+    Remembered for a few minutes per organisation, person's areas and rules, filters, hidden companies and number of saved
+    companies (so a save counts again): counting a wide list took 10-15 s on live, and the screen asked again on every page."""
+    import json
+    import time
+
+    from app.core import tenancy
+    from app.models.models import LeadAccount
+
     check_filters(filters)
     f = normalize_filters(filters)
     if db.get_bind().dialect.name == "postgresql":
         await _search_limits(db)
+    saved_n = int((await db.execute(select(func.count()).select_from(LeadAccount))).scalar() or 0)
+    key = json.dumps([tenancy.current_org(), (await TP.effective(db)).cache_key() if apply_policy else "", f, sorted(exclude_ids or []), saved_n],
+                     sort_keys=True, default=str)
+    hit = _SUMMARIES.get(key)
+    if hit and time.monotonic() - hit[0] < hit[2]:
+        return dict(hit[1])
+    out = await _count_summary(db, f, exclude_ids, apply_policy=apply_policy)
+    missed = out["tiers"] is None or out["saved_total"] is None or (out["total_capped"] and out["total_all"] is None)
+    if len(_SUMMARIES) > 300:
+        _SUMMARIES.clear()
+    _SUMMARIES[key] = (time.monotonic(), dict(out), _SUMMARY_MISS_TTL if missed else _SUMMARY_TTL)
+    return out
+
+
+async def _count_summary(db: AsyncSession, f: Dict[str, Any], exclude_ids: Optional[List[str]], *, apply_policy: bool) -> Dict[str, Any]:
     extra = [BusinessRecord.id.notin_(list(exclude_ids))] if exclude_ids else []
     where, total, broadened = await matching(db, f, extra, count=_capped_count, apply_policy=apply_policy)
     out: Dict[str, Any] = {"total": min(total, COUNT_CAP), "total_capped": total > COUNT_CAP, "tiers": None, "saved_total": None, "total_all": None,

@@ -52,6 +52,16 @@ def _loop_safe_asyncio_run(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fresh_search_figures():
+    """Search figures are remembered for a few minutes per organisation and filters; a test's own rows must never be answered from
+    an earlier test's figures."""
+    from app.services import business_records
+
+    business_records._SUMMARIES.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def isolated_voice_stack(tmp_path, monkeypatch):
     """Every test starts with an empty in-memory voice stack and no legacy stack file."""
     from app.services import voice_plugin_plan

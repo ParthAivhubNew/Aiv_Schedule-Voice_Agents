@@ -73,6 +73,10 @@ export function formToFilters(f) {
 }
 
 // What the user asked for, in a few words ("accounting, bookkeeping · Leeds"), for the status card.
+// Which search the figures beside the list (real total, Full/Partial/Basic, saved) belong to: the filters it ran, the companies hidden
+// from it, and how many companies are saved (a save changes "Saved"). Another page of the same search has the same key.
+export const summaryKey = (filters, excludeIds = [], savedCount = 0) => JSON.stringify([filters || {}, [...(excludeIds || [])].sort(), Number(savedCount) || 0]);
+
 export function appliedWords(f) {
   return [f.sector, f.town, f.postcode ? `postcode ${f.postcode}` : ""].map((s) => String(s || "").trim()).filter(Boolean).join(" · ");
 }

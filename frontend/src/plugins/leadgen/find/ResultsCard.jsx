@@ -276,7 +276,7 @@ export function ResultsCard({
               ) : <div>No companies match these filters. Try a wider town, a broader industry word, or tick "Include closed".</div>}
             </div>
           ) : null}
-          {companies.length && !area && !(draft?.asked && draft.asked < total) ? <Pager page={page} size={pageSize} total={total} capped={capped} shown={companies.length} onPage={goPage} busy={busy} /> : null}
+          {companies.length && !area && !(draft?.asked && draft.asked < total) ? <Pager page={page} size={pageSize} total={total} capped={capped} shown={companies.length} onPage={goPage} busy={busy} sizes={PAGE_SIZES} onSize={changePageSize} /> : null}
         </>
       )}
     </div>
