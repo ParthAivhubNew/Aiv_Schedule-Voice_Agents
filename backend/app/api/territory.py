@@ -1,0 +1,220 @@
+"""My territory: the businesses in an advisor's postcode districts, and what they may do about each one.
+
+GET  /territory                                   tile counts and one page of businesses (?tile=all|call|email|visit &q= &page= &for=)
+GET  /territory/people                            admins: the advisors who have a territory
+GET  /territory/business/{id}                     the side panel: channels with reasons, contact details only for allowed channels
+POST /territory/business/{id}/google              read Google's number live (never stored) and decide the call on it
+POST /territory/business/{id}/check-tps           screen the business's number against TPS/CTPS (paid, like every TPS check)
+POST /territory/business/{id}/permissions         "They said yes: record it" (or a withdrawal, as a new record)
+POST /territory/business/{id}/activities          log a visit, call or letter
+POST /territory/business/{id}/do-not-contact      mark the whole business do not contact
+
+The path follows the Leads section (core/permissions.py): reading needs View, every POST needs Full. `for` lets an admin work in one advisor's
+territory; everyone else always gets their own. Every decision comes from services/contact_rules.py on the server.
+"""
+from __future__ import annotations
+
+from typing import Any, Dict
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth_middleware import current
+from app.database import get_db
+from app.services import contact_rules as CR
+from app.services import territory as T
+
+router = APIRouter(prefix="/territory", tags=["My territory"])
+
+NO_GOOGLE_NUMBER = "Google has no phone number for this business."
+
+
+def _ctx(request: Request) -> Dict[str, Any]:
+    ctx = current(request)
+    if ctx.get("type") == "api_key" or not ctx.get("operator_id"):
+        raise HTTPException(status_code=403, detail="My territory is for signed-in people.")
+    return ctx
+
+
+def _who(ctx: Dict[str, Any]) -> Dict[str, str]:
+    return {"by_id": str(ctx.get("operator_id") or ""), "by_name": str(ctx.get("name") or ctx.get("username") or "")}
+
+
+async def _territory(db, ctx, for_id: str) -> Dict[str, Any]:
+    try:
+        return await T.resolve(db, ctx, for_id)
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+async def _business(db, ctx, for_id: str, business_id: str):
+    terr = await _territory(db, ctx, for_id)
+    try:
+        return terr, await T.guard_business(db, ctx["org_id"], terr["districts"], business_id)
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+
+
+async def _detail(db, ctx, terr, business_id: str) -> Dict[str, Any]:
+    out = await T.detail(db, ctx["org_id"], terr["districts"], business_id)
+    out["wording"] = {c: CR.default_wording(c, await _org_name(db, ctx["org_id"])) for c in ("email", "call")}
+    return out
+
+
+async def _org_name(db, org: str) -> str:
+    from sqlalchemy import select
+
+    from app.models.models import Brand, Organization
+
+    row = (await db.execute(select(Organization.name, Organization.brand_id).where(Organization.id == org))).first()
+    if not row:
+        return ""
+    if row[1]:
+        brand = (await db.execute(select(Brand.display_name, Brand.name).where(Brand.id == row[1]))).first()
+        if brand and (brand[0] or brand[1]):
+            return brand[0] or brand[1]
+    return row[0] or ""
+
+
+@router.get("/people")
+async def people(request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    if not ctx.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only administrators can look at other advisors' territories.")
+    return {"people": await T.people(db, ctx["org_id"])}
+
+
+@router.get("")
+async def listing(request: Request, tile: str = "all", q: str = "", page: int = 1, size: int = T.PAGE, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    terr = await _territory(db, ctx, request.query_params.get("for", ""))
+    out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size)
+    return {**out, "person": {"id": terr["operator_id"], "name": terr["name"], "own": terr["own"]}}
+
+
+@router.get("/business/{business_id}")
+async def business(business_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    terr = await _territory(db, ctx, request.query_params.get("for", ""))
+    try:
+        return await _detail(db, ctx, terr, business_id)
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+
+
+async def _google_number(db, biz) -> Dict[str, Any]:
+    """Google's live answer for the business, through the same route the company page's Google block uses (place ID only kept, a credit once a
+    day, the person's Google switch and the organisation's sources respected)."""
+    from app.api.lead_accounts import company_google_view
+
+    return await company_google_view(biz.id, Response(), db)
+
+
+async def _google_call(db, biz, number: str) -> Dict[str, Any]:
+    """The call answer on a number read live from Google: do not contact first, then TPS/CTPS, type and permission, like any number."""
+    from app.services import call_permission as CP
+    from app.services import connections as CONN
+    from app.services.optouts import blocked as optout_blocked
+
+    f, o = await T.facts_for(db, biz)
+    if "call" in o["dnc"] or "all" in o["dnc"] or await CONN.block_for(db, phone=number, channel="call"):
+        return {"state": CR.NO, "reason": CR.DNC}
+    _e, phones = await optout_blocked(db, [], [number])
+    if phones:
+        return {"state": CR.NO, "reason": CR.DNC}
+    st = await CP.status(db, number)
+    tps = {"status": st["tps_status"], "ctps": st["ctps"], "fresh": st["fresh"]}
+    return CR.call_with_number({**f, "permissions": o["permissions"]}, tps)
+
+
+@router.post("/business/{business_id}/google")
+async def google(business_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    _terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
+    res = await _google_number(db, biz)
+    number = ((res.get("details") or {}).get("phone") or "") if res.get("found") else ""
+    base = {"found": bool(res.get("found")), "attribution": "Google", "note": res.get("note") or "", "credits_charged": res.get("credits_charged") or 0}
+    if not number:
+        return {**base, "number": "", "call": {"state": CR.NO, "reason": NO_GOOGLE_NUMBER}}
+    call = await _google_call(db, biz, number)
+    # The number is only handed over when it may be called now: never stored, and never shown to dial when the rules say no.
+    return {**base, "number": number if call["state"] == CR.YES else "", "call": call}
+
+
+class TpsBody(BaseModel):
+    google: bool = False  # screen Google's live number instead of the one we hold
+
+
+@router.post("/business/{business_id}/check-tps")
+async def check_tps(business_id: str, body: TpsBody, request: Request, db: AsyncSession = Depends(get_db)):
+    from app.api import tps_check
+
+    ctx = _ctx(request)
+    terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
+    if body.google:
+        res = await _google_number(db, biz)
+        number = ((res.get("details") or {}).get("phone") or "") if res.get("found") else ""
+    else:
+        number = T.facts_of(biz)["phone"]
+    if not number:
+        raise HTTPException(status_code=404, detail=NO_GOOGLE_NUMBER if body.google else CR.NO_PHONE)
+    out = await tps_check.run(tps_check.CheckBody(numbers=[number], wallet="leadgen"), db)
+    result = {"credits_charged": out.get("credits_charged") or 0, "note": out.get("note") or ""}
+    if body.google:
+        call = await _google_call(db, biz, number)
+        return {**result, "google": {"found": True, "attribution": "Google", "number": number if call["state"] == CR.YES else "", "call": call}}
+    return {**result, "business": await _detail(db, ctx, terr, business_id)}
+
+
+class PermissionBody(BaseModel):
+    channel: str  # email | call
+    granted: bool = True
+    method: str = "visit"  # visit | call | form
+    wording: str = ""
+    person_name: str = ""
+
+
+@router.post("/business/{business_id}/permissions")
+async def permissions(business_id: str, body: PermissionBody, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
+    try:
+        await T.record_permission(db, biz, channel=body.channel, granted=body.granted, method=body.method, wording=body.wording,
+                                  person_name=body.person_name, **_who(ctx))
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+    await db.commit()
+    return await _detail(db, ctx, terr, business_id)
+
+
+class ActivityBody(BaseModel):
+    kind: str  # visit | call | letter
+    note: str = ""
+
+
+@router.post("/business/{business_id}/activities")
+async def activities(business_id: str, body: ActivityBody, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
+    try:
+        await T.log_activity(db, biz, kind=body.kind, note=body.note, **_who(ctx))
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+    await db.commit()
+    return await _detail(db, ctx, terr, business_id)
+
+
+class DncBody(BaseModel):
+    reason: str = ""
+
+
+@router.post("/business/{business_id}/do-not-contact")
+async def do_not_contact(business_id: str, body: DncBody, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
+    await T.mark_dnc(db, biz, reason=body.reason, **_who(ctx))
+    await db.commit()
+    return await _detail(db, ctx, terr, business_id)

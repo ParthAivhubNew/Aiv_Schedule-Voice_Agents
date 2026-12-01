@@ -82,6 +82,7 @@ from app.api.brands import public_router as brand_public_router, staff_router as
 from app.api.fsb import router as fsb_router
 from app.api.exports import router as exports_router
 from app.api.data_access import router as data_access_router
+from app.api.territory import router as territory_router
 from app.api.email_outreach import router as email_outreach_router
 from app.api.email_design import router as email_design_router
 from app.api.journeys import router as journeys_router
@@ -1023,6 +1024,8 @@ async def lifespan(app: FastAPI):
     social_results_task = job("social_results", _social_results_loop)
     billing_upkeep_task = job("billing_upkeep", _billing_upkeep_loop)
     find_leads_warm_task = job("find_leads_warm", _find_leads_warm_loop)
+    from app.services.territory import refresh_loop as territory_refresh_loop
+    territory_task = job("territory_snapshots", territory_refresh_loop)  # My territory: each advisor's businesses worked out ahead of time
     registry_feeds_task = job("registry_feeds", _registry_feeds_start)
     from app.services.change_report import monthly_loop as change_report_loop
     change_report_task = job("change_report", change_report_loop)
@@ -1050,6 +1053,7 @@ async def lifespan(app: FastAPI):
     call_schedule_task.cancel()
     human_calls_task.cancel()
     find_leads_warm_task.cancel()
+    territory_task.cancel()
     registry_feeds_task.cancel()
     change_report_task.cancel()
     social_results_task.cancel()
@@ -1242,6 +1246,7 @@ app.include_router(brand_staff_router, prefix=settings.API_PREFIX)
 app.include_router(fsb_router, prefix=settings.API_PREFIX)  # FSB import, review queue, monthly change report
 app.include_router(exports_router, prefix=settings.API_PREFIX)  # admin downloads and the Salesforce update file
 app.include_router(data_access_router, prefix=settings.API_PREFIX)  # per-user areas and export/Google switches (admins)
+app.include_router(territory_router, prefix=settings.API_PREFIX)  # My territory: who an advisor may contact, and how
 app.include_router(email_outreach_router, prefix=settings.API_PREFIX)
 app.include_router(email_design_router, prefix=settings.API_PREFIX)
 app.include_router(journeys_router, prefix=settings.API_PREFIX)

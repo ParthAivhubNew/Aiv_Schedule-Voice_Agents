@@ -1424,6 +1424,13 @@ async def _ownerless_lists_to_admin(conn: AsyncConnection) -> None:
             logger.warning(f"Lists with no maker were not handed to an administrator for {org}: {err}")
 
 
+async def _territory_business_dnc(conn: AsyncConnection) -> None:
+    """My territory marks a whole business "do not contact": the one do-not-contact list gets the business's register id. create_all makes the
+    two new tables (contact_permissions, business_activities); ensure_tenancy adds their row-level security."""
+    await conn.execute(text("ALTER TABLE do_not_contact ADD COLUMN IF NOT EXISTS business_id VARCHAR"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_do_not_contact_business_id ON do_not_contact (business_id)"))
+
+
 STEPS: List[Tuple[str, Step]] = [
     ("2026_10_01_operators_auth_columns", _operators_auth_columns),
     ("2026_10_01_hash_plain_passwords", _hash_plain_passwords),
@@ -1520,6 +1527,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_17_membership_advisor_role", _membership_advisor_role),
     ("2026_12_18_cqc_matches_companies", _cqc_matches_companies),
     ("2026_12_19_ownerless_lists_to_admin", _ownerless_lists_to_admin),
+    ("2026_12_20_territory_business_dnc", _territory_business_dnc),
 ]
 
 

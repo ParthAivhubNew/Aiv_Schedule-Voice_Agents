@@ -34,7 +34,7 @@ import {
   FileSpreadsheet,
   Upload,
   Workflow,
-  FileText, FileUp, CalendarClock, CreditCard } from "lucide-react";
+  FileText, FileUp, CalendarClock, CreditCard, MapPin } from "lucide-react";
 import { PluginHeader, PluginSidebar } from "../../hub/PluginShell";
 import { AppChrome } from "../../app/ui";
 import { MobileNavBackdrop, MobileNavButton, useMobileNav } from "../../components/MobileNav";
@@ -54,6 +54,7 @@ import { DialogHost } from "./Dialogs";
 import { NewCampaign } from "./CampaignSimple";
 import { JourneysView } from "./JourneysView";
 import { InboundFormsView } from "./InboundForms";
+import { TerritoryView } from "./territory/TerritoryView";
 import { RetentionReview } from "./RetentionReview";
 import { MemberList } from "./MemberList";
 import { DataAccess } from "./DataAccess";
@@ -80,7 +81,7 @@ const LEADS_ACCENT = APPS.find((a) => a.id === "leadgen")?.accent; // the app's 
 
 const SAVED_VIEWS = ["saved_people", "saved_companies", "lists"];
 // Every screen this plugin can show. Any other address under #/leadgen/ gets a "Page not found" instead of a blank page.
-const KNOWN_VIEWS = ["find_leads", "lists", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "inbound_forms", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "subscription", "assistant", "connectors"];
+const KNOWN_VIEWS = ["find_leads", "lists", "territory", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "inbound_forms", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "subscription", "assistant", "connectors"];
 
 export default function LeadGenerationPlugin({
   operator,
@@ -301,6 +302,7 @@ export default function LeadGenerationPlugin({
     ...(embedViews ? [{ id: "assistant", label: "AI Assistant", short: "Ask", icon: Bot, group: "Leads", embedIds: ["assistant"] }] : []),
     { id: "find_leads", label: "Find Leads", short: "Find", icon: Search, group: "Leads" },
     { id: "lists", label: "Lists", short: "Lists", icon: List, count: store.accounts.length || null, group: "Leads", embedIds: ["lists", "saved_people", "saved_companies"] }, // Companies and People are tabs on the same page
+    { id: "territory", label: "My territory", short: "Territory", icon: MapPin, group: "Leads", title: "Who you may contact in your postcode districts, and how" },
     { id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engagement" },
     { id: "mail", label: "Mail", icon: Mail, group: "Engagement", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
     { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
@@ -353,6 +355,7 @@ export default function LeadGenerationPlugin({
     saved_people: { title: "Lists · People", desc: "Every person at the companies you saved: who they are, how to reach them, and where each company stands." },
     saved_companies: { title: "Lists · Companies", desc: "Every company you saved or imported, whichever list it is in. Check and improve them, then start an email campaign." },
     lists: { title: "Lists", desc: "Everything you save or import lands in a list. Get contact details, fix what is wrong, then start an email campaign." },
+    territory: { title: "My territory", desc: "Every business in your postcode districts, and whether you may visit, write, call or email it. The rules are checked on the server." },
     outreach: { title: "Email campaigns", desc: "A path through emails, calls and tasks for each person: set it up once, and it stops when they reply, book or opt out." },
     mail: { title: "Mail", desc: "Everything your email campaigns sent and got back: replies, sent emails and the do-not-email list." },
     inbound_forms: { title: "Forms", desc: "Build a web form, share its link, and every answer with a working email becomes a lead in the list you choose." },
@@ -453,6 +456,7 @@ export default function LeadGenerationPlugin({
           {view === "mail" && <MailView operator={operator} outreach={outreach} start={inboxStart} onOpenMailboxes={() => setView("mailboxes")} key={inboxStart ? `${inboxStart.sub}${inboxStart.mailboxId || ""}` : "mail"} />}
 
           {view === "mailboxes" && <MailboxesView outreach={outreach} onViewSent={(id) => { setInboxStart({ sub: "sent", mailboxId: id }); setView("mail"); }} />}
+          {view === "territory" && <TerritoryView isAdmin={isAdminOperator(operator)} toast={showToast} />}
           {view === "inbound_forms" && <InboundFormsView toast={showToast} onOpenLead={async (id) => { await Promise.all([store.reload(), listsStore.reload()]); setWantedLead(id); setView("saved_companies"); }} />}
           {view === "import_match" && !embedViews && canUseRecords(operator) && <ImportMatchView operator={operator} toast={showToast} onReviewCount={setReviewWaiting} />}
           {view === "changes" && !embedViews && canUseRecords(operator) && <MonthlyChangesView toast={showToast} />}

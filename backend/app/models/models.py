@@ -1763,6 +1763,86 @@ class DoNotContact(Base):
     source = Column(String, default="manual")  # call, email_unsubscribe, manual, import
     name = Column(String, default="")
     at = Column(DateTime, default=datetime.utcnow, index=True)
+    business_id = Column(String, nullable=True, index=True)  # a whole business on the register (My territory's "Mark do not contact")
+
+
+class ContactPermission(Base):
+    """A permission a business gave to be emailed or phoned (My territory's "They said yes: record it"), kept with the words used, how it was
+    given, who recorded it and when. Never edited: a withdrawal is a new row with granted False, so the newest row per channel is the answer
+    and the older ones are the history. Email permission is never call permission: each channel is its own row."""
+    __tablename__ = "contact_permissions"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    id = Column(String, primary_key=True, default=lambda: f"perm_{uuid.uuid4().hex[:16]}")
+    business_id = Column(String, nullable=False, index=True)  # business_records.id
+    channel = Column(String, nullable=False)  # email | call
+    granted = Column(Boolean, nullable=False, default=True)
+    method = Column(String, default="visit")  # visit | call | form
+    wording = Column(Text, default="")  # the words they agreed to (or the reason given for a withdrawal), as typed
+    wording_version = Column(String, default="")
+    person_name = Column(String, default="")  # who at the business said it
+    by_id = Column(String, default="")
+    by_name = Column(String, default="")
+    at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class TerritorySnapshot(Base):
+    """One advisor territory worked out ahead of time (services/territory.py): which register businesses its districts hold under the
+    organisation's rules, minus its members. Reading 30,000 scattered company records takes 20 seconds or more, so it is done in the
+    background and kept; the page then reads territory_facts. `key` changes when the districts, the rules, the member lists or the ideal
+    customer change, and a new snapshot is built; the old one is served until the new one is ready."""
+    __tablename__ = "territory_snapshots"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    id = Column(String, primary_key=True, default=lambda: f"tsn_{uuid.uuid4().hex[:16]}")
+    key = Column(String, nullable=False, index=True)
+    districts_key = Column(String, nullable=False, index=True)  # "BN1,BN2,BN3": a stale snapshot of the same area can be served meanwhile
+    status = Column(String, default="building", index=True)  # building | ready | failed
+    row_count = Column(Integer, default=0)
+    capped = Column(Boolean, default=False)
+    error = Column(Text, default="")
+    started_at = Column(DateTime, default=datetime.utcnow)
+    built_at = Column(DateTime, nullable=True, index=True)
+
+
+class TerritoryFact(Base):
+    """One business of a territory snapshot: what the shared company record says, ready to decide on. Never a Google value (Google's numbers
+    are read live). The organisation's own state (TPS results, do-not-contact, permissions, visits) is not copied here: it is read fresh."""
+    __tablename__ = "territory_facts"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    snapshot_id = Column(String, primary_key=True)
+    business_id = Column(String, primary_key=True)
+    name = Column(String, default="")
+    registration_number = Column(String, default="")
+    kind = Column(String, default="unknown")
+    label = Column(String, default="")
+    corporate = Column(Boolean, default=False)
+    postcode = Column(String, default="")
+    district = Column(String, default="")
+    region = Column(String, default="")
+    has_address = Column(Boolean, default=False)
+    phone = Column(String, default="")
+    phone_norm = Column(String, default="", index=True)  # E.164, the phone_screenings key
+    phone_digits = Column(String, default="")  # the do-not-contact list's form
+    phone_key = Column(String, default="")  # the opt-out list's form (last ten digits)
+    phone_source = Column(String, default="")
+    email = Column(String, default="")
+    email_norm = Column(String, default="")
+    email_domain = Column(String, default="")
+    email_source = Column(String, default="")
+    google_phone = Column(Boolean, default=False)
+    fit_raw = Column(Float, default=0.0)
+
+
+class BusinessActivity(Base):
+    """A visit, call or letter an advisor logged against a business, so two advisors (or two channels) don't contact it twice."""
+    __tablename__ = "business_activities"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    id = Column(String, primary_key=True, default=lambda: f"act_{uuid.uuid4().hex[:16]}")
+    business_id = Column(String, nullable=False, index=True)
+    kind = Column(String, nullable=False)  # visit | call | letter | email
+    note = Column(Text, default="")
+    by_id = Column(String, default="")
+    by_name = Column(String, default="")
+    at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
 class ConnectionRules(Base):

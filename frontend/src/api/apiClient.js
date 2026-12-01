@@ -485,6 +485,15 @@ export const api = {
   downloadSalesforce: (id, body) => apiRequest(`/records/imports/${encodeURIComponent(id)}/salesforce.csv`, { method: 'POST', body, asBlob: true, withHeaders: true, timeoutMs: 300000 }),
   // Shown live, never kept: no-store, and a timeout so the GET is not shared with another caller.
   getGoogleView: (companyId) => apiRequest(`/leads/companies/${encodeURIComponent(companyId)}/google-view`, { cache: 'no-store', timeoutMs: 30000 }),
+  // My territory (api/territory.py). `forQ` is "" or "?for=<advisor id>" (admins looking at one advisor's territory).
+  getTerritory: (query = '') => apiRequest(`/territory${query}`, { timeoutMs: 90000 }),
+  getTerritoryPeople: () => apiRequest('/territory/people'),
+  getTerritoryBusiness: (id, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}${forQ}`, { cache: 'no-store' }),
+  territoryGoogle: (id, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/google${forQ}`, { method: 'POST', timeoutMs: 30000 }),
+  territoryCheckTps: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/check-tps${forQ}`, { method: 'POST', body, timeoutMs: 60000 }),
+  territoryPermission: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/permissions${forQ}`, { method: 'POST', body }),
+  territoryActivity: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/activities${forQ}`, { method: 'POST', body }),
+  territoryDoNotContact: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/do-not-contact${forQ}`, { method: 'POST', body }),
   // Per-person data access (admins only)
   getDataAccess: () => apiRequest('/org/data-access'),
   getPlatformProvided: () => apiRequest('/connections/platform-provided'),

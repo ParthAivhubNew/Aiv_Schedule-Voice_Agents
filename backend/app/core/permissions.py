@@ -121,6 +121,7 @@ _PATH_RULES: List[Tuple[re.Pattern, Optional[str]]] = [
     (re.compile(r"^/org/auto-tps$"), None),  # phone screening switch: admins only, checked in the handlers
     (re.compile(r"^/org/activity$"), "team"),  # admin activity history: Users & roles (the handler also requires an admin)
     (re.compile(r"^/inbound(/|$)"), "leadgen"),
+    (re.compile(r"^/territory(/|$)"), "leadgen"),  # My territory: reading needs Leads View, recording a permission, visit or do-not-contact needs Full
     (re.compile(r"^/human-calls(/|$)"), "calling"),
     (re.compile(r"^/voice/call-permissions(/|$)"), "calling"),
     (re.compile(r"^/jobs(/|$)"), None),  # filtered inside by what the organisation has bought
