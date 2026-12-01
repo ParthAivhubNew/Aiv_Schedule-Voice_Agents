@@ -10,6 +10,7 @@ import { Tooltip } from "../../app/ui";
 import { nothingNew } from "./accounts/accountsLogic";
 import { announceCreditsChanged } from "./CreditsChip";
 import { openConnectionSettings, openPlans } from "../../hooks/useConnections";
+import { navigateHash } from "../../utils/route";
 
 // "Check companies" on Saved Accounts: tick some companies (or all), see the most it could cost,
 // and follow the run. Each company gets a verdict with its reasons. Nothing the user saved is
@@ -370,12 +371,12 @@ const plain = (Icon) => function PlainLogo({ size = 24 }) {
   return <span aria-hidden="true" style={{ width: size, height: size, borderRadius: 7, background: C.paperSoft, color: C.slate, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon size={Math.round(size * 0.6)} /></span>;
 };
 const SOURCE_LOGOS = { records: plain(Database), register: CompaniesHouseLogo, web: ({ size }) => <GoogleG size={size} title="Google" />, research: WebCrawlerLogo, website: plain(Globe),
-  email: plain(Mail), phone: plain(Phone), finder: plain(Search), social: plain(Share2) };
+  email: plain(Mail), phone: plain(Phone), finder: plain(Search), social: plain(Share2), screening: plain(ShieldCheck) };
 
 // How many places this run asks, each with its logo and name, and the ones being asked right now lit up with a spinner (one company can be on
 // several at once). Apollo shows by name and logo on the finder when it is one of the finders that can answer.
 // The server counts how many companies each step has been asked about (job.used); this maps those steps onto the sources shown.
-const USED_TO_SOURCE = { registry: ["register"], deep: ["web"], web: ["research"], phone: ["phone"], email: ["email", "finder"] };
+const USED_TO_SOURCE = { registry: ["register"], deep: ["web"], web: ["research"], phone: ["phone"], email: ["email", "finder"], tps: ["screening"] };
 
 // Where each source is: waiting, being asked now, or finished. A quick source can start and end between two polls (the screen asks every
 // 2.5 seconds), so a source that was seen working, or that the server has counted, or that the run has moved past, shows as done and never
@@ -543,7 +544,7 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNoth
           {running ? `${job.pause ? "Paused at" : "Checking"} ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : job.status === "done" ? `Checked ${job.done.toLocaleString()} companies${job.nothing_new ? `, ${job.nothing_new.toLocaleString()} searched with nothing new found` : ""}`
             : job.status === "cancelled" ? `Cancelled after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : `Stopped after ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`}
         </div>
-        {running && onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Pick more data sources. They run on the same companies right after this check" onClick={() => onMore(job)}>+ Data sources</button> : null}
+        {running && onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Pick sources this check isn't using. They run on the same companies right after it" onClick={() => onMore(job)}>Try other sources</button> : null}
         {running ? (
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title={job.pause ? "Carry on from where it stopped" : "Hold the check. Nothing more is spent until you resume"} onClick={job.pause ? check.resume : check.pause}>{job.pause ? "Resume" : "Pause"}</button>
         ) : null}
@@ -759,6 +760,100 @@ function RunFeed({ feed, running, now }) {
   );
 }
 
+// ---------------------------------------------------------------- what each ticked source did, after a run
+// The server keeps, per step, how many companies each source was asked about, how many it found something for (and by whom),
+// and why it was skipped for the rest (job.trail). job.picked names the sources that were ticked. Together they answer "did it
+// really go through every source I picked, and what did each one give?".
+const TRAIL_STEPS = [
+  // [trail step, the box's step its ticked sources come from, title, what it is asked about]
+  ["records", "records", "Our records", "company"],
+  ["register", "register", "Company register", "company"],
+  ["web", "web", "Web search", "company"],
+  ["phone", "phone", "Phone number check", "number"],
+  ["screening", "screening", "TPS and CTPS screening", "number"],
+  ["finder", "email", "Email finders", "company"],
+  ["research", "research", "Web research", "company"],
+  ["social", "", "Social pages", "company"],
+];
+const TRAIL_WHY = {
+  records_recent: "our records were recent enough",
+  already_known: "our records or the register already knew them",
+  register_pending: "the register's answer was still on its way",
+  no_phone: "no phone number on file",
+  bad_phone: "the number on file isn't a usable phone number",
+  no_contact: "no contact person's name (the finders look up a named person's own email)",
+  email_on_file: "the email on file already matches the contact",
+  researched_before: "searched before",
+  person: "a person, not a company",
+  checked_recently: "screened recently, so not asked or charged again",
+  couldnt_check: "the service couldn't answer just then",
+  not_set_up: "the screening service isn't set up yet",
+};
+const howMany = (v, unit) => `${v.toLocaleString()} ${v === 1 ? unit : unit === "company" ? "companies" : `${unit}s`}`;
+const FOUND_WORDS = { records: "found in our records", register: "found on the register", web: "found on the web", phone: "answered by the phone network",
+  finder: "with an email found", research: "with something found", social: "with social pages found" };
+
+// One entry per step that ran or was ticked: {key, title, names, lines, tone}. tone: found (something found), asked (asked, nothing
+// found), skipped (not asked at all). Pure, so it can be tested.
+export function trailLines(job) {
+  const trail = job?.trail || {};
+  const picked = job?.picked || [];
+  const out = [];
+  for (const [key, from, title, unit] of TRAIL_STEPS) {
+    const t = trail[key];
+    const names = picked.filter((p) => from && p.step === from).map((p) => p.name);
+    if (!t && !names.length) continue;
+    if (!t) {
+      out.push({ key, title, names, lines: ["Not asked in this run."], tone: "skipped" });
+      continue;
+    }
+    const lines = [];
+    if (key === "screening") {
+      const r = t.result || {};
+      const all = (r.clear || 0) + (r.listed || 0) + (r.ctps || 0) + (r.couldnt_check || 0);
+      const parts = [r.clear ? `${r.clear} clear` : "", r.listed ? `${r.listed} on TPS` : "", r.ctps ? `${r.ctps} on CTPS` : "", r.couldnt_check ? `${r.couldnt_check} couldn't be checked` : ""].filter(Boolean);
+      if (all) lines.push(`${howMany(all, "number")}: ${parts.join(", ")}.`);
+      if (t.asked) lines.push(`${howMany(t.asked, "number")} screened in this run.`);
+    } else if (t.asked) {
+      const by = Object.entries(t.by || {}).map(([who, n]) => `${who} ${n}`).join(", ");
+      lines.push(`Asked about ${howMany(t.asked, unit)}: ${t.found.toLocaleString()} ${FOUND_WORDS[key] || "found"}${by ? ` (${by})` : ""}.`);
+      if (key === "records" && t.found) {
+        const held = picked.filter((p) => p.step === "records").map((p) => `${p.name} ${((t.sources || {})[p.id] || 0).toLocaleString()}`);
+        if (held.length) lines.push(`Held by: ${held.join(" · ")}.`);
+      }
+    }
+    Object.entries(t.skipped || {}).forEach(([why, n]) => lines.push(`Not asked for ${howMany(n, unit)}: ${TRAIL_WHY[why] || why}.`));
+    const found = key === "screening" ? Boolean(t.result && (t.result.clear || t.result.listed || t.result.ctps)) : t.found > 0;
+    out.push({ key, title, names, lines: lines.length ? lines : ["Not asked in this run."], tone: found ? "found" : t.asked ? "asked" : "skipped" });
+  }
+  return out;
+}
+
+function SourceTrail({ job }) {
+  const rows = trailLines(job);
+  if (!rows.length) return null;
+  return (
+    <div>
+      <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 4 }}>What each source did</div>
+      {rows.map((r) => {
+        const Logo = SOURCE_LOGOS[r.key] || plain(Search);
+        return (
+          <div key={r.key} className="cr-step" data-state={r.tone === "skipped" ? "skipped" : "done"} style={{ alignItems: "flex-start" }}>
+            <Logo size={24} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.ink }}>
+                {r.title}{r.names.length ? <span style={{ fontWeight: 400, color: C.slate }}> · {r.names.join(", ")}</span> : null}
+              </div>
+              {r.lines.map((l) => <div key={l} style={{ ...muted, fontSize: 12.5, color: r.tone === "found" ? C.green : C.slate }}>{l}</div>)}
+            </div>
+            {r.tone === "found" ? <Check size={14} color={C.green} aria-label="Found something" /> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // The run window and its pill. openSignal: a number the screen moves on when a run is started, which opens the window.
 export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, onFilter, onNothing, onRecheck, pendingCount = 0, onShowCompanies }) {
   const { job } = check;
@@ -830,7 +925,7 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
         <div className="cr-tiles">
           {Object.entries(FIND_WORDS).map(([k, [label]]) => <Tile key={k} label={label} n={counts[k]} />)}
         </div>
-        {(job.sources || []).length ? (
+        {ended && job.trail && trailLines(job).length ? <SourceTrail job={job} /> : (job.sources || []).length ? (
           <div>
             <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".05em" }}>{ended ? "Checked against" : "Checking against"} {n(job.sources.length, "source", "sources")}</div>
             <RunSteps job={job} />
@@ -864,7 +959,7 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
           <span style={{ ...muted, fontSize: 12.5, marginRight: "auto" }}>
             {running ? "Charged only for finds. Unused credits are given back." : job.charged ? (job.charged.total ? `${n(job.charged.total, "credit", "credits")} used` : "No credits used") : ""}
           </span>
-          {onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Pick more data sources. They run on the same companies" onClick={() => { setOpen(false); onMore(job); }}>+ Data sources</button> : null}
+          {onMore ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Run sources you didn't use this time on the same companies. The ones already used stay unticked" onClick={() => { setOpen(false); onMore(job); }}>Try other sources</button> : null}
           {!running && pendingCount > 0 && onRecheck ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => { setOpen(false); onRecheck(); }}><RefreshCw size={13} /> Re-check {pendingCount} pending</button> : null}
           {running ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Stop now. Finished companies keep their results, and unused credits are given back" onClick={check.cancel}>Cancel</button> : null}
           {running ? (
@@ -947,6 +1042,23 @@ function StepRow({ label, note, items, limit = 6, picked = null, onToggle = null
   );
 }
 
+// "Try other sources": what these companies were already run through, so an unticked list isn't a surprise.
+function UsedBefore({ used, more }) {
+  return (
+    <div role="status" style={{ ...text, fontSize: 13, color: C.textInk, background: C.paperSoft, borderRadius: 6, padding: "8px 12px", lineHeight: 1.5 }}>
+      {used.length ? <>Already used on these companies: <strong>{used.map((s) => s.name).join(", ")}</strong>. They are left unticked; tick one to run it again.</> : "Pick the sources to run on these companies."}
+      {more ? null : <> Every source you can use was already used. Connect another with &quot;Add data source&quot;.</>}
+    </div>
+  );
+}
+
+// Connect another source. Inside Leads this is Leads' own Data sources page, so the person stays in the same app and menu;
+// anywhere else (Voice) it is the Connections settings, as before.
+export function addSource(hash = typeof window !== "undefined" ? window.location.hash : "") {
+  if (String(hash || "").startsWith("#/leadgen")) navigateHash("#/leadgen/connectors");
+  else openConnectionSettings();
+}
+
 // ---------------------------------------------------------------- the box before a run
 export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode = "check", alreadyUsed = null }) {
   // Phone and email checks are part of every run, not options: a company isn't checked until both are.
@@ -966,7 +1078,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
   }, [src]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleSource = (id) => setPicked((cur) => { const next = new Set(cur || []); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const pickedList = picked ? [...picked] : undefined;
-  const pickedKey = pickedList ? pickedList.sort().join(",") : "";
+  const pickedKey = pickedList ? `[${pickedList.sort().join(",")}]` : ""; // "[]" (nothing ticked) must differ from "" (the list not loaded yet)
   useEffect(() => { let alive = true; api.companyCheckSources().then((r) => { if (alive) setSrc(r); }).catch(() => {}); return () => { alive = false; }; }, []);
 
   useEffect(() => {
@@ -1015,14 +1127,15 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
         style={{ width: "min(100%, 520px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center" }}>
           <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>
-            {contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
+            {alreadyUsed ? "Try other sources on" : contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
           </div>
           <button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
         {contacts ? costBox : null}
+        {alreadyUsed && src ? <UsedBefore used={everySource.filter((s) => alreadyUsed.includes(s.id))} more={canUse.some((s) => !alreadyUsed.includes(s.id))} /> : null}
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", marginRight: "auto" }}>Data sources</div>
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Connect another data source. It joins this list" onClick={() => { onClose(); openConnectionSettings(); }}>+ Add data source</button>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Opens Data sources, where another source can be connected. It then joins this list" onClick={() => { onClose(); addSource(); }}>+ Add data source</button>
         </div>
         <div style={{ display: "grid", gap: 10 }}>
           <StepRow label="Our records" note="free" items={src && src.records} limit={4} picked={picked} onToggle={toggleSource} />

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CheckRun, runEta, runFinds } from "./CheckCompanies";
+import { CheckRun, runEta, runFinds, trailLines } from "./CheckCompanies";
 import { SelectAllNotice } from "../../components/SelectAllNotice";
 
 const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
@@ -88,3 +88,49 @@ describe("what a run did, company by company", () => {
   });
 });
 
+
+describe("after a run, what each ticked source did", () => {
+  const DONE = {
+    status: "done", done: 2, total: 2,
+    picked: [
+      { id: "ds_companies_house", name: "Companies House (UK)", step: "records" }, { id: "ds_ico", name: "ICO register of fee payers", step: "records" },
+      { id: "telnyx_lookup", name: "Phone number check", step: "phone" }, { id: "provero_tps", name: "TPS and CTPS screening", step: "screening" },
+      { id: "icypeas", name: "Icypeas", step: "email" }, { id: "hunter", name: "Hunter", step: "email" },
+    ],
+    trail: {
+      records: { asked: 2, found: 2, skipped: {}, by: {}, sources: { ds_companies_house: 2 } },
+      phone: { asked: 2, found: 2, skipped: {}, by: {}, sources: {} },
+      finder: { asked: 0, found: 0, skipped: { no_contact: 2 }, by: {}, sources: {} },
+      screening: { asked: 2, found: 2, skipped: {}, by: {}, sources: {}, result: { clear: 2, listed: 0, ctps: 0, couldnt_check: 0 } },
+    },
+  };
+
+  it("names every ticked source and says what it found", () => {
+    const rows = Object.fromEntries(trailLines(DONE).map((r) => [r.key, r]));
+    expect(rows.records.names).toEqual(["Companies House (UK)", "ICO register of fee payers"]);
+    expect(rows.records.lines).toEqual(["Asked about 2 companies: 2 found in our records.", "Held by: Companies House (UK) 2 · ICO register of fee payers 0."]);
+    expect(rows.phone.lines).toEqual(["Asked about 2 numbers: 2 answered by the phone network."]);
+    expect(rows.screening.lines).toEqual(["2 numbers: 2 clear.", "2 numbers screened in this run."]);
+    expect(rows.screening.tone).toBe("found");
+  });
+
+  it("says why a ticked source wasn't asked, instead of leaving it out", () => {
+    const finders = trailLines(DONE).find((r) => r.key === "finder");
+    expect(finders.names).toEqual(["Icypeas", "Hunter"]);
+    expect(finders.lines).toEqual(["Not asked for 2 companies: no contact person's name (the finders look up a named person's own email)."]);
+    expect(finders.tone).toBe("skipped");
+    const ticketOnly = trailLines({ picked: [{ id: "key_tavily", name: "Tavily", step: "research" }], trail: {} });
+    expect(ticketOnly).toEqual([{ key: "research", title: "Web research", names: ["Tavily"], lines: ["Not asked in this run."], tone: "skipped" }]);
+    expect(trailLines(null)).toEqual([]);
+  });
+
+  it("shows the list once the run is over, renames '+ Data sources', and keeps Add data source inside Leads", () => {
+    const src = read("./CheckCompanies.jsx");
+    expect(src).toContain("{ended && job.trail && trailLines(job).length ? <SourceTrail job={job} /> :");
+    expect(src).not.toContain("+ Data sources");
+    expect(src).toContain(">Try other sources</button>");
+    expect(src).toContain('if (String(hash || "").startsWith("#/leadgen")) navigateHash("#/leadgen/connectors");');
+    expect(src).toContain("onClick={() => { onClose(); addSource(); }}>+ Add data source</button>");
+    expect(src).toContain('const pickedKey = pickedList ? `[${pickedList.sort().join(",")}]` : "";');
+  });
+});

@@ -30,7 +30,28 @@ POLL_SECONDS = 2.0
 SOCIAL_PER_COMPANY = 4  # LinkedIn, Facebook, X, Instagram
 _STEPS = (("registry", "check_registry", "Registry check"), ("deep", "google_deep_search", "Deep web search"),
           ("email", "check_email", "Contact email check"), ("web", "lead_lookup", "Web research"),
-          ("phone", "lead_phone_check", "Phone check"), ("social", "lead_social", "Social pages"))
+          ("phone", "lead_phone_check", "Phone check"), ("social", "lead_social", "Social pages"), ("tps", "lead_tps_check", "TPS/CTPS check"))
+PER_FIVE = ("phone", "tps")  # steps priced per 5 numbers
+TPS_SOURCE = "provero_tps"  # the TPS and CTPS screening source in the data sources list
+
+
+def tally_trail(total: Dict[str, Any], trail: Dict[str, Any]) -> Dict[str, Any]:
+    """Adds one company's trail (what each source did for it) to the run's totals: per step, how many companies it was asked about,
+    how many it found something for (and by whom), and why it was skipped for the rest. For our records, which registers held them."""
+    for step, t in (trail or {}).items():
+        row = total.setdefault(step, {"asked": 0, "found": 0, "skipped": {}, "by": {}, "sources": {}})
+        if t.get("state") == "asked":
+            row["asked"] += 1
+            if t.get("found"):
+                row["found"] += 1
+                if t.get("by"):
+                    row["by"][t["by"]] = row["by"].get(t["by"], 0) + 1
+                for src in t.get("sources") or []:
+                    row["sources"][src] = row["sources"].get(src, 0) + 1
+        elif t.get("state") == "skipped":
+            why = t.get("why") or "other"
+            row["skipped"][why] = row["skipped"].get(why, 0) + 1
+    return total
 
 
 RESULTS_KEPT = 300  # the companies a run window lists one by one; a bigger run shows its totals and the first 300
@@ -125,8 +146,14 @@ async def readiness() -> Dict[str, Any]:
     from app.services.telnyx_client import platform_key
 
     finders = list(await finder_keys())  # the finders with a key, in the order they are tried
+    try:
+        from app.services import call_permission as CP
+
+        tps = bool((await CP.provider()).configured())
+    except Exception:
+        tps = False
     return {"sources": sources, "registry": bool(sources), "deep": bool(await google_places_key()), "email": bool(finders), "finders": finders,
-            "phone": bool(platform_key())}
+            "phone": bool(platform_key()), "tps": tps}
 
 
 _FINDER_IDS = {"key_apollo": "apollo"}  # a source id from the sources list -> the finder's own id
@@ -137,6 +164,7 @@ def apply_selection(ready: Dict[str, Any], selected: Optional[List[str]]) -> Dic
     Ids are the ones GET /leads/checks/sources lists."""
     if selected is None:
         ready["only_finders"] = None
+        ready["tps"] = False  # TPS screening is paid for on its own, so it runs only when ticked
         return ready
     chosen = set(selected)
     if "companies_house" not in chosen:
@@ -151,6 +179,7 @@ def apply_selection(ready: Dict[str, Any], selected: Optional[List[str]]) -> Dic
     ready["only_finders"] = finders
     ready["email"] = bool(finders)
     ready["web_on"] = "key_tavily" in chosen
+    ready["tps"] = bool(ready.get("tps")) and TPS_SOURCE in chosen
     return ready
 
 
@@ -170,7 +199,20 @@ def run_sources(ready: Dict[str, Any], options: Dict[str, Any]) -> List[Dict[str
         out.append({"key": "finder", "label": "Contact email finder", "providers": ["apollo"] if "apollo" in (ready.get("finders") or []) else []})
     if options.get("social"):
         out.append({"key": "social", "label": "Social pages"})
+    if options.get("tps"):
+        out.append({"key": "screening", "label": "TPS and CTPS screening"})
     return out
+
+
+async def _uk_numbers(db, account_ids: List[str]) -> List[str]:
+    """Every UK number held on these companies (their own and the ones research found), each once, as TPS screening needs them."""
+    from app.api.lead_accounts import card_numbers
+    from app.api.tps_check import UK, _clean
+    from app.models.models import LeadAccount
+
+    rows = (await db.execute(select(LeadAccount).where(LeadAccount.id.in_(account_ids)))).scalars().all() if account_ids else []
+    raw = [n for r in rows for n in card_numbers({"phone": r.phone, "research": r.research if isinstance(r.research, dict) else {}})]
+    return [n for n in _clean(raw) if n.startswith(UK)]
 
 
 async def estimate(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -181,12 +223,14 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
     web_rows = (len(accounts) if web_all else sum(1 for a in accounts if not a.researched_at)) if include_web else 0  # Enrich contact searches again even where a search ran before
     phone_rows = sum(1 for a in accounts if cc.phone_shape(a.phone or "") == "ok") if include_phone and ready.get("phone") else 0
     social_pages = len(accounts) * SOCIAL_PER_COMPANY if include_social else 0
+    # TPS screening, when ticked: the most it can cost is every UK number on file now (numbers checked recently aren't charged)
+    tps_numbers = len(await _uk_numbers(db, [a.id for a in accounts])) if ready.get("tps") else 0
     parts = cc.price_parts(rates, len(accounts), with_contact, registry=ready["registry"], deep=ready["deep"],
-                           email=include_email and ready["email"], web_rows=web_rows, phone_rows=phone_rows, social_pages=social_pages)
+                           email=include_email and ready["email"], web_rows=web_rows, phone_rows=phone_rows, social_pages=social_pages, tps_numbers=tps_numbers)
     return {"companies": len(accounts), "with_contact": with_contact, "web_rows": web_rows, "phone_rows": phone_rows, "social_pages": social_pages,
-            "ready": {k: ready[k] for k in ("registry", "deep", "email", "phone") if k in ready},
+            "tps_numbers": tps_numbers, "ready": {k: ready[k] for k in ("registry", "deep", "email", "phone", "tps") if k in ready},
             "max_credits": parts, "balance": await credit.wallet_balance(db, "leadgen"),
-            "rates": {i: rates[i]["credits"] for i in ("check_registry", "google_deep_search", "check_email", "lead_lookup", "lead_phone_check", "lead_social") if i in rates}}
+            "rates": {i: rates[i]["credits"] for i in ("check_registry", "google_deep_search", "check_email", "lead_lookup", "lead_phone_check", "lead_social", "lead_tps_check") if i in rates}}
 
 
 async def start(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -204,7 +248,7 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
     held = []
     for step, item, label in _STEPS:
         if est["max_credits"][step] > 0:
-            qty = {"email": est["with_contact"], "web": est["web_rows"], "phone": est["phone_rows"] / 5, "social": est["social_pages"]}.get(step, len(accounts))
+            qty = {"email": est["with_contact"], "web": est["web_rows"], "phone": est["phone_rows"] / 5, "social": est["social_pages"], "tps": est["tps_numbers"] / 5}.get(step, len(accounts))
             held.append({"item": item, "quantity": qty, "ref": f"{job_id}:{step}", "note": f"{label} (held for a company check)"})
     ok, why = await credit.hold(db, held)
     if not ok:
@@ -214,17 +258,75 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
     ready = apply_selection(await readiness(), selected)
     include_web = include_web and ready.get("web_on", True)
     doc = {"job_id": job_id, "org_id": org, "status": "running", "total": len(accounts), "done": 0, "cancel": False,
-           "options": {"email": bool(include_email and ready["email"]), "web": bool(include_web), "web_all": bool(include_web and web_all), "phone": bool(include_phone and ready.get("phone")), "social": bool(include_social)}, "max_credits": est["max_credits"],
+           "options": {"email": bool(include_email and ready["email"]), "web": bool(include_web), "web_all": bool(include_web and web_all), "phone": bool(include_phone and ready.get("phone")), "social": bool(include_social), "tps": bool(ready.get("tps"))}, "max_credits": est["max_credits"],
            "counts": {v: 0 for v in cc.VERDICTS}, "used": {s: 0 for s, _, _ in _STEPS}, "charged": None,
            "ready": est["ready"], "started_at": datetime.utcnow().isoformat(), "updated_at": datetime.utcnow().isoformat()}
     doc["sources"] = run_sources(ready, doc["options"])
     doc["selected"] = selected  # the ticked data sources, so "add more sources" can offer the rest
+    doc["picked"] = await _picked_names(db, org, selected)  # their names, for "what each source did" after the run
+    doc["trail"] = {}
     await _write(_key(org, job_id), doc)
     await _write(_ids_key(org, job_id), {"ids": [a.id for a in accounts]})
     await _write(_latest_key(org), {"job_id": job_id})
     rows = [cc._account_row(a) for a in accounts]
     _TASKS[job_id] = asyncio.create_task(_run(org, job_id, rows, ready, doc, [h["ref"] for h in held]))
     return {"job": doc}
+
+
+async def _picked_names(db, org: str, selected: Optional[List[str]]) -> List[Dict[str, str]]:
+    """The ticked data sources as {id, name, step} in the order the box lists them. Empty when nothing was ticked or the list can't be read."""
+    if not selected:
+        return []
+    try:
+        from app.services.connector_catalog import enrich_sources
+
+        listed = await enrich_sources(db, org)
+    except Exception as err:
+        logger.warning(f"[company_check] source names unread: {err}")
+        return []
+    out, seen = [], set()
+    for step, items in listed.items():
+        for s in items or []:
+            if s["id"] in selected and s["id"] not in seen:
+                seen.add(s["id"])
+                out.append({"id": s["id"], "name": s["name"], "step": step})
+    return out
+
+
+async def _screen_numbers(job_id: str, doc: Dict[str, Any]) -> None:
+    """TPS and CTPS screening for every UK number on the run's companies, once the rest of the run is done (so numbers it found are
+    screened too). Numbers screened recently are not asked again or charged; the answers are saved where the TPS check saves them."""
+    from app.api.tps_check import MAX_PER_RUN, _plan, summary
+    from app.database import AsyncSessionLocal
+    from app.services import call_permission as CP
+
+    row = {"asked": 0, "found": 0, "skipped": {}, "by": {}, "sources": {}}
+    ids = (await _read(_ids_key(doc["org_id"], job_id))).get("ids") or []
+    async with AsyncSessionLocal() as db:
+        numbers = await _uk_numbers(db, ids)
+        rows, todo = await _plan(db, numbers)
+        if not numbers:
+            row["skipped"]["no_phone"] = len(ids)
+        if len(numbers) > len(todo):
+            row["skipped"]["checked_recently"] = len(numbers) - len(todo)
+        prov = await CP.provider()
+        if todo and prov.configured():
+            answers: Dict[str, Any] = {}
+            for i in range(0, len(todo), MAX_PER_RUN):
+                answers.update(await prov.screen(todo[i:i + MAX_PER_RUN]))
+            now = datetime.utcnow()
+            for n, res in answers.items():
+                await CP.save_screening(db, n, res.get("tps", "unknown"), bool(res.get("ctps")), prov.name, now)
+            await db.commit()
+            row["asked"], row["found"] = len(todo), len(answers)
+            doc["used"]["tps"] = doc["used"].get("tps", 0) + len(answers)
+            if getattr(prov, "error", ""):
+                row["skipped"]["couldnt_check"] = len(todo) - len(answers)
+            rows, _ = await _plan(db, numbers)
+        elif todo:
+            row["skipped"]["not_set_up"] = len(todo)
+    row["result"] = summary(rows)
+    doc.setdefault("trail", {})["screening"] = row
 
 
 async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[str, Any], doc: Dict[str, Any], refs: List[str]) -> None:
@@ -293,12 +395,18 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                                   "spent": {"registry": 0, "deep": 0, "email": 0, "phone": 0}, "email": {"state": "unchecked"},
                                   "phone": {"state": "unchecked"}, "website": {"state": "unchecked"},
                                   "checked_at": datetime.utcnow().isoformat() + "Z", "job_id": job_id, "pending_registry": False}
+                    trail = result.setdefault("trail", {})
                     if doc["options"].get("web") and (doc["options"].get("web_all") or not row.get("researched")):
                         report(row, "Searching the web for people, phones and emails", "research")
                         result.setdefault("spent", {})["web"] = await _web_research(row["id"], result)
+                        trail["research"] = {"state": "asked", "found": bool(result["spent"]["web"])}
+                    elif doc["options"].get("web"):
+                        trail["research"] = {"state": "skipped", "why": "researched_before"}
                     if doc["options"].get("social"):
                         report(row, "Looking for social pages", "social")
                         result.setdefault("spent", {})["social"] = await _find_socials(row["id"], row.get("business_record_id") or result.get("record_id") or "")
+                        trail["social"] = {"state": "asked", "found": bool(result["spent"]["social"])}
+                    tally_trail(doc.setdefault("trail", {}), trail)
                     now.pop(row["id"], None)
                     doc["now"] = list(now.values())
                     doc["recent"] = ([{"name": row["name"], "contact": row.get("contact_name", ""), "verdict": result["verdict"],
@@ -316,6 +424,15 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
 
             await asyncio.gather(*[worker() for _ in range(cc.WORKERS)])
             await flush(force=True)
+            if doc["options"].get("tps") and not state["cancelled"]:
+                doc["now"] = [{"id": "tps", "name": "Every number found", "step": "Screening against TPS and CTPS", "source": "screening"}]
+                await _write(key, doc)
+                try:
+                    await _screen_numbers(job_id, doc)
+                except Exception as err:
+                    logger.warning(f"[company_check] TPS screening for {job_id} skipped: {err}")
+                    doc.setdefault("trail", {})["screening"] = {"asked": 0, "found": 0, "skipped": {"couldnt_check": 1}, "by": {}, "sources": {}}
+                doc["now"] = []
             doc["status"] = "cancelled" if state["cancelled"] else "done"
             await _settle(job_id, refs, doc)
     except Exception as err:
@@ -489,7 +606,8 @@ async def _settle(job_id: str, refs: List[str], doc: Dict[str, Any]) -> None:
             used = int(doc["used"].get(step, 0))
             if used > 0 and step != "registry":  # the register check is free
                 try:
-                    charged[step] = await credit.charge(db, item, used / 5 if step == "phone" else used, f"{job_id}:{step}", f"{label}: {used} {'company' if step != 'email' else 'email found'}")
+                    what = "numbers" if step in PER_FIVE else "email found" if step == "email" else "company"
+                    charged[step] = await credit.charge(db, item, used / 5 if step in PER_FIVE else used, f"{job_id}:{step}", f"{label}: {used} {what}")
                 except Exception as err:
                     logger.warning(f"[company_check] charge for {step} skipped: {err}")
                     charged[step] = 0
