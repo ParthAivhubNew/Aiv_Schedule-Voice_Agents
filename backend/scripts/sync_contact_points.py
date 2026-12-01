@@ -3,6 +3,7 @@ website, phone, email and social page it holds. Safe to run again at any time, a
 
     python scripts/sync_contact_points.py --dry-run --limit 5000     # count what would be added for the first 5000 companies, write nothing
     python scripts/sync_contact_points.py                            # every company
+    python scripts/sync_contact_points.py --source ds_cqc            # only the companies one source describes (after join_register_rows.py)
 """
 import argparse
 import asyncio
@@ -13,7 +14,9 @@ import uuid
 from datetime import datetime
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from sqlalchemy import select  # noqa: E402
+import json  # noqa: E402
+
+from sqlalchemy import select, text  # noqa: E402
 from sqlalchemy.dialects.postgresql import insert  # noqa: E402
 
 from app.database import AsyncSessionLocal  # noqa: E402
@@ -23,13 +26,23 @@ from app.services import contact_points as CP  # noqa: E402
 BATCH = 500
 
 
-async def main(dry: bool, limit: int) -> None:
+async def main(dry: bool, limit: int, source: str = "") -> None:
     done = added = with_points = 0
     last = ""
     started = time.monotonic()
+    ids = None
+    if source:  # one pass over the table for the ids, then batches by id: a filter on every batch would scan the table each time
+        async with AsyncSessionLocal() as db:
+            ids = sorted((await db.execute(text("SELECT id FROM business_records WHERE sources::jsonb @> CAST(:one AS jsonb)"),
+                                           {"one": json.dumps([{"source_id": source}])})).scalars().all())
+        print(f"{len(ids):,} companies {source} describes", flush=True)
     while True:
         async with AsyncSessionLocal() as db:
-            rows = (await db.execute(select(BusinessRecord).where(BusinessRecord.id > last).order_by(BusinessRecord.id).limit(BATCH))).scalars().all()
+            if ids is not None:
+                part, ids = ids[:BATCH], ids[BATCH:]
+                rows = (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(part)))).scalars().all() if part else []
+            else:
+                rows = (await db.execute(select(BusinessRecord).where(BusinessRecord.id > last).order_by(BusinessRecord.id).limit(BATCH))).scalars().all()
             if not rows:
                 break
             last = rows[-1].id
@@ -57,5 +70,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--source", default="", help="only companies this source describes, e.g. ds_cqc")
     a = ap.parse_args()
-    asyncio.run(main(a.dry_run, a.limit))
+    asyncio.run(main(a.dry_run, a.limit, a.source))

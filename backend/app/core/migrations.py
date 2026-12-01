@@ -851,6 +851,7 @@ async def _seed_open_data_sources(conn: AsyncConnection) -> None:
             },
             "bulk_defaults": {"status": "Active"},  # the directory lists active registered locations only
             "bulk_uk_phone": True,
+            "bulk_match_companies": True,  # joins the Companies House company with its name at its postcode (bulk_upsert)
         }),
         "ds_charity_commission": ("Charity Commission register (England & Wales)", "https://register-of-charities.charitycommission.gov.uk", "none", 500, {
             "trust_tier": "verified_registry",
@@ -1270,6 +1271,14 @@ async def _ico_matches_companies(conn: AsyncConnection) -> None:
                             "WHERE id = 'ds_ico'"))
 
 
+async def _cqc_matches_companies(conn: AsyncConnection) -> None:
+    """The CQC directory lists care services without a company number, so a company it names became a second record beside its Companies
+    House one (Birmingham Business Associate Limited, B19 3QL, held bbacare.com and its phone apart from 06945652). From now on a CQC row joins
+    the company with the same name at the same postcode, as the ICO's do. Rows already split are joined by scripts/join_register_rows.py."""
+    await conn.execute(text("UPDATE data_sources SET config = CAST(COALESCE(CAST(config AS JSONB), '{}'::jsonb) || '{\"bulk_match_companies\": true}'::jsonb AS JSON) "
+                            "WHERE id = 'ds_cqc'"))
+
+
 async def _seed_fsb_rules(conn: AsyncConnection) -> None:
     """Moves the hard-coded FSB list into the FSB organisation's own rows, once. Every organisation whose brand policy switched the FSB rules on (and
     the FSB demo organisation) that has no rows yet gets the starting list (services/fsb_rules.py), plus its old "extra" items as rows. The old
@@ -1467,6 +1476,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_16_clear_register_copy_verified", _clear_register_copy_verified),
     ("2026_12_16_ico_matches_companies", _ico_matches_companies),
     ("2026_12_17_membership_advisor_role", _membership_advisor_role),
+    ("2026_12_18_cqc_matches_companies", _cqc_matches_companies),
 ]
 
 

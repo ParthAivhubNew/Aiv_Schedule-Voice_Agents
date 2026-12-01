@@ -73,6 +73,15 @@ def test_the_domain_name_rule_accepts_a_shorter_domain_and_rejects_an_unrelated_
     assert not G.domain_matches_name("acmeplumbing.co.uk", NAME)
 
 
+def test_a_domain_made_of_the_names_initials_matches():
+    name = "BIRMINGHAM BUSINESS ASSOCIATE LTD"
+    assert G.domain_matches_name("bbacare.com", name)                 # initials plus the trading word
+    assert G.domain_matches_name("www.bba.co.uk", name)
+    assert not G.domain_matches_name("bbcare.com", name)              # not all the initials
+    assert not G.domain_matches_name("carebba.com", name)             # initials not at the front
+    assert not G.domain_matches_name("bbcare.com", "BRIGHT BEGINNINGS LTD")  # two words: initials never count
+
+
 def _state(pages, facts=FACTS, own=()):
     src = G.prepare_sources(pages, facts)
     wc = G.website_candidates(src, facts)

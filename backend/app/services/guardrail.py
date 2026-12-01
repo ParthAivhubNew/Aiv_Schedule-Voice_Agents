@@ -123,6 +123,10 @@ def domain_matches_name(domain: str, name: str) -> bool:
         return True
     if len(words) == 2:
         return label == words[0]
+    # A site named by the company's initials: bbacare.com for Birmingham Business Associate. Three letters or more, at the front of the label,
+    # so a two-letter run that starts countless domains never counts.
+    if len(words) >= 3 and label.startswith("".join(w[0] for w in words)):
+        return True
     return words[0] in label and len(hits) >= 2 and len(hits) * 2 >= len(words)
 
 
