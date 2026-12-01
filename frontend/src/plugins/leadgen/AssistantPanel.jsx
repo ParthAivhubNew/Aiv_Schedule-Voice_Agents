@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, BarChart3, Route, BookOpen, Brain, Building2, CalendarClock, Check, ChevronRight, Clock, FileSpreadsheet, Globe, ListPlus, Mail, ArrowRight, Maximize2, Mic, PenLine, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Trash2, Users, X } from "lucide-react";
 import { api } from "../../api/apiClient";
+import { AUTH_LOST_EVENT, SESSION_SET_EVENT, signedInId } from "../../api/authStore";
 import { Spinner } from "../../app/Loader";
 import { useSpeech } from "../../hooks/useSpeech";
 import { navigateHash } from "../../utils/route";
@@ -46,11 +47,35 @@ const readNudgeOff = () => { try { return sessionStorage.getItem(NUDGE_KEY) === 
 // The conversation lives here, outside any one screen, so the full page and the docked panel show the same chat: go to another tab and the
 // chat moves to the corner with its answer still coming in; expand it and it fills the page again.
 // Each plugin (Leads, Voice, Social) has its own store, so a chat in one never shows in another.
+// The chat belongs to the person who had it: when someone else signs in to this tab, or the sign-in is lost, every assistant starts
+// empty, and an answer still streaming for the last person is stopped (its run number moves on, so nothing it sends lands).
 const stores = {};
-const storeFor = (id) => stores[id] || (stores[id] = {
-  s: { messages: [], busy: false, live: { status: "", steps: [] }, acts: {}, suggest: [], filters: {}, chatId: `a_${Date.now()}`, run: 0, turnState: {} },
-  subs: new Set(), aborter: null, // aborter stops the answer that is being streamed
-});
+const freshChat = (run = 0) => ({ messages: [], busy: false, live: { status: "", steps: [] }, acts: {}, suggest: [], filters: {}, chatId: `a_${Date.now()}`, run, turnState: {} });
+const storeFor = (id) => stores[id] || (stores[id] = { s: freshChat(), subs: new Set(), aborter: null }); // aborter stops the answer that is being streamed
+let chatOwner = signedInId();
+let chatSession = 0; // moves on with each new person, so a panel that stays on screen reloads their memory and earlier chats
+const sessionSubs = new Set();
+export function forgetAssistantChats() {
+  chatSession += 1;
+  Object.values(stores).forEach((st) => {
+    st.aborter?.abort();
+    st.aborter = null;
+    st.s = freshChat((st.s.run || 0) + 1);
+    st.subs.forEach((f) => f());
+  });
+  sessionSubs.forEach((f) => f());
+}
+const onPersonChange = () => {
+  const now = signedInId();
+  if (now === chatOwner) return; // a renewed token for the same person keeps the chat
+  chatOwner = now;
+  forgetAssistantChats();
+};
+try {
+  window.addEventListener(SESSION_SET_EVENT, onPersonChange);
+  window.addEventListener(AUTH_LOST_EVENT, () => { chatOwner = ""; forgetAssistantChats(); });
+} catch (_) { /* no window: nothing to forget */ }
+const useChatSession = () => useSyncExternalStore((f) => { sessionSubs.add(f); return () => sessionSubs.delete(f); }, () => chatSession, () => 0);
 const setShared = (store, patch) => {
   store.s = { ...store.s, ...(typeof patch === "function" ? patch(store.s) : patch) };
   store.subs.forEach((f) => f());
@@ -59,6 +84,7 @@ const useShared = (store) => useSyncExternalStore((f) => { store.subs.add(f); re
 const sharedRef = (store, key) => ({ get current() { return store.s[key]; }, set current(v) { store.s = { ...store.s, [key]: v }; } });
 const settable = (store, key) => (v) => setShared(store, (st) => ({ [key]: typeof v === "function" ? v(st[key]) : v }));
 export const assistantHasChat = (plugin = "leads") => storeFor(plugin).s.messages.length > 0;
+export const __chatStore = storeFor; // for tests
 
 // What differs between the plugins' assistants. The look and the behaviour are the same.
 const PLUGINS = {
@@ -401,6 +427,7 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onG
     return () => { window.removeEventListener("resize", set); root.style.removeProperty("--as-w"); };
   }, [page, render]);
   const { messages, busy, live, acts, suggest } = useShared(sh);
+  const session = useChatSession();
   const setMessages = settable(sh, "messages");
   const setBusy = settable(sh, "busy");
   const setLive = settable(sh, "live");
@@ -443,10 +470,15 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onG
   const loadProfile = useCallback(() => {
     api.emailGetWritingProfile().then((r) => { setNeedsProfile(profileIsThin(r)); setGaps(profileGaps(r)); }).catch(() => {});
   }, []);
-  useEffect(() => { if (cfg.leads) loadProfile(); }, [loadProfile, cfg.leads]);
+  useEffect(() => { if (cfg.leads) loadProfile(); }, [loadProfile, cfg.leads, session]);
   const loadHistory = useCallback(() => { api.chatHistory(HISTORY_KEY).then((r) => setHistory(r?.chats || [])).catch(() => {}); }, [HISTORY_KEY]);
-  useEffect(() => { if (page) loadHistory(); }, [page, loadHistory]);
-  useEffect(() => { api.chatHistory(MEMORY_KEY).then((r) => setMemory((r?.chats || []).map((c) => ({ id: c.id, text: c.text || c.title })))).catch(() => {}); }, [MEMORY_KEY]);
+  useEffect(() => { if (page) loadHistory(); }, [page, loadHistory, session]);
+  useEffect(() => {
+    setMemory([]);
+    api.chatHistory(MEMORY_KEY).then((r) => setMemory((r?.chats || []).map((c) => ({ id: c.id, text: c.text || c.title })))).catch(() => {});
+  }, [MEMORY_KEY, session]);
+  // someone else signed in: nothing the last person typed or opened stays on screen
+  useEffect(() => { if (session) { setInput(""); setView("chat"); setHistory([]); setPreset(""); } }, [session]);
   useEffect(() => {
     if (open) { setRender(true); setLeaving(false); return undefined; }
     if (!render) return undefined;

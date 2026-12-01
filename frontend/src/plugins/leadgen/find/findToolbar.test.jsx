@@ -27,6 +27,16 @@ describe("a calmer Find Leads", () => {
     expect(saved).toContain("onApply(icpFilters)");
   });
 
+  it("passes every contact action the results use, so Start in Enrich contact never calls something missing", () => {
+    // ResultsCard reads these from its `contacts` prop; one left out is undefined, and the Enrich box's Start failed with
+    // "He is not a function" (setLastRun) before the check could begin.
+    const card = read("./ResultsCard.jsx");
+    const wanted = card.match(/contacts: \{([^}]*)\}/)[1].split(",").map((s) => s.trim()).filter(Boolean);
+    const search = read("./FindLeadsSearch.jsx");
+    const passed = search.match(/contacts=\{\{([^}]*)\}\}/)[1].split(",").map((s) => s.trim()).filter(Boolean);
+    expect(wanted.filter((k) => !passed.includes(k))).toEqual([]);
+  });
+
   it("moves Companies / People and List / Map onto the results header once there are results", () => {
     const search = read("./FindLeadsSearch.jsx");
     expect(search).toContain("{showResults || firstLoad ? null : lookFor}");

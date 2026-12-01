@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Spinner, TopBar } from "../../app/Loader";
-import { AlertTriangle, Database, Globe, Mail, Phone, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, Database, Globe, Mail, Phone, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
 import { ApolloLogo, CompaniesHouseLogo, WebCrawlerLogo } from "./ConnectorLogos";
 import { Logo as ConnectorLogo } from "./ConnectorsView";
 import { GoogleG } from "./SourceMark";
@@ -375,29 +375,58 @@ const SOURCE_LOGOS = { records: plain(Database), register: CompaniesHouseLogo, w
 
 // How many places this run asks, each with its logo and name, and the ones being asked right now lit up with a spinner (one company can be on
 // several at once). Apollo shows by name and logo on the finder when it is one of the finders that can answer.
+// The server counts how many companies each step has been asked about (job.used); this maps those steps onto the sources shown.
+const USED_TO_SOURCE = { registry: ["register"], deep: ["web"], web: ["research"], phone: ["phone"], email: ["email", "finder"] };
+
+// Where each source is: waiting, being asked now, or finished. A quick source can start and end between two polls (the screen asks every
+// 2.5 seconds), so a source that was seen working, or that the server has counted, or that the run has moved past, shows as done and never
+// as "waiting". Our records and the website read are the first steps, so they are done as soon as one company has been through.
+export function sourceStates(job, seen) {
+  const live = sourcesInUse(job);
+  const counts = {};
+  Object.entries(USED_TO_SOURCE).forEach(([step, keys]) => keys.forEach((k) => { if (job.used?.[step]) counts[k] = Math.max(counts[k] || 0, job.used[step]); }));
+  const ended = job.status && job.status !== "running";
+  const out = {};
+  for (const s of job.sources || []) {
+    if (live.has(s.key)) seen.add(s.key);
+    if (live.has(s.key)) out[s.key] = { state: "on" };
+    else if (seen.has(s.key) || counts[s.key] || ((s.key === "records" || s.key === "website") && job.done > 0)) out[s.key] = { state: "done", n: counts[s.key] || 0 };
+    else out[s.key] = { state: ended ? "skipped" : "waiting" };
+  }
+  return out;
+}
+
 function SourceStrip({ job }) {
   const sources = job.sources || [];
+  const seen = useRef(new Set()); // sources seen working in an earlier poll of this run
+  const idRef = useRef(job.job_id);
+  if (idRef.current !== job.job_id) { idRef.current = job.job_id; seen.current = new Set(); }
   if (!sources.length || job.pause) return null;
-  const live = sourcesInUse(job);
+  const states = sourceStates(job, seen.current);
+  const ended = job.status !== "running";
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: `1px solid ${C.borderLight}`, paddingTop: 10 }}>
       <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em" }}>
-        Checking against {sources.length} {sources.length === 1 ? "source" : "sources"}
+        {ended ? "Checked against" : "Checking against"} {sources.length} {sources.length === 1 ? "source" : "sources"}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 8 }} aria-live="polite">
         {sources.map((s) => {
-          const on = live.has(s.key);
+          const st = states[s.key] || { state: "waiting" };
+          const on = st.state === "on";
+          const done = st.state === "done";
           const Logo = SOURCE_LOGOS[s.key] || plain(Search);
           const apollo = (s.providers || []).includes("apollo");
           return (
-            <div key={s.key} data-on={on || undefined}
-              style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, padding: "8px 10px", borderRadius: 10, border: `1px solid ${on ? C.cobalt : C.border}`,
-                background: on ? "var(--ui-accent-soft, #EEF2FE)" : "transparent", opacity: on ? 1 : 0.85, transition: "background .15s, border-color .15s" }}>
+            <div key={s.key} data-on={on || undefined} data-state={st.state}
+              style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, padding: "8px 10px", borderRadius: 10, border: `1px solid ${on ? C.cobalt : done ? "#B7E0C4" : C.border}`,
+                background: on ? "var(--ui-accent-soft, #EEF2FE)" : done ? "#F1FAF4" : "transparent", opacity: st.state === "waiting" || st.state === "skipped" ? 0.8 : 1, transition: "background .15s, border-color .15s" }}>
               <Logo size={28} />
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.label}</div>
-                <div style={{ ...text, fontSize: 11.5, color: on ? C.cobalt : C.slate, display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
-                  {on ? <><Spinner size={11} /> Searching now</> : "Waiting its turn"}
+                <div style={{ ...text, fontSize: 11.5, color: on ? C.cobalt : done ? "#1B6B3A" : C.slate, display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                  {on ? <><Spinner size={11} /> Searching now</>
+                    : done ? <><Check size={12} aria-hidden="true" /> {st.n ? `Done · ${st.n.toLocaleString()} ${st.n === 1 ? "company" : "companies"}` : "Done"}</>
+                    : st.state === "skipped" ? "Not needed" : "Waiting its turn"}
                 </div>
                 {apollo ? <div style={{ ...text, fontSize: 11.5, color: C.slate, display: "flex", alignItems: "center", gap: 5, marginTop: 2 }}><ApolloLogo size={14} /> Includes Apollo</div> : null}
               </div>
@@ -459,31 +488,41 @@ const FIELD_NAME = { phone: "Phone", email: "Email", website: "Website" };
 const sourceBits = (name) => ({ id: name === "Apollo" ? "apollo" : name === "Google Places" ? "key_google_places" : name, name, logo: name === "Web research" ? "web" : "email" });
 
 // After a run: what was found, with the logo and name of the source that gave each value, so the person can judge whether it is right.
+// Which data sources gave something in this run, and how much. The details themselves are in the companies list below, so none are repeated here.
+export function sourceTally(found) {
+  const by = new Map();
+  for (const c of found || []) {
+    for (const f of c.findings || []) {
+      const row = by.get(f.source) || { source: f.source, details: 0, companies: new Set() };
+      row.details += 1;
+      row.companies.add(c.id);
+      by.set(f.source, row);
+    }
+  }
+  return [...by.values()].map((r) => ({ source: r.source, details: r.details, companies: r.companies.size })).sort((a, b) => b.details - a.details);
+}
+
 export function FoundPanel({ job, onMore }) {
   const found = job.found || [];
   if (job.status === "running" || !found.length) return null;
+  const tally = sourceTally(found);
+  const n = (v, one, many) => `${v.toLocaleString()} ${v === 1 ? one : many}`;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: `1px solid ${C.borderLight}`, paddingTop: 10 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", marginRight: "auto" }}>
-          What was found, and where it came from ({found.length})
+          Where the details came from
         </div>
         {onMore ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => onMore(job)}>Add more data sources and check again</button> : null}
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 8 }}>
-        {found.slice(0, 12).map((c) => (
-          <div key={c.id} style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 10px", minWidth: 0 }}>
-            <div style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.contact && c.contact !== c.name ? `${c.contact} · ${c.name}` : c.name}</div>
-            {c.findings.map((f, i) => (
-              <div key={`${f.field}-${i}`} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, minWidth: 0 }}>
-                <span style={{ ...text, fontSize: 11.5, color: C.slate, width: 52, flex: "none" }}>{FIELD_NAME[f.field] || f.field}</span>
-                <span style={{ ...text, fontSize: 12.5, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }} title={f.value}>{f.value}</span>
-                <span title={`Found by ${f.source}`} style={{ ...text, display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, color: C.slate, flex: "none" }}>
-                  <SourceLogo s={sourceBits(f.source)} size={14} />{f.source}
-                </span>
-              </div>
-            ))}
-          </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {tally.map((t) => (
+          <span key={t.source} title={`${t.source} gave ${n(t.details, "detail", "details")} for ${n(t.companies, "company", "companies")}. They are in the list below.`}
+            style={{ ...text, display: "inline-flex", alignItems: "center", gap: 6, border: `1px solid ${C.border}`, borderRadius: 999, padding: "4px 10px", fontSize: 12.5, color: C.ink, background: "#fff" }}>
+            <SourceLogo s={sourceBits(t.source)} size={14} />
+            <b style={{ fontWeight: 600 }}>{t.source}</b>
+            <span style={{ color: C.slate }}>{n(t.details, "detail", "details")} · {n(t.companies, "company", "companies")}</span>
+          </span>
         ))}
       </div>
     </div>
@@ -519,7 +558,7 @@ export function CheckProgress({ check, pendingCount, onRecheck, onFilter, onNoth
           <div style={{ width: `${Math.max(pct, 3)}%`, height: "100%", borderRadius: 3, background: "linear-gradient(90deg, var(--ui-accent, #3457D5), #8FA6FF)", transition: "width .4s" }} />
         </div>
       ) : null}
-      {running ? <SourceStrip job={job} /> : null}
+      <SourceStrip job={job} />
       <FoundPanel job={job} onMore={onMore} />
       {running ? <LiveFeed job={job} /> : null}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>

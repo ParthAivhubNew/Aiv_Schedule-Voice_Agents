@@ -98,6 +98,11 @@ export async function restoreSession() {
   }
 }
 
+// Who is signed in, by id ("" for nobody), so what is kept for one person can be dropped when someone else signs in.
+export function signedInId() {
+  try { return String(JSON.parse(read(OPERATOR_KEY) || "null")?.id ?? ""); } catch (_) { return ""; }
+}
+
 export function hasSession() {
   return Boolean(read(ACCESS_KEY) && read(REFRESH_KEY));
 }

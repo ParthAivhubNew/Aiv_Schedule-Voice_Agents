@@ -6,10 +6,12 @@ Each company sees only its own accounts (lead_accounts is a tenant table, see co
 """
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -392,6 +394,13 @@ def _page_key(filters, sort, limit, offset, drop_terms, default_on=False, policy
     return json.dumps(["main-activity-v2", filters, sort, limit, offset, drop_terms, business_records._RANKING[1], default_on, policy_key], sort_keys=True, default=str)  # default_on: a page opened by default carries a note a typed search does not
 
 
+def forget_pages() -> None:
+    """A company's details changed: forget the kept pages of typed searches, whose cards carry the old details. The opening pages
+    (kept for _BROWSE_TTL and read ahead, see warm_area_pages) stay: their rows are read fresh each time one is served."""
+    for k in [k for k, v in _PAGE_CACHE.items() if v[2] != _BROWSE_TTL]:
+        _PAGE_CACHE.pop(k, None)
+
+
 async def warm_browse_pages() -> None:
     """Read the opening list (every company, best first) for the usual page sizes into the page cache, so the first person to
     open Find Leads after a restart does not wait for the whole register to be sorted."""
@@ -412,6 +421,42 @@ async def warm_browse_pages() -> None:
                   "tiers": None, "saved_total": None, "total_all": None, "ranked": out.get("ranked", True), "timing_ms": out.get("timing_ms"),
                   "query_filters": out["filters"], "relaxed": []}
         _PAGE_CACHE[_page_key(out["filters"], "best", limit, 0, [], True)] = (time.monotonic(), answer, _BROWSE_TTL)
+    await warm_area_pages()
+
+
+async def warm_area_pages() -> None:
+    """The opening list of each person with their own areas or their organisation's rules, read ahead (every 15 minutes, with the list above), in the order their
+    screen opens on: Best fit when their organisation has an ICP, else best match. People with the same areas and rules share one
+    reading. Someone who has not signed in for 30 days is left out; their list is read when they next open it."""
+    from app.core import tenancy
+    from app.database import AsyncSessionLocal
+    from app.models.models import Operator
+    from app.services import icp as ICP
+
+    since = datetime.utcnow() - timedelta(days=30)
+    with tenancy.system_scope():
+        async with AsyncSessionLocal() as db:
+            people = (await db.execute(select(Operator.id, Operator.org_id).where(
+                Operator.is_active.is_(True), Operator.org_id.isnot(None), Operator.last_login_at >= since))).all()
+    done = set()
+    for op_id, org_id in people:
+        try:
+            with tenancy.org_scope(org_id), tenancy.actor_scope(op_id), tenancy.scope_actor(op_id):
+                async with AsyncSessionLocal() as db:
+                    policy = await TP.effective(db)
+                    if not policy.cache_key():
+                        continue  # no rules and no areas: the shared opening list above is theirs
+                    sort = "fit" if await ICP.context(db) else "best"
+                    if (policy.cache_key(), sort) in done:
+                        continue
+                    done.add((policy.cache_key(), sort))
+                    token = business_records.SEARCH_TIMEOUT.set("120s")  # no one is waiting on this reading
+                    try:
+                        await _search_companies(SearchIn(filters={}, sort=sort, limit=25, offset=0), db)
+                    finally:
+                        business_records.SEARCH_TIMEOUT.reset(token)
+        except Exception as err:
+            logger.warning(f"[FindLeads] Area warm-up for {op_id} failed: {err}")
 
 
 def _browse_chips(chips: List[str], default_on: bool, out: Dict[str, Any]) -> List[str]:
@@ -472,8 +517,47 @@ def _refuse_bad_filters(filters):
         raise HTTPException(status_code=422, detail=str(err))
 
 
+_OPENING_LOCKS: Dict[str, asyncio.Lock] = {}  # one reading of an opening list at a time; the others wait and are served what it kept
+
+
+def _fit_key(fit_ctx) -> str:
+    """The organisation and its ICP, for a page kept in Best fit order: another organisation, or a changed ICP, never reads it."""
+    import json
+
+    from app.core.tenancy import current_org
+
+    if not fit_ctx:
+        return ""
+    return f"fit:{current_org()}:" + hashlib.sha1(json.dumps(list(fit_ctx), sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
 @router.post("/search")
 async def search_companies(body: SearchIn, db: AsyncSession = Depends(get_db)):
+    """Find Leads' search. The opening list (nothing asked for) is the same for everyone with the same areas and rules, and reading a
+    person's areas can take half a minute when the rows are not in memory (Brighton's 30 districts hold 72,000 companies): it is read
+    once and kept (see _page_key and warm_area_pages), with a longer time limit, and people opening it at the same moment wait for that
+    one reading instead of each starting their own (four at once made every one of them run out of time)."""
+    opening = not body.area and not body.exclude_ids and business_records.with_default_browse(body.filters)[1]
+    if not opening:
+        return await _search_companies(body, db)
+    import json
+
+    from app.services import icp as ICP
+
+    policy = await TP.effective(db)
+    fit = _fit_key(await ICP.context(db)) if body.sort == "fit" else ""
+    key = json.dumps([policy.cache_key(), fit, body.sort, body.limit, body.offset, body.drop_terms], default=str)
+    if len(_OPENING_LOCKS) > 500:
+        _OPENING_LOCKS.clear()
+    token = business_records.SEARCH_TIMEOUT.set("60s")
+    try:
+        async with _OPENING_LOCKS.setdefault(key, asyncio.Lock()):
+            return await _search_companies(body, db)
+    finally:
+        business_records.SEARCH_TIMEOUT.reset(token)
+
+
+async def _search_companies(body: SearchIn, db: AsyncSession):
     """The Apollo-style filter search over the shared company store (the same one the chat runs).
     Free: it reads our own data and calls no paid service -- credits are only used when contacts
     are looked up. Every row is a stored record with its trust tier; nothing here is generated."""
@@ -501,12 +585,19 @@ async def search_companies(body: SearchIn, db: AsyncSession = Depends(get_db)):
             import time
 
             policy = await TP.effective(db)  # a brand's policy changes the list: its pages are kept per organisation and policy
-            key = _page_key(shown_filters, body.sort, body.limit, body.offset, body.drop_terms, default_on, policy.cache_key())
-            # A "my saved lists" page, or one in this organisation's fit order, depends on the organisation: never shared.
-            shareable = not body.exclude_ids and not shown_filters.get("saved") and body.sort != "fit"
+            fit_key = _fit_key(fit_ctx) if body.sort == "fit" else ""
+            key = _page_key(shown_filters, body.sort, body.limit, body.offset, body.drop_terms, default_on, policy.cache_key() + fit_key)
+            # A "my saved lists" page depends on the organisation: never shared. A page in fit order is kept under its organisation and ICP.
+            shareable = not body.exclude_ids and not shown_filters.get("saved")
             hit = _PAGE_CACHE.get(key) if shareable else None
             if hit and time.monotonic() - hit[0] < hit[2]:
                 cached = hit[1]
+                if hit[2] == _BROWSE_TTL:  # an opening page is kept through company updates: its order is kept, its rows are read fresh
+                    from app.services import lead_filters as LF
+
+                    ids = [c["id"] for c in cached["companies"]]
+                    now = {r.id: r for r in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(ids)))).scalars().all()}
+                    cached = {**cached, "companies": [LF.card(now[i]) for i in ids if i in now]}
                 mine = await business_records.saved_ids(db, [c["id"] for c in cached["companies"]])
                 shown = await _overlay_held(db, await ICP.attach_to_cards(db, await RV.mask(db, cached["companies"]), fit_ctx))
                 return await DA.with_notice(db, {**cached, "companies": [{**c, "saved": c["id"] in mine} for c in shown], "icp_set": bool(fit_ctx)},
@@ -567,9 +658,9 @@ async def search_companies(body: SearchIn, db: AsyncSession = Depends(get_db)):
     if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not understood and cards:  # an empty answer is never remembered
         import time
 
-        if len(_PAGE_CACHE) > 200:
+        if len(_PAGE_CACHE) > 500:
             _PAGE_CACHE.clear()
-        _PAGE_CACHE[key] = (time.monotonic(), {**answer, "companies": cards}, _PAGE_TTL)
+        _PAGE_CACHE[key] = (time.monotonic(), {**answer, "companies": cards}, _BROWSE_TTL if default_on else _PAGE_TTL)
     return await DA.with_notice(db, answer, shown_filters, answer.get("total"))  # access_notice only when a personal area limit hid what was asked for
 
 
@@ -1034,7 +1125,7 @@ async def find_company_website(company_id: str, body: FindIn = FindIn(), db: Asy
     elif not got and not note and not _options(biz, "website", got):
         note = "Nothing confirmed for the website yet. We searched the web, read the company's own pages and ran the deep web search. Add details and search again." + _closest(web)
     await CP.sync_safely(db, biz)  # every website, phone, email and page found is also listed, searchable, on its own
-    _PAGE_CACHE.clear()  # the rows that were remembered no longer show this company's details
+    forget_pages()  # the rows that were remembered no longer show this company's details
     return {"found": got, "source": source, "charged": charged, "note": note, "company": await RV.mask_one(db, card),
             "options": _options(biz, "website", got), "listing": listing}
 
@@ -1518,7 +1609,7 @@ async def _find_phone(db: AsyncSession, biz: BusinessRecord, hint: str = "") -> 
     if not got and not note and not _options(biz, "phone", got):
         note = "Nothing confirmed for the phone yet. We searched the web, read the company's own pages and ran the deep web search. Add details and search again."
     await CP.sync_safely(db, biz)
-    _PAGE_CACHE.clear()
+    forget_pages()
     return {"found": got, "source": source, "charged": charged, "note": note, "company": await RV.mask_one(db, card),
             "options": _options(biz, "phone", got)}
 
@@ -1646,7 +1737,7 @@ async def choose_contact(company_id: str, body: ChooseIn, db: AsyncSession = Dep
     await db.commit()
     picked_by = await CH.record(db, biz.id, kind_key, value)
     await CP.sync_safely(db, biz)
-    _PAGE_CACHE.clear()
+    forget_pages()
     return {"found": True, "charged": charged, "picked_by": picked_by, "company": await RV.mask_one(db, lead_filters_card(biz))}
 
 
@@ -1711,7 +1802,7 @@ async def find_linkedin(company_id: str, body: LinkedinIn = LinkedinIn(), db: As
         charged = 1
     note = "" if r["url"] or r["options"] else ("The search didn't finish just now. Nothing was charged." if r.get("failed") else "Nothing confirmed for LinkedIn yet. Add details and search again.")
     await CP.sync_safely(db, biz)
-    _PAGE_CACHE.clear()  # the rows remembered for searches carry the links
+    forget_pages()  # the rows remembered for searches carry the links
     return {"found": bool(r["url"]), "url": r["url"], "options": r["options"], "charged": charged, "note": note}
 
 
@@ -1773,7 +1864,7 @@ async def find_social(company_id: str, body: SocialIn, db: AsyncSession = Depend
     label = "a LinkedIn page" if body.network == "linkedin" else f"{'an' if SL.NETWORKS[body.network]['label'][0] in 'AEIOUX' else 'a'} {SL.NETWORKS[body.network]['label']}"
     note = "" if r["url"] or r["options"] else ("The search didn't finish just now. Try again later." if r.get("failed") else f"Nothing confirmed for {label} yet. Add details and search again.")
     await CP.sync_safely(db, biz)
-    _PAGE_CACHE.clear()
+    forget_pages()
     return {"found": bool(r["url"]), "url": r["url"], "options": r["options"], "charged": charged, "note": note, "company": await RV.mask_one(db, lead_filters_card(biz))}
 
 

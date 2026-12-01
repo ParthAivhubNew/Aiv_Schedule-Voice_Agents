@@ -46,7 +46,7 @@ export const leadsDoc = {
           items: [
             "Open “Find Leads”. Describe what you want in a sentence, or set the filters. For example, accountants in Leeds. Press “Find companies”.",
             "Look at the results. Hide any you do not want. Select the rest, and press “Add to list” to put them in a list with a name you will recognise.",
-            "Open “Lists”. Open the list. See which companies are in “Ready”, which are in “Not ready”, and which are in “Reach another way”.",
+            "Open “Lists”. Open the list. See which companies are in “Ready to Contact”, which are in “Needs Attention”, and which are in “Other Contact Methods”.",
             "Use “Reveal” for details we already hold, which is free. Use “Enrich contact” for companies still missing an email. The box shows the most it can cost before you start.",
             "Press “Start email campaign” on the list. Choose the steps, write or generate the emails, and start it.",
             "Open “Mail” to read replies. Answer the ones that need you. Email campaigns stop for anyone who replies, books or opts out.",

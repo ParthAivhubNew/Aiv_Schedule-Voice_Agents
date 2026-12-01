@@ -37,7 +37,7 @@ import { HIDDEN_KEY, checkState, checkedOn, completeFirst, nothingNew, contactFo
 import { Completeness, Empty, Loading, MoreMenu, NewTag, QualityBar, SiteLink, ViewsMenu, muted, text } from "./accountParts";
 import { NeedsChoiceTable } from "./ImportView";
 
-const TABS = [["all", "All", "Every company in this list, whatever its status"], ["ready", "Ready", "Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, and every detail filled in"], ["needs", "Not ready", "Something is still missing before these are Ready. The Missing filters under the tabs show what"], ["other", "Reach another way", "Sole traders and individuals: a call, letter or LinkedIn task instead of email, until they agree to email"], ["contacted", "Contacted", "You have already been in touch"]];
+const TABS = [["all", "All Companies", "Every company in this list, whatever its status"], ["ready", "Ready to Contact", "Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, and every detail filled in"], ["needs", "Needs Attention", "Something is still missing before these are Ready to Contact. The Missing filters under the tabs show what"], ["other", "Other Contact Methods", "Sole traders and individuals: a call, letter or LinkedIn task instead of email, until they agree to email"], ["contacted", "Already Contacted", "You have already been in touch"]];
 // The old filter cards, now behind one "More filters" menu. Each shows only while some company matches it.
 const MORE_CHIPS = [
   ["new", "New data found", (a) => foundCount(a) > 0, "Companies where we filled in a blank or found extra people, emails or phones"],
@@ -69,7 +69,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const [fromSource, setFromSource] = useState(""); // the "Data from" select: one source key, "" = any
   const [fromOrigin, setFromOrigin] = useState(""); // the "Came from" select: one origin key (Find Leads, your file...), "" = any
   const [lastCheck, setLastCheck] = useState(null); // { ids, mode } of the last check started here
-  const [missingSel, setMissingSel] = useState([]); // keys of MISSING ticked under the Not ready tab: a company must have every one
+  const [missingSel, setMissingSel] = useState([]); // keys of MISSING ticked under the Needs Attention tab: a company must have every one
   const [viewOnly, setViewOnly] = useState(""); // "" | "now" | "new": only the companies being checked now, or the latest run's
   const [picksOnly, setPicksOnly] = useState(() => { try { const go = sessionStorage.getItem("aivhub_open_picks") === "1"; if (go) sessionStorage.removeItem("aivhub_open_picks"); return go; } catch { return false; } }); // the bell's Review opens here
   useEffect(() => { const open = () => setPicksOnly(true); window.addEventListener("aivhub:open-picks", open); return () => window.removeEventListener("aivhub:open-picks", open); }, []);
@@ -132,7 +132,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const heldBack = buckets.needs.filter((a) => a.email && (a.email_route || {}).email === false && (a.email_route || {}).group === "quick_choice").length;
   const tab = tabPref && buckets[tabPref] ? tabPref : "all"; // a list always opens on All; the person picks any other group
   const pickRows = base.filter((a) => openPicks(a).length);
-  const picks = picksOnly && pickRows.length > 0; // "Needs your choice" looks across every tab
+  const picks = picksOnly && pickRows.length > 0; // "Choose Contact Details" looks across every tab
   const only = picks ? "" : viewOnly === "now" && nowRows.length ? "now" : viewOnly === "new" && newRows.length ? "new" : "";
   const inTab = picks ? pickRows : only === "now" ? nowRows : only === "new" ? newRows : buckets[tab];
   const verdictChips = VERDICT_ORDER.map((k) => [`v_${k}`, VERDICTS[k].label, (a) => a.verification?.verdict === k, VERDICT_TIPS[k]]);
@@ -147,7 +147,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const available = allChips.filter(([id, , pred]) => id === "retention" || inTab.some(pred)); // Due for deletion always shows, even at 0, so it can be found
   const activeChip = available.find(([id]) => id === moreFilter);
   const flags = duplicateFlags(base);
-  // The Missing filters show under the Not ready tab only: each with how many of its companies have that gap (a company can have several).
+  // The Missing filters show under the Needs Attention tab only: each with how many of its companies have that gap (a company can have several).
   const inNotReady = !picks && !only && tab === "needs";
   const missingCounts = {};
   if (inNotReady) inTab.forEach((a) => missingOf(a).forEach((k) => { missingCounts[k] = (missingCounts[k] || 0) + 1; }));
@@ -273,7 +273,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {heldBack ? (
         <div role="status" style={{ ...text, fontSize: 12.5, color: C.slate }}>
-          {heldBack.toLocaleString()} {heldBack === 1 ? "company with an email moved" : "companies with an email moved"} to Needs your choice after the register check. Settle each one to bring {heldBack === 1 ? "it" : "them"} back to Ready to email.
+          {heldBack.toLocaleString()} {heldBack === 1 ? "company with an email moved" : "companies with an email moved"} to Choose Contact Details after the register check. Settle each one to bring {heldBack === 1 ? "it" : "them"} back to Ready to email.
         </div>
       ) : null}
       {googleOnly ? (
@@ -327,9 +327,9 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
           <CountTabs label="Companies by what to do next" value={picks ? "__picks" : only ? `__${only}` : tab}
             onChange={(id) => { setMissingSel([]); if (id === "__picks") { setPicksOnly(true); setViewOnly(""); } else if (id === "__now" || id === "__new") { setViewOnly(id.slice(2)); setPicksOnly(false); } else { setTabPref(id); setPicksOnly(false); setViewOnly(""); } }}
             tabs={[...tabsShown.map(([k, label, tip]) => ({ id: k, label, tip, count: buckets[k].length })),
-              ...(nowRows.length ? [{ id: "__now", label: "Checking now", tip: "The companies a check is working on at this moment", count: nowRows.length, dot: C.cobalt }] : []),
-              ...(newRows.length ? [{ id: "__new", label: "Just checked", tip: "Checked in the latest run. Earlier results stay in their tabs", count: newRows.length, dot: C.success }] : []),
-              ...(pickRows.length ? [{ id: "__picks", label: "Needs your choice", tip: "We found more than one phone or email for these. Pick the right one", count: pickRows.length, dot: C.warning }] : [])]} />
+              ...(nowRows.length ? [{ id: "__now", label: "Currently Checking", tip: "The companies a check is working on at this moment", count: nowRows.length, dot: C.cobalt }] : []),
+              ...(newRows.length ? [{ id: "__new", label: "Recently Checked", tip: "Checked in the latest run. Earlier results stay in their tabs", count: newRows.length, dot: C.success }] : []),
+              ...(pickRows.length ? [{ id: "__picks", label: "Choose Contact Details", tip: "We found more than one phone or email for these. Pick the right one", count: pickRows.length, dot: C.warning }] : [])]} />
         </div>
         {inNotReady && Object.keys(missingCounts).length ? (
           <div role="group" aria-label="What is missing" style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}`, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>

@@ -12,6 +12,7 @@ ever landing in a row other organisations can read).
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import logging
 import re
@@ -578,9 +579,16 @@ COUNT_CAP = 10_000
 SEARCH_WORK_MEM = "64MB"
 
 
+# How long one search statement may run. 25s for anything a person types; the opening list (nothing asked for) is a fixed, known query
+# that is read once and kept (see lead_accounts.search_companies), so it may take longer the first time a person's areas are read from disk.
+SEARCH_TIMEOUTS = ("25s", "60s", "120s")
+SEARCH_TIMEOUT: "contextvars.ContextVar[str]" = contextvars.ContextVar("search_timeout", default="25s")
+
+
 async def _search_limits(db: AsyncSession) -> None:
     """A runaway filter must never tie up the database (25s), and a wide one must not go lossy for lack of memory."""
-    await db.execute(text("SET LOCAL statement_timeout = '25s'"))
+    limit = SEARCH_TIMEOUT.get()
+    await db.execute(text(f"SET LOCAL statement_timeout = '{limit if limit in SEARCH_TIMEOUTS else '25s'}'"))
     await db.execute(text(f"SET LOCAL work_mem = '{SEARCH_WORK_MEM}'"))
 # A trade search returns companies whose MAIN activity is the trade. When fewer than this many do, the search also takes
 # companies that list the trade only as a side activity (a later SIC code), and says so ("broadened").

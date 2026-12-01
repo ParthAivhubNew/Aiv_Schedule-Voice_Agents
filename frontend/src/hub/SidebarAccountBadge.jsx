@@ -1,4 +1,5 @@
 import React from "react";
+import { ArrowUpRight } from "lucide-react";
 import { C, FONT_BODY } from "../tokens";
 import { AdminCrown } from "../components/AdminCrown";
 import { useBrand } from "../brand/BrandContext";
@@ -9,9 +10,9 @@ export function BrandMark({ brand, size = 32 }) {
   const text = String(brand.shortName || brand.name || "").slice(0, 4).toLowerCase();
   return (
     <svg width={size} height={size} viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label={`${brand.name} logo`}
-      style={{ flexShrink: 0, borderRadius: 6 }}>
-      <rect width="36" height="36" rx="6" fill={brand.accent || "#006972"} />
-      <text x="18" y="21" fill={C.onAccent} fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" fontSize={text.length > 3 ? 11 : 14}
+      style={{ flexShrink: 0, borderRadius: 9 }}>
+      <rect width="36" height="36" rx="9" style={{ fill: `color-mix(in srgb, ${brand.accent || "#006972"} 22%, #fff)` }} />
+      <text x="18" y="22" style={{ fill: `color-mix(in srgb, ${brand.accent || "#006972"} 75%, #000)` }} fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" fontSize={text.length > 3 ? 11 : 14}
         fontWeight="800" letterSpacing="-0.5px" textAnchor="middle">{text}</text>
     </svg>
   );
@@ -37,17 +38,16 @@ export function SidebarAccountBadge({ operator, collapsed = false, brand: given 
   }
   return (
     <a {...common} className="sb-fsb-badge" title={`Open ${label} (opens in new tab)`}
-      style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", marginTop: 6, marginBottom: 4, background: "rgba(0, 105, 114, 0.14)",
-        border: "1px solid rgba(0, 210, 196, 0.28)", borderRadius: 8, fontFamily: FONT_BODY, textDecoration: "none", cursor: "pointer",
-        transition: "background 0.15s ease, border-color 0.15s ease" }}>
-      <BrandMark brand={brand} size={32} />
+      style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", marginTop: 2, fontFamily: FONT_BODY, textDecoration: "none", cursor: "pointer" }}>
+      <BrandMark brand={brand} size={34} />
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0, overflow: "hidden", flex: 1 }}>
-        <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--ui-side-text, #F0F4F8)", lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden",
+        <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ui-side-strong, #F0F4F8)", lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden",
           textOverflow: "ellipsis", letterSpacing: "-0.01em" }}>{label}</span>
-        <span style={{ fontSize: 10, fontWeight: 500, color: "var(--ui-side-muted, #9BA3B4)", lineHeight: 1.3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        <span style={{ fontSize: 11, fontWeight: 500, color: "var(--ui-side-muted, #9BA3B4)", lineHeight: 1.35, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {brand.shortName ? `${brand.shortName} account` : "Your account"}<AdminCrown operator={operator} size={11} />
         </span>
       </div>
+      <ArrowUpRight size={15} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0, color: "var(--ui-side-muted, #9BA3B4)" }} />
     </a>
   );
 }

@@ -135,14 +135,19 @@ button, input, select, textarea {
   --ui-r: 8px;
   --ui-r-sm: 6px;
   --ui-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --ui-side-bg: #111520;
-  --ui-side-ink: #C9CDD6;
-  --ui-side-strong: #FFFFFF;
-  --ui-side-muted: #7D8494;
-  --ui-side-hover: rgba(255, 255, 255, 0.06);
-  --ui-side-active: rgba(255, 255, 255, 0.10);
-  --ui-side-active-icon: #8FA6FF;
-  --ui-side-line: rgba(255, 255, 255, 0.08);
+  /* The side menu: a deep slate-teal, with the logo's mint marking the page you are on. */
+  --ui-side-bg: #152329;
+  --ui-side-ink: #DEE7E9;
+  --ui-side-strong: #F6FAF9;
+  --ui-side-muted: #A0B4B8;
+  --ui-side-icon: #A6B8BC;
+  --ui-side-hover: rgba(255, 255, 255, 0.05);
+  --ui-side-active: #24423F;
+  --ui-side-active-ink: #B6F3E1;
+  --ui-side-active-icon: #90E3CF;
+  --ui-side-line: #314147;
+  --ui-side-card: #1D2E34;
+  --ui-side-card-line: #32444A;
 }
 
 .ui-btn {
@@ -408,6 +413,11 @@ button, input, select, textarea {
 .ui-switcher-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-switcher-name small { font-size: 11px; font-weight: 400; color: var(--ui-side-muted); }
 .ui-nav-back { color: var(--ui-side-muted); margin-bottom: 6px; }
+/* The company's own account at the foot of the menu: its logo and name, no box around them. */
+.sb-fsb-badge { border-radius: var(--ui-r); transition: background-color 0.15s ease; }
+.sb-fsb-badge:not(.sb-fsb-badge--collapsed) { margin: 12px -12px -12px !important; padding: 14px 18px 16px !important; border-radius: 0; border-top: 1px solid var(--ui-side-line); }
+.sb-fsb-badge:hover { background: var(--ui-side-hover); }
+.sb-fsb-badge:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .ui-switcher-try { font-size: 11px; font-weight: 500; color: var(--ui-side-muted); border: 1px solid currentColor; border-radius: 999px; padding: 1px 7px; flex-shrink: 0; opacity: 0.85; }
 .ui-switcher-chev { color: var(--ui-side-muted); transition: transform 0.12s; flex-shrink: 0; }
 .ui-switcher-list { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--ui-side-line); display: flex; flex-direction: column; gap: 1px; }
@@ -425,9 +435,9 @@ button, input, select, textarea {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  width: calc(100% - 8px);
+  width: 100%;
   box-sizing: border-box;
-  margin: 0 4px 8px;
+  margin: 0 0 4px;
   padding: 9px 12px;
   border: 1px solid var(--ui-side-line);
   border-radius: var(--ui-r);
@@ -437,17 +447,19 @@ button, input, select, textarea {
   font-family: 'Inter', sans-serif;
   transition: background-color 0.12s;
 }
-/* The bottom of the menu, Settings and Credits, is centred, not pinned left and right. */
-.app-sidebar-spacer + .ui-nav-item { justify-content: center; text-align: center; width: calc(100% - 8px); height: 38px; margin: 0 4px 8px; border: 1px solid var(--ui-side-line); border-radius: var(--ui-r); }
-.ui-credits { flex-direction: row; flex-wrap: nowrap; justify-content: center; text-align: center; gap: 8px; white-space: nowrap; }
+/* The bottom of the menu: credits, then the company's account, set apart from the pages by a hairline. */
+.app-sidebar .sb-credits { padding-top: 8px; }
+/* The credits card: the balance on the left, Top up on the right. */
+.ui-credits { flex-direction: row; flex-wrap: nowrap; justify-content: space-between; text-align: left; gap: 8px; white-space: nowrap;
+  padding: 13px 14px; background: var(--ui-side-card); border-color: var(--ui-side-card-line); border-radius: 10px; }
 .ui-credits .ui-credits-action { margin-left: 0; }
 .ui-credits .ui-credits-full:not(.ui-credits-action) { display: inline-flex; align-items: baseline; gap: 6px; }
 .ui-credits .ui-credits-full:not(.ui-credits-action) > * { display: inline; }
-.ui-credits:hover { background: var(--ui-side-hover); }
+.ui-credits:hover { background: #22363D; }
 .ui-credits:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-.ui-credits-label { display: block; font-size: 11px; line-height: 1.3; color: var(--ui-side-muted); }
-.ui-credits-num { display: block; font-size: 16px; line-height: 1.25; font-weight: 700; color: var(--ui-side-strong); font-variant-numeric: tabular-nums; }
-.ui-credits-action { flex-shrink: 0; margin-left: auto; font-size: 12.5px; font-weight: 500; color: var(--ui-side-active-icon); }
+.ui-credits-label { display: block; font-size: 13px; line-height: 1.3; color: var(--ui-side-ink); }
+.ui-credits-num { display: block; font-size: 17px; line-height: 1.25; font-weight: 700; color: var(--ui-side-strong); font-variant-numeric: tabular-nums; }
+.ui-credits-action { flex-shrink: 0; margin-left: auto; font-size: 13px; font-weight: 600; color: #A7ECD9; }
 .ui-credits:hover .ui-credits-action { text-decoration: underline; }
 .ui-credits-mini { display: none; align-items: center; justify-content: center; }
 .ui-credits-mini svg { color: var(--ui-side-active-icon); }
@@ -461,27 +473,27 @@ button, input, select, textarea {
 /* App sidebar: page links grouped under small labels. */
 .ui-nav-label {
   font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ui-side-muted);
-  padding: 14px 14px 6px;
+  padding: 18px 14px 8px;
 }
 .ui-nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: calc(100% - 8px); /* a button does not stretch by itself: items with a sub-menu sit inside a wrapper */
+  gap: 12px;
+  width: 100%; /* a button does not stretch by itself: items with a sub-menu sit inside a wrapper */
   box-sizing: border-box;
-  height: 34px;
-  margin: 1px 4px;
-  padding: 0 10px;
+  height: 38px;
+  margin: 2px 0;
+  padding: 0 12px;
   color: var(--ui-side-ink);
   background: transparent;
   border: 0;
   text-align: left;
-  font: 500 13px 'Inter', sans-serif;
-  border-radius: var(--ui-r-sm);
+  font: 500 14px 'Inter', sans-serif;
+  border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 0.12s, color 0.12s;
@@ -500,10 +512,21 @@ button, input, select, textarea {
 .ui-nav-item.ui-nav-support:hover { background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.4); }
 .ui-nav-item.ui-nav-support:focus-visible { outline: 2px solid var(--ui-side-active-icon); outline-offset: 2px; }
 .ui-nav-item.ui-nav-support svg { color: var(--ui-side-active-icon); }
-.ui-nav-item svg { color: var(--ui-side-muted); flex-shrink: 0; }
+.ui-nav-item svg { color: var(--ui-side-icon, var(--ui-side-muted)); flex-shrink: 0; }
 .ui-nav-item:hover:not(:disabled) { background: var(--ui-side-hover); color: var(--ui-side-strong); }
-.ui-nav-item[aria-current="page"] { background: var(--ui-side-active); color: var(--ui-side-strong); }
+.ui-nav-item[aria-current="page"] { background: var(--ui-side-active); color: var(--ui-side-active-ink, var(--ui-side-strong)); font-weight: 600; }
 .ui-nav-item[aria-current="page"] svg { color: var(--ui-side-active-icon); }
+
+/* SETTINGS: a heading like LEADS and ENGAGEMENT that folds its setup pages away, below a hairline. */
+.ui-nav-group { margin-top: 12px; border-top: 1px solid var(--ui-side-line); }
+.ui-nav-group-head { display: flex; align-items: center; width: 100%; box-sizing: border-box; border: 0; background: transparent; cursor: pointer; text-align: left; font-family: 'Inter', sans-serif; }
+.ui-nav-group-head:hover { color: var(--ui-side-ink); }
+.ui-nav-group-head:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; border-radius: var(--ui-r-sm); }
+.ui-nav-group-chev { margin-left: auto; color: var(--ui-side-muted); transform: rotate(-90deg); transition: transform 0.15s ease, opacity 0.15s ease; opacity: 0.7; }
+.ui-nav-group[data-open] .ui-nav-group-chev { transform: none; opacity: 0; }
+.ui-nav-group-head:hover .ui-nav-group-chev, .ui-nav-group-head:focus-visible .ui-nav-group-chev { opacity: 1; }
+.ui-nav-group-head[data-current="true"] { color: var(--ui-side-active-ink); }
+.ui-nav-group-items { display: flex; flex-direction: column; }
 .ui-nav-item[data-locked="true"] { opacity: 0.4; cursor: not-allowed; }
 .ui-nav-chevron { margin-left: auto; opacity: 0.6; }
 .ui-nav-item .ui-nav-count + .ui-nav-chevron { margin-left: 6px; }
@@ -531,9 +554,10 @@ button, input, select, textarea {
   font-weight: 500;
   padding: 1px 6px;
   text-align: center;
-  background: var(--ui-side-hover);
-  color: var(--ui-side-strong);
-  border-radius: var(--ui-r-sm);
+  background: #2A3A40;
+  color: #D8E2E4;
+  border-radius: 6px;
+  padding: 2px 7px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1295,7 +1319,7 @@ button, input, select, textarea {
 }
 
 /* The side menu as a rail of icons (wide screens only; phones keep the slide-out menu). Toggled from the button at its top. */
-.sb-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px 16px 4px; }
+.sb-head { display: flex; align-items: center; gap: 6px; padding: 4px 2px 18px; margin-bottom: 2px; border-bottom: 1px solid var(--ui-side-line); }
 .sidebar-toggle {
   flex-shrink: 0;
   display: inline-flex;
@@ -1342,6 +1366,7 @@ button, input, select, textarea {
   body.sidebar-collapsed .app-sidebar .sb-home-text { display: none !important; }
   body.sidebar-collapsed .app-sidebar .ui-nav-label { height: 1px; margin: 8px 4px; padding: 0; overflow: hidden; font-size: 0; background: var(--ui-side-hover); }
   body.sidebar-collapsed .app-sidebar .ui-nav-item { justify-content: center; padding-left: 0; padding-right: 0; }
+  body.sidebar-collapsed .app-sidebar .ui-nav-group-chev { display: none !important; }
   /* Home takes the same box as a menu item, so every icon in the rail lines up. */
   body.sidebar-collapsed .app-sidebar .ui-switcher { margin: 1px 4px 6px; padding: 0; border: 0; }
   body.sidebar-collapsed .app-sidebar .ui-switcher-btn--home { height: 34px; padding: 0; width: 100%; justify-content: center; }

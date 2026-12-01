@@ -313,7 +313,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
           <tr key={l.id} title={`Open ${l.name}`} style={{ cursor: "pointer" }} onClick={() => { if (renaming !== l.id) setOpenId(l.id); }}>
             <td>
               <ListName list={l} editing={renaming === l.id} onEdit={() => setRenaming(l.id)} onStop={() => setRenaming("")} onSave={(n) => rename(l.id, n)} size={14} />
-              {l.stats.held ? <div style={{ ...muted, fontSize: 12 }}>{l.stats.held.toLocaleString()} moved to Needs your choice after the register check</div> : null}
+              {l.stats.held ? <div style={{ ...muted, fontSize: 12 }}>{l.stats.held.toLocaleString()} moved to Choose Contact Details after the register check</div> : null}
               {progress(l.members.map((m) => m.id)) ? <div style={{ ...muted, fontSize: 12 }}>{progress(l.members.map((m) => m.id)).replace(/^ · /, "")}</div> : null}
             </td>
             <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{l.members.length.toLocaleString()}</td>

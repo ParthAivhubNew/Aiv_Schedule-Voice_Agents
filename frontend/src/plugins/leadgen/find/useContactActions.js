@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { SOCIAL } from "../PickOptions";
 import { api } from "../../../api/apiClient";
 import { domainOf } from "../accounts/accountsLogic";
-import { useCompanyCheck } from "../CheckCompanies";
+import { useCompanyCheck, useLocked } from "../CheckCompanies";
 import { useCallDialog } from "../CallFlow";
 import { useConnection } from "../../../hooks/useConnections";
 import { announceCreditsChanged } from "../CreditsChip";
@@ -16,7 +16,7 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
   const [lookups, setLookups] = useState({}); // `${company id}:${website|phone}` -> "busy" | "none": each button has its own lookup
   const [peopleOf, setPeopleOf] = useState(null); // how many companies match, of which peopleTotal have people on file
   const [pick, setPick] = useState(null); // {company, kind, options}: a lookup that was not sure, waiting for the person to choose
-  useEffect(() => { setPick(null); }, [tab, view]); // a pop-up for a company never follows the person to another view
+  useEffect(() => { setPick(null); setMarked({}); }, [tab, view]); // a pop-up for a company never follows the person to another view
   const [waiting, setWaiting] = useState({}); // `${company id}:${kind}` -> the matches the person has not chosen from yet
   const applyCompany = (id, company) => {
     if (!company) return;
@@ -83,6 +83,16 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
   const contactCheck = useCompanyCheck({ onToast: store.toast, reload: store.reload });
   const enrichPairs = useRef({}); // see getContacts
   const appliedJob = useRef("");
+  const locked = useLocked();
+  const [marked, setMarked] = useState({}); // saved company id -> the row on screen, for every row sent to Enrich in this search
+  // What each enriched row is doing, so it can be coloured and stay where it is: "enriching" while the check runs, then "problem" for a company
+  // that has ended (dissolved) or "done" once it has been checked.
+  const rowStates = {};
+  const runningNow = contactCheck.job?.status === "running";
+  for (const [savedId, rowId] of Object.entries(marked)) {
+    const a = store.accounts.find((x) => x.id === savedId);
+    rowStates[rowId] = a?.verification?.verdict === "problem" ? "problem" : locked.has(savedId) && runningNow ? "enriching" : "done";
+  }
   // When an Enrich run ends and the saved companies are reloaded, the rows on screen take what was found: before this they kept showing their old, empty values.
   useEffect(() => {
     const job = contactCheck.job;
@@ -114,6 +124,7 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
       const pairs = {}; // saved company id -> the row on screen it came from, so the row can take the new values when the run ends
       list.forEach((c) => { const a = savedOf(c, pool); if (a) pairs[a.id] = c.id; });
       enrichPairs.current = pairs;
+      setMarked(pairs);
       if (ids.length) setChecking({ ids });
       else store.toast("Couldn't get these companies ready. Try again.");
     } finally {
@@ -137,5 +148,5 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
     if (rows.length) call.open({ kind: "selected", ids: [...new Set(rows.map((r) => r.id))], name: `${rows.length.toLocaleString()} ${rows.length === 1 ? "company" : "companies"} from your search` });
     else store.toast("Couldn't save these companies for calling. Try again.");
   };
-  return { applyCompany, call, callAll, callOne, canCall, checking, lastRun, setLastRun, contactCheck, findSite, getContacts, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
+  return { rowStates, applyCompany, call, callAll, callOne, canCall, checking, lastRun, setLastRun, contactCheck, findSite, getContacts, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
 }

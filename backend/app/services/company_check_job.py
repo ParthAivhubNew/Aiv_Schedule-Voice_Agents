@@ -401,7 +401,7 @@ async def _find_socials(account_id: str, record_id: str) -> int:
                 await LA.CP.sync_safely(db, biz)
             except Exception:
                 pass
-            LA._PAGE_CACHE.clear()
+            LA.forget_pages()
     except Exception as err:
         logger.warning(f"[company_check] social pages failed for {account_id}: {err}")
     return found

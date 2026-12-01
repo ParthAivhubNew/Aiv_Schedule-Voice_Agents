@@ -6,7 +6,6 @@ import { api } from "../../api/apiClient";
 import { DRAFT_EVENT, takePendingDraft } from "../../utils/draftHandoff";
 import {
   Search,
-  Sparkles,
   Building2,
   ExternalLink,
   ChevronLeft,
@@ -14,7 +13,7 @@ import {
   CheckCircle2,
   TrendingUp,
   LayoutGrid,
-  Route,
+  Megaphone,
   Send,
   RefreshCw,
   Plus,
@@ -26,16 +25,16 @@ import {
   Globe,
   Tag,
   MessageSquare,
-  ListChecks,
+  List,
   Lock,
   Mail,
-  Plug,
+  Database,
   Bot,
   Shield,
   FileSpreadsheet,
   Upload,
   Workflow,
-  FileText, FileUp, CalendarClock, Wallet } from "lucide-react";
+  FileText, FileUp, CalendarClock, CreditCard } from "lucide-react";
 import { PluginHeader, PluginSidebar } from "../../hub/PluginShell";
 import { AppChrome } from "../../app/ui";
 import { MobileNavBackdrop, MobileNavButton, useMobileNav } from "../../components/MobileNav";
@@ -66,7 +65,7 @@ import { ImportMatchView } from "./ImportMatch";
 import { MonthlyChangesView } from "./MonthlyChanges";
 import { ConnectorsView } from "./ConnectorsView";
 import { canUseRecords, isAdminOperator } from "./importMatchLogic";
-import { returnToList } from "./openList";
+import { pendingList, returnToList } from "./openList";
 import { CompanyPage } from "./CompanyPage";
 import { ProfileBox } from "./EmailWriter";
 import { SavedPeople, SavedTabs, peopleOf } from "./SavedPeople";
@@ -149,6 +148,9 @@ export default function LeadGenerationPlugin({
   // or a saved deep link) must go through this, not the raw setter -- see normalizeLeadgenView.
   const goImport = () => { setFindOpened(true); setView("find_leads"); setImportAsk(Date.now()); if (window.innerWidth <= 820) setAssistantOpen(false); };
   const goTo = (raw) => setView(normalizeLeadgenView(raw));
+  // "Open this list" from the assistant: the Lists page opens on that list, even when Lists is already the page on screen.
+  const [listsKey, setListsKey] = useState(0);
+  const openList = (id) => { pendingList.id = id ? String(id) : ""; setListsKey((k) => k + 1); setView("lists"); };
 
   // Leaving the full-screen assistant for another tab docks it in the right corner, so the chat carries on beside the page.
   const lastView = useRef(view);
@@ -296,20 +298,20 @@ export default function LeadGenerationPlugin({
   // Pages of the app (plan 13): the everyday work in the menu, the setup under Settings. The AI Assistant is the header's button
   // (the same chat); only a partner's embed, which has no header of ours, lists it as a page.
   const navItems = onlyEmbedViews([
-    ...(embedViews ? [{ id: "assistant", label: "AI Assistant", short: "Ask", icon: Bot, group: "Outreach", embedIds: ["assistant"] }] : []),
-    { id: "find_leads", label: "Find Leads", short: "Find", icon: Sparkles, group: "Outreach" },
-    { id: "lists", label: "Lists", short: "Lists", icon: ListChecks, count: store.accounts.length || null, group: "Outreach", embedIds: ["lists", "saved_people", "saved_companies"] }, // Companies and People are tabs on the same page
-    { id: "outreach", label: "Email campaigns", icon: Route, group: "Outreach" },
-    { id: "mail", label: "Mail", icon: Mail, group: "Outreach", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
-    { id: "inbound_forms", label: "Forms", icon: FileText, group: "Outreach", title: "Web forms that turn visitors into leads" },
-    { id: "connectors", label: "Data sources", short: "Sources", icon: Plug, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
+    ...(embedViews ? [{ id: "assistant", label: "AI Assistant", short: "Ask", icon: Bot, group: "Leads", embedIds: ["assistant"] }] : []),
+    { id: "find_leads", label: "Find Leads", short: "Find", icon: Search, group: "Leads" },
+    { id: "lists", label: "Lists", short: "Lists", icon: List, count: store.accounts.length || null, group: "Leads", embedIds: ["lists", "saved_people", "saved_companies"] }, // Companies and People are tabs on the same page
+    { id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engagement" },
+    { id: "mail", label: "Mail", icon: Mail, group: "Engagement", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
+    { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
     { id: "mailboxes", label: "Email accounts", icon: Mail, group: "Settings", title: "Connect the email accounts you send from, warm them up and check their health" },
     { id: "business", label: "Company profile", icon: Building2, group: "Settings", title: "What the AI may say about you, and who your ideal customer is" },
+    { id: "inbound_forms", label: "Forms", icon: FileText, group: "Settings", title: "Web forms that turn visitors into leads" },
     { id: "workflows", label: "Workflows", icon: Workflow, group: "Settings", title: "When something happens, do something automatically" },
     ...(showDataAccess ? [{ id: "administration", label: "Administration", icon: Shield, group: "Settings", title: "Users, roles and what each person can see and do" }] : []),
-    { id: "subscription", label: "Plan & credits", icon: Wallet, group: "Settings", title: "Your Leads plan and credits" },
+    { id: "subscription", label: "Plan & credits", icon: CreditCard, group: "Settings", title: "Your Leads plan and credits" },
   ], embedViews);
-  const [workGroup, setupGroup] = [["Outreach"], ["Settings"]].map(([label]) => ({
+  const [leadsGroup, engageGroup, setupGroup] = [["Leads"], ["Engagement"], ["Settings"]].map(([label]) => ({
     label,
     items: navItems.filter((item) => item.group === label).map((item) => ({
       id: item.id,
@@ -371,7 +373,7 @@ export default function LeadGenerationPlugin({
       <MobileNavBackdrop nav={nav} />
       
       <AppChrome />
-      <PluginSidebar appId="leadgen" name="Leads" icon={Search} accent={LEADS_ACCENT} groups={[embedViews ? { ...workGroup, items: [...workGroup.items, ...setupGroup.items] } : workGroup]} settings={embedViews ? null : setupGroup.items} wallet="leadgen" operator={operator}
+      <PluginSidebar appId="leadgen" name="Leads" icon={Search} accent={LEADS_ACCENT} groups={embedViews ? [leadsGroup, engageGroup, setupGroup] : [leadsGroup, engageGroup]} settings={embedViews ? null : setupGroup.items} wallet="leadgen" operator={operator}
         onOpenPlan={() => setView("subscription")} onHome={onBackToHub} onLogout={onLogout} refreshKey={view} nav={nav} tabs={["find_leads", "lists", "outreach", "mail"]} />
 
       {/* ----------------- RIGHT WORKSPACE AREA ----------------- */}
@@ -409,7 +411,7 @@ export default function LeadGenerationPlugin({
           {view === "assistant" && !embedViews && (
             <AssistantPanel webOff={access.limited} page open onClose={() => goTo("find_leads")} onGo={goTo} store={store} onImport={goImport}
               lists={listsStore.lists.map((l) => ({ id: l.id, name: l.name, count: (l.ids || []).length }))}
-              onOpenList={() => goTo("lists")} onCampaign={startJourney} onOpenJourney={openJourney} onOpenCompany={openCompany} seed={assistantSeed}
+              onOpenList={openList} onCampaign={startJourney} onOpenJourney={openJourney} onOpenCompany={openCompany} seed={assistantSeed}
               onShowResults={(filters, meta) => { setIncoming({ id: Date.now(), filters, meta }); setFindOpened(true); setView("find_leads"); }} />
           )}
 
@@ -426,7 +428,7 @@ export default function LeadGenerationPlugin({
 
           {view === "saved_companies" && <AccountsView canExport={isAdminOperator(operator) || !access.exportOff} store={store} listsStore={listsStore} onOpen={setOpenAccount} onAdd={() => setShowAddModal(true)} onGo={goTo} onCampaign={startJourney} onOpenJourney={openJourney} />}
 
-          {view === "lists" && <ListsView canExport={isAdminOperator(operator) || !access.exportOff} store={store} listsStore={listsStore} onGo={goTo} onOpen={setOpenAccount} onAdd={() => setShowAddModal(true)} onCampaign={startJourney} onOpenJourney={openJourney} />}
+          {view === "lists" && <ListsView key={listsKey} canExport={isAdminOperator(operator) || !access.exportOff} store={store} listsStore={listsStore} onGo={goTo} onOpen={setOpenAccount} onAdd={() => setShowAddModal(true)} onCampaign={startJourney} onOpenJourney={openJourney} />}
 
           {view === "account" && accountPageId && (store.accounts.find((a) => a.id === accountPageId)
             ? <AccountPanel key={accountPageId} page account={store.accounts.find((a) => a.id === accountPageId)} store={store}
@@ -478,7 +480,7 @@ export default function LeadGenerationPlugin({
       {!isLocked && !embedViews && view !== "assistant" ? (
         <AssistantPanel webOff={access.limited} workspace={() => ({ screen: workflowsOpenNow() ? WORKFLOWS_HEADER[0] : (viewTitles[view]?.title || "") })} open={assistantOpen} onClose={() => setAssistantOpen(false)} onGo={goTo} store={store} onImport={goImport} onExpand={() => { setAssistantOpen(false); setView("assistant"); }}
           lists={listsStore.lists.map((l) => ({ id: l.id, name: l.name, count: (l.ids || []).length }))}
-          onOpenList={() => goTo("lists")} onCampaign={startJourney} onOpenJourney={openJourney} onOpenCompany={openCompany} seed={assistantSeed}
+          onOpenList={openList} onCampaign={startJourney} onOpenJourney={openJourney} onOpenCompany={openCompany} seed={assistantSeed}
           onShowResults={(filters, meta) => { setIncoming({ id: Date.now(), filters, meta }); setFindOpened(true); setView("find_leads"); if (window.innerWidth <= 820) setAssistantOpen(false); }} />
       ) : null}
 

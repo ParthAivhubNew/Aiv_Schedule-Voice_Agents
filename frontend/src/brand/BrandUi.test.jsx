@@ -76,7 +76,7 @@ describe("the top of the sidebar", () => {
     expect(wrap({ ...FSB, loading: false }, <BrandMark size={32} />)).not.toContain("x.example/l.png"); // nor anywhere else (plan 13)
     const shell = src("../hub/PluginShell.jsx");
     const head = shell.slice(shell.indexOf("export function SidebarHead"), shell.indexOf("export function PluginSidebar"));
-    expect(head).toContain("<BrandMark size={32} outreach />");
+    expect(head).toContain("<BrandMark size={34} tone=\"dark\" />"); // the mint logo on the dark sidebar
     expect(head).toContain(">Outreach<");
     expect(head).toContain("BY AIVHUB");
     expect(head).not.toContain("brand.name");

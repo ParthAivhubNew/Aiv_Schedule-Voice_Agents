@@ -68,7 +68,6 @@ import { NotificationBell } from "../../../components/TopBar";
 import { PluginCredits } from "../../../team/PluginCredits";
 import { useBrand } from "../../../brand/BrandContext";
 import { SidebarAccountBadge } from "../../../hub/SidebarAccountBadge";
-import { AppSwitcher } from "../../../hub/AppSwitcher";
 import { useEmbedded } from "../../../embed/EmbedContext";
 import { NavItem } from "../../../hub/NavItem";
 import { CallListsView } from "./CallListsView";
@@ -2865,7 +2864,6 @@ export function CallingWorkspace({
           }
           onBackToHub();
         }} />
-        {!embedded && <AppSwitcher current="voice" operator={operator} />}
         {(() => {
           // Plan 13: the everyday work in the menu; the setup pages under one Settings entry at the bottom; the AI Assistant is the
           // header's button, and Support and Documentation are in the profile menu.

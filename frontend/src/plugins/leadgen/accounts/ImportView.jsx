@@ -70,7 +70,7 @@ export function NeedsChoiceTable({ rows, store }) {
   return (
     <div style={{ borderBottom: `1px solid ${C.border}` }}>
       <div style={{ padding: "10px 12px", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <strong style={{ fontSize: 14 }}>Needs your choice · {items.length.toLocaleString()}</strong>
+        <strong style={{ fontSize: 14 }}>Choose Contact Details · {items.length.toLocaleString()}</strong>
         <span style={{ ...muted, flex: 1 }}>Nothing is saved until you choose.</span>
         <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={Boolean(busy)}
           onClick={() => act("all", () => api.acceptBestCheckPicks({ ids: [...new Set(items.map(({ a }) => a.id))] }), "Saved every best guess.")}>Accept all best guesses ({items.length.toLocaleString()})</button>

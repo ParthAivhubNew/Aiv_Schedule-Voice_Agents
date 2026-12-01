@@ -394,3 +394,55 @@ async def test_a_saved_company_shows_the_email_you_hold_so_search_never_offers_t
         again = next(x for x in (await _search(c))["companies"] if x["name"] == "Half Cafe Ltd")
         assert again["saved"] and again["email"] == "owner@halfcafe.co.uk" and "email" in again["held"]
         assert "email" not in (again.get("closed") or {})
+
+
+@pytest.mark.db
+async def test_the_opening_list_is_kept_through_a_company_update_and_shows_its_new_details(db):
+    """Reading a person's areas can take half a minute, so the opening list is kept when a company's details change (a website or phone
+    found); only the pages of typed searches are forgotten. The kept list keeps its order and reads its rows fresh."""
+    from sqlalchemy import update
+
+    from app.api import lead_accounts
+    from app.models.models import BusinessRecord
+
+    await _seed(db)
+    await _seed_software(db)
+    _, token = await make_user(db, "fl11", "Admin", org_id="org_acme")
+    async with _client(token) as c:
+        first = (await c.post("/api/leads/search", json={"filters": {}, "limit": 25})).json()
+        await c.post("/api/leads/search", json={"filters": {"towns": ["Leeds"]}, "limit": 25})
+        assert len(lead_accounts._PAGE_CACHE) == 2
+        top = first["companies"][0]
+        await db.execute(update(BusinessRecord).where(BusinessRecord.id == top["id"]).values(name="Big Cafe Renamed PLC"))
+        await db.commit()
+        lead_accounts.forget_pages()
+        assert len(lead_accounts._PAGE_CACHE) == 1  # the typed search is forgotten, the opening list is kept
+        again = (await c.post("/api/leads/search", json={"filters": {}, "limit": 25})).json()
+        assert [x["id"] for x in again["companies"]] == [x["id"] for x in first["companies"]]
+        assert again["companies"][0]["name"] == "Big Cafe Renamed PLC"
+
+
+@pytest.mark.db
+async def test_people_opening_the_list_at_once_share_one_reading(db, monkeypatch):
+    """Four people opening Find Leads at the same moment used to start four readings of the same areas, and all four ran out of time."""
+    import asyncio
+
+    from app.api import lead_accounts
+
+    await _seed(db)
+    await _seed_software(db)
+    calls = []
+    real = lead_accounts._search_companies
+
+    async def counted(body, session):
+        calls.append(body.sort)
+        await asyncio.sleep(0.05)
+        return await real(body, session)
+
+    monkeypatch.setattr(lead_accounts, "_search_companies", counted)
+    _, token = await make_user(db, "fl12", "Admin", org_id="org_acme")
+    async with _client(token) as c:
+        outs = await asyncio.gather(*[c.post("/api/leads/search", json={"filters": {}, "limit": 25}) for _ in range(4)])
+    assert all(o.status_code == 200 for o in outs)
+    assert len({tuple(x["id"] for x in o.json()["companies"]) for o in outs}) == 1
+    assert len(lead_accounts._PAGE_CACHE) == 1  # one reading kept; the other three were served it

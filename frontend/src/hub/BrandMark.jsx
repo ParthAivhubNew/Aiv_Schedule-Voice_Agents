@@ -1,33 +1,20 @@
-import React, { useId } from "react";
+import React from "react";
 
-// The Outreach by Aivhub logo. It is always Outreach's, for every company and brand (decided 2026-11-26, plan 13): a company's own
-// name and logo appear only in the account badge at the bottom of an app's sidebar (SidebarAccountBadge). `outreach` and `accentTile`
-// (old props callers still pass) make no difference.
-export function BrandMark({ size = 36 }) {
-  // Each logo needs its own gradient id: a shared id breaks when the first copy is hidden.
-  const gid = `aiv-${useId().replace(/:/g, "")}`;
+// The Outreach by Aivhub logo: a disc with an arrow breaking out of it, up and to the right (outreach: from you, out to them).
+// It is always Outreach's, for every company and brand (decided 2026-11-26, plan 13): a company's own name and logo appear only in the
+// account badge at the bottom of an app's sidebar (SidebarAccountBadge). tone "dark" is the mint for dark backgrounds (the sidebar);
+// the default is a deeper teal that reads on white. `outreach` and `accentTile` (old props callers still pass) make no difference.
+export const LOGO_MINT = "#90E3CF";
+export const LOGO_TEAL = "#0E9479";
+
+export function BrandMark({ size = 36, tone = "light" }) {
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 32 32"
-      width={size}
-      height={size}
-      style={{
-        display: "block",
-        flexShrink: 0,
-      }}
-    >
-      <defs>
-        <linearGradient id={gid} x1="4" y1="2" x2="30" y2="32" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#3457D5"/>
-          <stop offset="1" stopColor="#0C8C7D"/>
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="9" fill={`url(#${gid})`}/>
-      <circle cx="11" cy="16" r="2.35" fill="#fff"/>
-      <path d="M15.6 11.1c2.7 1.5 2.7 8.3 0 9.8" fill="none" stroke="#fff" strokeWidth="1.85" strokeLinecap="round"/>
-      <path d="M19.4 8.4c4.3 2.5 4.3 12.7 0 15.2" fill="none" stroke="#fff" strokeWidth="1.85" strokeLinecap="round"/>
-      <path d="M23.1 6.1c5.8 3.3 5.8 16.5 0 19.8" fill="none" stroke="#fff" strokeWidth="1.75" strokeLinecap="round"/>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2 38 38" width={size} height={size} role="img" aria-label="Outreach"
+      style={{ display: "block", flexShrink: 0 }}>
+      <g fill={tone === "dark" ? LOGO_MINT : LOGO_TEAL}>
+        <path d="M5 23A14 14 0 0 1 23 5l-4.7 4.7A8 8 0 1 0 30.3 21.7l4.7-4.7A14 14 0 1 1 5 23Z" />
+        <path d="M23 3h14v14l-5-5-10 10-4-4 10-10Z" />
+      </g>
     </svg>
   );
 }
@@ -37,7 +24,7 @@ export function BrandMark({ size = 36 }) {
 export function BrandLockup({ size = 34, dark = false }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-      <BrandMark size={size} />
+      <BrandMark size={size} tone={dark ? "dark" : "light"} />
       <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.15, textAlign: "left" }}>
         <span style={{ fontFamily: "'Inter', sans-serif", fontWeight: 600, fontSize: Math.round(size * 0.53), letterSpacing: "-0.01em", color: dark ? "#FFFFFF" : "#111827" }}>
           Outreach

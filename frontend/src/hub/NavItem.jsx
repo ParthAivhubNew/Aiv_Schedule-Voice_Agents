@@ -17,6 +17,7 @@ export function NavItem({ item, current, children: extra }) {
   const Icon = item.icon;
   const onWorkflows = useSyncExternalStore(subscribeWorkflowsOpen, workflowsOpenNow, () => false);  // the page sits over the screen: only its own item is current
   const active = onWorkflows ? item.id === "workflows" : item.active;
+  const expandable = typeof item.expanded === "boolean"; // a group heading that folds its pages open in place (Settings)
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -36,7 +37,8 @@ export function NavItem({ item, current, children: extra }) {
   const [tip, tipNode] = useRailTip();
   const button = (
     <button type="button" className={`ui-nav-item${item.className ? ` ${item.className}` : ""}`} {...tip(item.count ? `${item.label} · ${item.count}` : item.label, item.title || item.label)} onClick={item.onClick} aria-current={active ? "page" : undefined}
-      aria-haspopup={subs.length ? "menu" : undefined} aria-expanded={subs.length ? open : undefined} data-locked={item.locked ? "true" : undefined}
+      aria-haspopup={subs.length ? "menu" : undefined} aria-expanded={subs.length ? open : expandable ? item.expanded : undefined}
+      data-current={item.current ? "true" : undefined} data-locked={item.locked ? "true" : undefined}
       onKeyDown={(e) => {
         if (!subs.length) return;
         if (e.key === "ArrowRight") { e.preventDefault(); show(); }

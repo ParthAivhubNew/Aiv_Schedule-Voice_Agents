@@ -1,10 +1,9 @@
-import React, { useEffect, useSyncExternalStore } from "react";
-import { ArrowLeft, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
+import { ChevronDown, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { C } from "../tokens";
 import { MobileNavButton } from "../components/MobileNav";
 import { useBodyClass } from "../components/usePhone";
 import { PluginCredits } from "../team/PluginCredits";
-import { AppSwitcher } from "./AppSwitcher";
 import { BrandMark } from "./BrandMark";
 import { useRailTip } from "./RailTip";
 import { NavItem } from "./NavItem";
@@ -64,10 +63,10 @@ export function SidebarHead({ icon, accent, name, collapsed, onToggle, onHome })
     <div className="sb-head">
       {onHome && !embedded ? (
         <button type="button" className="sb-home" onClick={onHome} title={home} aria-label={home.replace(":", ",")}>
-          <BrandMark size={32} outreach />
-          <span className="sb-home-text" style={{ display: "flex", flexDirection: "column", lineHeight: 1.15, minWidth: 0 }}>
-            <span style={{ fontWeight: 600, fontSize: 15, color: `var(--ui-side-strong, ${C.onAccent})`, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Outreach</span>
-            <span style={{ fontSize: 10.5, fontWeight: 500, letterSpacing: "0.12em", color: "var(--ui-side-muted, #9BA3B4)" }}>BY AIVHUB</span>
+          <BrandMark size={34} tone="dark" />
+          <span className="sb-home-text" style={{ display: "flex", flexDirection: "column", lineHeight: 1.1, minWidth: 0 }}>
+            <span style={{ fontWeight: 650, fontSize: 20, letterSpacing: "-0.02em", color: `var(--ui-side-strong, ${C.onAccent})`, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Outreach</span>
+            <span style={{ fontSize: 9, fontWeight: 600, letterSpacing: "0.2em", color: "var(--ui-side-muted, #9BA3B4)", marginTop: 2 }}>BY AIVHUB</span>
           </span>
         </button>
       ) : (
@@ -93,30 +92,38 @@ export function SidebarGroups({ groups, label }) {
   );
 }
 
-// The middle of every app's menu (plan 13). Normally: the everyday work, then a plain Settings item at the bottom. While a setup page
-// is open: "Back to <app>", a Settings heading and the setup pages in place of the work, the way Linear and Stripe show settings, so
-// nothing floats over the page and you can always see which setup page you are on. Back opens the app's first page.
+// The middle of every app's menu (plan 13): the everyday work under its headings, always there, then SETTINGS, a heading that folds
+// its setup pages away. It is open unless you folded it (remembered in this browser), and always open while a setup page is on screen.
+let settingsOpenSaved = (() => { try { return localStorage.getItem("aivhub_settings_menu") !== "closed"; } catch { return true; } })();
+
 export function SidebarMenu({ groups, settings, name }) {
   const setup = settingsNavItem(settings);
-  const work = groups.flatMap((g) => g.items.filter(Boolean));
-  if (setup && setup.active) {
-    const home = work[0];
-    return (
-      <>
-        <nav className="app-sidebar-nav" aria-label={`${name} settings`} style={{ display: "flex", flexDirection: "column" }}>
-          {home ? <NavItem item={{ id: "settings-back", className: "ui-nav-back", label: `Back to ${name}`, icon: ArrowLeft, title: `Back to ${home.label}`, onClick: home.onClick }} /> : null}
-          <div className="ui-nav-label">Settings</div>
-          {setup.children.map((it) => <NavItem key={it.id} item={it} />)}
-        </nav>
-        <div className="app-sidebar-spacer" style={{ flex: 1, minHeight: 16 }} />
-      </>
-    );
-  }
+  const onSetupPage = Boolean(setup && setup.active);
+  const [open, setOpen] = useState(() => settingsOpenSaved || onSetupPage);
+  useEffect(() => { if (onSetupPage) setOpen(true); }, [onSetupPage]);
+  const toggle = () => setOpen((was) => {
+    settingsOpenSaved = !was;
+    try { localStorage.setItem("aivhub_settings_menu", settingsOpenSaved ? "open" : "closed"); } catch { /* just not remembered */ }
+    return !was;
+  });
   return (
     <>
       <SidebarGroups groups={groups} label={name} />
+      {setup ? (
+        <div className="ui-nav-group" data-open={open ? "true" : undefined}>
+          <button type="button" className="ui-nav-label ui-nav-group-head" aria-expanded={open} data-current={onSetupPage && !open ? "true" : undefined}
+            title={open ? "Hide the setup pages" : setup.title} onClick={toggle}>
+            <span>Settings</span>
+            <ChevronDown size={13} strokeWidth={2} className="ui-nav-group-chev" aria-hidden="true" />
+          </button>
+          {open ? (
+            <nav className="ui-nav-group-items" aria-label={`${name} settings`}>
+              {setup.children.map((it) => <NavItem key={it.id} item={it} />)}
+            </nav>
+          ) : null}
+        </div>
+      ) : null}
       <div className="app-sidebar-spacer" style={{ flex: 1, minHeight: 16 }} />
-      {setup ? <NavItem item={{ ...setup, children: undefined }} /> : null}
     </>
   );
 }
@@ -135,7 +142,6 @@ export function PluginSidebar({ appId, name, icon: Icon, accent, groups, setting
     <>
     <div className="app-sidebar ui-scroll" style={{ width: 236, minWidth: 236, background: "var(--ui-side-bg)", height: "100vh", display: "flex", flexDirection: "column", padding: "16px 12px 12px", boxSizing: "border-box", overflowY: "auto" }}>
       <SidebarHead icon={Icon} accent={accent} name={name} collapsed={collapsed} onToggle={toggleCollapsed} onHome={onHome} />
-      {!embedded && <AppSwitcher current={appId} operator={operator} />}
       <SidebarMenu groups={groups} settings={settings} name={name} />
       {wallet && !embedded && !hideCredits ? <div className="sb-credits"><PluginCredits wallet={wallet} operator={operator} onOpen={onOpenPlan} refreshKey={refreshKey} /></div> : null}
       {!embedded ? <SidebarAccountBadge operator={operator} collapsed={collapsed} /> : null}

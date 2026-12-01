@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SidebarAccountBadge } from "./SidebarAccountBadge";
 import { accountLinkOf, resolveBrand } from "../brand/brandLogic";
+
+// The menu is drawn on the server here: leave out the header's assistant, whose map needs a browser window.
+vi.mock("./GlobalAssistant", () => ({ GlobalAssistant: () => null }));
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -26,12 +29,10 @@ describe("Support and Documentation in the sidebars", () => {
     expect(leads).toContain('...(embedViews ? [{ id: "assistant", label: "AI Assistant"');
   });
 
-  it("puts one Settings entry between the work and the credits, which swaps the menu to the setup pages while one is open", () => {
+  it("puts one Settings group between the work and the credits, which folds open in place and never hides the work", () => {
     const menu = shell.slice(shell.indexOf("export function SidebarMenu"), shell.indexOf("export function PluginSidebar"));
-    expect(menu).toContain("if (setup && setup.active)");
-    expect(menu).toContain("label: `Back to ${name}`");
-    expect(menu).toContain('<div className="ui-nav-label">Settings</div>');
-    expect(menu).toContain("{setup ? <NavItem item={{ ...setup, children: undefined }} /> : null}"); // no panel floating over the page
+    expect(menu).not.toContain("Back to");
+    expect(menu).toContain('className="ui-nav-group-items"');
     expect(shell.indexOf("<SidebarMenu")).toBeLessThan(shell.indexOf('className="sb-credits"'));
     expect(voice).toContain('<SidebarMenu groups={[{ label: "Voice"');
     expect(voice.indexOf("<SidebarMenu")).toBeLessThan(voice.indexOf('className="sb-credits"'));
@@ -45,6 +46,48 @@ describe("Support and Documentation in the sidebars", () => {
     expect(helpForHere("#/voice/list")).toEqual({ plugin: "voice", docs: "/help/voice" });
     expect(helpForHere("#/scheduler/plan")).toEqual({ plugin: "scheduler", docs: "/help/social" });
     expect(helpForHere("")).toEqual({ plugin: "home", docs: "/help" });
+  });
+
+  const Icon = () => null;
+  const work = [{ label: "Outreach", items: [{ id: "find_leads", label: "Find Leads", icon: Icon, onClick: () => {} }, { id: "lists", label: "Lists", icon: Icon, onClick: () => {} }] }];
+  const setupPages = (activeId) => [{ id: "connectors", label: "Data sources", icon: Icon, active: activeId === "connectors", onClick: () => {} },
+    { id: "administration", label: "Administration", icon: Icon, active: activeId === "administration", onClick: () => {} }];
+  const menuHtml = async (activeId) => {
+    const { SidebarMenu } = await import("./PluginShell");
+    return renderToStaticMarkup(React.createElement(SidebarMenu, { groups: work, settings: setupPages(activeId), name: "Leads" }));
+  };
+
+  it("shows the work pages and an open SETTINGS heading with its pages while you work", async () => {
+    const html = await menuHtml(null);
+    expect(html).toContain("Find Leads");
+    expect(html).toContain("Lists");
+    expect(html).toContain("Settings");
+    expect(html).toContain('aria-expanded="true"'); // open unless you folded it
+    expect(html).toContain("Administration");
+    expect(html).not.toContain("Back to");
+  });
+
+  it("files the Leads pages under LEADS and ENGAGEMENT, with no app switcher in any app's menu", () => {
+    expect(leads).toContain('group: "Leads"');
+    expect(leads).toContain('{ id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engagement" }');
+    expect(leads).toContain("groups={embedViews ? [leadsGroup, engageGroup, setupGroup] : [leadsGroup, engageGroup]}");
+    expect(shell).not.toContain("<AppSwitcher");
+    expect(voice).not.toContain("<AppSwitcher");
+  });
+
+  it("keeps the work pages and opens the Settings group on a setup page, with no Back button", async () => {
+    const html = await menuHtml("administration");
+    expect(html).toContain("Find Leads");
+    expect(html).toContain("Lists");
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain("Data sources");
+    expect(html).toMatch(/aria-current="page"[^>]*>(?:(?!<\/button>).)*Administration/);
+    expect(html).not.toContain("Back to");
+  });
+
+  it("draws the company's account without a box around it", () => {
+    const badge = read("./SidebarAccountBadge.jsx");
+    expect(badge).not.toContain("border: \"1px solid");
   });
 
   it("keeps the Settings entry's pages reachable when a plan is locked (Plan & credits always opens)", () => {

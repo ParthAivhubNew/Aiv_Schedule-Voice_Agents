@@ -417,7 +417,24 @@ function CompanyCards({ rows, picked, onPick, onOpen, isSaved, onSave, tiers, gr
   );
 }
 
-export function CompaniesTable({ onGetContacts, rows, picked, onPick, onPickAll, onOpen, isSaved, onSave, tiers, capped, grouped, activeId, onFindSite, onReveal, onRevealRow, lookups, busy, showFit = false, fitSorted = false, onSortFit }) {
+// How an enriched row looks while and after Enrich contact runs: it keeps its place and takes a colour for what happened to it.
+export const ROW_TONE = {
+  enriching: { bg: "#EEF3FF", chipBg: "#DCE6FF", ink: "#2745B0", label: "Enriching" },
+  done: { bg: "#F1FAF4", chipBg: "#D9F2E1", ink: "#1B6B3A", label: "Checked" },
+  problem: { bg: "#FDF1F1", chipBg: "#F9D6D6", ink: "#9B1C1C", label: "Dissolved" },
+};
+const ROW_CSS = `
+.fl-row--enriching td:first-child{box-shadow:inset 3px 0 0 #3457D5}
+.fl-row--done td:first-child{box-shadow:inset 3px 0 0 #2E9E5B}
+.fl-row--problem td:first-child{box-shadow:inset 3px 0 0 #D64545}
+.fl-name-live{background:linear-gradient(90deg,currentColor 0%,currentColor 35%,#3457D5 50%,currentColor 65%,currentColor 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:flNameSweep 1.6s linear infinite}
+.fl-row--enriching .fl-state{animation:flStatePulse 1.4s ease-in-out infinite}
+@keyframes flNameSweep{from{background-position:100% 0}to{background-position:-100% 0}}
+@keyframes flStatePulse{50%{opacity:.55}}
+@media (prefers-reduced-motion:reduce){.fl-name-live,.fl-row--enriching .fl-state{animation:none}.fl-name-live{-webkit-text-fill-color:currentColor}}
+`;
+
+export function CompaniesTable({ rowStates = {}, onGetContacts, rows, picked, onPick, onPickAll, onOpen, isSaved, onSave, tiers, capped, grouped, activeId, onFindSite, onReveal, onRevealRow, lookups, busy, showFit = false, fitSorted = false, onSortFit }) {
   const narrow = useNarrow();
   if (narrow) return <CompanyCards rows={rows} picked={picked} onPick={onPick} onOpen={onOpen} isSaved={isSaved} onSave={onSave} tiers={tiers} grouped={grouped} activeId={activeId} showFit={showFit} onFindSite={onFindSite} onReveal={onReveal} onGetContacts={onGetContacts} lookups={lookups} busy={busy} />;
   const allOn = rows.length > 0 && rows.every((c) => picked.has(c.id));
@@ -427,6 +444,7 @@ export function CompaniesTable({ onGetContacts, rows, picked, onPick, onPickAll,
   return (
     <>
     <GridTools id="find-companies" pinned={COMPANY_PIN} into="fl-grid-tools" />
+    <style>{ROW_CSS}</style>
     <div className="ui-scroll fl-table" aria-busy={busy || undefined} style={{ opacity: busy ? 0.55 : 1, transition: "opacity .15s" }}>
       <table style={{ borderCollapse: "separate", borderSpacing: 0, width: "100%", minWidth: showFit ? 1200 : 1020 }}>
         <thead>
@@ -458,11 +476,12 @@ export function CompaniesTable({ onGetContacts, rows, picked, onPick, onPickAll,
             const groupCount = head && tiers ? tiers[head] : null; // null when it can't be known (past the 10,000 counted)
             const tier = firstOfGroup && groupCount != null ? { n: groupCount, plus: tiers.capped && groupCount >= 10000 ? "+" : "" } : null;
             const on = picked.has(c.id);
-            const bg = activeId === c.id ? C.cobaltSoft : on ? "#F6F8FE" : "#fff";
+            const state = rowStates[c.id];
+            const bg = state ? ROW_TONE[state].bg : activeId === c.id ? C.cobaltSoft : on ? "#F6F8FE" : "#fff";
             return (
               <React.Fragment key={c.id}>
                 {head ? <Divider profile={head} count={tier} cols={cols} /> : null}
-                <tr className="fl-row" onClick={() => onOpen(c)} style={{ cursor: "pointer", background: bg }} data-company-row={c.id}>
+                <tr className={`fl-row${state ? ` fl-row--${state}` : ""}`} onClick={() => onOpen(c)} style={{ cursor: "pointer", background: bg }} data-company-row={c.id} data-state={state || undefined}>
                   <Cell style={{ ...pinned(0), width: 48, padding: 0, background: bg }} onClick={(e) => e.stopPropagation()}>
                     <label className="row-tick" title="Select this company"><input type="checkbox" aria-label={`Select ${c.name}`} checked={on} onChange={() => onPick(c.id)} /></label>
                   </Cell>
@@ -471,7 +490,7 @@ export function CompaniesTable({ onGetContacts, rows, picked, onPick, onPickAll,
                       <CompanyAvatar c={c} size={28} />
                       <div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.3 }}>
                         <div style={{ fontWeight: 600, color: C.ink, display: "flex", gap: 6, alignItems: "center", whiteSpace: "nowrap" }}>
-                          <span title={c.name} style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{displayName(c.name)}</span>
+                          <span title={c.name} className={state === "enriching" ? "fl-name-live" : undefined} style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{displayName(c.name)}</span>{state ? <span className="fl-state" style={{ ...text, fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 7px", background: ROW_TONE[state].chipBg, color: ROW_TONE[state].ink, whiteSpace: "nowrap" }}>{ROW_TONE[state].label}</span> : null}
                           {c.favourite || c.pinned ? <span title="Pinned favourite" style={{ color: C.warningBright, marginLeft: 4 }}>★</span> : null}
                           {c.registration_number ? <span title="Verified registration" style={{ color: C.success, marginLeft: 4, fontWeight: 700 }}>✓</span> : null}
                           {legalTag(c.company_category, c.registration_number) ? <span className="fl-row-extra" style={{ ...text, fontSize: 10.5, fontWeight: 600, color: C.slate, background: C.paperSoft, borderRadius: 4, padding: "1px 5px" }}>{legalTag(c.company_category, c.registration_number)}</span> : null}

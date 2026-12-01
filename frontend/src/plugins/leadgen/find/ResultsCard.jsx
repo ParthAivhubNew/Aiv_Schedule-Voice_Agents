@@ -24,7 +24,7 @@ export function ResultsCard({
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave },
-  contacts: { reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
+  contacts: { rowStates, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
   onSetIcp,
   controls,
   more,
@@ -217,7 +217,7 @@ export function ResultsCard({
           </SelectionBar>
           <CheckProgress check={contactCheck} pendingCount={0} onRecheck={() => {}} onFilter={() => {}}
             onMore={(job) => lastRun && setChecking({ ids: lastRun.ids, alreadyUsed: job.selected || null })} />
-          {checking ? <CheckDialog ids={checking.ids} mode="contacts" alreadyUsed={checking.alreadyUsed} onStart={(b) => { sel.clear(); setLastRun({ ids: b.ids }); return contactCheck.start(b); }} onClose={() => setChecking(null)} /> : null}
+          {checking ? <CheckDialog ids={checking.ids} mode="contacts" alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastRun({ ids: b.ids }); return contactCheck.start(b); }} onClose={() => setChecking(null)} /> : null}
           {inArea ? (
             <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 14px", borderBottom: `1px solid ${C.border}` }}>
               <MapIcon size={14} aria-hidden="true" /> <span>Showing the {companies.length.toLocaleString()} {companies.length === 1 ? "company" : "companies"} the map found.</span>
@@ -227,7 +227,7 @@ export function ResultsCard({
           ) : null}
           <SelectAllNotice sel={sel} pageIds={companies.map((c) => c.id)} total={inArea ? companies.length : total} capped={!inArea && capped} reach={selectReach} busy={selecting} onSelectAll={selectAllMatching} />
           {companies.length ? (
-            <CompaniesTable onGetContacts={getContacts} busy={busy} rows={companies} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
+            <CompaniesTable rowStates={rowStates} onGetContacts={getContacts} busy={busy} rows={companies} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
               showFit={icpSet} fitSorted={sort === "fit"} onSortFit={area ? undefined : () => changeSort("fit")}
               onPick={sel.toggle}
               onPickAll={() => sel.togglePage(companies.map((c) => c.id))}
