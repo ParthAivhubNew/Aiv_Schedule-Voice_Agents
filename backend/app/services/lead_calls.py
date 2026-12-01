@@ -19,10 +19,11 @@ from app.services.identity import lead_phone, match_lead_to_registry
 
 logger = logging.getLogger("lead_calls")
 
-SKIP_REASONS = ("no_phone", "failed_check", "do_not_call", "recently_called", "already_queued", "outside_hours", "no_call_permission")
+SKIP_REASONS = ("no_phone", "failed_check", "ended", "do_not_call", "recently_called", "already_queued", "outside_hours", "no_call_permission")
 SKIP_WORDS = {
     "no_phone": "no phone number",
     "failed_check": "the number failed the check",
+    "ended": "the company has ended (closed or dissolved)",
     "do_not_call": "on the do-not-contact list",
     "recently_called": "contacted recently",
     "already_queued": "already in a running call round",
@@ -56,6 +57,11 @@ def routing_line(lead: LeadAccount) -> str:
 
 def phone_state(lead: LeadAccount) -> str:
     return str(((lead.verification or {}).get("phone") or {}).get("state") or "")
+
+
+def has_ended(lead: LeadAccount) -> bool:
+    """The company's check found it closed or dissolved (plan 16, step 1.4): it is never called, as it is never emailed."""
+    return (lead.verification or {}).get("verdict") == "problem"
 
 
 async def registry_snapshot(db: AsyncSession) -> List[Dict[str, Any]]:
@@ -99,6 +105,8 @@ async def plan_calls(db: AsyncSession, leads: List[LeadAccount], *, override_rec
             skipped["no_phone"].append(a.id)
         elif phone_state(a) == "invalid":
             skipped["failed_check"].append(a.id)
+        elif has_ended(a):
+            skipped["ended"].append(a.id)
         elif a.id in busy:
             skipped["already_queued"].append(a.id)
         elif not override_recontact and C.recently_reached(a, int(rules["recontact_days"])):

@@ -129,6 +129,21 @@ async def test_plan_calls_skips_without_permission(db):
     assert plan["callable"] == ["la_2"]
 
 
+async def test_plan_calls_leaves_out_a_company_that_has_ended(db):
+    # plan 16, step 1.4: an ended company is never called, as it is never emailed.
+    from app.api.connected import call_state
+    from app.models.models import LeadAccount
+    from app.services import lead_calls
+
+    await _consent(db, "+447700900125")
+    ended = LeadAccount(id="la_3", name="Gone Ltd", phone="+447700900125", verification={"verdict": "problem", "reasons": ["Company register: Dissolved"]})
+    db.add(ended)
+    await db.commit()
+    plan = await lead_calls.plan_calls(db, [ended])
+    assert plan["skipped"]["ended"] == ["la_3"] and plan["callable"] == []
+    assert call_state(ended) == {"can_call": False, "blocked_reason": "ended"}
+
+
 async def test_withdraw_route_and_customer_withdraw(db):
     import httpx
 

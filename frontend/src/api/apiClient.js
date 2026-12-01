@@ -421,6 +421,7 @@ export const api = {
   findPersonEmail: (id, body) => apiRequest(`/leads/companies/${encodeURIComponent(id)}/person-email`, { method: 'POST', body, timeoutMs: 90000 }),
   researchLeadAccount: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}/research`, { method: 'POST', timeoutMs: 120000 }),
   quickCheckLeadAccount: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}/quick-check`, { method: 'POST' }),
+  checkEndedLeadAccounts: (ids) => apiRequest('/leads/accounts/ended-check', { method: 'POST', body: { ids } }),
   // Check companies (Saved Accounts): validate a list against our records, the registers and the web
   companyCheckSources: () => apiRequest('/leads/checks/sources'),
   estimateCompanyCheck: (body) => apiRequest('/leads/checks/estimate', { method: 'POST', body, timeoutMs: 30000 }),

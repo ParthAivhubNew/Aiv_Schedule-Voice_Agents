@@ -15,6 +15,7 @@ const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
 export const SKIP_WORDS = {
   no_phone: "have no phone number",
   failed_check: "have a number that failed the check",
+  ended: "have ended (closed or dissolved)",
   do_not_call: "are on your do-not-contact list",
   recently_called: "were contacted recently",
   already_queued: "are already in a running call round",

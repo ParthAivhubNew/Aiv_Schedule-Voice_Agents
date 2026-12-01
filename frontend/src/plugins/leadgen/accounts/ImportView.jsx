@@ -17,7 +17,7 @@ import { ConsentDeclaration } from "../ConsentDeclaration";
 import { niceName } from "../companyLogic";
 import { openPicks } from "../listLogic";
 import { muted, text } from "./accountParts";
-import { customColumns } from "./accountsLogic";
+import { customColumns, endedLine } from "./accountsLogic";
 
 // ---------------------------------------------------------------- Import
 // Same logic as the Voice plugin's file import (CallingWorkspace.jsx: parseSpreadsheetFile) --
@@ -159,6 +159,7 @@ function ImportReport({ done, accounts = [], onGo, onClose, onToast }) {
       {(done.quarantined || []).length ? <QuarantineBox rows={done.quarantined} /> : null}
       {askConsent ? <ConsentDeclaration leadIds={done.newIds} scope="import" count={done.newIds.length} onDone={(_, msg) => onToast?.(msg)} /> : null}
       {!done.added && !done.matched ? <div style={{ ...muted, fontSize: 13 }}>Nothing was added.</div> : null}
+      {done.endedChecking ? <div role="status" style={{ ...muted, fontSize: 12.5 }}>{endedLine(done.endedChecking)}</div> : null}
       {done.matching ? <div style={{ display: "flex", gap: 8, alignItems: "center", ...muted, fontSize: 12.5 }}><Spinner size={13} /> Filling in from our company records: {done.matching.done.toLocaleString()} of {done.matching.total.toLocaleString()}. Free. You can keep working.</div> : null}
       {gaps.length || done.custom?.length ? (
         <div style={{ ...muted, fontSize: 12.5, display: "flex", flexDirection: "column", gap: 4 }}>
@@ -267,6 +268,12 @@ export function ImportView({ store, onGo, onAskAi }) {
     setDone((d) => (d ? { ...d, filled, matching: null } : d));
     store.reload();
   };
+  const checkEnded = async (ids) => {
+    try {
+      const r = await api.checkEndedLeadAccounts(ids);
+      setDone((d) => (d ? { ...d, endedChecking: r?.checking || 0 } : d));
+    } catch { /* the rows are imported either way; Check & improve can still find the ended ones */ }
+  };
   const importNow = async () => {
     setBusy(true);
     const name = listName.trim() || "Unsorted";
@@ -302,7 +309,12 @@ export function ImportView({ store, onGo, onAskAi }) {
         total.excludedTotal = (total.excludedTotal || 0) + (r.excluded_total || 0); total.excludedRows = [...(total.excludedRows || []), ...(r.excluded || [])].slice(0, 200);
       }
       setDone(total);
-      if (fillFree && total.newIds?.length) fillFromRecords(total.newIds.slice(0, 300));
+      if (total.newIds?.length) {
+        // Then every new row is checked against the company register, free, in the background (plan 16, step 1.4). It runs after the fill, which
+        // links rows to their register records, so a row without a company number can still be checked by the number of its record.
+        const ids = total.newIds;
+        (fillFree ? fillFromRecords(ids.slice(0, 300)) : Promise.resolve()).finally(() => checkEnded(ids));
+      }
       store.toast(`Imported ${total.added.toLocaleString()} new ${total.added === 1 ? "company" : "companies"} into ${total.list?.name || name}.`);
       resetFile();
       offerIfNew({ list: total.list ? { ...total.list, created: !!total.made } : null, added: total.added, matched: total.matched, excluded: total.excludedRows, excluded_total: total.excludedTotal, outside: total.outside, areas: total.areas, rows: total.rows }); // one dialog: the list, and what was left out or hidden

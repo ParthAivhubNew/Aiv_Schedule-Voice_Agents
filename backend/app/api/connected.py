@@ -197,6 +197,8 @@ def call_state(a: LeadAccount) -> Dict[str, Any]:
         return {"can_call": False, "blocked_reason": "no_phone"}
     if LC.phone_state(a) == "invalid":
         return {"can_call": False, "blocked_reason": "failed_check"}
+    if LC.has_ended(a):
+        return {"can_call": False, "blocked_reason": "ended"}
     return {"can_call": True, "blocked_reason": ""}
 
 

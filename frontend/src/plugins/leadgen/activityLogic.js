@@ -36,6 +36,7 @@ export function callState({ lead = {}, phone = "", voice = {} } = {}) {
   if (stage === "do_not_contact" || lead.blocked_reason === "do_not_contact") return DNC;
   if (lead.blocked_reason === "no_phone" || (!phone && lead.can_call !== true)) return { ok: false, reason: "No phone number yet.", fix: "" };
   if (lead.blocked_reason === "failed_check") return { ok: false, reason: "The phone number failed the check.", fix: "Find a working number first." };
+  if (lead.blocked_reason === "ended") return { ok: false, reason: "This company has ended (closed or dissolved).", fix: "" };
   if (voice.loading) return { ok: false, reason: "Checking your plan.", fix: "" };
   if (!voice.available) return { ok: false, reason: "Add Voice to your plan to call.", fix: "", plan: true };
   return { ok: true, reason: "", fix: "" };

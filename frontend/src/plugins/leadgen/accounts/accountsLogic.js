@@ -197,3 +197,11 @@ export function nothingNew(v) {
   const when = new Date(v.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   return { sources, when };
 }
+
+// After an import (plan 16, step 1.4): what the background check that marks ended companies is doing.
+export function endedLine(n) {
+  const count = Number(n || 0);
+  if (!count) return "";
+  return `Checking with the company register which of the ${count.toLocaleString()} new ${count === 1 ? "company has" : "companies have"} ended. Free. `
+    + "Ended ones are marked \"Ended\" and left out of calls and emails. You can keep working.";
+}

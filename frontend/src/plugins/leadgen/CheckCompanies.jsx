@@ -22,7 +22,7 @@ export const VERDICTS = {
   verified: { label: "Verified", color: C.green, bg: C.greenSoft },
   looks_ok: { label: "Looks OK", color: "var(--ui-accent)", bg: "var(--ui-accent-soft)" },
   not_found: { label: "Not found", color: C.amber, bg: C.amberSoft },
-  problem: { label: "Problem", color: C.red, bg: C.redSoft },
+  problem: { label: "Ended", color: C.red, bg: C.redSoft }, // closed or dissolved on a register, or closed for good (plan 16, step 1.4)
   unclear: { label: "Unclear", color: C.slate, bg: C.paperSoft },
   person: { label: "Person", color: C.slate, bg: C.paperSoft },
   mismatch: { label: "Wrong number", color: C.red, bg: C.redSoft },

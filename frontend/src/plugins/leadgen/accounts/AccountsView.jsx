@@ -489,6 +489,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                     </span>
                     {a.outside_area ? <span title={OUTSIDE_TIP} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.warningBright, border: `1px solid ${C.warningBright}`, borderRadius: 6, padding: "0 5px" }}>{OUTSIDE_TAG}</span> : null}
                     {a.excluded ? <span title={a.excluded} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.red, border: `1px solid ${C.red}`, borderRadius: 6, padding: "0 5px" }}>Excluded</span> : null}
+                    {a.verification?.verdict === "problem" ? <span title="This company has closed or been dissolved. It is left out of calls and emails." style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.red, border: `1px solid ${C.red}`, borderRadius: 6, padding: "0 5px" }}>Ended</span> : null}
                     {a.favourite || a.pinned ? <span title="Pinned favourite" style={{ color: C.warningBright, marginLeft: 5 }}>★</span> : null}
                     {a.registration_number ? <span title="Verified registration" style={{ color: C.success, marginLeft: 4, fontWeight: 700 }}>✓</span> : null}
                     {legalTag(a.registry?.company_category, a.registration_number) ? <span style={{ ...text, marginLeft: 6, fontSize: 10.5, fontWeight: 600, color: C.slate, background: C.paperSoft, borderRadius: 4, padding: "1px 5px" }}>{legalTag(a.registry?.company_category, a.registration_number)}</span> : null}

@@ -2500,6 +2500,20 @@ async def _apply_shared_record(db: AsyncSession, row: LeadAccount) -> Optional[B
     return shared
 
 
+class EndedCheckIn(BaseModel):
+    ids: List[str] = []
+
+
+@router.post("/accounts/ended-check")
+async def ended_check_accounts(body: EndedCheckIn):
+    """After an import (plan 16, step 1.4): check in the background, free, which of these saved companies have ended, and mark them so the
+    sends, journeys and call lists leave them out. Says how many it will look at; the list shows the result as it lands."""
+    from app.core.tenancy import current_org
+    from app.services import ended_check
+
+    return {"checking": ended_check.start(current_org(), body.ids)}
+
+
 @router.post("/accounts/{account_id}/quick-check")
 async def quick_check_account(account_id: str, db: AsyncSession = Depends(get_db)):
     """Fill what we can from our own shared company store only -- no live web search, no AI
