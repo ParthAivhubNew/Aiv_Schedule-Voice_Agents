@@ -47,4 +47,23 @@ export function legendFor(companies, hint = "") {
   return [...seen.values()].sort((a, b) => b.count - a.count);
 }
 
-export const directionsUrl = (c) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([c.name, c.postcode].filter(Boolean).join(" "))}`;
+// The map's own filter, set in its legend: kinds switched off, and "has a phone / website". The table under the map,
+// its ticks and "Select all" follow the same filter, so what is saved to a list is what the map shows.
+export const NO_MAP_FILTER = { hidden: [], needPhone: false, needSite: false };
+export const mapFilterOn = (f) => Boolean(f && (f.hidden.length || f.needPhone || f.needSite));
+export const mapKeeps = (c, f, hint = "") =>
+  !f.hidden.includes(pinKind(c, hint).kind) && (!f.needPhone || Boolean(c.phone)) && (!f.needSite || Boolean(c.website));
+export const mapFiltered = (companies, f, hint = "") => (mapFilterOn(f) ? (companies || []).filter((c) => mapKeeps(c, f, hint)) : companies || []);
+
+// The filter in words, for the line above the table: "Health and care · with a phone".
+export function mapFilterWords(f, companies, hint = "") {
+  if (!mapFilterOn(f)) return "";
+  const kinds = legendFor(companies, hint).filter((k) => !f.hidden.includes(k.kind)).map((k) => k.label);
+  const words = [];
+  if (f.hidden.length) words.push(kinds.length ? (kinds.length > 3 ? `${kinds.length} kinds of business` : kinds.join(", ")) : "no kinds of business");
+  if (f.needPhone) words.push("with a phone");
+  if (f.needSite) words.push("with a website");
+  return words.join(" · ");
+}
+
+export const directionsUrl =(c) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([c.name, c.postcode].filter(Boolean).join(" "))}`;

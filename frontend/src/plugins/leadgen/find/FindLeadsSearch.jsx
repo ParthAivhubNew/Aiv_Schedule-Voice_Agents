@@ -40,6 +40,7 @@ import { useSelectionActions } from "./useSelectionActions";
 import { useFavourites } from "./useFavourites";
 import { useContactActions } from "./useContactActions";
 import { ExclusionSidePanel } from "../../../brand/ExclusionSidePanel";
+import { NO_MAP_FILTER, mapFilterOn, mapFiltered, mapKeeps } from "../mapPins";
 
 // Find Leads layout and control styles.
 const CHAT_CSS = `
@@ -548,6 +549,20 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   };
 
   const pinCount = companies.filter((c) => points[c.id]).length;
+  // The map's legend filter (kinds, has a phone / website). The table, its ticks and "Select all" follow it, so a list saved
+  // from the map holds what the map shows. A new search or a new area starts from everything; it stays when the map is closed.
+  const [mapFilter, setMapFilter] = useState(NO_MAP_FILTER);
+  useEffect(() => { setMapFilter(NO_MAP_FILTER); }, [selKey, area]);
+  const mapNarrowed = mapFilterOn(mapFilter);
+  const shownCompanies = useMemo(() => mapFiltered(companies, mapFilter, form.sector), [companies, mapFilter, form.sector]);
+  const changeMapFilter = (next) => {
+    setMapFilter(next);
+    // Ticked companies the new filter hides are unticked, so saving never takes more than the table shows.
+    if (mapFilterOn(next) && sel.count) {
+      const gone = [...sel.ids].filter((id) => { const c = cardsById.current.get(id); return c && !mapKeeps(c, next, form.sector); });
+      if (gone.length) sel.drop(gone);
+    }
+  };
   const { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ setCompanies, setOpenCo, store, tab, view });
   // Favourites are an ordinary list called Favourites, so they can be enriched and emailed like any other.
   const { isFavourite } = useFavourites({ listsStore, store });
@@ -591,7 +606,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   // What a closed group shows under its name: its values as chips, each removing just that value.
   const chipsFor = (k) => summaryChips(k, form, sicLabels).map((c) => ({ id: c.id, text: c.text, onRemove: () => setForm((f) => ({ ...f, ...c.patch(f) })) }));
   companies.forEach((c) => cardsById.current.set(c.id, c));
-  const { bulkSave, pickedRows, selectAllMatching, selectReach, selectedWord } = useSelectionActions({ cardsById, companies, excludedRef, inArea, lastQuery, runId, sel, selKeyRef, setSelecting, store, total, capped });
+  const { bulkSave, pickedRows, selectAllMatching, selectReach, selectedWord } = useSelectionActions({ cardsById, companies: shownCompanies, excludedRef, inArea: inArea || mapNarrowed, lastQuery, runId, sel, selKeyRef, setSelecting, store, total, capped });
   const field = { display: "flex", flexDirection: "column", gap: 4, flex: "1 1 0", minWidth: 0 };
   const label = { ...text, fontSize: 12, fontWeight: 600, color: C.slate };
   const check = (k, t) => (
@@ -727,7 +742,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
       </div>
       </div>

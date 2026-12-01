@@ -5,7 +5,7 @@ import { Eraser, Eye, MapPin, Minus, Pencil, Phone, Globe, Plus, X } from "lucid
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 import { shapeFromPath } from "./drawShape";
-import { directionsUrl, legendFor, pinHtml, pinKind } from "./mapPins";
+import { NO_MAP_FILTER, directionsUrl, legendFor, mapFilterOn, mapFiltered, pinHtml, pinKind } from "./mapPins";
 import { regNumberLabel } from "./regNumber";
 
 const text = { fontFamily: FONT_BODY };
@@ -40,7 +40,7 @@ export function circleArea(lat, lng, miles, corners = 36) {
 // {onSave, onFavourite, onAddToList, onRemove}; `hint` is what the user searched for.
 // Drawing: press and drag to draw around the area, let go to finish (the end joins back to the start),
 // Esc cancels. Works with a mouse, a finger or a stylus.
-export function LeadsMap({ onClose, companies, points, area, busy, onArea, onClear, height = 460, statusOf, actions, hint = "" }) {
+export function LeadsMap({ onClose, companies, points, area, busy, onArea, onClear, height = 460, statusOf, actions, hint = "", filter, onFilter }) {
   const el = useRef(null);
   const map = useRef(null);
   const markers = useRef(null);
@@ -57,27 +57,27 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
   const cbs = useRef({ onArea });
   cbs.current = { onArea, statusOf, actions, hint };
   // What the user has narrowed the map to: kinds switched off in the legend, and "has a phone / website".
-  const [hidden, setHidden] = useState(() => new Set());
-  const [needPhone, setNeedPhone] = useState(false);
-  const [needSite, setNeedSite] = useState(false);
+  // Find Leads holds it (`filter`, `onFilter`) so the table under the map follows it; without those the map keeps its own.
+  const [ownFilter, setOwnFilter] = useState(NO_MAP_FILTER);
+  const f = filter || ownFilter;
+  const setF = onFilter || setOwnFilter;
+  const hidden = useMemo(() => new Set(f.hidden), [f.hidden]);
+  const { needPhone, needSite } = f;
   const [legendOpen, setLegendOpen] = useState(true);
   const placed = useMemo(() => companies.filter((c) => points[c.id]), [companies, points]);
   const legend = useMemo(() => legendFor(placed, hint), [placed, hint]);
-  const visible = useMemo(
-    () => placed.filter((c) => !hidden.has(pinKind(c, hint).kind) && (!needPhone || c.phone) && (!needSite || c.website)),
-    [placed, hidden, needPhone, needSite, hint],
-  );
-  const narrowed = hidden.size > 0 || needPhone || needSite;
-  const showAll = () => { setHidden(new Set()); setNeedPhone(false); setNeedSite(false); };
+  const visible = useMemo(() => mapFiltered(placed, f, hint), [placed, f, hint]);
+  const narrowed = mapFilterOn(f);
+  const showAll = () => setF(NO_MAP_FILTER);
   // Click a kind to see only that kind; click it again (when it is the only one) to bring the rest back.
-  const soloKind = (kind) => setHidden((cur) => {
+  const soloKind = (kind) => {
     const others = legend.map((k) => k.kind).filter((k) => k !== kind);
-    const alreadySolo = others.every((k) => cur.has(k)) && !cur.has(kind);
-    return alreadySolo ? new Set() : new Set(others);
-  });
-  const toggleKind = (kind) => setHidden((cur) => { const n = new Set(cur); if (n.has(kind)) n.delete(kind); else n.add(kind); return n; });
+    const alreadySolo = others.every((k) => hidden.has(k)) && !hidden.has(kind);
+    setF({ ...f, hidden: alreadySolo ? [] : others });
+  };
+  const toggleKind = (kind) => setF({ ...f, hidden: hidden.has(kind) ? f.hidden.filter((k) => k !== kind) : [...f.hidden, kind] });
   useEffect(() => { if (!area) setCentre(null); }, [area]);
-  useEffect(() => { showAll(); }, [area]); // a new area starts from everything
+  useEffect(() => { setOwnFilter(NO_MAP_FILTER); }, [area]); // a new area starts from everything (Find Leads resets its own copy)
   const statusKey = companies.map((c) => { const s = statusOf?.(c) || {}; return `${c.id}${s.saved ? "s" : ""}${s.favourite ? "f" : ""}`; }).join("|");
 
   useEffect(() => {
@@ -327,9 +327,9 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
           {legendOpen ? (
             <>
               <div style={{ display: "flex", gap: 4, flexWrap: "wrap", padding: "0 2px 6px" }}>
-                <button type="button" aria-pressed={needPhone} onClick={() => setNeedPhone((v) => !v)} title="Only companies with a phone number"
+                <button type="button" aria-pressed={needPhone} onClick={() => setF({ ...f, needPhone: !needPhone })} title="Only companies with a phone number"
                   className={`ui-btn ui-btn--sm ${needPhone ? "ui-btn--primary" : "ui-btn--secondary"}`} style={{ ...btn, height: 24, fontSize: 11.5, padding: "0 8px" }}><Phone size={11} /> Has phone</button>
-                <button type="button" aria-pressed={needSite} onClick={() => setNeedSite((v) => !v)} title="Only companies with a website"
+                <button type="button" aria-pressed={needSite} onClick={() => setF({ ...f, needSite: !needSite })} title="Only companies with a website"
                   className={`ui-btn ui-btn--sm ${needSite ? "ui-btn--primary" : "ui-btn--secondary"}`} style={{ ...btn, height: 24, fontSize: 11.5, padding: "0 8px" }}><Globe size={11} /> Has website</button>
               </div>
               {legend.map((k) => {

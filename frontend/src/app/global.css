@@ -1390,6 +1390,9 @@ button, input, select, textarea {
   .fl-fit .fl-card[data-map="true"] { overflow: auto !important; }
   .fl-fit .fl-card > * { flex-shrink: 0; }
   .fl-fit .fl-card > .fl-table { flex: 1 1 auto; flex-shrink: 1; min-height: 0; max-height: none; }
+  /* With the map open the card scrolls as a whole, so the table under the map keeps its own height instead of being
+     squeezed to its header row by the map above it. */
+  .fl-fit .fl-card[data-map="true"] > .fl-table { flex: 0 0 auto; min-height: 200px; max-height: 70vh; }
 }
 
 /* My Lists: the tick box stays put while the other columns scroll sideways. The company name is pinned by GridTools

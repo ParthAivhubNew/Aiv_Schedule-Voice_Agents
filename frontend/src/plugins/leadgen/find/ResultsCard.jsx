@@ -17,15 +17,17 @@ import { IcpPrompt } from "../FitParts";
 import { sortOptions } from "../fitLogic";
 import { SelectAllNotice } from "../../../components/SelectAllNotice";
 import { notice } from "../../../utils/notice";
-import { EMPTY_FORM, FAVOURITES, appliedWords, draftTitle, formToFilters } from "./findLogic";
+import { EMPTY_FORM, FAVOURITES, appliedWords, asAccount, draftTitle, formToFilters } from "./findLogic";
+import { NO_MAP_FILTER, mapFilterWords } from "../mapPins";
+import { offerIfNew } from "../listOffer";
 import { muted, text } from "./findParts";
 
 // Find Leads' results card: the draft strip, the companies and people tables, the map and the pager. Moved out of FindLeadsSearch unchanged. What it uses comes in five groups (results, searching, mapArea, selection, contacts), unpacked
 // here under the same names, so the body reads as it did inside the screen.
 export function ResultsCard({
-  results: { companies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
+  results: { companies, rows, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
-  mapArea: { area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView },
+  mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave },
   contacts: { store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
   onSetIcp,
@@ -33,6 +35,15 @@ export function ResultsCard({
   more,
 }) {
   const [runShown, setRunShown] = React.useState(0); // moves on at each Start, which opens the run window
+  // The companies the table shows: everything found, or only what the map's legend filter keeps.
+  const one = (n) => (n === 1 ? "company" : "companies");
+  const saveShown = async () => {
+    const name = await askList({ title: `Add ${rows.length.toLocaleString()} ${one(rows.length)} to a list`, confirm: "Add" });
+    if (!name) return;
+    const r = await store.save(rows.map(asAccount), name);
+    if (r) offerIfNew(r);
+  };
+  const toMap = () => (view === "map" ? mapRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }) : setView("map"));
   return (
     <div className="ui-card fl-card" data-map={view === "map" ? "true" : undefined} style={{ overflow: "hidden", position: "relative" }}>
       <TopBar show={busy} />
@@ -43,7 +54,7 @@ export function ResultsCard({
             {draft.asked && draft.asked < total ? `The ${draft.asked.toLocaleString()} you asked for, best matches first. ${total.toLocaleString()}${capped ? "+" : ""} match in all.` : `${total.toLocaleString()}${capped ? "+" : ""} match.`}
           </span>
           <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!companies.length || busy} onClick={() => sel.selectAll(companies.map((c) => c.id))}>Select all {companies.length.toLocaleString()}</button>
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!rows.length || busy} onClick={() => sel.selectAll(rows.map((c) => c.id))}>Select all {rows.length.toLocaleString()}</button>
             {draft.asked && draft.asked < total ? (
               <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={() => { pageRef.current = pageSize; setDraft({ asked: 0 }); search(null, form, 0, null, undefined, undefined, true); }}>Show all matches</button>
             ) : null}
@@ -90,13 +101,13 @@ export function ResultsCard({
       ) : null}
       {view === "map" ? (
         <div ref={mapRef} style={{ padding: 12, scrollMarginTop: 8 }}>
-          <LeadsMap onClose={() => setView("list")} companies={companies} points={points} area={area} busy={busy} onArea={drawArea} onClear={clearArea} hint={form.sector} statusOf={statusOf} actions={mapActions} />
+          <LeadsMap onClose={() => setView("list")} companies={companies} points={points} area={area} busy={busy} onArea={drawArea} onClear={clearArea} hint={form.sector} statusOf={statusOf} actions={mapActions} filter={mapFilter} onFilter={changeMapFilter} />
           {area && areaNote ? <div role="status" style={{ ...muted, marginTop: 8 }}>{areaNote}</div> : null}
-          {area && companies.some((c) => c.phone) ? (
+          {area && rows.some((c) => c.phone) ? (
             <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <CallButton label={`Call the ${companies.filter((c) => c.phone).length} with a phone number in this area`} lockedLabel="Call these · add Voice" variant="secondary"
+              <CallButton label={`Call the ${rows.filter((c) => c.phone).length} with a phone number ${mapNarrowed ? "shown" : "in this area"}`} lockedLabel="Call these · add Voice" variant="secondary"
                 title="Saves them to your Unsorted list, then shows who can be called"
-                onClick={() => callAll(companies)} onLocked={() => call.open({ kind: "selected", ids: [], name: "the companies in your area" }, true)} />
+                onClick={() => callAll(rows)} onLocked={() => call.open({ kind: "selected", ids: [], name: "the companies in your area" }, true)} />
             </div>
           ) : null}
           {areaStep && area ? (
@@ -228,20 +239,31 @@ export function ResultsCard({
             onMore={lastRun ? (job) => setChecking({ ids: lastRun.ids, alreadyUsed: job.selected || null }) : undefined} />
           {tpsNumbers ? <TpsCheckDialog numbers={tpsNumbers} wallet="leadgen" onClose={() => setTpsNumbers(null)} onDone={() => store.reload()} /> : null}
           {checking ? <CheckDialog ids={checking.ids} mode="contacts" alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastRun({ ids: b.ids }); setRunShown((k) => k + 1); return contactCheck.start(b); }} onClose={() => setChecking(null)} /> : null}
-          {inArea ? (
+          {inArea || mapNarrowed ? (
             <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 14px", borderBottom: `1px solid ${C.border}` }}>
-              <MapIcon size={14} aria-hidden="true" /> <span>Showing the {companies.length.toLocaleString()} {companies.length === 1 ? "company" : "companies"} the map found.</span>
-              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={clearArea}>Show the whole list</button>
-              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setView("map")}>Back to the map</button>
+              <MapIcon size={14} aria-hidden="true" />
+              <span>
+                {mapNarrowed
+                  ? <>Showing {rows.length.toLocaleString()} of the {companies.length.toLocaleString()} {one(companies.length)} {inArea ? "the map found" : "on this page"}: <strong style={{ color: C.ink, fontWeight: 600 }}>{mapFilterWords(mapFilter, companies, form.sector)}</strong>, as filtered on the map.</>
+                  : <>Showing the {companies.length.toLocaleString()} {one(companies.length)} the map found.</>}
+              </span>
+              {rows.length && !busy ? (
+                <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Put every company in this table in a list you name" onClick={saveShown}><List size={14} /> Add these {rows.length.toLocaleString()} to a list</button>
+              ) : null}
+              {mapNarrowed ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Take off the map's filter" onClick={() => changeMapFilter(NO_MAP_FILTER)}>Show everything</button> : null}
+              {inArea ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={clearArea}>Show the whole list</button> : null}
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={toMap}>Back to the map</button>
             </div>
           ) : null}
-          <SelectAllNotice sel={sel} pageIds={companies.map((c) => c.id)} total={inArea ? companies.length : total} capped={!inArea && capped} reach={selectReach} busy={selecting} onSelectAll={selectAllMatching} quiet />
-          {companies.length ? (
-            <CompaniesTable rowStates={rowStates} newOn={newOn} onGetContacts={getContacts} busy={busy} rows={companies} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
+          <SelectAllNotice sel={sel} pageIds={rows.map((c) => c.id)} total={inArea || mapNarrowed ? rows.length : total} capped={!inArea && !mapNarrowed && capped} reach={selectReach} busy={selecting} onSelectAll={selectAllMatching} quiet />
+          {rows.length ? (
+            <CompaniesTable rowStates={rowStates} newOn={newOn} onGetContacts={getContacts} busy={busy} rows={rows} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
               showFit={icpSet} fitSorted={sort === "fit"} onSortFit={area ? undefined : () => changeSort("fit")}
               onPick={sel.toggle}
-              onPickAll={() => sel.togglePage(companies.map((c) => c.id))}
+              onPickAll={() => sel.togglePage(rows.map((c) => c.id))}
               onOpen={setOpenCo} isSaved={(c) => isSaved(c) || c.saved} onSave={saveOne} onFindSite={findSite} onReveal={reveal} onRevealRow={revealRow} lookups={lookups} />
+          ) : mapNarrowed && companies.length ? (
+            <div style={{ ...muted, padding: 16 }}>None of these companies matches the map's filter. Use "Show everything" to see them all.</div>
           ) : searched && !inArea && !busy ? (
             <div style={{ ...muted, padding: 16, display: "grid", gap: 8, justifyItems: "start" }}>
               {nameAsKeywordTown(form.name) ? (
