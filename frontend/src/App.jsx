@@ -30,6 +30,7 @@ import { CalcomAdminModal } from "./plugins/calendar/CalcomAdminModal";
 import { CommonAiConfigModal } from "./settings/CommonAiConfigModal";
 import { InstallPrompt } from "./components/InstallPrompt";
 import { navigateHash, onRouteChange, replaceHash, routeHash } from "./utils/route";
+import { isDomMoveError } from "./utils/domGuard";
 
 // Each app's code loads the first time it is opened, so sign-in and Home come up fast on a phone.
 // A release made while this page was open replaces those files: reload once to fetch the new ones.
@@ -116,6 +117,13 @@ class SafeErrorBoundary extends React.Component {
   }
   componentDidCatch(error, errorInfo) {
     console.error("[SafeErrorBoundary] Caught error:", error, errorInfo);
+    // A translator or extension moved React's nodes: redraw the section once by itself instead of
+    // showing the card. A second such error within a minute shows the card as before.
+    if (isDomMoveError(error) && Date.now() - (this.lastAutoRetry || 0) > 60000) {
+      this.lastAutoRetry = Date.now();
+      console.warn("[SafeErrorBoundary] Redrawing the section after a DOM node was moved outside React.");
+      this.setState({ hasError: false, error: null });
+    }
   }
   render() {
     if (this.state.hasError) {

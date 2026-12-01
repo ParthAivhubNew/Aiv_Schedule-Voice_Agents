@@ -5,6 +5,10 @@ import { Tooltips } from './components/Tooltips';
 import { BrandProvider } from './brand/BrandContext';
 import './app/global.css';
 import { upgradeLegacyHashUrl } from './utils/route';
+import { installDomGuard } from './utils/domGuard';
+
+// Translators and extensions that rewrite text nodes must not crash React (removeChild errors).
+installDomGuard();
 
 // Old /#/plugin/page links (bookmarks, emails) open the clean /plugin/page address.
 upgradeLegacyHashUrl();
