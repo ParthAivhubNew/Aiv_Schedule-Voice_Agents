@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NEW_MAX, clampNewSize, ago, lastLine, newHeading, newPaging, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards,
-  PENDING_CALL_KEY, actionsFor, dueLine, recentLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
+  PENDING_CALL_KEY, actionsFor, canTakeEmailYes, dueLine, recentLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
 
 const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
@@ -119,5 +119,16 @@ describe("My territory page logic", () => {
     const now = Date.parse("2026-12-04T12:00:00Z");
     expect(recentLine({ by_name: "Sam", kind: "letter", at: "2026-12-01T09:00:00Z" }, now)).toBe("Another advisor (Sam) wrote 3 days ago");
     expect(recentLine(null)).toBe("");
+  });
+  it("offers They said yes to email only to a sole trader or partnership the server says may give it (plan 17, C5)", () => {
+    const ask = { state: "ask", reason: "Sole trader: ask permission first", action: "record_permission" };
+    expect(canTakeEmailYes({ kind: "sole_trader", channels: { email: ask } })).toBe(true);
+    expect(canTakeEmailYes({ kind: "partnership", channels: { email: { state: "no", reason: "No email address yet", action: "record_permission" } } })).toBe(true);
+    expect(canTakeEmailYes({ kind: "company", channels: { email: ask } })).toBe(false);
+    expect(canTakeEmailYes({ kind: "sole_trader", channels: { email: { state: "yes" } } })).toBe(false);
+    expect(canTakeEmailYes({ kind: "sole_trader", dnc: true, channels: { email: ask } })).toBe(false);
+    expect(activityBody({ kind: "visit", outcome: "interested", followUp: "none", emailYes: true, email: " sam@x.co.uk ", wording: "Yes" }).email_permission)
+      .toEqual({ granted: true, email: "sam@x.co.uk", wording: "Yes" });
+    expect(sheetProblem({ kind: "visit", outcome: "interested", emailYes: true, email: "nope" })).toBe("Give the email address they said yes for.");
   });
 });

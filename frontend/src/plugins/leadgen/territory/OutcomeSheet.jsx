@@ -2,8 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Footprints, Mail, Phone, StickyNote } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
-import { BACKDATE_DAYS, FOLLOW_UPS, KIND_WORDS_LOG, NEEDS_OUTCOME, NOTE_MAX, actionsFor, activityBody, errorText, localInput, newClientId, outcomeChoices,
-  sheetProblem, statusChip } from "./territoryLogic";
+import { BACKDATE_DAYS, FOLLOW_UPS, KIND_WORDS_LOG, NEEDS_OUTCOME, NOTE_MAX, actionsFor, activityBody, canTakeEmailYes, errorText, localInput, newClientId,
+  outcomeChoices, sheetProblem, statusChip } from "./territoryLogic";
 
 // Plan 17, C2: the four buttons on every row and in the side panel (Call, Visit, Letter, Note), and the one-screen outcome sheet. Built for a
 // phone: every button is at least 44px high, and the sheet rises from the bottom.
@@ -56,7 +56,7 @@ function Choice({ name, value, current, onPick, children }) {
   );
 }
 
-// target: {id, name}; kind: visit | call | note (a letter is logged in one tap, with no sheet); startedAt: when the call began, for the time.
+// target: {id, name, kind, channels, dnc}; kind: visit | call | note (a letter is logged in one tap, with no sheet); startedAt: when the call began, for the time.
 export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", onSaved, onClose }) {
   const now = Date.now();
   const [when, setWhen] = useState(localInput(startedAt || now));
@@ -65,6 +65,8 @@ export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", onSa
   const [note, setNote] = useState("");
   const [followUp, setFollowUp] = useState("none");
   const [followDate, setFollowDate] = useState("");
+  const [emailYes, setEmailYes] = useState(false);
+  const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [clientId] = useState(newClientId);
@@ -80,14 +82,17 @@ export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", onSa
   const spoke = have?.spoke_to_options || [];
   const needs = NEEDS_OUTCOME.includes(kind);
   const today = localInput(now).slice(0, 10);
+  const offerEmail = NEEDS_OUTCOME.includes(kind) && canTakeEmailYes(target) && !["do_not_contact", "ceased_trading", "wrong_number"].includes(outcome);
+  const wording = (have?.wording && have.wording.email) || "";
 
   const save = async (e) => {
     e.preventDefault();
-    const problem = sheetProblem({ kind, outcome, note, when, now: Date.now(), followUp, followDate });
+    const yes = offerEmail && emailYes;
+    const problem = sheetProblem({ kind, outcome, note, when, now: Date.now(), followUp, followDate, emailYes: yes, email });
     if (problem) { setErr(problem); return; }
     setBusy(true); setErr("");
     try {
-      const r = await api.territoryActivity(target.id, activityBody({ kind, outcome, spokeTo, note, when, followUp, followDate, clientId }), forQ);
+      const r = await api.territoryActivity(target.id, activityBody({ kind, outcome, spokeTo, note, when, followUp, followDate, clientId, emailYes: yes, email, wording }), forQ);
       onSaved?.(r);
     } catch (ex) {
       setErr(errorText(ex, "Couldn't save. Try again."));
@@ -132,6 +137,22 @@ export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", onSa
             {outcome === "wrong_number" ? <div style={muted}>The number won't be offered for calls again.</div> : null}
             {outcome === "ceased_trading" ? <div style={muted}>The business is marked Ended and kept out of call lists and campaigns.</div> : null}
           </fieldset>
+        ) : null}
+
+        {offerEmail ? (
+          <div style={{ display: "grid", gap: 6, border: `1px solid ${C.border}`, borderRadius: 10, padding: 10 }}>
+            <label style={{ ...label, ...tap, display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}>
+              <input type="checkbox" checked={emailYes} onChange={(e) => setEmailYes(e.target.checked)} style={{ width: 20, height: 20, accentColor: "var(--ui-accent)" }} />
+              They said yes to email
+            </label>
+            {emailYes ? (
+              <>
+                <input className="ui-input" type="email" inputMode="email" autoComplete="off" aria-label="The email address they gave" placeholder="Their email address"
+                  style={tap} value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} />
+                {wording ? <div style={muted}>Saved with these words: “{wording}”, how they said it, your name and the time.</div> : null}
+              </>
+            ) : null}
+          </div>
         ) : null}
 
         <label style={{ display: "grid", gap: 4 }}>

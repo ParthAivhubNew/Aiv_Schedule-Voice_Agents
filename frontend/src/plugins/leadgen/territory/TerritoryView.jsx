@@ -230,7 +230,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
       setActing(false);
       return;
     }
-    setSheet({ target: { id: target.id, name: target.name }, kind, forQ });
+    setSheet({ target: { id: target.id, name: target.name, kind: target.kind, channels: target.channels, dnc: target.dnc }, kind, forQ });
   }, [forQ, openId, refresh, startCall, toast]);
 
   const saved = (r) => {

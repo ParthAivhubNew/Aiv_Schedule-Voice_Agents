@@ -516,6 +516,9 @@ async def overlays(db, facts: List[Dict[str, Any]]) -> Dict[str, Any]:
                                                                              BusinessActivity.deleted_at.is_(None)))).scalars().all()
                  if r.business_id in id_set]
     folded = fold_activities(acts)
+    given = {i: permission_email(CR.latest_permissions(p)) for i, p in perms.items()}
+    given = {i: e for i, e in given.items() if e}
+    given_blocked = await blocked_emails(db, org, given.values())
 
     out: Dict[str, Dict[str, Any]] = {}
     for f in facts:
@@ -533,14 +536,49 @@ async def overlays(db, facts: List[Dict[str, Any]]) -> Dict[str, Any]:
             dom = em.split("@")[-1] if "@" in em else ""
             dnc |= (by_email.get(em, set()) | by_domain.get(dom, set())) & {"email"}
             email_blocked = em in suppressed or em in opt_emails
-        out[f["id"]] = {"dnc": dnc, "tps": tps_row, "email_blocked": email_blocked,
+        pe = given.get(f["id"], "")
+        if pe:  # C5: the address the business gave with its permission is its email in this organisation
+            dnc |= (by_email.get(pe, set()) | by_domain.get(pe.split("@")[-1], set())) & {"email"}
+            email_blocked = pe in given_blocked
+        out[f["id"]] = {"dnc": dnc, "tps": tps_row, "email_blocked": email_blocked, "given_email": pe,
                         "permissions": CR.latest_permissions(perms.get(f["id"], [])), "history": perms.get(f["id"], []),
                         **folded.get(f["id"], no_activity())}
     return out
 
 
+def permission_email(latest: Dict[str, Dict[str, Any]]) -> str:
+    """The address the newest email permission covers, when it is a grant (plan 17, C5); "" otherwise."""
+    from app.services.optouts import clean_email
+
+    p = (latest or {}).get("email")
+    return clean_email(p.get("email") or "") if p and p.get("granted") else ""
+
+
+async def blocked_emails(db, org: str, emails) -> set:
+    """Which of these addresses unsubscribed, are on this organisation's (or the platform's) suppression list, or opted out everywhere."""
+    from app.services.optouts import blocked as optout_blocked
+
+    es = sorted({e for e in emails if e})
+    if not es:
+        return set()
+    out: set = set()
+    for i in range(0, len(es), CHUNK):
+        rows = (await db.execute(select(EmailSuppression.email).where(func.lower(EmailSuppression.email).in_(es[i:i + CHUNK]),
+                                                                      or_(EmailSuppression.org_id == org, EmailSuppression.org_id.is_(None))))).scalars().all()
+        out.update(str(e).lower() for e in rows)
+    opted, _ = await optout_blocked(db, es, [])
+    return out | set(opted)
+
+
+def with_given_email(f: Dict[str, Any], o: Dict[str, Any]) -> Dict[str, Any]:
+    """The facts with the address the business gave in place of the one on the record, marked "From the business itself"."""
+    if not o.get("given_email"):
+        return f
+    return {**f, "email": o["given_email"], "email_source": "business"}
+
+
 def permission_dict(r: ContactPermission) -> Dict[str, Any]:
-    return {"id": r.id, "channel": r.channel, "granted": bool(r.granted), "method": r.method or "", "wording": r.wording or "",
+    return {"id": r.id, "channel": r.channel, "granted": bool(r.granted), "method": r.method or "", "wording": r.wording or "", "email": r.email or "",
             "wording_version": r.wording_version or "", "person_name": r.person_name or "", "by_name": r.by_name or "",
             "at": r.at.isoformat() + "Z" if r.at else ""}
 
@@ -604,7 +642,7 @@ def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any
 
 
 def decide_one(f: Dict[str, Any], o: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    return CR.decide({**f, "dnc": o["dnc"], "tps": o["tps"], "email_blocked": o["email_blocked"], "permissions": o["permissions"]})
+    return CR.decide({**with_given_email(f, o), "dnc": o["dnc"], "tps": o["tps"], "email_blocked": o["email_blocked"], "permissions": o["permissions"]})
 
 
 # -- the list ------------------------------------------------------------------------------------------------------------
@@ -633,7 +671,12 @@ async def _org_state(db) -> Dict[str, Any]:
     for r in (await db.execute(select(ContactPermission))).scalars().all():
         perms.setdefault(r.business_id, []).append(permission_dict(r))
     folded = fold_activities((await db.execute(select(BusinessActivity).where(BusinessActivity.deleted_at.is_(None)))).scalars().all())
-    return {"biz": by_biz, "phone": by_phone, "email": by_email, "domain": by_domain, "perms": perms, "acts": folded}
+    given = {i: permission_email(CR.latest_permissions(p)) for i, p in perms.items()}
+    given = {i: e for i, e in given.items() if e}
+    from app.core.tenancy import current_org
+
+    return {"biz": by_biz, "phone": by_phone, "email": by_email, "domain": by_domain, "perms": perms, "acts": folded, "given": given,
+            "given_blocked": await blocked_emails(db, current_org(), given.values())}
 
 
 async def google_offered(db, org: str, person: bool = False) -> bool:
@@ -694,7 +737,12 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
         if r.email_norm:
             dnc |= (state["email"].get(r.email_norm, set()) | state["domain"].get(r.email_domain or "", set())) & {"email"}
         history = state["perms"].get(r.business_id, [])
-        out.append((f, {"dnc": dnc, "tps": tps, "email_blocked": bool(r.suppressed or r.opt_email), "permissions": CR.latest_permissions(history),
+        email_blocked = bool(r.suppressed or r.opt_email)
+        pe = state["given"].get(r.business_id, "")
+        if pe:  # C5: the address the business gave with its permission
+            dnc |= (state["email"].get(pe, set()) | state["domain"].get(pe.split("@")[-1], set())) & {"email"}
+            email_blocked = pe in state["given_blocked"]
+        out.append((f, {"dnc": dnc, "tps": tps, "email_blocked": email_blocked, "given_email": pe, "permissions": CR.latest_permissions(history),
                         "history": history, **state["acts"].get(r.business_id, no_activity())}))
     return out
 
@@ -851,7 +899,9 @@ async def guard_business(db, org: str, districts: Sequence[str], business_id: st
 def _label(source: str) -> str:
     from app.services import source_catalog as SC
 
-    return SC.provenance_label(source) or ("From the business itself" if source == "business" else "")
+    if source == "business":  # given by the business itself (a form, or with its permission at the door): the catalogue doesn't know it
+        return "From the business itself"
+    return SC.provenance_label(source) or ""
 
 
 async def detail(db, org: str, districts: Sequence[str], business_id: str, viewer: str = "") -> Dict[str, Any]:
@@ -865,6 +915,7 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str, viewe
     if f["google_phone"] and not await google_offered(db, org, person=True):
         f["google_phone"] = False  # Google is off for this organisation or person: no "Google lists a number", no button that would be refused
     o = (await overlays(db, [f]))[f["id"]]
+    f = with_given_email(f, o)
     ch = decide_one(f, o)
     ctx = await ICP.context(db)
     fit = None
@@ -904,10 +955,22 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str, viewe
 
 
 # -- actions ------------------------------------------------------------------------------------------------------------
+NEED_EMAIL = "Give the email address they said yes for."
+
+
+def clean_given_email(value: Any) -> str:
+    from app.services.optouts import clean_email
+
+    em = clean_email(str(value or "").strip())
+    return em if re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", em) else ""
+
+
 async def record_permission(db, biz: BusinessRecord, *, channel: str, granted: bool, method: str, wording: str, person_name: str,
-                            by_id: str, by_name: str) -> ContactPermission:
-    """A new permission row (a withdrawal is a new row too). It is mirrored where email campaigns already look: a saved company for this
-    business gets the consent basis, and a withdrawn email address goes on the suppression list."""
+                            by_id: str, by_name: str, email: str = "") -> ContactPermission:
+    """A new permission row (a withdrawal is a new row too). An email permission that is granted names the address it covers (plan 17, C5):
+    that address becomes the business's email in this organisation, "From the business itself", and may be exported or sent to Salesforce
+    (it is the business's own data). It is mirrored where email campaigns already look: a saved company for this business gets the consent
+    basis and the address, and a withdrawn email address goes on the suppression list."""
     import uuid
 
     from app.models.models import LeadAccount
@@ -920,25 +983,35 @@ async def record_permission(db, biz: BusinessRecord, *, channel: str, granted: b
     words = CR.clean_wording(wording)
     if granted and not words:
         raise TerritoryProblem(400, "Write down the words they agreed to.")
+    address = clean_given_email(email) if channel == "email" else ""
+    if channel == "email" and granted and not address:
+        raise TerritoryProblem(400, NEED_EMAIL)
+    earlier = ""
+    if channel == "email" and not granted:  # the address the last grant covered stops being emailed too
+        last = (await db.execute(select(ContactPermission.email).where(ContactPermission.business_id == biz.id, ContactPermission.channel == "email",
+                                                                       ContactPermission.granted.is_(True), ContactPermission.email != "")
+                                 .order_by(ContactPermission.at.desc()).limit(1))).scalar()
+        earlier = last or ""
     row = ContactPermission(id=f"perm_{uuid.uuid4().hex[:16]}", business_id=biz.id, channel=channel, granted=bool(granted), method=method,
                             wording=words, wording_version=CR.WORDING_VERSION if granted else "", person_name=CR.clean_wording(person_name, 200),
-                            by_id=by_id, by_name=by_name, at=datetime.utcnow())
+                            by_id=by_id, by_name=by_name, at=datetime.utcnow(), email=address if granted else "")
     db.add(row)
     if channel == "email":
         accounts = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id))).scalars().all()
         for acc in accounts:
             if granted:
                 acc.consent_basis = "opted_in"
+                acc.email = address
+                acc.field_sources = {**(acc.field_sources if isinstance(acc.field_sources, dict) else {}), "email": "business"}
             elif acc.consent_basis == "opted_in":
                 acc.consent_basis = ""
         if not granted:
-            f = facts_of(biz)
-            if f["email"]:
+            for addr in dict.fromkeys(a for a in (facts_of(biz)["email"], earlier) if a):
                 try:
                     from app.core.tenancy import current_org
                     from app.services.email_dispatcher import suppress
 
-                    await suppress(db, current_org(), f["email"], "unsubscribe", "territory_withdrawal")
+                    await suppress(db, current_org(), addr, "unsubscribe", "territory_withdrawal")
                 except Exception as err:  # the withdrawal itself is saved; the mirror is a convenience
                     logger.warning(f"[territory] suppression mirror failed: {type(err).__name__}")
     await audit.record(db, "permission.recorded" if granted else "permission.withdrawn", target=biz.id,
@@ -1019,7 +1092,8 @@ _CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: str, by_name: str, outcome: str = "", spoke_to: str = "",
                        occurred_at: Any = None, follow_up: Any = "", client_id: str = "", created_offline: bool = False,
-                       now: Optional[datetime] = None) -> BusinessActivity:
+                       now: Optional[datetime] = None, email_permission: Optional[Dict[str, Any]] = None,
+                       default_wording: str = "") -> BusinessActivity:
     """Log a visit, call, letter or note with what came of it. A replay of an entry already saved (same client_id in this organisation)
     returns the saved row and changes nothing. "Asked not to be contacted" and "Ceased trading" put the business on do-not-contact on every
     channel; "Wrong number" blocks that number for calls only."""
@@ -1029,6 +1103,9 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
 
     outcome, spoke_to, client_id = str(outcome or "").strip(), str(spoke_to or "").strip(), str(client_id or "").strip()
     check_entry(kind, outcome, spoke_to, note)
+    said_yes = bool(email_permission and email_permission.get("granted", True))
+    if said_yes and not clean_given_email(email_permission.get("email")):
+        raise TerritoryProblem(400, NEED_EMAIL)
     if client_id:
         if not _CLIENT_ID.match(client_id):
             raise TerritoryProblem(400, BAD_CLIENT_ID)
@@ -1054,6 +1131,10 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
         await mark_dnc(db, biz, reason=CEASED, by_id=by_id, by_name=by_name)
     elif outcome == "wrong_number":
         await block_wrong_number(db, biz, by_id=by_id, by_name=by_name)
+    if said_yes and outcome not in ("do_not_contact", "ceased_trading"):  # C5: "They said yes to email", with the address they gave
+        await record_permission(db, biz, channel="email", granted=True, method=kind if kind in CR.METHODS else "form",
+                                wording=email_permission.get("wording") or default_wording, person_name=email_permission.get("person_name") or "",
+                                email=email_permission.get("email") or "", by_id=by_id, by_name=by_name)
     await db.flush()
     return row
 

@@ -197,9 +197,10 @@ export function sheetProblem({ kind, outcome, note, when, now = Date.now(), foll
 }
 
 // The body the server takes (api/territory.py ActivityBody).
-export function activityBody({ kind, outcome, spokeTo, note, when, followUp, followDate, clientId }) {
+export function activityBody({ kind, outcome, spokeTo, note, when, followUp, followDate, clientId, emailYes, email, wording }) {
   const body = { kind, note: String(note || "").trim(), follow_up: followUp === "date" ? followDate : followUp || "none" };
   if (NEEDS_OUTCOME.includes(kind)) { body.outcome = outcome; if (spokeTo) body.spoke_to = spokeTo; }
+  if (emailYes && NEEDS_OUTCOME.includes(kind)) body.email_permission = { granted: true, email: String(email || "").trim(), wording: wording || "" };
   if (when) body.occurred_at = new Date(when).toISOString();
   if (clientId) body.client_id = clientId;
   return body;
@@ -253,6 +254,15 @@ const RECENT_VERBS = { visit: "visited", call: "called", letter: "wrote", email:
 export function recentLine(r, now = Date.now()) {
   if (!r) return "";
   return `Another advisor${r.by_name ? ` (${r.by_name})` : ""} ${RECENT_VERBS[r.kind] || "contacted them"} ${ago(r.at, now)}`;
+}
+
+// Plan 17, C5: the sheet offers "They said yes to email" for a sole trader or partnership whose email is "ask first", or who has no address
+// yet (they give it with their permission). The server's channel answer carries action "record_permission" in exactly those cases.
+export function canTakeEmailYes(business) {
+  if (!business || business.dnc) return false;
+  if (business.kind === "company" || business.kind === "llp") return false;
+  const e = business.channels && business.channels.email;
+  return Boolean(e && e.action === "record_permission");
 }
 
 // The status chip on a row and in the panel.

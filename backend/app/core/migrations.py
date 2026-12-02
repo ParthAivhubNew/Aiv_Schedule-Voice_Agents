@@ -1553,8 +1553,14 @@ async def _advisor_activity_outcomes(conn: AsyncConnection) -> None:
     await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_business_activities_org_client ON business_activities (org_id, client_id)"))
 
 
+async def _advisor_permission_email(conn: AsyncConnection) -> None:
+    """C5: the email address a sole trader gives with their permission, kept on the permission it covers."""
+    await conn.execute(text("ALTER TABLE contact_permissions ADD COLUMN IF NOT EXISTS email VARCHAR DEFAULT ''"))
+
+
 STEPS += [
     ("2026_12_22_advisor_activity_outcomes", _advisor_activity_outcomes),
+    ("2026_12_23_advisor_permission_email", _advisor_permission_email),
 ]
 
 

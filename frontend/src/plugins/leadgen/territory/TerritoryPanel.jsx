@@ -35,21 +35,29 @@ function PermissionForm({ channel, granted, wording, busy, onSave, onCancel }) {
   const [method, setMethod] = useState("visit");
   const [person, setPerson] = useState("");
   const [words, setWords] = useState(granted ? wording || "" : "");
+  const [email, setEmail] = useState("");
+  const needEmail = channel === "email" && granted;
   const what = PERMISSION_WORDS[channel] || channel;
   return (
-    <form style={{ ...box, background: C.surfaceCool }} onSubmit={(e) => { e.preventDefault(); onSave({ channel, granted, method, person_name: person, wording: words }); }}>
+    <form style={{ ...box, background: C.surfaceCool }} onSubmit={(e) => { e.preventDefault(); onSave({ channel, granted, method, person_name: person, wording: words, ...(needEmail ? { email: email.trim() } : {}) }); }}>
       <div style={{ ...text, fontWeight: 700, fontSize: 13.5 }}>{granted ? `They said yes to ${what}` : `They withdrew ${what}`}</div>
       <label style={muted} htmlFor={`perm-method-${channel}`}>How they said it</label>
       <select id={`perm-method-${channel}`} className="ui-input" value={method} onChange={(e) => setMethod(e.target.value)}>
         {METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
       </select>
+      {needEmail ? (
+        <>
+          <label style={muted} htmlFor="perm-email">The email address they said yes for</label>
+          <input id="perm-email" className="ui-input" type="email" inputMode="email" value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.co.uk" />
+        </>
+      ) : null}
       <label style={muted} htmlFor={`perm-person-${channel}`}>Who said it (optional)</label>
       <input id={`perm-person-${channel}`} className="ui-input" value={person} maxLength={200} onChange={(e) => setPerson(e.target.value)} placeholder="Their name" />
       <label style={muted} htmlFor={`perm-words-${channel}`}>{granted ? "The words they agreed to" : "What they said (optional)"}</label>
       <textarea id={`perm-words-${channel}`} className="ui-input" rows={3} value={words} maxLength={1000} onChange={(e) => setWords(e.target.value)} style={{ height: "auto", padding: 8 }} />
       {granted ? <div style={muted}>Saved with the words, how they said it, your name and the time. It can't be edited; a withdrawal is a new record.</div> : null}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button type="submit" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy || (granted && !words.trim())}>{granted ? "Record permission" : "Record withdrawal"}</button>
+        <button type="submit" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy || (granted && !words.trim()) || (needEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))}>{granted ? "Record permission" : "Record withdrawal"}</button>
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onCancel} disabled={busy}>Cancel</button>
       </div>
     </form>
@@ -130,7 +138,7 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
           {canEdit && onAction ? (
             <div style={{ marginTop: 10 }}>
               <ActionButtons row={d} canEdit={canEdit} liveNumber={liveNumber} busy={busy}
-                onAction={(k) => onAction(k, { id: d.id, name: d.name }, k === "call" ? (d.phone && ch.call?.state === "yes" ? d.phone : liveNumber) : "")} />
+                onAction={(k) => onAction(k, { id: d.id, name: d.name, kind: d.kind, channels: d.channels, dnc: d.dnc }, k === "call" ? (d.phone && ch.call?.state === "yes" ? d.phone : liveNumber) : "")} />
             </div>
           ) : null}
 

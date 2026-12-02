@@ -122,7 +122,8 @@ async def test_a_permission_is_a_new_row_each_time_and_is_audited(db):
     w = await world(db)
     async with client(w["t1"]) as c:
         r = await c.post("/api/territory/business/b2/permissions", json={"channel": "email", "method": "visit", "person_name": "Sam",
-                                                                         "wording": "Happy to get emails about membership."})
+                                                                         "wording": "Happy to get emails about membership.",
+                                                                         "email": "sam@samsplumbing.co.uk"})
         assert r.status_code == 200, r.text
         out = r.json()
         assert out["channels"]["email"]["state"] == "yes" and out["email"] == "sam@samsplumbing.co.uk"
@@ -491,3 +492,44 @@ async def test_another_advisor_sees_a_recent_contact_for_thirty_days(db):
     T.forget()
     async with client(w["t2"]) as c:
         assert (await row_of(c, "b1"))["recent_other"] is None
+
+
+# -- plan 17, C5: the email address a sole trader gives ----------------------------------------------------------------------
+async def test_the_address_a_sole_trader_gives_becomes_their_email_here(db):
+    from app.models.models import LeadAccount
+
+    w = await world(db)
+    await db.execute(text("UPDATE business_records SET email = '' WHERE id = 'b2'"))
+    await db.commit()
+    with org_scope(ORG):
+        db.add(LeadAccount(id="la_b2", name="Sam the Sole Trader", business_record_id="b2", email=""))
+        await db.commit()
+    async with client(w["t1"]) as c:
+        before = (await c.get("/api/territory/business/b2")).json()
+        assert before["channels"]["email"] == {"state": "no", "reason": "No email address yet", "action": "record_permission"}
+        body = {"channel": "email", "method": "visit", "wording": "Yes, email me."}
+        assert (await c.post("/api/territory/business/b2/permissions", json=body)).status_code == 400  # the address is needed
+        out = (await c.post("/api/territory/business/b2/permissions", json={**body, "email": "Sam@Example.co.uk"})).json()
+        assert out["channels"]["email"]["state"] == "yes" and out["email"] == "sam@example.co.uk"
+        assert out["email_source"] == "From the business itself"
+        assert out["permissions"][0]["email"] == "sam@example.co.uk"
+        assert next(r for r in (await page(c))["rows"] if r["id"] == "b2")["channels"]["email"]["state"] == "yes"
+        # A withdrawal stops it, and the address goes on the suppression list.
+        out = (await c.post("/api/territory/business/b2/permissions", json={"channel": "email", "granted": False, "method": "call"})).json()
+        assert out["channels"]["email"]["state"] == "no" and out["email"] == ""
+    with org_scope(ORG):
+        acc = (await db.execute(select(LeadAccount).where(LeadAccount.id == "la_b2"))).scalars().one()
+        assert acc.email == "sam@example.co.uk" and acc.field_sources["email"] == "business"
+    from app.models.models import EmailSuppression
+
+    assert "sam@example.co.uk" in {e.lower() for e in (await db.execute(select(EmailSuppression.email))).scalars().all()}
+
+
+async def test_they_said_yes_to_email_on_the_outcome_sheet(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        bad = await log(c, "b2", kind="visit", outcome="interested", email_permission={"granted": True, "email": "nope"})
+        assert bad.status_code == 400 and "email address" in bad.json()["detail"]
+        out = (await log(c, "b2", kind="visit", outcome="interested", email_permission={"granted": True, "email": "sam@samsplumbing.co.uk"})).json()
+        assert out["channels"]["email"]["state"] == "yes"
+        assert out["permissions"][0]["method"] == "visit" and "Test Org" in out["permissions"][0]["wording"]

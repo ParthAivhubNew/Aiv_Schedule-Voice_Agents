@@ -14,7 +14,7 @@ territory; everyone else always gets their own. Every decision comes from servic
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -100,6 +100,7 @@ async def listing(request: Request, tile: str = "all", q: str = "", page: int = 
     terr = await _territory(db, ctx, request.query_params.get("for", ""))
     out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size, owner=terr["operator_id"],
                           viewer=str(ctx.get("operator_id") or ""))
+    out["wording"] = {"email": CR.default_wording("email", await _org_name(db, ctx["org_id"]))}  # the sheet's "They said yes to email"
     return {**out, "person": {"id": terr["operator_id"], "name": terr["name"], "own": terr["own"]}}
 
 
@@ -184,6 +185,7 @@ class PermissionBody(BaseModel):
     method: str = "visit"  # visit | call | form
     wording: str = ""
     person_name: str = ""
+    email: str = ""  # the address an email permission covers; required when granted
 
 
 @router.post("/business/{business_id}/permissions")
@@ -192,7 +194,7 @@ async def permissions(business_id: str, body: PermissionBody, request: Request, 
     terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
     try:
         await T.record_permission(db, biz, channel=body.channel, granted=body.granted, method=body.method, wording=body.wording,
-                                  person_name=body.person_name, **_who(ctx))
+                                  person_name=body.person_name, email=body.email, **_who(ctx))
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
     await db.commit()
@@ -209,6 +211,7 @@ class ActivityBody(BaseModel):
     follow_up: str = "none"  # none | 3d | 1w | 2w | YYYY-MM-DD
     client_id: str = ""  # made on the phone: a replay of the same entry is saved once
     created_offline: bool = False
+    email_permission: Optional[Dict[str, Any]] = None  # {granted: true, wording, email}: "They said yes to email" on the sheet
 
 
 @router.post("/business/{business_id}/activities")
@@ -220,7 +223,8 @@ async def activities(business_id: str, body: ActivityBody, request: Request, db:
     try:
         row = await T.log_activity(db, biz, kind=body.kind, outcome=body.outcome, spoke_to=body.spoke_to, occurred_at=body.occurred_at,
                                    note=body.note, follow_up=body.follow_up, client_id=body.client_id, created_offline=body.created_offline,
-                                   **_who(ctx))
+                                   email_permission=body.email_permission,
+                                   default_wording=CR.default_wording("email", await _org_name(db, ctx["org_id"])), **_who(ctx))
         saved = T.activity_dict(row)
         await db.commit()
     except T.TerritoryProblem as err:

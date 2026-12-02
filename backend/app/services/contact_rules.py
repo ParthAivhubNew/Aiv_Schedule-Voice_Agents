@@ -157,7 +157,9 @@ def _email(facts: Dict[str, Any], dnc: bool) -> Dict[str, Any]:
     if dnc:
         return _one(NO, DNC)
     if not facts.get("email"):
-        return _one(NO, NO_EMAIL)
+        if facts.get("corporate"):
+            return _one(NO, NO_EMAIL)
+        return _one(NO, NO_EMAIL, action="record_permission")  # a sole trader may give their address with their permission (plan 17, C5)
     last = (facts.get("permissions") or {}).get("email")
     if last is not None and not last.get("granted"):
         return _one(NO, WITHDREW_EMAIL)  # before the suppression list: a withdrawal also puts the address there, and this says why
@@ -225,4 +227,4 @@ def default_wording(channel: str, org_name: str = "") -> str:
 def permission_view(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not row:
         return None
-    return {k: row.get(k) for k in ("id", "channel", "granted", "method", "wording", "wording_version", "person_name", "by_name", "at")}
+    return {k: row.get(k) for k in ("id", "channel", "granted", "method", "wording", "wording_version", "person_name", "by_name", "at", "email")}

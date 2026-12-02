@@ -1783,6 +1783,7 @@ class ContactPermission(Base):
     by_id = Column(String, default="")
     by_name = Column(String, default="")
     at = Column(DateTime, default=datetime.utcnow, index=True)
+    email = Column(String, default="")  # the address an email permission covers (plan 17, C5): the business's own data, so it may be exported
 
 
 class TerritorySnapshot(Base):
