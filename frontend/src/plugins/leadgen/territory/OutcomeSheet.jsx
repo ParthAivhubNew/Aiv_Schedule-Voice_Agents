@@ -2,8 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Footprints, Mail, Phone, StickyNote } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
-import { BACKDATE_DAYS, FOLLOW_UPS, KIND_WORDS_LOG, NEEDS_OUTCOME, NOTE_MAX, actionsFor, activityBody, canTakeEmailYes, errorText, localInput, newClientId,
-  outcomeChoices, sheetProblem, statusChip } from "./territoryLogic";
+import { BACKDATE_DAYS, FOLLOW_UPS, KIND_WORDS_LOG, NEEDS_OUTCOME, NOTE_MAX, actionsFor, activityBody, canTakeEmailYes, editBody, errorText, localInput,
+  newClientId, outcomeChoices, sheetProblem, sheetStart, statusChip } from "./territoryLogic";
 
 // Plan 17, C2: the four buttons on every row and in the side panel (Call, Visit, Letter, Note), and the one-screen outcome sheet. Built for a
 // phone: every button is at least 44px high, and the sheet rises from the bottom.
@@ -57,14 +57,16 @@ function Choice({ name, value, current, onPick, children }) {
 }
 
 // target: {id, name, kind, channels, dnc}; kind: visit | call | note (a letter is logged in one tap, with no sheet); startedAt: when the call began, for the time.
-export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", onSaved, onClose }) {
+// editing: an entry of the person's own, saved less than 24 hours ago, to change (plan 17, C7).
+export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", editing = null, onSaved, onClose }) {
   const now = Date.now();
-  const [when, setWhen] = useState(localInput(startedAt || now));
-  const [spokeTo, setSpokeTo] = useState("");
-  const [outcome, setOutcome] = useState("");
-  const [note, setNote] = useState("");
-  const [followUp, setFollowUp] = useState("none");
-  const [followDate, setFollowDate] = useState("");
+  const [start] = useState(() => sheetStart(editing, startedAt || now));
+  const [when, setWhen] = useState(start.when);
+  const [spokeTo, setSpokeTo] = useState(start.spokeTo);
+  const [outcome, setOutcome] = useState(start.outcome);
+  const [note, setNote] = useState(start.note);
+  const [followUp, setFollowUp] = useState(start.followUp);
+  const [followDate, setFollowDate] = useState(start.followDate);
   const [emailYes, setEmailYes] = useState(false);
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -82,7 +84,7 @@ export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", onSa
   const spoke = have?.spoke_to_options || [];
   const needs = NEEDS_OUTCOME.includes(kind);
   const today = localInput(now).slice(0, 10);
-  const offerEmail = NEEDS_OUTCOME.includes(kind) && canTakeEmailYes(target) && !["do_not_contact", "ceased_trading", "wrong_number"].includes(outcome);
+  const offerEmail = !editing && NEEDS_OUTCOME.includes(kind) && canTakeEmailYes(target) && !["do_not_contact", "ceased_trading", "wrong_number"].includes(outcome);
   const wording = (have?.wording && have.wording.email) || "";
 
   const save = async (e) => {
@@ -92,7 +94,9 @@ export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", onSa
     if (problem) { setErr(problem); return; }
     setBusy(true); setErr("");
     try {
-      const r = await api.territoryActivity(target.id, activityBody({ kind, outcome, spokeTo, note, when, followUp, followDate, clientId, emailYes: yes, email, wording }), forQ);
+      const r = editing
+        ? await api.territoryEditActivity(editing.id, editBody({ kind, outcome, spokeTo, note, when, followUp, followDate }))
+        : await api.territoryActivity(target.id, activityBody({ kind, outcome, spokeTo, note, when, followUp, followDate, clientId, emailYes: yes, email, wording }), forQ);
       onSaved?.(r);
     } catch (ex) {
       setErr(errorText(ex, "Couldn't save. Try again."));
@@ -108,7 +112,7 @@ export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", onSa
         style={{ position: "fixed", left: 0, right: 0, bottom: 0, margin: "0 auto", width: "min(560px, 100vw)", maxHeight: "92vh", overflowY: "auto", zIndex: 501,
           background: C.surface, borderRadius: "14px 14px 0 0", boxShadow: "0 -12px 32px rgba(20,24,40,.2)", padding: 16, display: "grid", gap: 12, fontFamily: FONT_BODY }}>
         <div>
-          <div style={{ ...label, fontSize: 16 }}>Log a {KIND_WORDS_LOG[kind]}</div>
+          <div style={{ ...label, fontSize: 16 }}>{editing ? `Change this ${KIND_WORDS_LOG[kind]}` : `Log a ${KIND_WORDS_LOG[kind]}`}</div>
           <div style={muted}>{target.name}</div>
         </div>
 

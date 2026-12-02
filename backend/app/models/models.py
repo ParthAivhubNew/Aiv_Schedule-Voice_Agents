@@ -1865,6 +1865,18 @@ class BusinessActivity(Base):
     sync_status = Column(String, default="")
 
 
+class BusinessActivityVersion(Base):
+    """A logged visit, call, letter or note as it was before the advisor who logged it edited it (plan 17, C7: their own, within 24 hours).
+    Never changed; the activity row itself is never removed."""
+    __tablename__ = "business_activity_versions"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    id = Column(String, primary_key=True, default=lambda: f"actv_{uuid.uuid4().hex[:16]}")
+    activity_id = Column(String, nullable=False, index=True)
+    old = Column(JSON, default=dict)  # the fields as they were: occurred_at, spoke_to, outcome, note, follow_up_due
+    replaced_at = Column(DateTime, default=datetime.utcnow)
+    by_id = Column(String, default="")
+
+
 class ConnectionRules(Base):
     """What the user switched on in Settings -> Connections, one row per organisation."""
     __tablename__ = "connection_rules"

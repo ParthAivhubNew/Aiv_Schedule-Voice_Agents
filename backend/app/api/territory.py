@@ -8,6 +8,8 @@ POST /territory/business/{id}/check-tps           screen the business's number a
 POST /territory/business/{id}/permissions         "They said yes: record it" (or a withdrawal, as a new record)
 POST /territory/business/{id}/activities          log a visit, call, letter or note with its outcome, who they spoke to and a follow-up
 POST /territory/business/{id}/do-not-contact      mark the whole business do not contact
+PATCH  /territory/activities/{id}                 change your own entry within 24 hours (the old version is kept)
+DELETE /territory/activities/{id}                 delete your own entry within 24 hours (hidden, never removed)
 
 The path follows the Leads section (core/permissions.py): reading needs View, every POST needs Full. `for` lets an admin work in one advisor's
 territory; everyone else always gets their own. Every decision comes from services/contact_rules.py on the server.
@@ -250,3 +252,50 @@ async def do_not_contact(business_id: str, body: DncBody, request: Request, db: 
     await db.commit()
     T.forget(ctx["org_id"])  # the list and tile counts follow at once
     return await _detail(db, ctx, terr, business_id)
+
+
+class ActivityEdit(BaseModel):
+    outcome: Optional[str] = None
+    spoke_to: Optional[str] = None
+    occurred_at: Optional[str] = None
+    note: Optional[str] = None
+    follow_up: Optional[str] = None
+
+
+async def _after_change(db, ctx, business_id: str) -> Dict[str, Any]:
+    """The business as it now stands, when it is in the person's own territory; else only the business id."""
+    try:
+        terr = await T.resolve(db, ctx, "")
+        return await _detail(db, ctx, terr, business_id)
+    except (T.TerritoryProblem, ValueError):
+        return {"id": business_id}
+
+
+@router.patch("/activities/{activity_id}")
+async def edit_activity(activity_id: str, body: ActivityEdit, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    who = _who(ctx)
+    given = {k: v for k, v in body.model_dump().items() if v is not None}
+    try:
+        row = await T.edit_activity(db, activity_id, me=who["by_id"], by_name=who["by_name"], **given)
+        saved = T.activity_dict(row)
+        business_id = row.business_id
+        await db.commit()
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+    T.forget(ctx["org_id"])
+    return {**await _after_change(db, ctx, business_id), "saved": saved, "message": "Changed."}
+
+
+@router.delete("/activities/{activity_id}")
+async def delete_activity(activity_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    who = _who(ctx)
+    try:
+        row = await T.delete_activity(db, activity_id, me=who["by_id"], by_name=who["by_name"])
+        business_id = row.business_id
+        await db.commit()
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+    T.forget(ctx["org_id"])
+    return {**await _after_change(db, ctx, business_id), "message": "Deleted."}

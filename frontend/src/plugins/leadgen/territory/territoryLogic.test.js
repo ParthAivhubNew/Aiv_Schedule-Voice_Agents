@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NEW_MAX, clampNewSize, ago, lastLine, newHeading, newPaging, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards,
-  PENDING_CALL_KEY, actionsFor, canTakeEmailYes, dueLine, recentLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
+  PENDING_CALL_KEY, actionsFor, canTakeEmailYes, editBody, sheetStart, dueLine, recentLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
 
 const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
@@ -136,5 +136,12 @@ describe("My territory page logic", () => {
     expect(tileCards({ all: 1, flagged: 2 }).find((c) => c.id === "flagged")).toMatchObject({ label: "Calls to check", count: 2 });
     expect(historyLine({ kind: "call", at: "2026-12-04T09:00:00Z", by_name: "Sam", outcome_label: "Spoke: interested", flag: "Number is on TPS" },
       Date.parse("2026-12-04T12:00:00Z"))).toBe("Called today by Sam · Spoke: interested · To check: Number is on TPS");
+  });
+  it("starts a change from the saved entry and sends no id with it (plan 17, C7)", () => {
+    const start = sheetStart({ id: "act_1", kind: "visit", at: "2026-12-02T10:00:00Z", outcome: "not_now", spoke_to: "owner", note: "Busy", follow_up_due: "2026-12-09" });
+    expect(start).toMatchObject({ outcome: "not_now", spokeTo: "owner", note: "Busy", followUp: "date", followDate: "2026-12-09" });
+    expect(sheetStart(null).followUp).toBe("none");
+    const body = editBody({ kind: "visit", outcome: "interested", spokeTo: "owner", note: "x", followUp: "none", clientId: "act_x", emailYes: true, email: "a@b.co" });
+    expect(body).toEqual({ outcome: "interested", spoke_to: "owner", note: "x", follow_up: "none" });
   });
 });

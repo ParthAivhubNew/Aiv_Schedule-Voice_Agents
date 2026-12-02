@@ -1553,6 +1553,9 @@ async def _advisor_activity_outcomes(conn: AsyncConnection) -> None:
     await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_business_activities_org_client ON business_activities (org_id, client_id)"))
 
 
+# C7's business_activity_versions is a new table: create_all makes it on start and ensure_tenancy secures it (core/tenancy.TENANT_TABLES).
+
+
 async def _advisor_permission_email(conn: AsyncConnection) -> None:
     """C5: the email address a sole trader gives with their permission, kept on the permission it covers."""
     await conn.execute(text("ALTER TABLE contact_permissions ADD COLUMN IF NOT EXISTS email VARCHAR DEFAULT ''"))

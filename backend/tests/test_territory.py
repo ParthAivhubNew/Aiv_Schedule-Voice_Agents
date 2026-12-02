@@ -557,3 +557,47 @@ async def test_a_call_to_a_tps_number_is_kept_flagged_and_shown_to_admins(db):
     with org_scope(ORG):
         assert "activity.flagged" in set((await db.execute(select(AuditLog.action))).scalars().all())
         assert len((await db.execute(select(BusinessActivity))).scalars().all()) == 3  # nothing refused
+
+
+# -- plan 17, C7: edit or delete your own entry within 24 hours ---------------------------------------------------------------
+async def test_an_advisor_edits_or_deletes_only_their_own_entry_within_a_day_and_the_old_version_stays(db):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from app.models.models import BusinessActivityVersion
+
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        saved = (await log(c, "b1", kind="visit", outcome="not_now", note="Busy")).json()["saved"]
+        other = (await log(c, "b4", kind="note", note="Gone by tomorrow")).json()["saved"]
+        panel = (await c.get("/api/territory/business/b1")).json()
+        assert panel["activities"][0]["can_edit"] is True
+        r = await c.patch(f"/api/territory/activities/{saved['id']}", json={"outcome": "interested", "note": "Come back Tuesday"})
+        assert r.status_code == 200, r.text
+        assert r.json()["status"]["label"] == "Interested" and r.json()["saved"]["edited"] is True
+        assert (await c.patch(f"/api/territory/activities/{saved['id']}", json={"outcome": "voicemail"})).status_code == 400  # not for a visit
+    async with client(w["adm"]) as c:  # D1 covers creating only: nobody else may change an advisor's entry
+        assert (await c.patch(f"/api/territory/activities/{saved['id']}", json={"note": "x"})).status_code == 403
+        assert (await c.delete(f"/api/territory/activities/{saved['id']}")).status_code == 403
+    async with client(w["t2"]) as c:
+        assert (await c.delete(f"/api/territory/activities/{saved['id']}")).status_code == 403
+    with org_scope(ORG):
+        old = (await db.execute(select(BusinessActivityVersion))).scalars().one()
+        assert old.activity_id == saved["id"] and old.old["outcome"] == "not_now" and old.old["note"] == "Busy"
+        await db.execute(update(BusinessActivity).where(BusinessActivity.id == other["id"]).values(at=datetime.utcnow() - timedelta(hours=25)))
+        await db.commit()
+    async with client(w["t1"]) as c:
+        assert (await c.patch(f"/api/territory/activities/{other['id']}", json={"note": "late"})).status_code == 403  # more than 24 hours
+        r = await c.delete(f"/api/territory/activities/{saved['id']}")
+        assert r.status_code == 200 and r.json()["status"]["label"] == "New" and r.json()["activities"] == []
+        assert (await row_of(c, "b1"))["last"] is None
+        assert (await c.patch(f"/api/territory/activities/{saved['id']}", json={"note": "x"})).status_code == 404
+    with org_scope(ORG):
+        kept = (await db.execute(select(BusinessActivity).where(BusinessActivity.id == saved["id"]))).scalars().one()
+        assert kept.deleted_at is not None and kept.note == "Come back Tuesday"  # hidden, never removed
+        assert {"activity.edited", "activity.deleted"} <= set((await db.execute(select(AuditLog.action))).scalars().all())
+
+
+def test_the_versions_table_is_row_level_secured():
+    assert "business_activity_versions" in TENANT_TABLES

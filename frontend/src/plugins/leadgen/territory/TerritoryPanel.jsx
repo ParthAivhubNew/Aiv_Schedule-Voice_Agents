@@ -64,13 +64,14 @@ function PermissionForm({ channel, granted, wording, busy, onSave, onCancel }) {
   );
 }
 
-export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged, toast, fresh, onAction }) {
+export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged, toast, fresh, onAction, onEdit }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(null); // {type: "permission", channel, granted} | {type: "dnc"}
   const [google, setGoogle] = useState(null);
   const [reason, setReason] = useState("");
+  const [deleting, setDeleting] = useState(""); // the entry whose "Delete" was pressed once
   const forQ = forParam(forId);
 
   useEffect(() => {
@@ -231,7 +232,27 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
             <>
               <h3 style={h}>Visits, calls, letters and notes</h3>
               <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
-                {d.activities.map((a) => <li key={a.id} style={{ ...muted, color: C.textInk }}>{historyLine(a)}{a.note ? <div style={muted}>{a.note}</div> : null}</li>)}
+                {d.activities.map((a) => (
+                  <li key={a.id} style={{ ...muted, color: C.textInk }}>
+                    {historyLine(a)}{a.edited ? <span style={muted}> · changed</span> : null}
+                    {a.note ? <div style={muted}>{a.note}</div> : null}
+                    {a.can_edit && onEdit ? (
+                      <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
+                        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 44 }} disabled={busy}
+                          onClick={() => onEdit(a, { id: d.id, name: d.name, kind: d.kind, channels: d.channels, dnc: d.dnc })}>Change</button>
+                        {deleting === a.id ? (
+                          <>
+                            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ minHeight: 44, color: C.dangerInk }} disabled={busy}
+                              onClick={async () => { setDeleting(""); await act(() => api.territoryDeleteActivity(a.id), "Deleted."); }}>Delete it</button>
+                            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 44 }} onClick={() => setDeleting("")}>Keep it</button>
+                          </>
+                        ) : (
+                          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 44 }} disabled={busy} onClick={() => setDeleting(a.id)}>Delete</button>
+                        )}
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
               </ul>
             </>
           ) : null}

@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import and_, delete, exists, func, insert, literal_column, or_, select, text, update
 
-from app.models.models import (BusinessActivity, BusinessRecord, ContactPermission, DoNotContact, EmailSuppression, FsbImportRow,
+from app.models.models import (BusinessActivity, BusinessActivityVersion, BusinessRecord, ContactPermission, DoNotContact, EmailSuppression, FsbImportRow,
                                Operator, OperatorDataScope, PhoneScreening, PlatformOptOut, SuppressedCompany, TerritoryFact,
                                TerritorySnapshot)
 from app.services import contact_rules as CR
@@ -951,7 +951,7 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str, viewe
         "google": {"available": bool(f["google_phone"]) and ch["call"]["state"] == CR.GOOGLE},
         "tps": {k: o["tps"].get(k) for k in ("status", "ctps", "fresh", "checked_at")} if f["phone"] else None,
         "permissions": sorted(o["history"], key=lambda p: p["at"], reverse=True),
-        "activities": [activity_dict(a) for a in acts],
+        "activities": [{**activity_dict(a), "can_edit": can_edit(a, viewer)} for a in acts],
         "where_from": where_from,
         "wording": {c: CR.default_wording(c) for c in ("email", "call")}, "wording_version": CR.WORDING_VERSION,
         **choices(),
@@ -1143,6 +1143,89 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
         await record_permission(db, biz, channel="email", granted=True, method=kind if kind in CR.METHODS else "form",
                                 wording=email_permission.get("wording") or default_wording, person_name=email_permission.get("person_name") or "",
                                 email=email_permission.get("email") or "", by_id=by_id, by_name=by_name)
+    await db.flush()
+    return row
+
+
+EDIT_HOURS = 24
+NOT_YOURS = "You can only change your own entries, within 24 hours of saving them."
+NO_ENTRY = "That entry isn't there."
+
+
+async def own_entry(db, activity_id: str, me: str, now: Optional[datetime] = None) -> BusinessActivity:
+    """The entry, when the person asking logged it less than 24 hours ago and it isn't deleted. Anyone else, administrators included, is
+    refused: the note says nobody else may change what an advisor recorded (D1 covers creating only)."""
+    row = (await db.execute(select(BusinessActivity).where(BusinessActivity.id == activity_id))).scalars().first()
+    if row is None or row.deleted_at is not None:
+        raise TerritoryProblem(404, NO_ENTRY)
+    now = now or datetime.utcnow()
+    if not me or (row.by_id or "") != me or not row.at or row.at <= now - timedelta(hours=EDIT_HOURS):
+        raise TerritoryProblem(403, NOT_YOURS)
+    return row
+
+
+def can_edit(r: BusinessActivity, me: str, now: Optional[datetime] = None) -> bool:
+    now = now or datetime.utcnow()
+    return bool(me) and (r.by_id or "") == me and r.deleted_at is None and bool(r.at) and r.at > now - timedelta(hours=EDIT_HOURS)
+
+
+def _snapshot_of(r: BusinessActivity) -> Dict[str, Any]:
+    return {"occurred_at": _iso(r.occurred_at), "spoke_to": r.spoke_to or "", "outcome": r.outcome or "", "note": r.note or "",
+            "follow_up_due": r.follow_up_due.isoformat() if r.follow_up_due else "", "edited_at": _iso(r.edited_at)}
+
+
+_UNSET = object()
+
+
+async def edit_activity(db, activity_id: str, *, me: str, by_name: str, outcome: Any = _UNSET, spoke_to: Any = _UNSET, occurred_at: Any = _UNSET,
+                        note: Any = _UNSET, follow_up: Any = _UNSET, now: Optional[datetime] = None) -> BusinessActivity:
+    """Change your own entry within 24 hours. The old version is copied to business_activity_versions first. A changed outcome that blocks
+    contact ("Asked not to be contacted", "Ceased trading", "Wrong number") takes effect as it would on a new entry; a flag stays (the call
+    happened when it happened)."""
+    from app.services import audit
+
+    now = now or datetime.utcnow()
+    row = await own_entry(db, activity_id, me, now)
+    new_outcome = row.outcome or "" if outcome is _UNSET else str(outcome or "").strip()
+    new_spoke = row.spoke_to or "" if spoke_to is _UNSET else str(spoke_to or "").strip()
+    new_note = row.note or "" if note is _UNSET else str(note or "")
+    check_entry(row.kind, new_outcome, new_spoke, new_note)
+    new_when = when_of(row) if occurred_at is _UNSET or occurred_at in (None, "") else parse_when(occurred_at, now)
+    if new_when < now - timedelta(days=BACKDATE_DAYS):
+        raise TerritoryProblem(400, TOO_OLD)
+    if follow_up is _UNSET or (row.follow_up_due and str(follow_up or "") == row.follow_up_due.isoformat()):
+        new_due = row.follow_up_due
+    else:
+        new_due = follow_up_date(follow_up, now.date())
+    db.add(BusinessActivityVersion(activity_id=row.id, old=_snapshot_of(row), replaced_at=now, by_id=me))
+    changed_outcome = new_outcome != (row.outcome or "")
+    row.outcome, row.spoke_to, row.note = new_outcome, new_spoke if row.kind in ("visit", "call") else "", CR.clean_wording(new_note, NOTE_MAX)
+    row.occurred_at, row.edited_at = new_when, now
+    if new_due != row.follow_up_due:
+        row.follow_up_due, row.follow_up_done_at = new_due, None
+    await audit.record(db, "activity.edited", target=row.business_id, detail={"activity": row.id, "outcome": new_outcome}, actor_id=me,
+                       actor_name=by_name)
+    if changed_outcome and new_outcome in ("do_not_contact", "ceased_trading", "wrong_number"):
+        biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == row.business_id))).scalars().first()
+        if biz is not None:
+            if new_outcome == "wrong_number":
+                await block_wrong_number(db, biz, by_id=me, by_name=by_name)
+            else:
+                await mark_dnc(db, biz, reason=CR.DNC if new_outcome == "do_not_contact" else CEASED, by_id=me, by_name=by_name)
+    await db.flush()
+    return row
+
+
+async def delete_activity(db, activity_id: str, *, me: str, by_name: str, now: Optional[datetime] = None) -> BusinessActivity:
+    """Your own entry, within 24 hours: hidden from lists and counts (deleted_at), never removed. A do-not-contact it caused stays: only an
+    administrator lifts one."""
+    from app.services import audit
+
+    now = now or datetime.utcnow()
+    row = await own_entry(db, activity_id, me, now)
+    row.deleted_at = now
+    await audit.record(db, "activity.deleted", target=row.business_id, detail={"activity": row.id, "kind": row.kind, "outcome": row.outcome or ""},
+                       actor_id=me, actor_name=by_name)
     await db.flush()
     return row
 

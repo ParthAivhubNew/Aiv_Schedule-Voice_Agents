@@ -496,6 +496,9 @@ export const api = {
   territoryPermission: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/permissions${forQ}`, { method: 'POST', body }),
   territoryActivity: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/activities${forQ}`, { method: 'POST', body }),
   territoryDoNotContact: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/do-not-contact${forQ}`, { method: 'POST', body }),
+  // Your own entry, within 24 hours (plan 17, C7).
+  territoryEditActivity: (activityId, body) => apiRequest(`/territory/activities/${encodeURIComponent(activityId)}`, { method: 'PATCH', body }),
+  territoryDeleteActivity: (activityId) => apiRequest(`/territory/activities/${encodeURIComponent(activityId)}`, { method: 'DELETE' }),
   // Per-person data access (admins only)
   getDataAccess: () => apiRequest('/org/data-access'),
   getPlatformProvided: () => apiRequest('/connections/platform-provided'),

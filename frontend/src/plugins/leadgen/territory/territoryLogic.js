@@ -209,6 +209,20 @@ export function activityBody({ kind, outcome, spokeTo, note, when, followUp, fol
   return body;
 }
 
+// The sheet's starting values when changing an entry already saved (plan 17, C7).
+export function sheetStart(editing, now = Date.now()) {
+  if (!editing) return { when: localInput(now), spokeTo: "", outcome: "", note: "", followUp: "none", followDate: "" };
+  const t = Date.parse(editing.at);
+  return { when: localInput(Number.isNaN(t) ? now : t), spokeTo: editing.spoke_to || "", outcome: editing.outcome || "", note: editing.note || "",
+    followUp: editing.follow_up_due && !editing.follow_up_done ? "date" : "none", followDate: editing.follow_up_done ? "" : editing.follow_up_due || "" };
+}
+
+// What a change sends: the same fields as a new entry, without its id.
+export function editBody(args) {
+  const { kind: _k, client_id: _c, email_permission: _e, ...rest } = activityBody(args);
+  return rest;
+}
+
 export function newClientId() {
   const c = globalThis.crypto;
   const hex = c && c.randomUUID ? c.randomUUID().replace(/-/g, "") : `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;

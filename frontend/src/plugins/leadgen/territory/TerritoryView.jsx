@@ -307,9 +307,11 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
       ) : null}
 
       <TerritoryPanel businessId={openId} forId={isAdmin ? forId : ""} canEdit={canEdit} onClose={() => setOpenId("")} onChanged={refresh} toast={toast}
-        fresh={fresh} onAction={onAction} />
+        fresh={fresh} onAction={onAction}
+        onEdit={(a, target) => setSheet({ target, kind: a.kind, editing: a, forQ })} />
       {sheet ? (
-        <OutcomeSheet key={`${sheet.target.id}:${sheet.kind}:${sheet.startedAt || 0}`} target={sheet.target} kind={sheet.kind} startedAt={sheet.startedAt}
+        <OutcomeSheet key={`${sheet.target.id}:${sheet.kind}:${sheet.startedAt || 0}:${sheet.editing?.id || ""}`} target={sheet.target} kind={sheet.kind}
+          startedAt={sheet.startedAt} editing={sheet.editing}
           choices={data} forQ={sheet.forQ ?? forQ} onSaved={saved} onClose={() => setSheet(null)} />
       ) : null}
     </div>
