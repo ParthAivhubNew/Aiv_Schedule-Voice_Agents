@@ -533,3 +533,27 @@ async def test_they_said_yes_to_email_on_the_outcome_sheet(db):
         out = (await log(c, "b2", kind="visit", outcome="interested", email_permission={"granted": True, "email": "sam@samsplumbing.co.uk"})).json()
         assert out["channels"]["email"]["state"] == "yes"
         assert out["permissions"][0]["method"] == "visit" and "Test Org" in out["permissions"][0]["wording"]
+
+
+# -- plan 17, C6: a call against the rules is kept and flagged (D3) ----------------------------------------------------------
+async def test_a_call_to_a_tps_number_is_kept_flagged_and_shown_to_admins(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        r = await log(c, "b2", kind="call", outcome="interested", spoke_to="owner")  # Sam is a sole trader on TPS
+        assert r.status_code == 200, r.text
+        assert r.json()["saved"]["flag"] == "Number is on TPS"
+        assert r.json()["message"] == "Logged. This number is on TPS, so your administrator will see this call."
+        ok = (await log(c, "b1", kind="call", outcome="interested")).json()  # a company, number clear: allowed
+        assert ok["saved"]["flag"] == "" and ok["message"] == "Logged."
+        # A "do not contact" outcome blocks calls only after the call: the call itself was allowed.
+        assert (await log(c, "b1", kind="call", outcome="do_not_contact")).json()["saved"]["flag"] == ""
+        mine = await page(c)
+        assert "flagged" not in mine["counts"]  # advisors don't get the administrators' filter
+        assert (await page(c, tile="flagged"))["tile"] == "all"
+    async with client(w["adm"]) as c:
+        out = await page(c, **{"for": w["u1"].id})
+        assert out["counts"]["flagged"] == 1
+        assert [r["id"] for r in (await page(c, tile="flagged", **{"for": w["u1"].id}))["rows"]] == ["b2"]
+    with org_scope(ORG):
+        assert "activity.flagged" in set((await db.execute(select(AuditLog.action))).scalars().all())
+        assert len((await db.execute(select(BusinessActivity))).scalars().all()) == 3  # nothing refused

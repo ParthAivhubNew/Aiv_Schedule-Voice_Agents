@@ -1,6 +1,6 @@
 """My territory: the businesses in an advisor's postcode districts, and what they may do about each one.
 
-GET  /territory                                   tile counts and one page of businesses (?tile=all|call|email|visit|follow_up &q= &page= &for=)
+GET  /territory                                   tile counts and one page of businesses (?tile=all|call|email|visit|follow_up|flagged &q= &page= &for=)
 GET  /territory/people                            admins: the advisors who have a territory
 GET  /territory/business/{id}                     the side panel: channels with reasons, contact details only for allowed channels
 POST /territory/business/{id}/google              read Google's number live (never stored) and decide the call on it
@@ -99,7 +99,7 @@ async def listing(request: Request, tile: str = "all", q: str = "", page: int = 
     ctx = _ctx(request)
     terr = await _territory(db, ctx, request.query_params.get("for", ""))
     out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size, owner=terr["operator_id"],
-                          viewer=str(ctx.get("operator_id") or ""))
+                          viewer=str(ctx.get("operator_id") or ""), checks=bool(ctx.get("is_admin")))
     out["wording"] = {"email": CR.default_wording("email", await _org_name(db, ctx["org_id"]))}  # the sheet's "They said yes to email"
     return {**out, "person": {"id": terr["operator_id"], "name": terr["name"], "own": terr["own"]}}
 

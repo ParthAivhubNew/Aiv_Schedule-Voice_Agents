@@ -16,12 +16,15 @@ export const TILES = [
   { id: "email", label: "Can email now", tip: "A company, or a sole trader or partnership who gave permission" },
   { id: "visit", label: "Visit or post first", tip: "No call or email allowed yet, but a visit or a letter is" },
   { id: "follow_up", label: "Follow-ups due", tip: "Your follow-ups due today or earlier, oldest first. Logging anything on the business closes it." },
+  { id: "flagged", label: "Calls to check", tip: "Calls logged when the rules said not to call (TPS, CTPS, do not contact, or no recent check). Kept, never refused.", only: true },
 ];
 
-const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber, follow_up: C.amber };
+const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber, follow_up: C.amber, flagged: C.dangerInk };
 
+// "Calls to check" only comes in the counts for administrators (plan 17, C6), so it only shows for them.
 export function tileCards(counts) {
-  return TILES.map((t) => ({ ...t, tone: TILE_TONES[t.id], count: Number((counts || {})[t.id] || 0) }));
+  const c = counts || {};
+  return TILES.filter((t) => !t.only || t.id in c).map(({ only: _only, ...t }) => ({ ...t, tone: TILE_TONES[t.id], count: Number(c[t.id] || 0) }));
 }
 
 // The pill for one channel: ✓ green allowed, ? amber ask first, struck-through grey not allowed. Google: read live when opened.
@@ -160,7 +163,7 @@ export function historyLine(a, now = Date.now()) {
   if (!a) return "";
   const head = a.kind === "note" ? `Note ${ago(a.at, now)}${a.by_name ? ` by ${a.by_name}` : ""}` : lastLine(a, now);
   const due = a.follow_up_due && !a.follow_up_done ? `follow up ${new Date(`${a.follow_up_due}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : "";
-  return [head, a.outcome_label, due].filter(Boolean).join(" · ");
+  return [head, a.outcome_label, due, a.flag ? `To check: ${a.flag}` : ""].filter(Boolean).join(" · ");
 }
 
 // Which of the four buttons a business gets. Call only when the server says a call is allowed now (it then holds a number we may dial, or

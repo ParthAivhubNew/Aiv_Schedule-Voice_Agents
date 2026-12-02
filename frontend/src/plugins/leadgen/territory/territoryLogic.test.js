@@ -131,4 +131,10 @@ describe("My territory page logic", () => {
       .toEqual({ granted: true, email: "sam@x.co.uk", wording: "Yes" });
     expect(sheetProblem({ kind: "visit", outcome: "interested", emailYes: true, email: "nope" })).toBe("Give the email address they said yes for.");
   });
+  it("shows Calls to check only when the server counted them, and the flag in the history (plan 17, C6)", () => {
+    expect(tileCards({ all: 1 }).map((c) => c.id)).not.toContain("flagged");
+    expect(tileCards({ all: 1, flagged: 2 }).find((c) => c.id === "flagged")).toMatchObject({ label: "Calls to check", count: 2 });
+    expect(historyLine({ kind: "call", at: "2026-12-04T09:00:00Z", by_name: "Sam", outcome_label: "Spoke: interested", flag: "Number is on TPS" },
+      Date.parse("2026-12-04T12:00:00Z"))).toBe("Called today by Sam · Spoke: interested · To check: Number is on TPS");
+  });
 });

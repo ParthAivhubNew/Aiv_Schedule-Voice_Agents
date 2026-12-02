@@ -82,8 +82,8 @@ STATUS_OF = {"interested": "Interested", "not_now": "Not now", "joined": "Joined
 STATUS_CODE = {"interested": "interested", "not_now": "not_now", "joined": "joined", "do_not_contact": "do_not_contact", "ceased_trading": "ended"}
 NEW_STATUS = {"code": "new", "label": "New"}
 CONTACTED = {"code": "contacted", "label": "Contacted"}
-TILES = CR.TILES + ("follow_up",)
-RECENT_DAYS = 30  # plan 17, C4: "Another advisor called 3 days ago" shows for this long  # plan 17, C3: "Follow-ups due" beside the four channel tiles
+TILES = CR.TILES + ("follow_up", "flagged")  # plan 17: "Follow-ups due" (C3); "Calls to check" (C6, administrators only)
+RECENT_DAYS = 30  # plan 17, C4: "Another advisor called 3 days ago" shows for this long
 FOLLOW_UPS = {"3d": 3, "1w": 7, "2w": 14}
 BACKDATE_DAYS = 30
 NOTE_MAX = 1000
@@ -615,7 +615,7 @@ def lead_status(acts: Sequence[BusinessActivity]) -> Dict[str, str]:
 
 
 def no_activity() -> Dict[str, Any]:
-    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}, "recent": {}}
+    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}, "recent": {}, "flagged_by": set()}
 
 
 def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any]]:
@@ -637,7 +637,9 @@ def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any
         for a in acts:
             if a.kind != "note" and when_of(a) >= since and (a.by_id or "") not in recent:
                 recent[a.by_id or ""] = {"by_name": a.by_name or "", "kind": a.kind, "at": _iso(when_of(a))}
-        out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts), "follow_ups": follow_ups, "recent": recent}
+        flagged_by = {a.by_id or "" for a in acts if a.kind == "call" and a.flag}
+        out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts), "follow_ups": follow_ups, "recent": recent,
+                       "flagged_by": flagged_by}
     return out
 
 
@@ -747,17 +749,17 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
     return out
 
 
-async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", today: Optional[date] = None) -> Dict[str, Any]:
+async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", today: Optional[date] = None, checks: bool = False) -> Dict[str, Any]:
     """Every business of the snapshot decided once: its order (those you can act on first, best fit first, do-not-contact last), the tiles it
     counts in, and the tile counts. "Follow-ups due" holds the businesses where the territory's owner has an open follow-up due today or
     earlier, oldest first. Kept for LIST_TTL seconds per snapshot and owner when there is no search; cleared by forget() after any action."""
     today = today or datetime.utcnow().date()
-    key = (org, f"{snap_id}:{owner}:{today.isoformat()}")
+    key = (org, f"{snap_id}:{owner}:{today.isoformat()}:{int(checks)}")
     hit = _LISTS.get(key) if not q else None
     if hit and time.monotonic() - hit[0] < LIST_TTL:
         return hit[1]
     decided = []
-    counts = {t: 0 for t in TILES}
+    counts = {t: 0 for t in TILES if checks or t != "flagged"}
     tiles: Dict[str, set] = {}
     due: Dict[str, date] = {}
     for f, o in await snapshot_rows(db, org, snap_id, q):
@@ -767,6 +769,8 @@ async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", 
         if when and when <= today:
             ts.add("follow_up")
             due[f["id"]] = when
+        if checks and owner and owner in (o.get("flagged_by") or ()):
+            ts.add("flagged")
         for t in ts:
             counts[t] += 1
         tiles[f["id"]] = ts
@@ -830,12 +834,12 @@ async def new_page(db, org: str, districts: Sequence[str], page: int = 1, size: 
 
 
 async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", q: str = "", page: int = 1, size: int = PAGE,
-                  owner: str = "", viewer: str = "") -> Dict[str, Any]:
+                  owner: str = "", viewer: str = "", checks: bool = False) -> Dict[str, Any]:
     """The territory page: tile counts (they always match the list behind them), one page of rows, and whether the territory was cut. While a
     territory's first snapshot is built, `building` is true and there are no rows yet; the page asks again."""
     from app.services import icp as ICP
 
-    tile = tile if tile in TILES else "all"
+    tile = tile if tile in TILES and (checks or tile != "flagged") else "all"
     size = max(1, min(int(size or PAGE), 200))
     page = max(1, int(page or 1))
     s = await snapshot_for(db, org, districts)
@@ -844,7 +848,7 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
             **choices()}
     if snap is None:
         return {**base, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [], "built_at": None, "new_in_area": None}
-    worked = await _worked_out(db, org, snap.id, q, owner=owner)
+    worked = await _worked_out(db, org, snap.id, q, owner=owner, checks=checks)
     order = worked["due_order"] if tile == "follow_up" else [i for i in worked["order"] if tile in worked["tiles"][i]]
     page_ids = order[(page - 1) * size: page * size]
     # The page itself is read fresh, so what is shown is always exact even inside the reuse window.
@@ -1114,6 +1118,7 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
             return same
     now = now or datetime.utcnow()
     when = parse_when(occurred_at, now)
+    flag = await call_flag(db, biz) if kind == "call" else ""
     # C3: anything new this advisor logs on the business closes their open follow-ups on it (the new entry's own follow-up stays open).
     await db.execute(update(BusinessActivity).where(BusinessActivity.business_id == biz.id, BusinessActivity.by_id == by_id,
                                                     BusinessActivity.follow_up_due.isnot(None), BusinessActivity.follow_up_done_at.is_(None))
@@ -1121,8 +1126,11 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
     row = BusinessActivity(id=f"act_{uuid.uuid4().hex[:16]}", business_id=biz.id, kind=kind, note=CR.clean_wording(note, NOTE_MAX),
                            by_id=by_id, by_name=by_name, at=now, occurred_at=when, outcome=outcome,
                            spoke_to=spoke_to if kind in ("visit", "call") else "", follow_up_due=follow_up_date(follow_up, now.date()),
-                           client_id=client_id or None, created_offline=bool(created_offline))
+                           client_id=client_id or None, created_offline=bool(created_offline), flag=flag)
     db.add(row)
+    if flag:  # D3: a call that happened is never refused; it is kept and the administrators see it
+        await audit.record(db, "activity.flagged", target=biz.id, detail={"kind": kind, "why": flag, "business": biz.name}, actor_id=by_id,
+                           actor_name=by_name)
     await audit.record(db, "activity.logged", target=biz.id, detail={"kind": kind, "outcome": outcome, "business": biz.name},
                        actor_id=by_id, actor_name=by_name)
     if outcome == "do_not_contact":
@@ -1146,9 +1154,29 @@ async def saved_by_client_id(db, client_id: str) -> Optional[Dict[str, Any]]:
     return activity_dict(row) if row else None
 
 
+FLAG_WORDS = {CR.ON_TPS: "This number is on TPS", CR.ON_CTPS: "This number is on CTPS", CR.DNC: "This business asked not to be contacted",
+              CR.CHECK_TPS: "This number hasn't been checked against TPS/CTPS in the last 28 days",
+              CR.NO_PHONE: "We hold no number for this business"}
+
+
 def saved_message(saved: Optional[Dict[str, Any]]) -> str:
-    """The plain line the advisor reads after saving."""
-    return "Logged." if saved else ""
+    """The plain line the advisor reads after saving: for a flagged call, why the administrator will see it (plan 17, C6)."""
+    if not saved:
+        return ""
+    if saved.get("flag"):
+        return f"Logged. {FLAG_WORDS.get(saved['flag'], 'This call was against the contact rules')}, so your administrator will see this call."
+    return "Logged."
+
+
+async def call_flag(db, biz: BusinessRecord) -> str:
+    """"" when a call to this business is allowed now; otherwise the reason (TPS, CTPS, do not contact, no fresh check). Worked out before the
+    entry's own outcome is applied. A business whose only number is Google's is not flagged: Google's number is only handed over to dial when
+    the call is allowed, and it is never stored to check again."""
+    f, o = await facts_for(db, biz)
+    call = decide_one(f, o)["call"]
+    if call["state"] in (CR.YES, CR.GOOGLE):
+        return ""
+    return call["reason"][:200]
 
 
 async def block_wrong_number(db, biz: BusinessRecord, *, by_id: str, by_name: str) -> DoNotContact:
