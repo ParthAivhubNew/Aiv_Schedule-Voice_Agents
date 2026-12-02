@@ -40,6 +40,7 @@ UNSUBSCRIBED = "Unsubscribed from email"
 WITHDREW_EMAIL = "Withdrew email permission"
 CALL_PERMISSION = "They gave permission to call"
 EMAIL_PERMISSION = "They gave permission to email"
+SOFT_OPT_IN = "Soft opt-in: an existing or past customer, or they asked about a similar service"
 CORPORATE_EMAIL = "A company: emails carry an unsubscribe link"
 CORPORATE_CALL = "A company, and the number is not on CTPS"
 PERSON_CALL = "Not on TPS"
@@ -168,7 +169,7 @@ def _email(facts: Dict[str, Any], dnc: bool) -> Dict[str, Any]:
     if facts.get("corporate"):
         return _one(YES, CORPORATE_EMAIL)
     if last is not None and last.get("granted"):
-        return _one(YES, EMAIL_PERMISSION)
+        return _one(YES, SOFT_OPT_IN if last.get("method") == "soft_opt_in" else EMAIL_PERMISSION)
     return _one(ASK, ASK_FIRST.get(str(facts.get("kind") or ""), ASK_FIRST["unknown"]), action="record_permission")
 
 
@@ -217,7 +218,10 @@ DEFAULT_WORDING = {
     "call": "I'm happy for {org} to phone me about membership.",
 }
 WORDING_VERSION = "territory-v1"
-METHODS = ("visit", "call", "form")
+METHODS = ("visit", "call", "form", "soft_opt_in")
+# The soft opt-in (PECR reg. 22(3)): a sole trader or partnership may be emailed without separate consent when they are an existing or lapsed
+# customer, or enquired about a similar service, as long as every message offers an opt-out. Email only; recorded with its basis and date.
+SOFT_BASES = {"existing_customer": "Existing customer", "lapsed_customer": "Past (lapsed) customer", "similar_enquiry": "Asked about a similar service"}
 
 
 def default_wording(channel: str, org_name: str = "") -> str:
@@ -227,4 +231,5 @@ def default_wording(channel: str, org_name: str = "") -> str:
 def permission_view(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not row:
         return None
-    return {k: row.get(k) for k in ("id", "channel", "granted", "method", "wording", "wording_version", "person_name", "by_name", "at", "email")}
+    return {k: row.get(k) for k in ("id", "channel", "granted", "method", "wording", "wording_version", "person_name", "by_name", "at", "email", "basis",
+                                     "basis_on")}

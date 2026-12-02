@@ -1784,6 +1784,8 @@ class ContactPermission(Base):
     by_name = Column(String, default="")
     at = Column(DateTime, default=datetime.utcnow, index=True)
     email = Column(String, default="")  # the address an email permission covers (plan 17, C5): the business's own data, so it may be exported
+    basis = Column(String, default="")  # soft opt-in only (C8): existing_customer | lapsed_customer | similar_enquiry
+    basis_on = Column(Date, nullable=True)  # soft opt-in only: when they became a customer, lapsed, or enquired
 
 
 class TerritorySnapshot(Base):

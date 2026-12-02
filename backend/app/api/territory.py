@@ -188,6 +188,8 @@ class PermissionBody(BaseModel):
     wording: str = ""
     person_name: str = ""
     email: str = ""  # the address an email permission covers; required when granted
+    basis: str = ""  # method soft_opt_in only: existing_customer | lapsed_customer | similar_enquiry
+    basis_on: str = ""  # method soft_opt_in only: YYYY-MM-DD
 
 
 @router.post("/business/{business_id}/permissions")
@@ -196,7 +198,7 @@ async def permissions(business_id: str, body: PermissionBody, request: Request, 
     terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
     try:
         await T.record_permission(db, biz, channel=body.channel, granted=body.granted, method=body.method, wording=body.wording,
-                                  person_name=body.person_name, email=body.email, **_who(ctx))
+                                  person_name=body.person_name, email=body.email, basis=body.basis, basis_on=body.basis_on, **_who(ctx))
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
     await db.commit()

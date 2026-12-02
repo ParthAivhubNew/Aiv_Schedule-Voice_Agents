@@ -579,6 +579,7 @@ def with_given_email(f: Dict[str, Any], o: Dict[str, Any]) -> Dict[str, Any]:
 
 def permission_dict(r: ContactPermission) -> Dict[str, Any]:
     return {"id": r.id, "channel": r.channel, "granted": bool(r.granted), "method": r.method or "", "wording": r.wording or "", "email": r.email or "",
+            "basis": r.basis or "", "basis_on": r.basis_on.isoformat() if r.basis_on else "",
             "wording_version": r.wording_version or "", "person_name": r.person_name or "", "by_name": r.by_name or "",
             "at": r.at.isoformat() + "Z" if r.at else ""}
 
@@ -970,7 +971,7 @@ def clean_given_email(value: Any) -> str:
 
 
 async def record_permission(db, biz: BusinessRecord, *, channel: str, granted: bool, method: str, wording: str, person_name: str,
-                            by_id: str, by_name: str, email: str = "") -> ContactPermission:
+                            by_id: str, by_name: str, email: str = "", basis: str = "", basis_on: Any = None) -> ContactPermission:
     """A new permission row (a withdrawal is a new row too). An email permission that is granted names the address it covers (plan 17, C5):
     that address becomes the business's email in this organisation, "From the business itself", and may be exported or sent to Salesforce
     (it is the business's own data). It is mirrored where email campaigns already look: a saved company for this business gets the consent
@@ -984,6 +985,16 @@ async def record_permission(db, biz: BusinessRecord, *, channel: str, granted: b
         raise TerritoryProblem(400, "Permission is for email or phone.")
     if method not in CR.METHODS:
         raise TerritoryProblem(400, "Say how they gave it: on a visit, on a call or on a form.")
+    soft_on = None
+    if method == "soft_opt_in":  # C8: email only, with its basis and date; the basis is the words kept
+        if channel != "email" or not granted:
+            raise TerritoryProblem(400, "The soft opt-in is for email only.")
+        if basis not in CR.SOFT_BASES:
+            raise TerritoryProblem(400, "Say why the soft opt-in applies: an existing or past customer, or an enquiry about a similar service.")
+        soft_on = _iso_day(basis_on)
+        if soft_on is None or soft_on > datetime.utcnow().date():
+            raise TerritoryProblem(400, "Give the date they became a customer, lapsed or enquired.")
+        wording = wording or f"{CR.SOFT_BASES[basis]} since {soft_on.isoformat()}. Every email offers an opt-out."
     words = CR.clean_wording(wording)
     if granted and not words:
         raise TerritoryProblem(400, "Write down the words they agreed to.")
@@ -998,7 +1009,8 @@ async def record_permission(db, biz: BusinessRecord, *, channel: str, granted: b
         earlier = last or ""
     row = ContactPermission(id=f"perm_{uuid.uuid4().hex[:16]}", business_id=biz.id, channel=channel, granted=bool(granted), method=method,
                             wording=words, wording_version=CR.WORDING_VERSION if granted else "", person_name=CR.clean_wording(person_name, 200),
-                            by_id=by_id, by_name=by_name, at=datetime.utcnow(), email=address if granted else "")
+                            by_id=by_id, by_name=by_name, at=datetime.utcnow(), email=address if granted else "",
+                            basis=basis if soft_on else "", basis_on=soft_on)
     db.add(row)
     if channel == "email":
         accounts = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id))).scalars().all()
@@ -1019,7 +1031,7 @@ async def record_permission(db, biz: BusinessRecord, *, channel: str, granted: b
                 except Exception as err:  # the withdrawal itself is saved; the mirror is a convenience
                     logger.warning(f"[territory] suppression mirror failed: {type(err).__name__}")
     await audit.record(db, "permission.recorded" if granted else "permission.withdrawn", target=biz.id,
-                       detail={"channel": channel, "method": method, "business": biz.name, "version": row.wording_version},
+                       detail={"channel": channel, "method": method, "business": biz.name, "version": row.wording_version, "basis": row.basis or ""},
                        actor_id=by_id, actor_name=by_name)
     await db.flush()
     return row

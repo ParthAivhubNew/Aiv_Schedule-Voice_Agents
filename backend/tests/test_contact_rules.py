@@ -146,3 +146,17 @@ def test_the_company_websites_number_is_used_when_the_record_has_none():
 def test_a_stored_place_id_means_google_may_list_a_number():
     c = T.pick_contacts("", "", {"google_places:ChIJabc123": {"place_id": "ChIJabc123"}})
     assert c["google_phone"] is True and c["place_id"] == "ChIJabc123"
+
+
+# -- plan 17 ------------------------------------------------------------------------------------------------------------
+def test_a_soft_opt_in_allows_email_to_a_sole_trader_and_says_why():
+    soft = {"channel": "email", "granted": True, "method": "soft_opt_in", "at": "2026-12-01T10:00:00Z"}
+    ch = CR.decide(facts("sole_trader", permissions={"email": soft}))
+    assert ch["email"] == {"state": "yes", "reason": CR.SOFT_OPT_IN}
+    assert CR.decide(facts("sole_trader", permissions={"email": soft}, email_blocked=True))["email"]["state"] == "no"  # an unsubscribe still wins
+    assert "soft_opt_in" in CR.METHODS
+
+
+def test_a_sole_trader_with_no_address_may_give_one_with_their_permission():
+    assert CR.decide(facts("sole_trader", email=""))["email"] == {"state": "no", "reason": CR.NO_EMAIL, "action": "record_permission"}
+    assert CR.decide(facts("company", email=""))["email"] == {"state": "no", "reason": CR.NO_EMAIL}

@@ -76,7 +76,16 @@ export const METHODS = [
   { id: "visit", label: "On a visit" },
   { id: "call", label: "On a call" },
   { id: "form", label: "On a form" },
+  { id: "soft_opt_in", label: "Soft opt-in", email: true },
 ];
+
+// Plan 17, C8: the soft opt-in, for email only. Recorded with why it applies and since when; every email offers an opt-out.
+export const SOFT_BASES = [
+  { id: "existing_customer", label: "Existing customer" },
+  { id: "lapsed_customer", label: "Past (lapsed) customer" },
+  { id: "similar_enquiry", label: "Asked about a similar service" },
+];
+export const methodsFor = (channel, granted) => METHODS.filter((m) => !m.email || (channel === "email" && granted));
 
 export const PERMISSION_WORDS = { email: "email", call: "phone calls" };
 
@@ -86,6 +95,10 @@ export function permissionLine(p) {
   const who = p.person_name ? ` (${p.person_name})` : "";
   const by = p.by_name ? `, recorded by ${p.by_name}` : "";
   const when = p.at ? ` on ${new Date(p.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
+  if (p.method === "soft_opt_in") {
+    const basis = (SOFT_BASES.find((b) => b.id === p.basis) || {}).label || "";
+    return `Soft opt-in for ${what}${basis ? ` (${basis.toLowerCase()}${p.basis_on ? ` since ${p.basis_on}` : ""})` : ""}${by}${when}`;
+  }
   return `${p.granted ? "Said yes to" : "Withdrew"} ${what}${who}${how ? `, ${how.toLowerCase()}` : ""}${by}${when}`;
 }
 

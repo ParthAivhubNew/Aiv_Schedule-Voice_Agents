@@ -601,3 +601,22 @@ async def test_an_advisor_edits_or_deletes_only_their_own_entry_within_a_day_and
 
 def test_the_versions_table_is_row_level_secured():
     assert "business_activity_versions" in TENANT_TABLES
+
+
+# -- plan 17, C8: the soft opt-in ---------------------------------------------------------------------------------------------
+async def test_a_soft_opt_in_lets_a_sole_trader_be_emailed_like_a_permission(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        base = {"channel": "email", "method": "soft_opt_in", "email": "sam@samsplumbing.co.uk"}
+        assert (await c.post("/api/territory/business/b2/permissions", json={**base, "basis": "friend"})).status_code == 400
+        assert (await c.post("/api/territory/business/b2/permissions", json={**base, "basis": "lapsed_customer"})).status_code == 400  # no date
+        assert (await c.post("/api/territory/business/b2/permissions", json={**base, "channel": "call", "basis": "lapsed_customer",
+                                                                           "basis_on": "2025-06-01"})).status_code == 400  # email only
+        r = await c.post("/api/territory/business/b2/permissions", json={**base, "basis": "lapsed_customer", "basis_on": "2025-06-01"})
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["channels"]["email"]["state"] == "yes" and out["channels"]["email"]["reason"].startswith("Soft opt-in")
+        p = out["permissions"][0]
+        assert p["method"] == "soft_opt_in" and p["basis"] == "lapsed_customer" and p["basis_on"] == "2025-06-01"
+        assert "Past (lapsed) customer since 2025-06-01" in p["wording"]
+        assert out["channels"]["call"]["reason"] == "Number is on TPS"  # never a call permission

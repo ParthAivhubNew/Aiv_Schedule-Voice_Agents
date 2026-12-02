@@ -4,7 +4,7 @@ import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { Drawer } from "../FindLeadsParts";
 import { announceCreditsChanged } from "../CreditsChip";
-import { CHANNELS, METHODS, PERMISSION_WORDS, errorText, forParam, historyLine, permissionLine, pillOf, recentLine } from "./territoryLogic";
+import { CHANNELS, PERMISSION_WORDS, SOFT_BASES, methodsFor, errorText, forParam, historyLine, permissionLine, pillOf, recentLine } from "./territoryLogic";
 import { ActionButtons, StatusChip } from "./OutcomeSheet";
 
 // The side panel of one business: the four channels with their reasons, the phone or email only when that channel is allowed (the server
@@ -36,15 +36,30 @@ function PermissionForm({ channel, granted, wording, busy, onSave, onCancel }) {
   const [person, setPerson] = useState("");
   const [words, setWords] = useState(granted ? wording || "" : "");
   const [email, setEmail] = useState("");
+  const [basis, setBasis] = useState("existing_customer");
+  const [basisOn, setBasisOn] = useState("");
   const needEmail = channel === "email" && granted;
+  const soft = method === "soft_opt_in";
   const what = PERMISSION_WORDS[channel] || channel;
   return (
-    <form style={{ ...box, background: C.surfaceCool }} onSubmit={(e) => { e.preventDefault(); onSave({ channel, granted, method, person_name: person, wording: words, ...(needEmail ? { email: email.trim() } : {}) }); }}>
+    <form style={{ ...box, background: C.surfaceCool }} onSubmit={(e) => { e.preventDefault(); onSave({ channel, granted, method, person_name: person, wording: soft ? "" : words, ...(needEmail ? { email: email.trim() } : {}),
+      ...(soft ? { basis, basis_on: basisOn } : {}) }); }}>
       <div style={{ ...text, fontWeight: 700, fontSize: 13.5 }}>{granted ? `They said yes to ${what}` : `They withdrew ${what}`}</div>
       <label style={muted} htmlFor={`perm-method-${channel}`}>How they said it</label>
       <select id={`perm-method-${channel}`} className="ui-input" value={method} onChange={(e) => setMethod(e.target.value)}>
-        {METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        {methodsFor(channel, granted).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
       </select>
+      {soft ? (
+        <>
+          <label style={muted} htmlFor="perm-basis">Why it applies</label>
+          <select id="perm-basis" className="ui-input" value={basis} onChange={(e) => setBasis(e.target.value)}>
+            {SOFT_BASES.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+          </select>
+          <label style={muted} htmlFor="perm-basis-on">Since when</label>
+          <input id="perm-basis-on" className="ui-input" type="date" value={basisOn} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setBasisOn(e.target.value)} />
+          <div style={muted}>A sole trader who is, or was, a customer, or who asked about a similar service, may be emailed without asking first. Every email offers an opt-out.</div>
+        </>
+      ) : null}
       {needEmail ? (
         <>
           <label style={muted} htmlFor="perm-email">The email address they said yes for</label>
@@ -57,7 +72,7 @@ function PermissionForm({ channel, granted, wording, busy, onSave, onCancel }) {
       <textarea id={`perm-words-${channel}`} className="ui-input" rows={3} value={words} maxLength={1000} onChange={(e) => setWords(e.target.value)} style={{ height: "auto", padding: 8 }} />
       {granted ? <div style={muted}>Saved with the words, how they said it, your name and the time. It can't be edited; a withdrawal is a new record.</div> : null}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button type="submit" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy || (granted && !words.trim()) || (needEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))}>{granted ? "Record permission" : "Record withdrawal"}</button>
+        <button type="submit" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy || (granted && !soft && !words.trim()) || (soft && !basisOn) || (needEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))}>{granted ? "Record permission" : "Record withdrawal"}</button>
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onCancel} disabled={busy}>Cancel</button>
       </div>
     </form>

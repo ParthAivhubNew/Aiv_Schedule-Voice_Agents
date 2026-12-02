@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NEW_MAX, clampNewSize, ago, lastLine, newHeading, newPaging, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards,
-  PENDING_CALL_KEY, actionsFor, canTakeEmailYes, editBody, sheetStart, dueLine, recentLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
+  PENDING_CALL_KEY, methodsFor, actionsFor, canTakeEmailYes, editBody, sheetStart, dueLine, recentLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
 
 const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
@@ -143,5 +143,12 @@ describe("My territory page logic", () => {
     expect(sheetStart(null).followUp).toBe("none");
     const body = editBody({ kind: "visit", outcome: "interested", spokeTo: "owner", note: "x", followUp: "none", clientId: "act_x", emailYes: true, email: "a@b.co" });
     expect(body).toEqual({ outcome: "interested", spoke_to: "owner", note: "x", follow_up: "none" });
+  });
+  it("offers the soft opt-in for an email permission only, and writes it as a sentence (plan 17, C8)", () => {
+    expect(methodsFor("email", true).map((m) => m.id)).toContain("soft_opt_in");
+    expect(methodsFor("call", true).map((m) => m.id)).not.toContain("soft_opt_in");
+    expect(methodsFor("email", false).map((m) => m.id)).not.toContain("soft_opt_in");
+    expect(permissionLine({ channel: "email", granted: true, method: "soft_opt_in", basis: "lapsed_customer", basis_on: "2025-06-01", by_name: "Sam" }))
+      .toBe("Soft opt-in for email (past (lapsed) customer since 2025-06-01), recorded by Sam");
   });
 });

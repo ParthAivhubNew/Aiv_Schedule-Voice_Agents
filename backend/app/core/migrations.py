@@ -1553,6 +1553,13 @@ async def _advisor_activity_outcomes(conn: AsyncConnection) -> None:
     await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_business_activities_org_client ON business_activities (org_id, client_id)"))
 
 
+async def _advisor_soft_opt_in(conn: AsyncConnection) -> None:
+    """C8: a soft opt-in is an email permission recorded with its basis (an existing or lapsed customer, or an enquiry about a similar service)
+    and the date of it."""
+    await conn.execute(text("ALTER TABLE contact_permissions ADD COLUMN IF NOT EXISTS basis VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE contact_permissions ADD COLUMN IF NOT EXISTS basis_on DATE"))
+
+
 # C7's business_activity_versions is a new table: create_all makes it on start and ensure_tenancy secures it (core/tenancy.TENANT_TABLES).
 
 
@@ -1564,6 +1571,7 @@ async def _advisor_permission_email(conn: AsyncConnection) -> None:
 STEPS += [
     ("2026_12_22_advisor_activity_outcomes", _advisor_activity_outcomes),
     ("2026_12_23_advisor_permission_email", _advisor_permission_email),
+    ("2026_12_24_advisor_soft_opt_in", _advisor_soft_opt_in),
 ]
 
 
