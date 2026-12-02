@@ -1,6 +1,6 @@
 """My territory: the businesses in an advisor's postcode districts, and what they may do about each one.
 
-GET  /territory                                   tile counts and one page of businesses (?tile=all|call|email|visit &q= &page= &for=)
+GET  /territory                                   tile counts and one page of businesses (?tile=all|call|email|visit|follow_up &q= &page= &for=)
 GET  /territory/people                            admins: the advisors who have a territory
 GET  /territory/business/{id}                     the side panel: channels with reasons, contact details only for allowed channels
 POST /territory/business/{id}/google              read Google's number live (never stored) and decide the call on it
@@ -98,7 +98,7 @@ async def new_in_area_page(request: Request, page: int = 1, size: int = T.NEW_PA
 async def listing(request: Request, tile: str = "all", q: str = "", page: int = 1, size: int = T.PAGE, db: AsyncSession = Depends(get_db)):
     ctx = _ctx(request)
     terr = await _territory(db, ctx, request.query_params.get("for", ""))
-    out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size)
+    out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size, owner=terr["operator_id"])
     return {**out, "person": {"id": terr["operator_id"], "name": terr["name"], "own": terr["own"]}}
 
 

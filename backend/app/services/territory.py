@@ -82,6 +82,7 @@ STATUS_OF = {"interested": "Interested", "not_now": "Not now", "joined": "Joined
 STATUS_CODE = {"interested": "interested", "not_now": "not_now", "joined": "joined", "do_not_contact": "do_not_contact", "ceased_trading": "ended"}
 NEW_STATUS = {"code": "new", "label": "New"}
 CONTACTED = {"code": "contacted", "label": "Contacted"}
+TILES = CR.TILES + ("follow_up",)  # plan 17, C3: "Follow-ups due" beside the four channel tiles
 FOLLOW_UPS = {"3d": 3, "1w": 7, "2w": 14}
 BACKDATE_DAYS = 30
 NOTE_MAX = 1000
@@ -533,7 +534,7 @@ async def overlays(db, facts: List[Dict[str, Any]]) -> Dict[str, Any]:
             email_blocked = em in suppressed or em in opt_emails
         out[f["id"]] = {"dnc": dnc, "tps": tps_row, "email_blocked": email_blocked,
                         "permissions": CR.latest_permissions(perms.get(f["id"], [])), "history": perms.get(f["id"], []),
-                        **folded.get(f["id"], {"last": None, "status": NEW_STATUS})}
+                        **folded.get(f["id"], no_activity())}
     return out
 
 
@@ -574,16 +575,24 @@ def lead_status(acts: Sequence[BusinessActivity]) -> Dict[str, str]:
     return dict(CONTACTED) if contacted else dict(NEW_STATUS)
 
 
+def no_activity() -> Dict[str, Any]:
+    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}}
+
+
 def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any]]:
-    """{business_id: {last, status}} from one organisation's activities (deleted ones already left out). `last` is the newest visit, call or
-    letter, for "Visited 3 days ago by Sam"."""
+    """{business_id: {last, status, follow_ups}} from one organisation's activities (deleted ones already left out). `last` is the newest visit,
+    call or letter, for "Visited 3 days ago by Sam"; follow_ups is {advisor id: the day their newest open follow-up is due}."""
     by_biz: Dict[str, List[BusinessActivity]] = {}
     for r in sorted(rows, key=when_of, reverse=True):
         by_biz.setdefault(r.business_id, []).append(r)
     out: Dict[str, Dict[str, Any]] = {}
     for biz_id, acts in by_biz.items():
         last = next((a for a in acts if a.kind != "note"), None)
-        out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts)}
+        follow_ups: Dict[str, date] = {}
+        for a in acts:
+            if a.follow_up_due and not a.follow_up_done_at and (a.by_id or "") not in follow_ups:
+                follow_ups[a.by_id or ""] = a.follow_up_due
+        out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts), "follow_ups": follow_ups}
     return out
 
 
@@ -679,29 +688,38 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
             dnc |= (state["email"].get(r.email_norm, set()) | state["domain"].get(r.email_domain or "", set())) & {"email"}
         history = state["perms"].get(r.business_id, [])
         out.append((f, {"dnc": dnc, "tps": tps, "email_blocked": bool(r.suppressed or r.opt_email), "permissions": CR.latest_permissions(history),
-                        "history": history, **state["acts"].get(r.business_id, {"last": None, "status": NEW_STATUS})}))
+                        "history": history, **state["acts"].get(r.business_id, no_activity())}))
     return out
 
 
-async def _worked_out(db, org: str, snap_id: str, q: str = "") -> Dict[str, Any]:
+async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", today: Optional[date] = None) -> Dict[str, Any]:
     """Every business of the snapshot decided once: its order (those you can act on first, best fit first, do-not-contact last), the tiles it
-    counts in, and the tile counts. Kept for LIST_TTL seconds per snapshot when there is no search; cleared by forget() after any action."""
-    key = (org, snap_id)
+    counts in, and the tile counts. "Follow-ups due" holds the businesses where the territory's owner has an open follow-up due today or
+    earlier, oldest first. Kept for LIST_TTL seconds per snapshot and owner when there is no search; cleared by forget() after any action."""
+    today = today or datetime.utcnow().date()
+    key = (org, f"{snap_id}:{owner}:{today.isoformat()}")
     hit = _LISTS.get(key) if not q else None
     if hit and time.monotonic() - hit[0] < LIST_TTL:
         return hit[1]
     decided = []
-    counts = {t: 0 for t in CR.TILES}
+    counts = {t: 0 for t in TILES}
     tiles: Dict[str, set] = {}
+    due: Dict[str, date] = {}
     for f, o in await snapshot_rows(db, org, snap_id, q):
         ch = decide_one(f, o)
         ts = set(CR.tile_of(ch))
+        when = (o.get("follow_ups") or {}).get(owner) if owner else None
+        if when and when <= today:
+            ts.add("follow_up")
+            due[f["id"]] = when
         for t in ts:
             counts[t] += 1
         tiles[f["id"]] = ts
         decided.append((CR.is_dnc(ch), -f["fit_raw"], f["name"].lower(), f["id"]))
     decided.sort()
-    out = {"order": [d[3] for d in decided], "tiles": tiles, "counts": counts}
+    order = [d[3] for d in decided]
+    rank = {i: n for n, i in enumerate(order)}
+    out = {"order": order, "tiles": tiles, "counts": counts, "due_order": sorted(due, key=lambda i: (due[i], rank[i]))}
     if not q:
         if len(_LISTS) >= LIST_MAX:
             _LISTS.pop(min(_LISTS, key=lambda k: _LISTS[k][0]), None)
@@ -756,12 +774,13 @@ async def new_page(db, org: str, districts: Sequence[str], page: int = 1, size: 
     return await new_in_area(db, snap.id, page=page, size=size)
 
 
-async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", q: str = "", page: int = 1, size: int = PAGE) -> Dict[str, Any]:
+async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", q: str = "", page: int = 1, size: int = PAGE,
+                  owner: str = "") -> Dict[str, Any]:
     """The territory page: tile counts (they always match the list behind them), one page of rows, and whether the territory was cut. While a
     territory's first snapshot is built, `building` is true and there are no rows yet; the page asks again."""
     from app.services import icp as ICP
 
-    tile = tile if tile in CR.TILES else "all"
+    tile = tile if tile in TILES else "all"
     size = max(1, min(int(size or PAGE), 200))
     page = max(1, int(page or 1))
     s = await snapshot_for(db, org, districts)
@@ -770,8 +789,8 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
             **choices()}
     if snap is None:
         return {**base, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [], "built_at": None, "new_in_area": None}
-    worked = await _worked_out(db, org, snap.id, q)
-    order = [i for i in worked["order"] if tile in worked["tiles"][i]]
+    worked = await _worked_out(db, org, snap.id, q, owner=owner)
+    order = worked["due_order"] if tile == "follow_up" else [i for i in worked["order"] if tile in worked["tiles"][i]]
     page_ids = order[(page - 1) * size: page * size]
     # The page itself is read fresh, so what is shown is always exact even inside the reuse window.
     fresh = {f["id"]: (f, o) for f, o in await snapshot_rows(db, org, snap.id, ids=page_ids)} if page_ids else {}
@@ -790,14 +809,19 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
     return {**base, "counts": counts, "total": len(rows), "capped": bool(snap.capped), "notice": TOO_BIG.format(n=CAP) if snap.capped else "",
             "fit_on": bool(ctx), "built_at": snap.built_at.isoformat() + "Z" if snap.built_at else None,
             "new_in_area": await new_in_area(db, snap.id) if page == 1 else None,
-            "rows": [row_view(f, ch, o, fits.get(f["id"])) for f, ch, o in chunk]}
+            "rows": [row_view(f, ch, o, fits.get(f["id"]), owner=owner) for f, ch, o in chunk]}
 
 
-def row_view(f: Dict[str, Any], ch: Dict[str, Dict[str, Any]], o: Dict[str, Any], fit: Optional[float] = None) -> Dict[str, Any]:
+def row_view(f: Dict[str, Any], ch: Dict[str, Dict[str, Any]], o: Dict[str, Any], fit: Optional[float] = None, owner: str = "") -> Dict[str, Any]:
     """One row of the list. No phone or email here: the side panel shows them, and only for a channel that is allowed."""
     return {"id": f["id"], "name": f["name"], "kind": f["kind"], "type": f["label"], "postcode": f["postcode"], "district": f["district"],
             "area": f["region"], "fit": fit, "channels": ch, "reason": CR.blocked_line(ch), "dnc": CR.is_dnc(ch), "last": o.get("last"),
-            "status": o.get("status") or NEW_STATUS}
+            "status": o.get("status") or NEW_STATUS, "follow_up_due": _due_of(o, owner)}
+
+
+def _due_of(o: Dict[str, Any], owner: str) -> str:
+    due = (o.get("follow_ups") or {}).get(owner) if owner else None
+    return due.isoformat() if due else ""
 
 
 # -- one business -------------------------------------------------------------------------------------------------------
@@ -999,6 +1023,10 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
             return same
     now = now or datetime.utcnow()
     when = parse_when(occurred_at, now)
+    # C3: anything new this advisor logs on the business closes their open follow-ups on it (the new entry's own follow-up stays open).
+    await db.execute(update(BusinessActivity).where(BusinessActivity.business_id == biz.id, BusinessActivity.by_id == by_id,
+                                                    BusinessActivity.follow_up_due.isnot(None), BusinessActivity.follow_up_done_at.is_(None))
+                     .values(follow_up_done_at=now))
     row = BusinessActivity(id=f"act_{uuid.uuid4().hex[:16]}", business_id=biz.id, kind=kind, note=CR.clean_wording(note, NOTE_MAX),
                            by_id=by_id, by_name=by_name, at=now, occurred_at=when, outcome=outcome,
                            spoke_to=spoke_to if kind in ("visit", "call") else "", follow_up_due=follow_up_date(follow_up, now.date()),

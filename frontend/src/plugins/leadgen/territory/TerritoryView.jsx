@@ -3,7 +3,7 @@ import { MapPin, Search, Sparkles } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
-import { CHANNELS, STALE_LINE, clearPendingCall, errorText, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
+import { CHANNELS, STALE_LINE, clearPendingCall, dueLine, errorText, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
   savePendingCall, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
@@ -44,6 +44,7 @@ function Row({ row, onOpen, canEdit, onAction }) {
         {row.dnc ? <span style={{ display: "block", ...muted, color: C.textInk }}>Asked not to be contacted</span>
           : row.reason ? <span style={{ display: "block", ...muted, color: C.textInk }}>{row.reason}</span> : null}
         {last ? <span style={{ display: "block", ...muted }}>{last}</span> : null}
+        {row.follow_up_due ? <span style={{ display: "block", ...muted, color: C.amber, fontWeight: 600 }}>{dueLine(row.follow_up_due)}</span> : null}
       </span>
       <span className="tr-pills">{CHANNELS.map((c) => <Pill key={c.id} channel={c.id} answer={row.channels?.[c.id]} />)}</span>
       </button>

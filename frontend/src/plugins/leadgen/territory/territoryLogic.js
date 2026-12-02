@@ -15,9 +15,10 @@ export const TILES = [
   { id: "call", label: "Can call now", tip: "A number that passed TPS/CTPS and nothing blocks a call" },
   { id: "email", label: "Can email now", tip: "A company, or a sole trader or partnership who gave permission" },
   { id: "visit", label: "Visit or post first", tip: "No call or email allowed yet, but a visit or a letter is" },
+  { id: "follow_up", label: "Follow-ups due", tip: "Your follow-ups due today or earlier, oldest first. Logging anything on the business closes it." },
 ];
 
-const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber };
+const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber, follow_up: C.amber };
 
 export function tileCards(counts) {
   return TILES.map((t) => ({ ...t, tone: TILE_TONES[t.id], count: Number((counts || {})[t.id] || 0) }));
@@ -234,6 +235,18 @@ export function clearPendingCall(store) {
 }
 
 export const telHref = (number) => `tel:${String(number || "").replace(/[^\d+]/g, "")}`;
+
+// "Follow up due 9 Dec" (or "Follow up overdue since 2 Dec") on a row.
+export function dueLine(due, now = Date.now()) {
+  if (!due) return "";
+  const t = Date.parse(`${due}T00:00:00`);
+  if (Number.isNaN(t)) return "";
+  const day = new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const today = new Date(now); today.setHours(0, 0, 0, 0);
+  if (t < today.getTime()) return `Follow-up overdue since ${day}`;
+  if (t === today.getTime()) return "Follow-up due today";
+  return `Follow-up due ${day}`;
+}
 
 // The status chip on a row and in the panel.
 const STATUS_TONES = { new: "slate", contacted: "info", interested: "success", not_now: "amber", joined: "success", do_not_contact: "slate", ended: "slate" };

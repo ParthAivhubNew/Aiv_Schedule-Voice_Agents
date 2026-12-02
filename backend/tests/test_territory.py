@@ -82,8 +82,8 @@ async def test_an_advisor_sees_their_districts_without_members_and_the_tiles_mat
     async with client(w["t1"]) as c:
         out = await page(c)
         assert names(out) == ["Alpha Ltd", "Gee Ltd", "Sam the Sole Trader"]  # BN2, the member list and the Salesforce match are left out
-        assert out["counts"] == {"all": 3, "call": 1, "email": 1, "visit": 2}
-        for tile in ("all", "call", "email", "visit"):
+        assert out["counts"] == {"all": 3, "call": 1, "email": 1, "visit": 2, "follow_up": 0}
+        for tile in ("all", "call", "email", "visit", "follow_up"):
             assert (await page(c, tile=tile))["total"] == out["counts"][tile]
         rows = {r["name"]: r for r in out["rows"]}
         assert rows["Sam the Sole Trader"]["channels"]["email"]["state"] == "ask"
@@ -428,3 +428,38 @@ async def test_the_panel_offers_the_outcomes_for_each_kind(db):
         codes = {k: [o["code"] for o in v] for k, v in out["outcomes"].items()}
         assert codes["call"] == ["no_answer", "voicemail", "interested", "not_now", "wrong_number", "ceased_trading", "joined", "do_not_contact"]
         assert "voicemail" not in codes["visit"] and codes["letter"] == [] and codes["note"] == []
+
+
+# -- plan 17, C3: follow-ups ------------------------------------------------------------------------------------------------
+async def test_follow_ups_due_have_their_own_tile_oldest_first_and_close_on_the_next_entry(db):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        await log(c, "b1", kind="visit", outcome="not_now", follow_up="3d")
+        await log(c, "b2", kind="note", note="Ring back", follow_up="1w")
+        await log(c, "b4", kind="note", note="Not due yet", follow_up="2w")
+        out = await page(c)
+        assert out["counts"]["follow_up"] == 0  # nothing is due today yet
+        # Move the first two into the past: b2 became due before b1.
+        with org_scope(ORG):
+            today = datetime.utcnow().date()
+            await db.execute(update(BusinessActivity).where(BusinessActivity.business_id == "b1").values(follow_up_due=today))
+            await db.execute(update(BusinessActivity).where(BusinessActivity.business_id == "b2").values(follow_up_due=today - timedelta(days=2)))
+            await db.commit()
+        T.forget()
+        due = await page(c, tile="follow_up")
+        assert [r["id"] for r in due["rows"]] == ["b2", "b1"] and due["counts"]["follow_up"] == 2 == due["total"]
+        assert due["rows"][0]["follow_up_due"] == (today - timedelta(days=2)).isoformat()
+        # Another advisor's follow-ups aren't theirs to do.
+    async with client(w["adm"]) as c:
+        assert (await page(c, **{"for": w["u2"].id}))["counts"]["follow_up"] == 0
+    async with client(w["t1"]) as c:
+        await log(c, "b2", kind="letter")
+        after = await page(c, tile="follow_up")
+        assert [r["id"] for r in after["rows"]] == ["b1"]
+    with org_scope(ORG):
+        old = (await db.execute(select(BusinessActivity).where(BusinessActivity.business_id == "b2", BusinessActivity.kind == "note"))).scalars().one()
+        assert old.follow_up_done_at is not None

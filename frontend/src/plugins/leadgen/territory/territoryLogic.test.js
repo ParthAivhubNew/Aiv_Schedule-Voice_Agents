@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NEW_MAX, clampNewSize, ago, lastLine, newHeading, newPaging, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards,
-  PENDING_CALL_KEY, actionsFor, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
+  PENDING_CALL_KEY, actionsFor, dueLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
 
 const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
@@ -15,7 +15,7 @@ describe("My territory page logic", () => {
 
   it("keeps the four tiles in the note's order with the server's counts", () => {
     const cards = tileCards({ all: 10, call: 3, email: 4, visit: 2 });
-    expect(cards.map((c) => [c.label, c.count])).toEqual([["All businesses", 10], ["Can call now", 3], ["Can email now", 4], ["Visit or post first", 2]]);
+    expect(cards.map((c) => [c.label, c.count])).toEqual([["All businesses", 10], ["Can call now", 3], ["Can email now", 4], ["Visit or post first", 2], ["Follow-ups due", 0]]);
   });
 
   it("says who last touched a business and when", () => {
@@ -107,5 +107,12 @@ describe("My territory page logic", () => {
     expect(historyLine({ kind: "call", at: "2026-12-01T09:00:00Z", by_name: "Sam", outcome_label: "Spoke: interested", follow_up_due: "2026-12-09" }, now))
       .toBe("Called 3 days ago by Sam · Spoke: interested · follow up 9 Dec");
     expect(historyLine({ kind: "note", at: "2026-12-04T09:00:00Z", by_name: "Sam" }, now)).toBe("Note today by Sam");
+  });
+  it("says when a follow-up is due (plan 17, C3)", () => {
+    const now = new Date(2026, 11, 4, 12).getTime();
+    expect(dueLine("2026-12-04", now)).toBe("Follow-up due today");
+    expect(dueLine("2026-12-02", now)).toBe("Follow-up overdue since 2 Dec");
+    expect(dueLine("2026-12-09", now)).toBe("Follow-up due 9 Dec");
+    expect(dueLine("", now)).toBe("");
   });
 });
