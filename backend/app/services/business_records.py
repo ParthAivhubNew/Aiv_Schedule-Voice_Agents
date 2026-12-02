@@ -625,13 +625,18 @@ def _guarded() -> bool:
     return SEARCH_TIMEOUT.get() == SEARCH_TIMEOUTS[0]
 
 
+class _Uncounted(int):
+    """A count that ran out of time: it stands at "more than COUNT_CAP" for the decisions that need a number, and the page says the
+    real total is still to come (total_pending), so the screen takes the summary's figure when it arrives, however small."""
+
+
 async def _search_count(db: AsyncSession, where) -> int:
     """The capped total for a typed search. Counting 10,000 matches of a broad filter took 16 s on live, before the page was even read,
     and a count that ran out failed the whole search: now it has COUNT_SECONDS and then stands at "more than COUNT_CAP"."""
     if not _guarded():
         return await _capped_count(db, where)
     n, done = await _within(db, COUNT_SECONDS, lambda: _capped_count(db, where))
-    return n if done else COUNT_CAP + 1
+    return n if done else _Uncounted(COUNT_CAP + 1)
 
 
 async def _rows(db: AsyncSession, where, order: list, limit: int, offset: int) -> List[Any]:
@@ -1647,7 +1652,7 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
         logger.warning(f"[business_records] slow search {timing} ranked={ranked} sort={sort} filters={f}")
     out = {"rows": list(rows), "total": min(total, COUNT_CAP), "total_capped": total > COUNT_CAP, "filters": f, "ranked": ranked,
            "timing_ms": timing, "broadened": broadened, "sort_used": "register" if register_order else used, "sort_asked": asked,
-           "slow_note": slow_order_note(asked) if register_order else ""}
+           "slow_note": slow_order_note(asked) if register_order else "", "total_pending": isinstance(total, _Uncounted)}
     if stats and ranked:
         out.update(await result_stats(db, where, out["total"]))
     elif stats:

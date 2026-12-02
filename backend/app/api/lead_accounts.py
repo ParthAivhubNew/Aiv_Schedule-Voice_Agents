@@ -775,14 +775,15 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
               "tiers": out.get("tiers"), "saved_total": out.get("saved_total"), "total_all": out.get("total_all"), "ranked": out.get("ranked", True),
               "timing_ms": out.get("timing_ms"), "broadened": broadened or bool(relaxed),
               "broadened_note": relaxed_note or (lead_filters.broadened_note(out["filters"]) if broadened else ""), "relaxed": relaxed, "query_filters": applied,
-              "slow_note": out.get("slow_note", "")}  # a broad search shown in register order: the page is there, with this warning
+              "slow_note": out.get("slow_note", ""), "total_pending": bool(out.get("total_pending"))}  # a broad search shown in register order: the page is there, with this warning
     from app.services import search_towns
 
     guess = search_towns.suggest((body.filters or {}).get("towns") or [])
     if guess and not out.get("total"):  # offered only when the typed town found nothing: "Boston" that found companies is not "Bolton"
         answer["did_you_mean"] = guess  # {"Leds": "Leeds"}: the screen offers the right town
     # An empty answer is never remembered, nor one in register order (a later page may be read in the order asked, and the pages would not agree).
-    if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not understood and cards and not out.get("slow_note"):
+    if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not understood and cards and not out.get("slow_note") \
+            and not out.get("total_pending"):  # nor one whose count ran out: its "10,000+" is a stand-in, not a figure to keep
         await _keep(key, {**answer, "companies": cards}, _BROWSE_TTL if default_on else _PAGE_TTL)
     return await DA.with_notice(db, answer, shown_filters, answer.get("total"))  # access_notice only when a personal area limit hid what was asked for
 

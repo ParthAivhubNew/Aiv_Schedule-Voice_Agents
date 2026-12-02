@@ -74,6 +74,7 @@ async def test_a_count_that_runs_out_of_time_still_shows_the_page_as_more_than_t
     async with _client(token) as c:
         out = await _page(c, limit=25, sort="best")
     assert len(out["companies"]) == 5 and out["total_capped"] is True and not out["slow_note"]
+    assert out["total_pending"] is True  # "10,000+" is a stand-in: the screen takes the summary's real count when it comes
 
 
 @pytest.mark.db

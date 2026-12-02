@@ -424,6 +424,8 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       if (r.tiers) setTiers(r.tiers);
       if (r.saved_total != null) setSavedTotal(r.saved_total);
       if (r.total_all != null) { setTotal(r.total_all); setCapped(false); }
+      // The page's own count ran out of time and stood at "10,000+": the summary's count is the real one, however small.
+      else if (r.total != null && !r.total_capped) { setTotal(r.total); setCapped(false); }
     } catch { /* the page is already there; the extra figures just stay as they were */ }
   };
 
