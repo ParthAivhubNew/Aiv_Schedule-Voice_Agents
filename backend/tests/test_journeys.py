@@ -740,3 +740,28 @@ async def test_journey_call_step_swaps_to_a_task_without_ai_permission(client, d
     assert len(tasks) == 1 and tasks[0]["kind"] == "call_task" and "Check TPS first" in tasks[0]["notes"]
     enr = await _enr(db, j["id"], "ann@client.com")
     assert enr.current_step == 3 and enr.waiting_on == ""  # the journey carried on
+
+
+def test_source_line_names_where_the_email_came_from():
+    from types import SimpleNamespace
+
+    def lead(src, **kw):
+        return SimpleNamespace(name="Acme Ltd", source="scout", source_url="", website=kw.get("website", ""), email=kw.get("email", "info@acme.co.uk"),
+                               field_sources={"email": src} if src else {}, created_at=datetime(2026, 11, 9))
+    assert J.source_sentence(lead("apollo"), None) == "We found the email address for Acme Ltd in a business contacts database on 9 Nov 2026."
+    assert J.source_sentence(lead("google_places"), None) == "We found the email address for Acme Ltd in a public business listing on 9 Nov 2026."
+    assert J.source_sentence(lead("website", website="https://www.acme.co.uk"), None) == \
+        "We found the email address for Acme Ltd on the company's own website (acme.co.uk) on 9 Nov 2026."
+    rec = SimpleNamespace(sources=[{"source_id": "companies_house", "source_type": "api", "confirmed_at": "2026-11-03T10:00:00"}])
+    assert J.source_sentence(lead("register:ch"), rec) == "We found the email address for Acme Ltd on the Companies House register on 3 Nov 2026."
+    # no supplier is ever named to the recipient
+    for src in J._EMAIL_PLACES:
+        text = J.source_sentence(lead(src), None).lower()
+        assert not any(name in text for name in ("apollo", "google", "telnyx", "provero", "tavily", "hunter"))
+    # an imported or typed-in email, or no email at all, keeps the old company-level behaviour
+    assert J.source_sentence(lead("import"), None) == ""
+    assert J.source_sentence(lead("user"), None) == ""
+    assert J.source_sentence(lead("apollo", email=""), None) == ""
+    web = lead("")
+    web.source, web.source_url = "web", "https://www.acme.co.uk/about"
+    assert J.source_sentence(web, None) == "We found Acme Ltd on acme.co.uk on 9 Nov 2026."

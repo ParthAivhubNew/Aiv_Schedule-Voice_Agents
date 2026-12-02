@@ -1466,6 +1466,12 @@ async def _territory_new_dates(conn: AsyncConnection) -> None:
     await conn.execute(text("ALTER TABLE territory_facts ADD COLUMN IF NOT EXISTS new_director_on VARCHAR DEFAULT ''"))
 
 
+async def _business_live_state(conn: AsyncConnection) -> None:
+    """A company that is not on Companies House can still be shown as Live when a check finds several separate signs it is operating now
+    (its own website, a map listing, a verified email, web research). The exclusion rules "Active only" and "Companies House only" accept it."""
+    await conn.execute(text("ALTER TABLE business_records ADD COLUMN IF NOT EXISTS live_state VARCHAR"))
+
+
 STEPS: List[Tuple[str, Step]] = [
     ("2026_10_01_operators_auth_columns", _operators_auth_columns),
     ("2026_10_01_hash_plain_passwords", _hash_plain_passwords),
@@ -1601,6 +1607,7 @@ STEPS += [
     ("2026_12_22_advisor_activity_outcomes", _advisor_activity_outcomes),
     ("2026_12_23_advisor_permission_email", _advisor_permission_email),
     ("2026_12_24_advisor_soft_opt_in", _advisor_soft_opt_in),
+    ("2026_12_22_business_live_state", _business_live_state),
 ]
 
 

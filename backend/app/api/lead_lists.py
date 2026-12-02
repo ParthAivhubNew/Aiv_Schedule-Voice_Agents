@@ -190,21 +190,10 @@ async def _within_areas(db: AsyncSession, lists: List[Dict[str, Any]]) -> Tuple[
 
 
 async def _without_excluded(db: AsyncSession, lists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Companies the organisation's exclusion list leaves out are not part of a list for anyone but an admin. Stored lists are never altered."""
-    from app.services import org_rules
-
-    every = list(dict.fromkeys(i for l in lists for i in l.get("ids", [])))
-    if not every:
-        return lists
-    recs: Dict[str, str] = {}
-    for n in range(0, len(every), CHUNK):
-        for aid, rid in (await db.execute(select(LeadAccount.id, LeadAccount.business_record_id).where(LeadAccount.id.in_(every[n:n + CHUNK]), LeadAccount.business_record_id.isnot(None)))).all():
-            recs[aid] = rid
-    left = await org_rules.excluded_record_ids(db, list(set(recs.values()))) if recs else set()
-    if not left:
-        return lists
-    gone = {a for a, r in recs.items() if r in left}
-    return [{**l, "ids": [i for i in l.get("ids", []) if i not in gone]} for l in lists]
+    """A company is never taken out of a list because an exclusion rule leaves its register record out: it stays, and its row says why (the saved
+    company's `excluded` text). Sending to it is still held by the send checks. This used to remove such companies from the lists, so a list
+    could go from 1 to 0 after Enrich linked a company to a record the rules exclude, with no message."""
+    return lists
 
 
 @router.get("")

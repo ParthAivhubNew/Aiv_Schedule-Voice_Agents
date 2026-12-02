@@ -2203,6 +2203,7 @@ class BusinessRecord(Base):
     fetch_hash = Column(String, default="")  # hash of the last raw fetch; skips reprocessing unchanged content
     fetched_at = Column(DateTime, default=datetime.utcnow)
     last_verified_at = Column(DateTime, nullable=True)
+    live_state = Column(String, nullable=True)  # "live" when a check found enough separate signs it is operating now (company_check.live_evidence); ''/NULL otherwise. Counts as Active / registered for the exclusion rules
     people_checked_at = Column(DateTime, nullable=True)  # when the registry was asked for this company's officers: set even when it had none, so it is not asked again
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

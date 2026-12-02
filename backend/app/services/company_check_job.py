@@ -709,6 +709,8 @@ async def _save_results(batch: List[tuple], snapshot: Optional[Dict[str, Dict[st
             if "web" in (batch_spent.get(acc_id) or {}):
                 result["web_searched"] = True  # the web was searched in this run: what the screen says when nothing came back
                 result["nothing_new"] = searched_nothing
+                if batch_spent[acc_id].get("web"):
+                    cc.add_live_signal(result, "web research")  # the web search found it: one more sign it is operating now
             # The person may have edited the company while it was being checked. What they typed is never overwritten: the check
             # keeps its result about the value it read, noted as such, and anything it would have filled in is offered, not applied.
             was = (snapshot or {}).get(acc_id) or {}
@@ -724,11 +726,42 @@ async def _save_results(batch: List[tuple], snapshot: Optional[Dict[str, Dict[st
                     check_fixes.set_field(acc, fix["field"], fix["to"], fix.get("source") or "check")
                     fix["applied"] = True
             acc.verification = result
-            if result.get("record_id") and not acc.business_record_id:
-                acc.business_record_id = result["record_id"]
+            await _settle_record(db, acc, result)
             outcomes.append(company_outcome(acc, was, result))
         await db.commit()
     return outcomes
+
+
+async def _settle_record(db, acc, result: Dict[str, Any]) -> None:
+    """After a check: link the company to the register's record, mark a record Live when enough signs agree, and say so when the organisation's
+    exclusion rules still leave it out. The link goes to the register record (it has a Companies House number) when the check found one and the
+    company was linked to nothing, or only to a web-search find, which has no status or number and which the rules would leave out."""
+    from app.models.models import BusinessRecord
+    from app.services import business_records as BRS
+    from app.services import org_rules
+    from app.services import tenant_policy as TP
+
+    rid = result.get("record_id")
+    if rid and acc.business_record_id != rid:
+        cur = await db.get(BusinessRecord, acc.business_record_id) if acc.business_record_id else None
+        new = await db.get(BusinessRecord, rid)
+        if cur is None or (not BRS.is_register_record(cur) and BRS.is_register_record(new)):
+            acc.business_record_id = rid
+    rec = await db.get(BusinessRecord, acc.business_record_id) if acc.business_record_id else None
+    if rec is None:
+        return
+    live = result.get("live") or {}
+    if live.get("state") == "live" and not BRS.is_register_record(rec) and (rec.live_state or "") != "live":
+        rec.live_state = "live"  # several separate signs: it counts as Active and as registered for the exclusion rules
+        result["reasons"] = list(result.get("reasons") or []) + ["Looks live, though it is not on Companies House: " + ", ".join(live.get("signals") or [])]
+    try:
+        if await org_rules.excluded_record_ids(db, [rec.id]):
+            why = [text for _, text in org_rules.record_reasons(rec, (await TP.org_effective(db)).org_rules)]
+            note = org_rules.EXCLUDED_PREFIX + (", ".join(why) if why else "its register record does not meet them")
+            result["excluded"] = note
+            result["reasons"] = list(result.get("reasons") or []) + [note]
+    except Exception as err:  # the explanation is a courtesy: it never fails the check
+        logger.debug(f"[company_check] exclusion note skipped: {err}")
 
 
 async def _settle(job_id: str, refs: List[str], doc: Dict[str, Any]) -> None:

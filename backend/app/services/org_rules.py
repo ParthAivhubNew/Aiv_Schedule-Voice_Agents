@@ -258,14 +258,15 @@ def conditions(rules: List[Dict[str, Any]]) -> list:
     listed = any(r["kind"] == "register_listed" and r["mode"] == "keep" for r in rules)
     of = lambda *kinds: [r["value"] for r in ex if r["kind"] in kinds]  # noqa: E731
     conds: list = []
+    live = func.coalesce(B.live_state, "") == "live"  # several separate signs it is operating now: counts as Active and as registered
     if any(r["kind"] == "status_only" for r in ex):
-        conds.append(func.btrim(B.status) == STATUS)
+        conds.append(or_(func.btrim(B.status) == STATUS, live))
     if any(r["kind"] == "ch_number_only" for r in ex):
         ch = func.coalesce(B.registration_number, "").op("~")(CH_NUMBER)
         if listed:  # not a name that ends like a company's: a company we cannot find on Companies House is not a sole trader
             src = func.coalesce(cast(B.sources, String), "")
             ch = or_(ch, and_(~func.coalesce(B.name, "").op("~*")(COMPANY_ENDING), or_(*[src.like(f'%"{sid}"%') for sid in LISTING_REGISTERS])))
-        conds.append(ch)
+        conds.append(or_(ch, live))
     types = of("company_type")
     if types:
         conds.append(~func.lower(func.btrim(func.coalesce(B.company_category, ""))).in_(types))
@@ -282,6 +283,73 @@ def conditions(rules: List[Dict[str, Any]]) -> list:
     if health_on(rules):
         conds.append(health_condition())
     return conds
+
+
+def record_reasons(rec: Any, rules: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
+    """Why these rules leave this register record out, as [(rule kind, plain words)]. Empty when none does. The search itself is decided in SQL
+    (`conditions`); this only explains it, so a person can read why a saved company is marked Excluded."""
+    out: List[Tuple[str, str]] = []
+    if not rules or rec is None:
+        return out
+    ex = [r for r in rules if r.get("mode") == "exclude"]
+    live = (getattr(rec, "live_state", "") or "") == "live"
+    status = (getattr(rec, "status", "") or "").strip()
+    number = (getattr(rec, "registration_number", "") or "").strip()
+    name = getattr(rec, "name", "") or ""
+    sources = str(getattr(rec, "sources", "") or "")
+    if any(r["kind"] == "status_only" for r in ex) and status != STATUS and not live:
+        out.append(("status_only", "its register record has no Active status" if not status else f"its register status is {status}, not Active"))
+    if any(r["kind"] == "ch_number_only" for r in ex) and not live and not re.match(CH_NUMBER, number):
+        listed = any(r["kind"] == "register_listed" and r["mode"] == "keep" for r in rules)
+        kept = listed and not re.search(COMPANY_ENDING, name, re.I) and any(f'"{sid}"' in sources for sid in LISTING_REGISTERS)
+        if not kept:
+            out.append(("ch_number_only", "it has no Companies House number"))
+    types = {str(r["value"]).lower() for r in ex if r["kind"] == "company_type"}
+    category = (getattr(rec, "company_category", "") or "").strip().lower()
+    if category and category in types:
+        out.append(("company_type", f"its company type is {category}"))
+    if any(r["kind"] == "charity_register" for r in ex) and '"ds_charity_commission"' in sources:
+        out.append(("charity_register", "it is on the charity register"))
+    keeps = [str(r["value"]) for r in rules if r.get("mode") == "keep" and r["kind"] == "name_word"]
+    kept_name = bool(keeps) and re.search(r"\b(" + "|".join(_fragment(w) for w in keeps) + r")\b", name.lower()) is not None
+    if not kept_name:
+        for r in ex:
+            if r["kind"] == "name_word" and re.search(r"\b(" + _fragment(str(r["value"])) + r")\b", name.lower()):
+                out.append(("name_word", f'"{str(r["value"]).rstrip("*")}" is in its name'))
+                break
+    sic = getattr(rec, "sic_codes", "") or ""
+    for r in ex:
+        if r["kind"] == "sic" and re.search(r"\|" + re.escape(str(r["value"])) + r"[0-9]*\|", sic):
+            out.append(("sic", f"it is in an industry you leave out ({r['value']})"))
+            break
+    return out
+
+
+EXCLUDED_PREFIX = "Left out by your exclusion rules: "
+
+
+async def excluded_reasons(db, accounts: List[Any]) -> Dict[str, str]:
+    """For saved companies whose register record the rules leave out: {saved company id: the reason in words}. Nothing is hidden because of it;
+    the screens show the company with this as its Excluded tag, and sending to it is still held."""
+    from sqlalchemy import select
+
+    from app.services import tenant_policy as TP
+
+    rows = [a for a in accounts or [] if getattr(a, "business_record_id", None)]
+    if not rows or not await _rules_on(db):
+        return {}
+    ids = list(dict.fromkeys(a.business_record_id for a in rows))
+    left = await excluded_record_ids(db, ids)
+    if not left:
+        return {}
+    rules = (await TP.org_effective(db)).org_rules
+    recs = {b.id: b for b in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(list(left))))).scalars().all()}
+    out: Dict[str, str] = {}
+    for a in rows:
+        if a.business_record_id in left:
+            why = [text for _, text in record_reasons(recs.get(a.business_record_id), rules)]
+            out[a.id] = EXCLUDED_PREFIX + (", ".join(why) if why else "its register record does not meet them")
+    return out
 
 
 async def count_where(db, where, seconds: int = 8) -> Optional[int]:

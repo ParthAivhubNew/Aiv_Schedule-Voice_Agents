@@ -196,7 +196,7 @@ function SourcePanel({ body, onAuto, onExample, open, setOpen, boxRef }) {
       <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
         <div style={{ background: C.surface, borderRadius: 10, padding: "8px 10px", display: "grid", gap: 6, alignContent: "start" }}>
           <strong style={{ fontSize: 12.5 }}>Automatic</strong>
-          <span style={small}>For companies found in Outreach. Each email says, for example: "We found Acme Ltd on the Companies House register on 3 Dec 2026."</span>
+          <span style={small}>For companies found in Outreach. Each email names where we got that person's email address, for example: "We found the email address for Acme Ltd on the Companies House register on 3 Dec 2026." or "…in a business contacts database…" or "…on the company's own website (acme.co.uk)…".</span>
           <button type="button" style={{ ...btn(false), minHeight: 40, justifySelf: "start" }} onClick={onAuto}>{state === "auto" ? "Go to the source line" : "Insert source line"}</button>
         </div>
         <div style={{ background: C.surface, borderRadius: 10, padding: "8px 10px", display: "grid", gap: 6, alignContent: "start", position: "relative" }}>
@@ -695,7 +695,15 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
     edit(steps.map((x, k) => (k === 0 ? { ...x, body: withSourceLine(x.body) } : x)));
     setOpenStep(0);
   };
-  const fix = { people: () => { setAdding(true); setPeopleSignal((n) => n + 1); }, step1: addSourceLine, settings: () => setRules(true), mailboxes: () => onGo("mailboxes"), business: () => onGo("business"), credits: () => onGo("subscription"), voice: () => openPlans("voice"), steps: () => setAddMenu(true), quick_choice: () => document.getElementById(`aud-${j.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }) };
+  const fix = { people: () => { // open the People card, bring it into view and put the cursor on its first field, so the click visibly does something
+      setAdding(true);
+      setPeopleSignal((n) => n + 1);
+      setTimeout(() => {
+        const card = document.getElementById(`ppl-${j.id}`);
+        card?.scrollIntoView({ behavior: "smooth", block: "center" });
+        card?.querySelector("select")?.focus({ preventScroll: true });
+      }, 80);
+    }, step1: addSourceLine, settings: () => setRules(true), mailboxes: () => onGo("mailboxes"), business: () => onGo("business"), credits: () => onGo("subscription"), voice: () => openPlans("voice"), steps: () => setAddMenu(true), quick_choice: () => document.getElementById(`aud-${j.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }) };
   const people = j.people || [];
   const shown = showAll ? people : people.slice(0, 5);
   const mailList = parseLeads(paste);
@@ -828,6 +836,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
           <div style={small}>This is an estimate. Each person's exact next send shows under People once the email campaign is running.</div>
         </div>
       ) : null}
+      <div id={`ppl-${j.id}`}>
       <Fold label="People" title="People" count={j.results.people} openSignal={peopleSignal} onClose={() => setAdding(false)}
         hint="Everyone in this email campaign, with where they are and what happens next. Open to see them, add more or remove someone."
         action={<button type="button" aria-expanded={adding} style={btn(false)} title="Add people from one of your lists, or paste their emails" onClick={() => { if (!adding) setPeopleSignal((n) => n + 1); setAdding((a) => !a); }}><Plus size={14} /> Add people</button>}>
@@ -874,6 +883,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
         {people.length > 5 ? <button type="button" style={{ ...btn(false), justifySelf: "start" }} onClick={() => setShowAll((s) => !s)}>{showAll ? "Show fewer" : `Show all ${people.length}`}</button> : null}
         {!people.length && !adding ? <div style={small}>Nobody yet. Add a list, then start the email campaign.</div> : null}
       </Fold>
+      </div>
 
       <Drawer open={rules} onClose={() => setRules(false)} title="Rules" sub={j.name} avatar={<span aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 10, background: C.surfaceCool, display: "grid", placeItems: "center", color: C.slate }}><SlidersHorizontal size={18} /></span>}>
         <RulesPanel key={j.id + String(rules)} j={j} mailboxes={outreach.mailboxes} saving={busy} onSave={(body) => run(async () => { await api.journeySettings(j.id, body); setRules(false); }, "Saved.")} />

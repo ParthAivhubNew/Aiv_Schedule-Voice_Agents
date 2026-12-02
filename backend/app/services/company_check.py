@@ -560,6 +560,37 @@ async def save_register_answer(db, reg: Dict[str, Any], store: Optional[Dict[str
         return None
 
 
+LIVE_MIN = 2  # separate signs that a company not on Companies House is operating now
+
+
+def live_evidence(free: Optional[Dict[str, Any]], ev: Optional[Dict[str, Any]], web_hit: bool = False) -> Dict[str, Any]:
+    """{state: "live" | "unconfirmed", signals: [...]}: a company the register does not list counts as Live when at least LIVE_MIN separate signs
+    agree it is operating: its own website answers and shows its name, a map listing that is not closed, a mail server that takes its email
+    (not a webmail address), or a web search that found it. One sign alone stays "unconfirmed"."""
+    signals: List[str] = []
+    web = (free or {}).get("website") or {}
+    if web.get("state") == "live" and web.get("name_seen"):
+        signals.append("its own website")
+    mail = (free or {}).get("email") or {}
+    if mail.get("state") == "ok" and mail.get("note") != "Personal address":
+        signals.append("a working company email")
+    deep = (ev or {}).get("deep") or {}
+    if deep.get("found") and "CLOSED" not in str(deep.get("business_status") or "").upper():
+        signals.append("a map listing")
+    if web_hit:
+        signals.append("web research")
+    return {"state": "live" if len(signals) >= LIVE_MIN else "unconfirmed", "signals": signals}
+
+
+def add_live_signal(result: Dict[str, Any], signal: str) -> None:
+    """Adds one more sign to a saved check result (the web research runs after the check itself) and settles Live again."""
+    live = dict(result.get("live") or {"state": "unconfirmed", "signals": []})
+    if signal not in live["signals"]:
+        live["signals"] = list(live["signals"]) + [signal]
+    live["state"] = "live" if len(live["signals"]) >= LIVE_MIN else "unconfirmed"
+    result["live"] = live
+
+
 async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     """Runs every stage for one company and returns the verification to save."""
     from app.database import AsyncSessionLocal
@@ -724,6 +755,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
                      "note": "Confirmed" if found.lower() == (row.get("email") or "").lower() else f"A verified address was found: {found}"}
 
     decision = decide(ev)
+    live_info = live_evidence(free, ev)  # before the deep result is trimmed to found / not found
     if ev.get("deep"):
         ev["deep"] = {k: v for k, v in ev["deep"].items() if k in ("found", "state")}  # the verdict is made; Google's details are not kept
     out = {
@@ -734,6 +766,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     }
     if link_id:
         out["record_id"] = link_id
+    out["live"] = live_info
     if findings:
         out["findings"] = findings
     if listing:

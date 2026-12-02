@@ -108,7 +108,7 @@ export const leadsJourneysDoc = {
         },
         {
           type: "paragraph",
-          text: "In an email step you can use the merge fields {{first_name}}, {{last_name}}, {{company}}, {{personal_line}} and {{source_line}}. The last one writes a short line saying where you found the person. Use \"Insert source line\" to add it. Step 1 shows an amber warning if it is missing, because UK GDPR expects you to tell people where you got their details.",
+          text: "In an email step you can use the merge fields {{first_name}}, {{last_name}}, {{company}}, {{personal_line}} and {{source_line}}. The last one writes a short line saying where we got the person's email address (the Companies House register, the company's own website, a business contacts database, a public listing or a public web page). It never names a data supplier, and it stays empty for a list you imported yourself, so write that source in your own words. Use \"Insert source line\" to add it. Step 1 shows an amber warning if it is missing, because UK GDPR expects you to tell people where you got their details.",
         },
         {
           type: "callout",

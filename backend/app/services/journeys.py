@@ -990,7 +990,46 @@ def source_parts(lead: Optional[LeadAccount], rec: Any = None) -> tuple:
     return "", None
 
 
+# Where the email address we hold for a person came from, in words that are safe to send: never a supplier's name (a recipient is not told which
+# data company or search service was used), only the kind of place. Keyed by what field_sources records for "email". "import" and "user" are
+# left out on purpose: that list is the sender's own, so the sender says where it came from (the "Write your own" examples).
+_EMAIL_PLACES = {
+    "register": "on the Companies House register", "record": "in public business records", "scrape": "in public business records",
+    "licensed": "in a business data provider's records", "apollo": "in a business contacts database",
+    "google_places": "in a public business listing", "web": "on a public web page", "website": "on the company's own website",
+    "deep": "on a public web page", "research": "on a public web page",
+}
+
+
+def email_source_parts(lead: Optional[LeadAccount], rec: Any = None) -> tuple:
+    """("on the Companies House register" | "on the company's own website (acme.co.uk)" | ..., the day as a date or None) for the email address we
+    hold for this person, or ("", None) when we have no email or did not find it ourselves."""
+    from urllib.parse import urlparse
+
+    if lead is None or not str(getattr(lead, "email", "") or "").strip():
+        return "", None
+    src = str((getattr(lead, "field_sources", None) or {}).get("email") or "").strip().lower().split(":")[0]
+    place = _EMAIL_PLACES.get(src, "")
+    if not place:
+        return "", None
+    created = lead.created_at.date() if getattr(lead, "created_at", None) else None
+    if src in ("web", "website", "deep", "research"):
+        host = urlparse(getattr(lead, "website", "") or getattr(lead, "source_url", "") or "").netloc.removeprefix("www.")
+        if host:
+            place = f"{place} ({host})"
+    if src == "register":
+        reg, when = source_parts(lead, rec)  # the register's own confirmation date, when it has one
+        return place, when or created
+    return place, created
+
+
 def source_sentence(lead: Optional[LeadAccount], rec: Any = None) -> str:
+    """Where we found them. When we hold an email for the person and know where it came from, the sentence says so; otherwise it says where
+    the company was found, and nothing when it came from the sender's own files."""
+    place, when = email_source_parts(lead, rec)
+    if place:
+        day = f" on {when.day} {when:%b %Y}" if when else ""
+        return f"We found the email address for {lead.name} {place}{day}."
     where, when = source_parts(lead, rec)
     if not where:
         return ""

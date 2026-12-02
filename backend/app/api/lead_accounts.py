@@ -2025,10 +2025,7 @@ async def list_accounts(retention: bool = False, db: AsyncSession = Depends(get_
     # The organisation's exclusion list applies to companies already saved too: nobody sees an excluded company, an admin included.
     from app.services import org_rules as _OR
 
-    left_out = await _OR.excluded_record_ids(db, biz_ids) if biz_ids else set()
-    if left_out:
-        rows = [r for r in rows if r.business_record_id not in left_out]
-        biz_ids = [r.business_record_id for r in rows if r.business_record_id]
+    why_out = await _OR.excluded_reasons(db, rows) if biz_ids else {}  # shown with the company, never a reason to hide it
     registry_by_id: Dict[str, BusinessRecord] = {}
     if biz_ids:
         biz_rows = (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(biz_ids)))).scalars().all()
@@ -2040,7 +2037,7 @@ async def list_accounts(retention: bool = False, db: AsyncSession = Depends(get_
     fit_ctx = await ICP.context(db)
     scored = await ICP.score_accounts(db, rows, registry_by_id, fit_ctx)
     outside = await DA.outside_account_ids(db, [a.id for a in rows])
-    cards = [{**_out(a, registry_by_id.get(a.business_record_id), seen), **scored[a.id], **({"outside_area": True} if a.id in outside else {})}
+    cards = [{**_out(a, registry_by_id.get(a.business_record_id), seen), **scored[a.id], **({"outside_area": True} if a.id in outside else {}), **({"excluded": why_out[a.id]} if a.id in why_out else {})}
              for a in rows]
     answer = {"accounts": await with_screening(db, cards), "icp_set": bool(fit_ctx)}
     if outside:  # say so when some saved companies are outside the person's areas: listed, but not to be enriched or contacted
@@ -2565,6 +2562,7 @@ async def _apply_shared_record(db: AsyncSession, row: LeadAccount) -> Optional[B
     if is_person_account(row):
         return None  # a person has no company record to take details from
     shared = await business_records.lookup(db, name=row.name, domain=row.domain)
+    shared = await business_records.prefer_register(db, row.name, shared, postcode=row.postcode or "")  # the register's record, never a web duplicate of it
     if shared:
         row.business_record_id = shared.id
         row.industry = row.industry or _clean(shared.industry, 120)

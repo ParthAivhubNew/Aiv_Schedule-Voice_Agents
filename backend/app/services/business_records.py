@@ -177,6 +177,33 @@ def identity_hash(*, registration_number: str = "", domain: str = "", name: str 
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+CH_NUMBER_RX = r"^[A-Z0-9]{8}$"
+
+
+def is_register_record(rec: Any) -> bool:
+    """True for a record that carries a Companies House number, i.e. one the register itself gave us (not a web-search find)."""
+    return bool(rec is not None and re.match(CH_NUMBER_RX, str(getattr(rec, "registration_number", "") or "").strip()))
+
+
+async def prefer_register(db: AsyncSession, name: str, current: Optional["BusinessRecord"] = None, postcode: str = "") -> Optional["BusinessRecord"]:
+    """The register record for a company when we hold exactly one Active company of that name (any capitals), else `current` unchanged.
+    A name alone finds web-search duplicates ("AIVHUB LTd" typed by hand made one) before it finds the real Companies House record, and a
+    duplicate has no status or number, so the organisation's exclusion rules would leave the company out. Two real companies of the same name
+    are never guessed between: the postcode decides, or nothing changes."""
+    if is_register_record(current):
+        return current
+    key = " ".join(str(name or "").lower().split())
+    if not key:
+        return current
+    rows = (await db.execute(
+        select(BusinessRecord).where(func.lower(BusinessRecord.name) == key, BusinessRecord.registration_number.op("~")(CH_NUMBER_RX),
+                                     func.btrim(BusinessRecord.status) == "Active").limit(5))).scalars().all()
+    if len(rows) > 1 and postcode:
+        pc = re.sub(r"\s+", "", postcode).lower()
+        rows = [r for r in rows if re.sub(r"\s+", "", r.postcode or "").lower() == pc]
+    return rows[0] if len(rows) == 1 else current
+
+
 async def find(db: AsyncSession, *, registration_number: str = "", domain: str = "", name: str = "", postcode: str = "") -> Optional[BusinessRecord]:
     """Cheap, no-network lookup against what the platform already has."""
     try:
