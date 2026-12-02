@@ -1,0 +1,51 @@
+"""D2 (plan 17): a regional manager is view only on the server, through the API and not only the screen. Administrators keep writing (D1)."""
+import pytest
+
+from app.core.tenancy import org_scope
+from app.models.models import BusinessActivity, OperatorDataScope
+from app.services import team_activity as TA
+from sqlalchemy import select
+from tests.conftest import make_user
+from tests.test_territory import ORG, client, fresh, world  # noqa: F401  (fresh: the territory test's own setup, used here too)
+
+pytestmark = pytest.mark.db
+
+WRITES = [
+    ("/api/territory/business/b2/activities", {"kind": "visit", "note": "x"}),
+    ("/api/territory/business/b2/permissions", {"channel": "email", "method": "visit", "wording": "Yes to email"}),
+    ("/api/territory/business/b2/do-not-contact", {"reason": "x"}),
+    ("/api/territory/business/b2/check-tps", {}),
+    ("/api/territory/business/b4/google", None),
+]
+
+
+async def test_every_territory_write_from_a_regional_manager_is_refused_and_an_admin_still_writes(db):
+    w = await world(db)
+    boss, tb = await make_user(db, "tboss", "Regional manager", org_id=ORG)
+    with org_scope(ORG):
+        row = (await db.execute(select(OperatorDataScope).where(OperatorDataScope.operator_id == w["u1"].id))).scalars().one()
+        row.manager_id = boss.id
+        db.add(OperatorDataScope(operator_id=boss.id, org_id=ORG, districts=["BN1"]))  # even with districts of their own
+        await db.commit()
+    async with client(tb) as c:
+        for path, body in WRITES:
+            for params in ({}, {"for": w["u1"].id}):
+                r = await c.post(path, json=body, params=params)
+                assert r.status_code == 403, (path, params, r.text)
+        for method in ("put", "patch", "delete"):  # any other way of changing an activity, now or later
+            assert (await getattr(c, method)("/api/territory/activities/act_1")).status_code == 403
+    async with client(w["adm"]) as c:
+        r = await c.post("/api/territory/business/b2/activities", json={"kind": "visit", "note": "Admin was there"}, params={"for": w["u1"].id})
+        assert r.status_code == 200, r.text
+    with org_scope(ORG):
+        notes = [a.note for a in (await db.execute(select(BusinessActivity))).scalars().all()]
+    assert notes == ["Admin was there"]  # nothing the manager sent was saved
+
+
+def test_the_write_guard_allows_your_own_territory_and_administrators_only():
+    TA.write_guard({"is_admin": False}, {"own": True})
+    TA.write_guard({"is_admin": True}, {"own": False})
+    for ctx in ({"is_admin": False}, {"is_admin": False, "perms": {"leadgen": "full"}}, {"is_admin": True, "type": "api_key"}):
+        with pytest.raises(TA.ViewOnly) as err:
+            TA.write_guard(ctx, {"own": False})
+        assert err.value.status == 403 and err.value.detail.startswith("View only.")

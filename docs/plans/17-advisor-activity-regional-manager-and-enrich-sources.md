@@ -364,6 +364,14 @@ One session. Branch `feat/regional-manager`.
 - Add an explicit check in the territory write routes too: when `not terr["own"]` and the caller isn't an admin, return 403. That protects against a custom role with Leads "full".
 - **Admins keep writing (D1).**
 - Test: every territory write from the manager role returns 403, through the API and not only the UI.
+- **Built on `feat/regional-manager` (2026-12-02):** the check is `services/team_activity.write_guard(ctx, terr)`, which raises `ViewOnly` (403). Tests: `tests/test_regional_manager_view_only.py`.
+- **Still to do, after workstream C is merged** (`api/territory.py` is C's file until then): wire the check into the territory write routes.
+  1. In `api/territory.py` `_business()`, which every POST route uses, after `terr = await _territory(...)`:
+     `try: TA.write_guard(ctx, terr)` / `except TA.ViewOnly as err: raise HTTPException(status_code=err.status, detail=err.detail)`
+     (`from app.services import team_activity as TA`).
+  2. Do the same in any write route C added that doesn't go through `_business()` (for example C7's `PATCH` / `DELETE /territory/activities/{id}`, which are own-entry only anyway).
+  3. Until D4 lets a manager resolve `for=<advisor>`, `territory.resolve()` already refuses `for` to anyone but an admin, so nothing is open meanwhile.
+  4. Run `tests/test_regional_manager_view_only.py` and `tests/test_territory.py`.
 
 ### D3. The Team activity page. Size: M
 
