@@ -8,6 +8,7 @@ POST /territory/business/{id}/check-tps           screen the business's number a
 POST /territory/business/{id}/permissions         "They said yes: record it" (or a withdrawal, as a new record)
 POST /territory/business/{id}/activities          log a visit, call, letter or note with its outcome, who they spoke to and a follow-up
 POST /territory/business/{id}/do-not-contact      mark the whole business do not contact
+GET    /territory/activities.csv                  your own logged activity for a period (?from=&to=), when your export switch is on
 PATCH  /territory/activities/{id}                 change your own entry within 24 hours (the old version is kept)
 DELETE /territory/activities/{id}                 delete your own entry within 24 hours (hidden, never removed)
 
@@ -254,6 +255,25 @@ async def do_not_contact(business_id: str, body: DncBody, request: Request, db: 
     await db.commit()
     T.forget(ctx["org_id"])  # the list and tile counts follow at once
     return await _detail(db, ctx, terr, business_id)
+
+
+@router.get("/activities.csv")
+async def activities_csv(request: Request, db: AsyncSession = Depends(get_db)):
+    """Plan 17, C9: the advisor's own activity only (never anyone else's, whoever asks), and only when their export switch is on."""
+    from app.services import audit
+    from app.services import data_access as DA
+
+    ctx = _ctx(request)
+    await DA.require_export(db)
+    who = _who(ctx)
+    try:
+        body = await T.activities_csv(db, who["by_id"], request.query_params.get("from", ""), request.query_params.get("to", ""))
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+    await audit.record(db, "activity.exported", detail={"from": request.query_params.get("from", ""), "to": request.query_params.get("to", "")},
+                       actor_id=who["by_id"], actor_name=who["by_name"])
+    await db.commit()
+    return Response(body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="my-activity.csv"'})
 
 
 class ActivityEdit(BaseModel):

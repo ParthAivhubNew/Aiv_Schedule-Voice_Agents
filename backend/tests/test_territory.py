@@ -620,3 +620,38 @@ async def test_a_soft_opt_in_lets_a_sole_trader_be_emailed_like_a_permission(db)
         assert p["method"] == "soft_opt_in" and p["basis"] == "lapsed_customer" and p["basis_on"] == "2025-06-01"
         assert "Past (lapsed) customer since 2025-06-01" in p["wording"]
         assert out["channels"]["call"]["reason"] == "Number is on TPS"  # never a call permission
+
+
+# -- plan 17, C9: the advisor's own CSV ---------------------------------------------------------------------------------------
+async def test_an_advisor_exports_only_their_own_activity_and_only_with_export_on(db):
+    import csv
+    import io
+
+    from sqlalchemy import update
+
+    w = await world(db)
+    with org_scope(ORG):
+        await db.execute(update(OperatorDataScope).where(OperatorDataScope.operator_id == w["u2"].id).values(districts=["BN1", "BN2"]))
+        await db.commit()
+    T.forget()
+    async with client(w["t1"]) as c:
+        await log(c, "b1", kind="visit", outcome="interested", spoke_to="owner", note="=HYPERLINK(1)", follow_up="1w")
+        await log(c, "b2", kind="letter")
+    async with client(w["t2"]) as c:
+        await log(c, "b1", kind="call", outcome="no_answer")
+    async with client(w["t1"]) as c:
+        r = await c.get("/api/territory/activities.csv")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+        rows = list(csv.reader(io.StringIO(r.text)))
+        assert rows[0] == T.CSV_COLUMNS and len(rows) == 3  # their visit and letter; not the other advisor's call
+        visit = rows[1]
+        assert visit[1:6] == ["Alpha Ltd", "01234561", "Visit", "Spoke: interested", "The owner"]
+        assert visit[6] == "'=HYPERLINK(1)" and visit[8] == "no"  # never run as a formula
+        assert (await c.get("/api/territory/activities.csv", params={"from": "2030-01-02", "to": "2030-01-01"})).status_code == 400
+        old = await c.get("/api/territory/activities.csv", params={"from": "2020-01-01", "to": "2020-01-31"})
+        assert len(list(csv.reader(io.StringIO(old.text)))) == 1
+    with org_scope(ORG):
+        await db.execute(update(OperatorDataScope).where(OperatorDataScope.operator_id == w["u1"].id).values(allow_export=False))
+        await db.commit()
+    async with client(w["t1"]) as c:
+        assert (await c.get("/api/territory/activities.csv")).status_code == 403

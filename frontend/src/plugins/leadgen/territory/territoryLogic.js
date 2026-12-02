@@ -236,6 +236,15 @@ export function editBody(args) {
   return rest;
 }
 
+// The advisor's export (plan 17, C9): the query for a period, both ends optional (the server takes the last 90 days when none is given).
+export function exportRange(from, to) {
+  const p = new URLSearchParams();
+  if (from) p.set("from", from);
+  if (to) p.set("to", to);
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
 export function newClientId() {
   const c = globalThis.crypto;
   const hex = c && c.randomUUID ? c.randomUUID().replace(/-/g, "") : `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;

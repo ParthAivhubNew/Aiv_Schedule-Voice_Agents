@@ -498,6 +498,8 @@ export const api = {
   territoryDoNotContact: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/do-not-contact${forQ}`, { method: 'POST', body }),
   // Your own entry, within 24 hours (plan 17, C7).
   territoryEditActivity: (activityId, body) => apiRequest(`/territory/activities/${encodeURIComponent(activityId)}`, { method: 'PATCH', body }),
+  // Your own logged activity as a CSV (plan 17, C9); `range` is "" or "?from=YYYY-MM-DD&to=YYYY-MM-DD".
+  downloadTerritoryActivity: (range = '') => apiRequest(`/territory/activities.csv${range}`, { asBlob: true, timeoutMs: 120000 }),
   territoryDeleteActivity: (activityId) => apiRequest(`/territory/activities/${encodeURIComponent(activityId)}`, { method: 'DELETE' }),
   // Per-person data access (admins only)
   getDataAccess: () => apiRequest('/org/data-access'),

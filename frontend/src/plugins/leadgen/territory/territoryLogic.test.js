@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NEW_MAX, clampNewSize, ago, lastLine, newHeading, newPaging, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards,
-  PENDING_CALL_KEY, methodsFor, actionsFor, canTakeEmailYes, editBody, sheetStart, dueLine, recentLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
+  PENDING_CALL_KEY, exportRange, methodsFor, actionsFor, canTakeEmailYes, editBody, sheetStart, dueLine, recentLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
 
 const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
@@ -150,5 +150,10 @@ describe("My territory page logic", () => {
     expect(methodsFor("email", false).map((m) => m.id)).not.toContain("soft_opt_in");
     expect(permissionLine({ channel: "email", granted: true, method: "soft_opt_in", basis: "lapsed_customer", basis_on: "2025-06-01", by_name: "Sam" }))
       .toBe("Soft opt-in for email (past (lapsed) customer since 2025-06-01), recorded by Sam");
+  });
+  it("asks for the export's period, both ends optional (plan 17, C9)", () => {
+    expect(exportRange("", "")).toBe("");
+    expect(exportRange("2026-11-01", "2026-11-30")).toBe("?from=2026-11-01&to=2026-11-30");
+    expect(exportRange("", "2026-11-30")).toBe("?to=2026-11-30");
   });
 });

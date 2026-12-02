@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { MapPin, Search, Sparkles } from "lucide-react";
+import { Download, MapPin, Search, Sparkles } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
-import { CHANNELS, STALE_LINE, clearPendingCall, dueLine, errorText, recentLine, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
+import { saveBlob } from "../importMatchLogic";
+import { CHANNELS, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
   savePendingCall, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
@@ -107,6 +108,32 @@ function NewInArea({ info, forQ, onOpen }) {
         </div>
       ) : null}
     </section>
+  );
+}
+
+// Plan 17, C9: an advisor downloads their own logged activity for a period (when their export switch is on; the server checks).
+function MyActivityExport({ toast }) {
+  const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    try { saveBlob(await api.downloadTerritoryActivity(exportRange(from, to)), "my-activity.csv"); toast?.("Your activity is downloaded."); setOpen(false); }
+    catch (e) { toast?.(errorText(e, "Couldn't download your activity.")); }
+    setBusy(false);
+  };
+  if (!open) {
+    return <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 44 }} onClick={() => setOpen(true)}><Download size={14} aria-hidden="true" /> My activity (CSV)</button>;
+  }
+  return (
+    <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+      <label style={muted}>From <input className="ui-input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={{ height: 36, width: "auto" }} /></label>
+      <label style={muted}>to <input className="ui-input" type="date" value={to} onChange={(e) => setTo(e.target.value)} style={{ height: 36, width: "auto" }} /></label>
+      <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ minHeight: 44 }} disabled={busy} onClick={go}>{busy ? "Downloading…" : "Download"}</button>
+      <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 44 }} onClick={() => setOpen(false)}>Cancel</button>
+      {!from && !to ? <span style={muted}>Leave both empty for the last 90 days.</span> : null}
+    </span>
   );
 }
 
@@ -263,6 +290,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
           <span>{person ? `${person.name}'s territory: ` : "Your territory: "}{data.districts.join(", ")}. Existing members are left out.</span>
         </div>
       ) : null}
+      {!isAdmin && data ? <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><MyActivityExport toast={toast} /></div> : null}
 
       {data?.counts && data.new_in_area && !q ? <NewInArea key={`${forId}:${data.built_at || ""}`} info={data.new_in_area} forQ={isAdmin ? forParam(forId) : ""} onOpen={setOpenId} /> : null}
 

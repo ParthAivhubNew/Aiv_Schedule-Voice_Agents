@@ -1242,6 +1242,58 @@ async def delete_activity(db, activity_id: str, *, me: str, by_name: str, now: O
     return row
 
 
+# -- the advisor's own export (plan 17, C9) ------------------------------------------------------------------------------
+CSV_COLUMNS = ["Date", "Business", "Company number", "Type", "Outcome", "Who they spoke to", "Note", "Follow-up", "Email permission"]
+KIND_NAMES = {"visit": "Visit", "call": "Call", "letter": "Letter", "note": "Note", "email": "Email"}
+EXPORT_DAYS = 90  # the period when none is given
+
+
+def export_period(start: Any, end: Any, today: Optional[date] = None) -> Tuple[date, date]:
+    today = today or datetime.utcnow().date()
+    to = _iso_day(end) or today
+    frm = _iso_day(start) or (to - timedelta(days=EXPORT_DAYS))
+    if frm > to:
+        raise TerritoryProblem(400, "The start date is after the end date.")
+    return frm, to
+
+
+async def activities_csv(db, me: str, start: Any = "", end: Any = "") -> str:
+    """The person's own logged visits, calls, letters and notes in the period (deleted ones left out), oldest first. Only the register's name and
+    company number, and what the advisor recorded: no Google value and no licence-restricted field. The email permission column says whether
+    the business's newest email permission here is a grant (its address is the business's own data)."""
+    import csv
+    import io
+
+    from app.services.fsb_import import csv_safe
+
+    frm, to = export_period(start, end)
+    when = func.coalesce(BusinessActivity.occurred_at, BusinessActivity.at)
+    acts = (await db.execute(select(BusinessActivity).where(BusinessActivity.by_id == me, BusinessActivity.deleted_at.is_(None),
+                                                            when >= datetime.combine(frm, datetime.min.time()),
+                                                            when < datetime.combine(to + timedelta(days=1), datetime.min.time()))
+                             .order_by(when))).scalars().all()
+    ids = sorted({a.business_id for a in acts})
+    names: Dict[str, Tuple[str, str]] = {}
+    perms: Dict[str, List[Dict[str, Any]]] = {}
+    for i in range(0, len(ids), CHUNK):
+        part = ids[i:i + CHUNK]
+        for bid, name, number in (await db.execute(select(BusinessRecord.id, BusinessRecord.name, BusinessRecord.registration_number)
+                                                   .where(BusinessRecord.id.in_(part)))).all():
+            names[bid] = (name or "", number or "")
+        for r in (await db.execute(select(ContactPermission).where(ContactPermission.business_id.in_(part)))).scalars().all():
+            perms.setdefault(r.business_id, []).append(permission_dict(r))
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(CSV_COLUMNS)
+    for a in acts:
+        name, number = names.get(a.business_id, ("", ""))
+        email_ok = bool((CR.latest_permissions(perms.get(a.business_id, [])).get("email") or {}).get("granted"))
+        w.writerow([csv_safe(v) for v in (when_of(a).strftime("%Y-%m-%d %H:%M"), name, number, KIND_NAMES.get(a.kind, a.kind),
+                                          OUTCOMES[a.outcome][0] if a.outcome in OUTCOMES else "", SPOKE_TO.get(a.spoke_to or "", ""), a.note or "",
+                                          a.follow_up_due.isoformat() if a.follow_up_due else "", "yes" if email_ok else "no")])
+    return buf.getvalue()
+
+
 async def saved_by_client_id(db, client_id: str) -> Optional[Dict[str, Any]]:
     if not client_id:
         return None
