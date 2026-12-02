@@ -156,6 +156,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const runId = useRef(0);
   const runSig = useRef(""); // the search now running
   const lastSummary = useRef(""); // the search the figures on screen were counted for
+  const fitTries = useRef(0); // quiet re-asks while Best fit is being worked out (see waitForFit)
   const [didYouMean, setDidYouMean] = useState({}); // a mistyped town and the town it probably meant
   const pausedRef = useRef(false);
   const [paused, setPaused] = useState(false);
@@ -379,15 +380,32 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       setChips(r.chips || []);
       setDidYouMean(r.did_you_mean || {});
       setUnderstood(r.understood || []);
-      setBroadenedNote(r.broadened ? r.broadened_note || "" : "");
+      setBroadenedNote(r.fit_pending ? r.fit_pending_note || "" : r.broadened ? r.broadened_note || "" : "");
       setSearched(true);
       setBusy(false);
+      // Best fit wasn't worked out yet, so the server answered with best match and is working it out. Ask again quietly every few
+      // seconds; once it's ready, show it. A new search by the person stops this (its run number moves on).
+      if (r.fit_pending) waitForFit(myRun, query, f);
+      else fitTries.current = 0;
       if (!offset && !Object.keys(formToFilters(f)).length && !(sortOverride || sort !== "best")) {
         try {
           localStorage.setItem(FIRST_KEY, JSON.stringify({ companies: r.companies.slice(0, 50).map((c) => ({ ...c, saved: false })), total: r.total_all ?? r.total, capped: r.total_all == null && r.total_capped, tiers: r.tiers || null, ranked: r.ranked !== false }));
         } catch { /* too big or blocked: the next visit just shows placeholder rows */ }
       }
     });
+  };
+
+  const waitForFit = (mine, query, f) => {
+    setTimeout(async () => {
+      if (mine !== runId.current || fitTries.current >= 24) return; // another search since, or two minutes gone: the best-match list stays
+      fitTries.current += 1;
+      try {
+        const again = await api.searchCompanies({ ...query, limit: pageRef.current, offset: 0 });
+        if (mine !== runId.current) return;
+        if (again.fit_pending) waitForFit(mine, query, f);
+        else search(null, f, 0, null, undefined, "fit", true); // ready: shown the usual way (it is kept now, so this is quick)
+      } catch { if (mine === runId.current) waitForFit(mine, query, f); }
+    }, 5000);
   };
 
   const sumRun = useRef(0);
