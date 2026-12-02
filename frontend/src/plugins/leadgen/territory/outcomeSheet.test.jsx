@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ActionButtons, OutcomeSheet, StatusChip } from "./OutcomeSheet";
+import { PrivacyNote } from "./TerritoryView";
+import { PRIVACY_NOTE } from "./territoryLogic";
 
 const yes = { state: "yes", reason: "ok" };
 const no = { state: "no", reason: "Number is on TPS" };
@@ -43,5 +45,18 @@ describe("the outcome sheet", () => {
   it("shows the lead status", () => {
     expect(renderToStaticMarkup(<StatusChip status={{ code: "interested", label: "Interested" }} />)).toContain("Interested");
     expect(renderToStaticMarkup(<StatusChip />)).toContain("New");
+  });
+});
+
+describe("the privacy note (plan 17, C10)", () => {
+  it("is one link, with its words in one constant", () => {
+    const html = renderToStaticMarkup(<PrivacyNote />);
+    expect(html).toContain("What&#x27;s recorded and who sees it");
+    expect(html).toContain('aria-expanded="false"');
+    const words = PRIVACY_NOTE.lines.join(" ");
+    expect(words).toMatch(/regional manager and your organisation's administrators/);
+    expect(words).toMatch(/don't track where you are/);
+    expect(words).toMatch(/calls are never recorded/);
+    expect(words).toMatch(/your own figures/);
   });
 });

@@ -310,3 +310,16 @@ export function statusChip(status) {
   const s = status || { code: "new", label: "New" };
   return { label: s.label || "New", tone: STATUS_TONES[s.code] || "slate" };
 }
+
+// Plan 17, C10: what an advisor is told about what's recorded. FSB approves this wording before go-live (D6): change it here, and only here.
+export const PRIVACY_NOTE = {
+  link: "What's recorded and who sees it",
+  title: "What's recorded and who sees it",
+  lines: [
+    "When you log a visit, call, letter or note, we keep what you entered, your name and the time.",
+    "Your regional manager and your organisation's administrators can see the activity you log.",
+    "We don't track where you are, and calls are never recorded.",
+    "You can see your own figures, and download your own activity.",
+    "You can change or delete an entry of your own for 24 hours after saving it.",
+  ],
+};

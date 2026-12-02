@@ -4,7 +4,7 @@ import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
 import { saveBlob } from "../importMatchLogic";
-import { CHANNELS, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
+import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
   savePendingCall, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
@@ -133,6 +133,26 @@ function MyActivityExport({ toast }) {
       <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ minHeight: 44 }} disabled={busy} onClick={go}>{busy ? "Downloading…" : "Download"}</button>
       <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 44 }} onClick={() => setOpen(false)}>Cancel</button>
       {!from && !to ? <span style={muted}>Leave both empty for the last 90 days.</span> : null}
+    </span>
+  );
+}
+
+// Plan 17, C10: a short note for advisors on what's recorded and who sees it. The words live in PRIVACY_NOTE only.
+export function PrivacyNote() {
+  const [open, setOpen] = useState(false);
+  return (
+    <span style={{ display: "grid", gap: 6 }}>
+      <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 44, justifySelf: "start" }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {PRIVACY_NOTE.link}
+      </button>
+      {open ? (
+        <div role="note" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, background: C.surface }}>
+          <div style={{ ...muted, color: C.textInk, fontWeight: 700, marginBottom: 4 }}>{PRIVACY_NOTE.title}</div>
+          <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+            {PRIVACY_NOTE.lines.map((l) => <li key={l} style={{ ...muted, color: C.textInk }}>{l}</li>)}
+          </ul>
+        </div>
+      ) : null}
     </span>
   );
 }
@@ -290,7 +310,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
           <span>{person ? `${person.name}'s territory: ` : "Your territory: "}{data.districts.join(", ")}. Existing members are left out.</span>
         </div>
       ) : null}
-      {!isAdmin && data ? <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><MyActivityExport toast={toast} /></div> : null}
+      {!isAdmin && data ? <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}><MyActivityExport toast={toast} /><PrivacyNote /></div> : null}
 
       {data?.counts && data.new_in_area && !q ? <NewInArea key={`${forId}:${data.built_at || ""}`} info={data.new_in_area} forQ={isAdmin ? forParam(forId) : ""} onOpen={setOpenId} /> : null}
 
