@@ -4,7 +4,7 @@ import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
 import { saveBlob } from "../importMatchLogic";
-import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
+import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
   savePendingCall, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
@@ -55,13 +55,13 @@ function Row({ row, onOpen, canEdit, onAction }) {
   );
 }
 
-// "New in your areas" (plan 16, step 1.3): businesses registered, or with a new director, in the last 30 days, newest first, 10 to a page.
+// "New in your areas" (plan 16, step 1.3): businesses registered, or with a new director, in the last 30 days, newest first, 5 to a page.
 // The first page comes with the list; Previous and Next ask the server for the others. Each row opens the same side panel as the list.
 function NewInArea({ info, forQ, onOpen }) {
   const [shown, setShown] = useState(info);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [size, setSize] = useState(readNewSize); // 10, 25, 50 or their own number; kept for next time
+  const [size, setSize] = useState(readNewSize); // 5, 10, 25, 50 or their own number; kept for next time
   const [custom, setCustom] = useState(false);
   const pg = newPaging(shown);
   const go = async (page, n = size) => {
@@ -70,8 +70,8 @@ function NewInArea({ info, forQ, onOpen }) {
     setBusy(false);
   };
   const pick = (n) => { const v = clampNewSize(n); setSize(v); writeNewSize(v); go(1, v); };
-  // The list arrives with its first 10; when a different size was chosen earlier, ask for it once.
-  useEffect(() => { if (size !== 10) go(1, size); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The list arrives with its first page (NEW_DEFAULT rows); when a different size was chosen earlier, ask for it once.
+  useEffect(() => { if (size !== ((info && info.size) || NEW_DEFAULT)) go(1, size); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, background: C.surface, display: "grid", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13.5, fontWeight: 700, color: C.textInk }}>
@@ -86,7 +86,7 @@ function NewInArea({ info, forQ, onOpen }) {
           <span style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{r.why}</span>
         </button>
       ))}
-      {pg.total > 10 || size !== 10 ? (
+      {pg.total > NEW_DEFAULT || size !== NEW_DEFAULT ? (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || !pg.prev} onClick={() => go(pg.page - 1)}>Previous</button>
           <span style={muted}>{pg.from.toLocaleString()} to {pg.to.toLocaleString()} of {pg.total.toLocaleString()}</span>

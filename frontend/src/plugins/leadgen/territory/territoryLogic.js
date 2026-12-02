@@ -122,7 +122,7 @@ export function readyLine(districts) {
 
 export const STALE_LINE = "Showing your territory as it was earlier today. It is being refreshed and updates by itself.";
 
-// "New in your areas" (plan 16, step 1.3): the heading over the server's list, read 10 at a time with Previous and Next.
+// "New in your areas" (plan 16, step 1.3): the heading over the server's list, read 5 at a time with Previous and Next.
 export function newHeading(info) {
   if (!info) return "";
   const days = info.days || 30;
@@ -130,13 +130,15 @@ export function newHeading(info) {
   if (!n) return `Nothing new in your areas in the last ${days} days.`;
   return `${n.toLocaleString()} new in your areas in the last ${days} days`;
 }
-// How many "New in your areas" rows to a page: 10, 25, 50 or a number of their own up to 50. Remembered in this browser, like Find Leads' page size.
-export const NEW_SIZES = [10, 25, 50];
+// How many "New in your areas" rows to a page: 5 (so the tiles and the list below are in view), 10, 25, 50 or a number of their own up to 50.
+// Remembered in this browser, like Find Leads' page size.
+export const NEW_DEFAULT = 5;
+export const NEW_SIZES = [5, 10, 25, 50];
 export const NEW_MAX = 50;
 const NEW_SIZE_KEY = "aivhub_territory_new_size";
-export const clampNewSize = (n) => { const v = Math.floor(Number(n)); return v >= 1 && v <= NEW_MAX ? v : 10; };
+export const clampNewSize = (n) => { const v = Math.floor(Number(n)); return v >= 1 && v <= NEW_MAX ? v : NEW_DEFAULT; };
 export function readNewSize() {
-  try { return clampNewSize(localStorage.getItem(NEW_SIZE_KEY)); } catch { return 10; }
+  try { return clampNewSize(localStorage.getItem(NEW_SIZE_KEY)); } catch { return NEW_DEFAULT; }
 }
 export function writeNewSize(n) {
   try { localStorage.setItem(NEW_SIZE_KEY, String(clampNewSize(n))); } catch { /* the choice just isn't remembered */ }
@@ -145,7 +147,7 @@ export function writeNewSize(n) {
 // The page range under the list: "11 to 20 of 99", with whether there is a page before and after.
 export function newPaging(info) {
   const total = Number((info && info.total) || 0);
-  const size = Number((info && info.size) || 10);
+  const size = Number((info && info.size) || NEW_DEFAULT);
   const page = Math.max(1, Number((info && info.page) || 1));
   const from = total ? (page - 1) * size + 1 : 0;
   const to = Math.min(total, page * size);

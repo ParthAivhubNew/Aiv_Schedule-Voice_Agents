@@ -46,8 +46,8 @@ describe("My territory page logic", () => {
   });
 
   it("keeps the New in your areas page size between 1 and 50, ten when it makes no sense", () => {
-    expect([10, 25, 50, 7, "33"].map(clampNewSize)).toEqual([10, 25, 50, 7, 33]);
-    expect([0, 51, -3, "abc", null, undefined].map(clampNewSize)).toEqual([10, 10, 10, 10, 10, 10]);
+    expect([5, 10, 25, 50, 7, "33"].map(clampNewSize)).toEqual([5, 10, 25, 50, 7, 33]);
+    expect([0, 51, -3, "abc", null, undefined].map(clampNewSize)).toEqual([5, 5, 5, 5, 5, 5]);
     expect(NEW_MAX).toBe(50);
   });
   it("heads New in your areas with the count and pages it ten at a time", () => {

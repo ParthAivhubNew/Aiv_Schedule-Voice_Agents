@@ -55,7 +55,7 @@ LIST_MAX = 8
 _LISTS: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}  # (org, snapshot id) -> {"order": [ids], "tiles": {id: set}, "counts": {}}
 
 NEW_DAYS = 30  # "New in your areas": registered, or a new director appointed, in this many days (plan 16, step 1.3)
-NEW_PAGE = 10  # New in your areas is read this many at a time (10 unless the person chose 25, 50 or their own number up to NEW_MAX), newest first
+NEW_PAGE = 5  # New in your areas is read this many at a time (5, so the tiles and list below show without scrolling, unless the person chose 10, 25, 50 or their own number up to NEW_MAX), newest first
 NEW_MAX = 50
 NEW_READ = 2000  # at most this many are read to sort
 
