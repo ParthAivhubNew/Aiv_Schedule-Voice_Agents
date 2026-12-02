@@ -34,7 +34,8 @@ def test_signals_filter_sql_builds():
     assert "accounts_due_on BETWEEN" in sql({"signals": ["accounts_due"]})
     assert "incorporated_on >" in sql({"signals": ["new_company"]})
     director = sql({"signals": ["new_director"]})
-    assert "json_array_elements" in director and "appointed_on" in director and "'resigned_on' IS NULL" in director
+    # written exactly as its index is (core/migrations.py NEWEST_DIRECTOR_INDEX), so the filter is an index lookup
+    assert "br_newest_director(business_records.officers) >=" in director and "business_records.officers IS NOT NULL" in director
     both = sql({"signals": ["accounts_due", "new_company"]})
     assert " OR " in both
     assert BR.normalize_filters({"signals": ["new_director", "bogus"]})["signals"] == ["new_director"]

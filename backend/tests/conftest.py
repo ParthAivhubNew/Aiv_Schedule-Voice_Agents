@@ -57,7 +57,8 @@ def fresh_search_figures():
     an earlier test's figures."""
     from app.services import business_records
 
-    business_records._SUMMARIES.clear()
+    for kept in (business_records._SUMMARIES, business_records._COUNTS, business_records._ORDERED, business_records._SLOW_ORDERS):
+        kept.clear()
     yield
 
 
@@ -85,6 +86,9 @@ async def schema():
         await conn.execute(text("DROP VIEW IF EXISTS provider_calls"))  # the cost ledger view (services/cost_ledger.py) sits on tables dropped next
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
+        from app.core.migrations import NEWEST_DIRECTOR_FN
+
+        await conn.execute(text(NEWEST_DIRECTOR_FN))  # the "New director" filter's function (its migration isn't run here)
     await ensure_social_schema()
     from app.core.tenancy import ensure_tenancy
 

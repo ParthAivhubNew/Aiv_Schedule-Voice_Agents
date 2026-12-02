@@ -518,6 +518,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     setError("");
     setAccessNotice("");
     const myRun = ++runId.current;
+    setSlowNote(""); // the list empties while the people are read, and so does a warning about an earlier list
     setPeople([]);
     setCompanies([]);
     setTotal(0);
@@ -533,6 +534,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     }
     if (myRun !== runId.current) return;
     setAccessNotice(r.access_notice || "");
+    setSlowNote(r.slow_note || "");
     setPeople(r.people);
     setPeopleTotal(r.companies_total);
     setPeopleOf(r.companies_matching ?? null);
@@ -789,7 +791,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       ) : null}
       {access && access.limited && access.districts.length ? <div style={{ ...muted, fontSize: 12.5 }}>{limitedLine(access.districts)}</div> : null}
       <AccessNotice message={accessNotice} />
-      {slowNote && !busy && tab === "companies" ? <Banner tone="warn" icon={AlertTriangle} role="status">{slowNote}.</Banner> : null}
+      {slowNote && !busy ? <Banner tone="warn" icon={AlertTriangle} role="status">{slowNote}.</Banner> : null}
       {error ? (
         <div role="alert" style={{ ...muted, color: C.red, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           {error}
