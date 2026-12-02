@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth_middleware import current
 from app.database import get_db
 from app.services import contact_rules as CR
+from app.services import team_activity as TA
 from app.services import territory as T
 
 router = APIRouter(prefix="/territory", tags=["My territory"])
@@ -53,8 +54,19 @@ async def _territory(db, ctx, for_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(err))
 
 
+def _write_guard(ctx, terr: Dict[str, Any]) -> None:
+    """Plan 17, D2: someone who isn't an administrator writes only in their own territory, whatever their role says (a regional manager, or a
+    custom role with Leads "full"). Administrators keep writing (decision D1)."""
+    try:
+        TA.write_guard(ctx, terr)
+    except TA.ViewOnly as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+
+
 async def _business(db, ctx, for_id: str, business_id: str):
+    """The territory and the business, for a write route: refused unless it is the caller's own territory or the caller is an administrator."""
     terr = await _territory(db, ctx, for_id)
+    _write_guard(ctx, terr)
     try:
         return terr, await T.guard_business(db, ctx["org_id"], terr["districts"], business_id)
     except T.TerritoryProblem as err:
@@ -293,9 +305,16 @@ async def _after_change(db, ctx, business_id: str) -> Dict[str, Any]:
         return {"id": business_id}
 
 
+def _own_entry_guard(request: Request, ctx) -> None:
+    """C7's routes change only the caller's own entries, and never take `for`: asking for someone else's is refused like any write there."""
+    for_id = request.query_params.get("for", "")
+    _write_guard(ctx, {"own": not for_id or for_id == str(ctx.get("operator_id") or "")})
+
+
 @router.patch("/activities/{activity_id}")
 async def edit_activity(activity_id: str, body: ActivityEdit, request: Request, db: AsyncSession = Depends(get_db)):
     ctx = _ctx(request)
+    _own_entry_guard(request, ctx)
     who = _who(ctx)
     given = {k: v for k, v in body.model_dump().items() if v is not None}
     try:
@@ -312,6 +331,7 @@ async def edit_activity(activity_id: str, body: ActivityEdit, request: Request, 
 @router.delete("/activities/{activity_id}")
 async def delete_activity(activity_id: str, request: Request, db: AsyncSession = Depends(get_db)):
     ctx = _ctx(request)
+    _own_entry_guard(request, ctx)
     who = _who(ctx)
     try:
         row = await T.delete_activity(db, activity_id, me=who["by_id"], by_name=who["by_name"])

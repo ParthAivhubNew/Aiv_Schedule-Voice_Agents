@@ -11,7 +11,7 @@ from tests.test_territory import ORG, client, fresh, world  # noqa: F401  (fresh
 pytestmark = pytest.mark.db
 
 WRITES = [
-    ("/api/territory/business/b2/activities", {"kind": "visit", "note": "x"}),
+    ("/api/territory/business/b2/activities", {"kind": "visit", "outcome": "no_answer", "note": "x"}),
     ("/api/territory/business/b2/permissions", {"channel": "email", "method": "visit", "wording": "Yes to email"}),
     ("/api/territory/business/b2/do-not-contact", {"reason": "x"}),
     ("/api/territory/business/b2/check-tps", {}),
@@ -35,7 +35,8 @@ async def test_every_territory_write_from_a_regional_manager_is_refused_and_an_a
         for method in ("put", "patch", "delete"):  # any other way of changing an activity, now or later
             assert (await getattr(c, method)("/api/territory/activities/act_1")).status_code == 403
     async with client(w["adm"]) as c:
-        r = await c.post("/api/territory/business/b2/activities", json={"kind": "visit", "note": "Admin was there"}, params={"for": w["u1"].id})
+        r = await c.post("/api/territory/business/b2/activities", json={"kind": "visit", "outcome": "no_answer", "note": "Admin was there"},
+                         params={"for": w["u1"].id})
         assert r.status_code == 200, r.text
     with org_scope(ORG):
         notes = [a.note for a in (await db.execute(select(BusinessActivity))).scalars().all()]
@@ -49,3 +50,31 @@ def test_the_write_guard_allows_your_own_territory_and_administrators_only():
         with pytest.raises(TA.ViewOnly) as err:
             TA.write_guard(ctx, {"own": False})
         assert err.value.status == 403 and err.value.detail.startswith("View only.")
+
+
+async def test_the_territory_routes_refuse_a_write_for_someone_else_even_with_leads_full(db, monkeypatch):
+    """The explicit check in api/territory.py, not only the path rule: an advisor (Leads "full") whose request resolves to another advisor's
+    territory is refused on every write route, and so are C7's change and delete when they name someone else."""
+    from app.services import territory as T
+
+    w = await world(db)
+    real = T.resolve
+
+    async def someone_elses(db_, ctx, for_id=""):
+        out = await real(db_, ctx, "")
+        return {**out, "operator_id": w["u2"].id, "own": False}
+
+    monkeypatch.setattr(T, "resolve", someone_elses)
+    async with client(w["t1"]) as c:
+        for path, body in WRITES:
+            r = await c.post(path, json=body)
+            assert r.status_code == 403 and r.json()["detail"].startswith("View only."), (path, r.text)
+        assert (await c.get("/api/territory")).status_code == 200  # reading stays open
+    monkeypatch.setattr(T, "resolve", real)
+    async with client(w["t1"]) as c:
+        for method in ("patch", "delete"):
+            kw = {"json": {"note": "x"}} if method == "patch" else {}
+            r = await c.request(method.upper(), "/api/territory/activities/act_1", params={"for": w["u2"].id}, **kw)
+            assert r.status_code == 403 and r.json()["detail"].startswith("View only."), (method, r.text)
+    with org_scope(ORG):
+        assert (await db.execute(select(BusinessActivity))).scalars().all() == []
