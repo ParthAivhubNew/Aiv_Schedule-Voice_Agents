@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Download, Eye, Users } from "lucide-react";
+import { ArrowLeft, Download, Eye, Users } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { Banner, EmptyState, Pill, StatTile } from "../../../app/ui";
 import { CardsSkeleton } from "../../../app/Loader";
 import { saveBlob } from "../importMatchLogic";
 import { teamApi } from "./teamApi";
+import { TerritoryView } from "../territory/TerritoryView";
 import { BADGE_TONES, COLUMNS, EMPTY_DATES, LOAD_ERROR, PERIODS, csvName, headline, lastActiveText, periodQuery } from "./teamLogic";
 
 const text = { fontFamily: FONT_BODY };
@@ -40,7 +41,7 @@ function Badges({ codes, words }) {
 }
 
 // The page's drawing, apart from the loading, so each state can be shown on its own.
-export function TeamActivityBody({ data, error, loading, period, from, to, onPeriod, onFrom, onTo, onDownload, downloading = false, now }) {
+export function TeamActivityBody({ data, error, loading, period, from, to, onPeriod, onFrom, onTo, onDownload, downloading = false, now, onOpen = null }) {
   const rows = data?.rows || [];
   return (
     <div style={{ display: "grid", gap: 14, minWidth: 0 }}>
@@ -80,7 +81,10 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
                     {rows.map((r) => (
                       <tr key={r.id}>
                         <th scope="row" style={{ ...td, textAlign: "left", fontWeight: 700 }}>
-                          {r.name}
+                          {onOpen && (r.districts || []).length ? (
+                            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ padding: 0, minHeight: 0, fontWeight: 700, color: C.cobalt, textAlign: "left" }}
+                              title={`Open ${r.name}'s list, view only`} onClick={() => onOpen({ id: r.id, name: r.name })}>{r.name}</button>
+                          ) : r.name}
                           <div style={{ ...muted, fontWeight: 400 }}>{(r.districts || []).join(", ") || "No territory"}</div>
                         </th>
                         <td style={{ ...td, textAlign: "left", whiteSpace: "nowrap" }}>{lastActiveText(r.last_active, now)}</td>
@@ -107,6 +111,7 @@ export function TeamActivity({ toast }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
+  const [advisor, setAdvisor] = useState(null); // plan 17, D4: one advisor's list, opened from their row, view only
   const query = periodQuery(period, from, to);
   const key = JSON.stringify(query);
 
@@ -124,8 +129,18 @@ export function TeamActivity({ toast }) {
     try { saveBlob(await teamApi.activityCsv(query), csvName(data)); toast?.("Team activity downloaded."); } catch (e) { toast?.(e.message || "Couldn't download the file."); } finally { setDownloading(false); }
   };
 
+  if (advisor) {
+    return (
+      <div style={{ display: "grid", gap: 12 }}>
+        <div><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ minHeight: 40 }} onClick={() => setAdvisor(null)}>
+          <ArrowLeft size={15} aria-hidden="true" /> Back to Team activity
+        </button></div>
+        <TerritoryView key={advisor.id} isAdmin={false} canEdit={false} viewFor={advisor} toast={toast} />
+      </div>
+    );
+  }
   return (
     <TeamActivityBody data={data} error={error} loading={loading} period={period} from={from} to={to} onPeriod={setPeriod} onFrom={setFrom} onTo={setTo}
-      onDownload={download} downloading={downloading} />
+      onDownload={download} downloading={downloading} onOpen={setAdvisor} />
   );
 }

@@ -176,7 +176,7 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
                   ) : null}
                   {c.id === "call" && ch.call?.state === "google" ? (
                     <div style={{ marginTop: 6 }}>
-                      {!google ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={showGoogle}>Show Google's number</button> : null}
+                      {!google && canEdit ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={showGoogle}>Show Google's number</button> : null}
                       {google ? (
                         <div style={{ ...box, marginTop: 4 }}>
                           <div style={{ display: "flex", gap: 6, alignItems: "center" }}><GoogleMark /><span style={muted}>Shown live from Google. Not stored, and can't be downloaded.</span></div>

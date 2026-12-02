@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth_middleware import current
 from app.database import get_db
+from app.services import audit
 from app.services import contact_rules as CR
 from app.services import team_activity as TA
 from app.services import territory as T
@@ -97,9 +98,12 @@ async def _org_name(db, org: str) -> str:
 @router.get("/people")
 async def people(request: Request, db: AsyncSession = Depends(get_db)):
     ctx = _ctx(request)
-    if not ctx.get("is_admin"):
-        raise HTTPException(status_code=403, detail="Only administrators can look at other advisors' territories.")
-    return {"people": await T.people(db, ctx["org_id"])}
+    if ctx.get("is_admin"):
+        return {"people": await T.people(db, ctx["org_id"])}
+    me = str(ctx.get("operator_id") or "")
+    if await T._manages(db, me):  # plan 17, D4: a regional manager picks from the advisors they manage
+        return {"people": await T.people(db, ctx["org_id"], manager=me)}
+    raise HTTPException(status_code=403, detail="Only administrators can look at other advisors' territories.")
 
 
 @router.get("/new")
@@ -114,9 +118,14 @@ async def listing(request: Request, tile: str = "all", q: str = "", page: int = 
     ctx = _ctx(request)
     terr = await _territory(db, ctx, request.query_params.get("for", ""))
     out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size, owner=terr["operator_id"],
-                          viewer=str(ctx.get("operator_id") or ""), checks=bool(ctx.get("is_admin")))
+                          viewer=str(ctx.get("operator_id") or ""), checks=bool(ctx.get("is_admin") or terr.get("read_only")))  # D4: a manager sees calls to check
     out["wording"] = {"email": CR.default_wording("email", await _org_name(db, ctx["org_id"]))}  # the sheet's "They said yes to email"
-    return {**out, "person": {"id": terr["operator_id"], "name": terr["name"], "own": terr["own"]}}
+    if not terr["own"] and page <= 1 and not q and tile == "all" and not out.get("building"):  # not each poll while it is worked out
+        # Plan 17, D4: each open of someone else's list is recorded (the first page only, not every page turn or filter).
+        await audit.record(db, "territory.viewed", target=terr["operator_id"], detail={"name": terr["name"], "read_only": terr.get("read_only", False)},
+                           actor_id=str(ctx.get("operator_id") or ""), actor_name=str(ctx.get("name") or ctx.get("username") or ""))
+        await db.commit()
+    return {**out, "person": {"id": terr["operator_id"], "name": terr["name"], "own": terr["own"], "read_only": terr.get("read_only", False)}}
 
 
 @router.get("/business/{business_id}")

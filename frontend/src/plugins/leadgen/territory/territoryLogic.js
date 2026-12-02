@@ -21,6 +21,25 @@ export const TILES = [
 
 const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber, follow_up: C.amber, flagged: C.dangerInk };
 
+// Plan 17, D4: the filters on an advisor's list opened by their regional manager, from what was logged against each business. Counted over
+// the whole territory by the server, like the tiles above.
+export const ACTIVITY_FILTERS = [
+  { id: "contacted", label: "Contacted", tip: "A visit, call or letter was logged" },
+  { id: "visited", label: "Visited", tip: "A visit was logged" },
+  { id: "called", label: "Called", tip: "A call was logged" },
+  { id: "wrote", label: "Wrote", tip: "A letter was logged" },
+  { id: "permission", label: "Email permission", tip: "They said yes to email, and haven't withdrawn it" },
+  { id: "interested", label: "Interested", tip: "Someone logged \"Spoke: interested\"" },
+  { id: "not_contacted", label: "Not contacted", tip: "Nothing logged yet" },
+];
+const ACTIVITY_TONES = { contacted: "var(--ui-accent)", visited: C.filterAmber, called: C.success, wrote: C.slate, permission: C.info, interested: C.success,
+  not_contacted: C.slate };
+export function activityCards(counts) {
+  const c = counts || {};
+  return ACTIVITY_FILTERS.filter((t) => t.id in c).map((t) => ({ ...t, tone: ACTIVITY_TONES[t.id], count: Number(c[t.id] || 0) }));
+}
+export const readOnlyLine = (name) => `View only: ${name || "this advisor"}'s list. You can see every business and what was logged, but can't log, contact or change anything for them. Every view is recorded.`;
+
 // "Calls to check" only comes in the counts for administrators (plan 17, C6), so it only shows for them.
 export function tileCards(counts) {
   const c = counts || {};

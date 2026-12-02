@@ -82,7 +82,9 @@ async def test_an_advisor_sees_their_districts_without_members_and_the_tiles_mat
     async with client(w["t1"]) as c:
         out = await page(c)
         assert names(out) == ["Alpha Ltd", "Gee Ltd", "Sam the Sole Trader"]  # BN2, the member list and the Salesforce match are left out
-        assert out["counts"] == {"all": 3, "call": 1, "email": 1, "visit": 2, "follow_up": 0}
+        assert {k: out["counts"][k] for k in ("all", "call", "email", "visit", "follow_up")} == {"all": 3, "call": 1, "email": 1, "visit": 2, "follow_up": 0}
+        assert "flagged" not in out["counts"]  # an advisor's own list: calls to check are for administrators and managers
+        assert out["counts"]["not_contacted"] == 3 and out["counts"]["contacted"] == 0  # D4's activity filters, counted for every list
         for tile in ("all", "call", "email", "visit", "follow_up"):
             assert (await page(c, tile=tile))["total"] == out["counts"][tile]
         rows = {r["name"]: r for r in out["rows"]}

@@ -82,7 +82,8 @@ STATUS_OF = {"interested": "Interested", "not_now": "Not now", "joined": "Joined
 STATUS_CODE = {"interested": "interested", "not_now": "not_now", "joined": "joined", "do_not_contact": "do_not_contact", "ceased_trading": "ended"}
 NEW_STATUS = {"code": "new", "label": "New"}
 CONTACTED = {"code": "contacted", "label": "Contacted"}
-TILES = CR.TILES + ("follow_up", "flagged")  # plan 17: "Follow-ups due" (C3); "Calls to check" (C6, administrators only)
+TILES = CR.TILES + ("follow_up", "flagged")
+ACTIVITY_TILES = ("contacted", "visited", "called", "wrote", "permission", "interested", "not_contacted")  # D4's filters on an advisor's list  # plan 17: "Follow-ups due" (C3); "Calls to check" (C6, administrators only)
 RECENT_DAYS = 30  # plan 17, C4: "Another advisor called 3 days ago" shows for this long
 FOLLOW_UPS = {"3d": 3, "1w": 7, "2w": 14}
 BACKDATE_DAYS = 30
@@ -113,35 +114,48 @@ class TerritoryProblem(Exception):
 
 # -- whose territory ----------------------------------------------------------------------------------------------------
 async def resolve(db, ctx: Dict[str, Any], for_id: str = "") -> Dict[str, Any]:
-    """{operator_id, name, districts, own} for the territory to show. An advisor sees their own; an admin names whose (for_id)."""
+    """{operator_id, name, districts, own, read_only} for the territory to show. An advisor sees their own; an admin names whose (for_id);
+    a regional manager names one of the advisors they manage (plan 17, D4), and only reads it (read_only)."""
     from app.services import data_access as DA
 
     me = str(ctx.get("operator_id") or "")
     org = str(ctx.get("org_id") or "")
     admin = bool(ctx.get("is_admin"))
     if for_id and for_id != me:
-        if not admin:
-            raise TerritoryProblem(403, "Only administrators can look at another advisor's territory.")
         op = (await db.execute(select(Operator).where(Operator.id == for_id, Operator.org_id == org))).scalars().first()
+        row = (await db.execute(select(OperatorDataScope.districts, OperatorDataScope.manager_id)
+                                .where(OperatorDataScope.operator_id == for_id, OperatorDataScope.org_id == org))).first() if op else None
+        managed = bool(row and me and row[1] == me)
+        if not admin and not (managed and await _manages(db, me)):
+            raise TerritoryProblem(403, "Only administrators, or the advisor's regional manager, can look at another advisor's territory.")
         if not op:
             raise TerritoryProblem(404, "That person isn't in your organisation.")
-        row = (await db.execute(select(OperatorDataScope.districts).where(OperatorDataScope.operator_id == op.id,
-                                                                          OperatorDataScope.org_id == org))).first()
         districts = DA.clean_districts(row[0] if row else [])
-        return {"operator_id": op.id, "name": op.name or op.username or "", "districts": districts, "own": False}
+        return {"operator_id": op.id, "name": op.name or op.username or "", "districts": districts, "own": False, "read_only": not admin}
     scope = await DA.current_scope(db)
     if scope.admin:
         raise TerritoryProblem(409, PICK_PERSON)
     if not scope.limited:
         raise TerritoryProblem(409, NO_TERRITORY)
-    return {"operator_id": me, "name": str(ctx.get("name") or ctx.get("username") or ""), "districts": list(scope.districts), "own": True}
+    return {"operator_id": me, "name": str(ctx.get("name") or ctx.get("username") or ""), "districts": list(scope.districts), "own": True,
+            "read_only": False}
 
 
-async def people(db, org: str) -> List[Dict[str, Any]]:
-    """Everyone in the organisation who has districts, for an admin's picker."""
-    rows = (await db.execute(select(Operator.id, Operator.name, Operator.username, OperatorDataScope.districts)
-                             .join(OperatorDataScope, OperatorDataScope.operator_id == Operator.id)
-                             .where(Operator.org_id == org, Operator.is_active.isnot(False)))).all()
+async def _manages(db, me: str) -> bool:
+    """Whether this person holds the Regional manager role (team_activity's rule, so the two pages agree)."""
+    from app.services import team_activity as TA
+
+    return await TA._holds_manager_role(db, me)
+
+
+async def people(db, org: str, manager: str = "") -> List[Dict[str, Any]]:
+    """Everyone in the organisation who has districts, for an admin's picker; with manager, only the advisors that person manages (D4)."""
+    q = (select(Operator.id, Operator.name, Operator.username, OperatorDataScope.districts)
+         .join(OperatorDataScope, OperatorDataScope.operator_id == Operator.id)
+         .where(Operator.org_id == org, Operator.is_active.isnot(False)))
+    if manager:
+        q = q.where(OperatorDataScope.manager_id == manager, Operator.id != manager)
+    rows = (await db.execute(q)).all()
     out = []
     for op_id, name, username, districts in rows:
         ds = [str(d).upper() for d in (districts or []) if str(d).strip()]
@@ -616,7 +630,7 @@ def lead_status(acts: Sequence[BusinessActivity]) -> Dict[str, str]:
 
 
 def no_activity() -> Dict[str, Any]:
-    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}, "recent": {}, "flagged_by": set()}
+    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}, "recent": {}, "flagged_by": set(), "kinds": set(), "interested": False}
 
 
 def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any]]:
@@ -640,7 +654,8 @@ def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any
                 recent[a.by_id or ""] = {"by_name": a.by_name or "", "kind": a.kind, "at": _iso(when_of(a))}
         flagged_by = {a.by_id or "" for a in acts if a.kind == "call" and a.flag}
         out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts), "follow_ups": follow_ups, "recent": recent,
-                       "flagged_by": flagged_by}
+                       "flagged_by": flagged_by, "kinds": {a.kind for a in acts if a.kind != "note"},
+                       "interested": any((a.outcome or "") == "interested" for a in acts)}
     return out
 
 
@@ -760,7 +775,7 @@ async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", 
     if hit and time.monotonic() - hit[0] < LIST_TTL:
         return hit[1]
     decided = []
-    counts = {t: 0 for t in TILES if checks or t != "flagged"}
+    counts = {t: 0 for t in TILES + ACTIVITY_TILES if checks or t != "flagged"}
     tiles: Dict[str, set] = {}
     due: Dict[str, date] = {}
     for f, o in await snapshot_rows(db, org, snap_id, q):
@@ -772,6 +787,7 @@ async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", 
             due[f["id"]] = when
         if checks and owner and owner in (o.get("flagged_by") or ()):
             ts.add("flagged")
+        ts |= activity_tiles(o)
         for t in ts:
             counts[t] += 1
         tiles[f["id"]] = ts
@@ -784,6 +800,24 @@ async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", 
         if len(_LISTS) >= LIST_MAX:
             _LISTS.pop(min(_LISTS, key=lambda k: _LISTS[k][0]), None)
         _LISTS[key] = (time.monotonic(), out)
+    return out
+
+
+def activity_tiles(o: Dict[str, Any]) -> set:
+    """The activity filters a business counts in (plan 17, D4): from everything logged against it in the organisation, notes left out."""
+    kinds = o.get("kinds") or set()
+    out = set()
+    if kinds:
+        out.add("contacted")
+    else:
+        out.add("not_contacted")
+    for kind, tile in (("visit", "visited"), ("call", "called"), ("letter", "wrote")):
+        if kind in kinds:
+            out.add(tile)
+    if ((o.get("permissions") or {}).get("email") or {}).get("granted"):
+        out.add("permission")
+    if o.get("interested"):
+        out.add("interested")
     return out
 
 
@@ -840,7 +874,7 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
     territory's first snapshot is built, `building` is true and there are no rows yet; the page asks again."""
     from app.services import icp as ICP
 
-    tile = tile if tile in TILES and (checks or tile != "flagged") else "all"
+    tile = tile if tile in TILES + ACTIVITY_TILES and (checks or tile != "flagged") else "all"
     size = max(1, min(int(size or PAGE), 200))
     page = max(1, int(page or 1))
     s = await snapshot_for(db, org, districts)

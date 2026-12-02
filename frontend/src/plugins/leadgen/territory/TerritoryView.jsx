@@ -4,7 +4,7 @@ import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
 import { saveBlob } from "../importMatchLogic";
-import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
+import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
   savePendingCall, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
@@ -157,7 +157,9 @@ export function PrivacyNote() {
   );
 }
 
-export function TerritoryView({ isAdmin, canEdit = true, toast }) {
+// viewFor ({id, name}): one advisor's list opened from Team activity by their regional manager (plan 17, D4): read only, no buttons, with the
+// activity filters. The server refuses any write from there too.
+export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }) {
   const [people, setPeople] = useState(null);
   const [forId, setForId] = useState("");
   const [tile, setTile] = useState("all");
@@ -174,23 +176,26 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
   const [fresh, setFresh] = useState(null); // the panel's business as the last save returned it
   const [acting, setActing] = useState(false);
   const asked = useRef(0);
+  const picking = isAdmin && !viewFor; // an administrator chooses whose territory
+  const who = viewFor ? viewFor.id : (isAdmin ? forId : "");
+  const editable = canEdit && !viewFor;
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!picking) return;
     api.getTerritoryPeople().then((r) => {
       setPeople(r.people || []);
       if ((r.people || []).length === 1) setForId(r.people[0].id);
     }).catch((e) => setErr(errorText(e)));
-  }, [isAdmin]);
+  }, [picking]);
 
   useEffect(() => { const t = setTimeout(() => setQ(typed), 300); return () => clearTimeout(t); }, [typed]);
 
   const load = useCallback(async (nextPage = 1, keep = false) => {
-    if (isAdmin && !forId) { setData(null); setRows([]); return; }
+    if (picking && !forId) { setData(null); setRows([]); return; }
     const mine = ++asked.current;
     setLoading(true); setErr("");
     try {
-      const r = await api.getTerritory(territoryQuery({ tile, q, page: nextPage, forId: isAdmin ? forId : "" }));
+      const r = await api.getTerritory(territoryQuery({ tile, q, page: nextPage, forId: who }));
       if (mine !== asked.current) return;
       // Only the first page carries "New in your areas"; a later page keeps the one already shown.
       setData((prev) => (keep && prev && r.new_in_area == null ? { ...r, new_in_area: prev.new_in_area } : r));
@@ -203,7 +208,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
     } finally {
       if (mine === asked.current) setLoading(false);
     }
-  }, [isAdmin, forId, tile, q]);
+  }, [picking, forId, who, tile, q]);
 
   useEffect(() => { load(1); }, [load]);
 
@@ -219,12 +224,12 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
 
   // After an action in the panel, refresh what is on screen (the same pages), so the pills and tile counts follow at once.
   const refresh = useCallback(async () => {
-    if (isAdmin && !forId) return;
+    if (picking && !forId) return;
     try {
-      const r = await api.getTerritory(territoryQuery({ tile, q, page: 1, size: page > 1 ? Math.min(200, page * 50) : 0, forId: isAdmin ? forId : "" }));
+      const r = await api.getTerritory(territoryQuery({ tile, q, page: 1, size: page > 1 ? Math.min(200, page * 50) : 0, forId: who }));
       setData(r); setRows(r.rows || []);
     } catch (_) { /* the panel already showed what happened */ }
-  }, [isAdmin, forId, tile, q, page]);
+  }, [picking, forId, who, tile, q, page]);
 
   // Plan 17, C2: back from the dialler (the tab shows again, or the window gets focus) within two hours, the outcome sheet opens with the
   // time the call started. A banner keeps the way back for a desktop with no dialler.
@@ -245,7 +250,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
     return () => { document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); };
   }, []);
 
-  const forQ = isAdmin ? forParam(forId) : "";
+  const forQ = forParam(who);
 
   const startCall = useCallback((target, number) => {
     if (!number) return;
@@ -287,13 +292,18 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
     refresh();
   };
 
-  const person = isAdmin && people ? people.find((p) => p.id === forId) : null;
+  const person = viewFor || (isAdmin && people ? people.find((p) => p.id === forId) : null);
   const more = data ? showMoreText(rows.length, data.total) : "";
 
   return (
     <div style={{ display: "grid", gap: 14, fontFamily: FONT_BODY }}>
       <style>{css}</style>
-      {isAdmin ? (
+      {viewFor ? (
+        <div role="note" style={{ ...muted, color: C.textInk, border: `1px solid ${C.border}`, borderRadius: 10, padding: "10px 12px", background: C.surface }}>
+          {readOnlyLine(viewFor.name)}
+        </div>
+      ) : null}
+      {picking ? (
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <label htmlFor="tr-person" style={{ ...muted, color: C.textInk, fontWeight: 600 }}>Whose territory</label>
           <select id="tr-person" className="ui-input" style={{ maxWidth: 360 }} value={forId} onChange={(e) => { setForId(e.target.value); setTile("all"); }}>
@@ -310,11 +320,17 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
           <span>{person ? `${person.name}'s territory: ` : "Your territory: "}{data.districts.join(", ")}. Existing members are left out.</span>
         </div>
       ) : null}
-      {!isAdmin && data ? <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}><MyActivityExport toast={toast} /><PrivacyNote /></div> : null}
+      {!isAdmin && !viewFor && data ? <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}><MyActivityExport toast={toast} /><PrivacyNote /></div> : null}
 
-      {data?.counts && data.new_in_area && !q ? <NewInArea key={`${forId}:${data.built_at || ""}`} info={data.new_in_area} forQ={isAdmin ? forParam(forId) : ""} onOpen={setOpenId} /> : null}
+      {data?.counts && data.new_in_area && !q ? <NewInArea key={`${who}:${data.built_at || ""}`} info={data.new_in_area} forQ={forQ} onOpen={setOpenId} /> : null}
 
       {data?.counts ? <FilterCards cards={tileCards(data.counts)} active={tile} onPick={(id) => setTile(id)} /> : null}
+      {viewFor && data?.counts ? (
+        <div style={{ display: "grid", gap: 6 }}>
+          <div style={{ ...muted, color: C.textInk, fontWeight: 600 }}>What has been done</div>
+          <FilterCards cards={activityCards(data.counts)} active={tile} onPick={(id) => setTile(id)} />
+        </div>
+      ) : null}
 
       {data?.counts || q ? (
         <div className="ui-field" style={{ display: "flex", alignItems: "center", gap: 8, maxWidth: 420 }}>
@@ -344,17 +360,17 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
       {data?.notice ? <div role="status" style={{ ...muted, color: C.textInk }}>{data.notice}</div> : null}
       {err ? <div role="alert" style={{ ...muted, color: C.dangerInk }}>{err}</div> : null}
       {loading && !rows.length ? <div role="status" style={muted}>Working out who you can contact…</div> : null}
-      {isAdmin && !forId && !err ? <div style={muted}>Choose an advisor to see their territory, the businesses in it and who they may contact.</div> : null}
+      {picking && !forId && !err ? <div style={muted}>Choose an advisor to see their territory, the businesses in it and who they may contact.</div> : null}
 
       {data?.counts && !rows.length && !loading ? <div style={muted}>{q ? "No business matches that." : "No business in this view."}</div> : null}
       <div style={{ display: "grid", gap: 8 }}>
-        {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={canEdit && !acting} onAction={onAction} />)}
+        {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} />)}
       </div>
       {more ? (
         <div><button type="button" className="ui-btn ui-btn--secondary" disabled={loading} onClick={() => load(page + 1, true)}>{loading ? "Loading…" : more}</button></div>
       ) : null}
 
-      <TerritoryPanel businessId={openId} forId={isAdmin ? forId : ""} canEdit={canEdit} onClose={() => setOpenId("")} onChanged={refresh} toast={toast}
+      <TerritoryPanel businessId={openId} forId={who} canEdit={editable} onClose={() => setOpenId("")} onChanged={refresh} toast={toast}
         fresh={fresh} onAction={onAction}
         onEdit={(a, target) => setSheet({ target, kind: a.kind, editing: a, forQ })} />
       {sheet ? (

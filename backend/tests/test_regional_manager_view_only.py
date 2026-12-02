@@ -78,3 +78,28 @@ async def test_the_territory_routes_refuse_a_write_for_someone_else_even_with_le
             assert r.status_code == 403 and r.json()["detail"].startswith("View only."), (method, r.text)
     with org_scope(ORG):
         assert (await db.execute(select(BusinessActivity))).scalars().all() == []
+
+
+async def test_a_regional_manager_reads_their_own_advisors_list_and_each_open_is_recorded(db):
+    """D4: `for` an advisor they manage is allowed (read only, with the activity filters); anyone else's is refused; page 1 is audited."""
+    from app.models.models import AuditLog
+
+    w = await world(db)
+    boss, tb = await make_user(db, "tboss4", "Regional manager", org_id=ORG)
+    with org_scope(ORG):
+        row = (await db.execute(select(OperatorDataScope).where(OperatorDataScope.operator_id == w["u1"].id))).scalars().one()
+        row.manager_id = boss.id
+        await db.commit()
+    async with client(tb) as c:
+        assert [p["id"] for p in (await c.get("/api/territory/people")).json()["people"]] == [w["u1"].id]
+        r = await c.get("/api/territory", params={"for": w["u1"].id})
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["person"] == {"id": w["u1"].id, "name": out["person"]["name"], "own": False, "read_only": True}
+        assert {"contacted", "visited", "called", "wrote", "permission", "interested", "not_contacted", "flagged"} <= set(out["counts"])
+        assert out["counts"]["not_contacted"] == out["counts"]["all"]  # nothing logged yet
+        assert (await c.get("/api/territory", params={"for": w["u1"].id, "page": 2})).status_code == 200
+        assert (await c.get("/api/territory", params={"for": w["u2"].id})).status_code == 403  # not theirs
+    with org_scope(ORG):
+        seen = (await db.execute(select(AuditLog).where(AuditLog.action == "territory.viewed"))).scalars().all()
+    assert [(a.target, a.actor_id) for a in seen] == [(w["u1"].id, boss.id)]  # page 2 isn't another open
