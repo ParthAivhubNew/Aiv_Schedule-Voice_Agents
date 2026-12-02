@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NEW_FIRST, ago, lastLine, newHeading, newMoreText, newRows, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
+import { NEW_MAX, clampNewSize, ago, lastLine, newHeading, newPaging, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 
 describe("My territory page logic", () => {
   it("draws each pill from the server's answer: tick, question mark, struck through, or Google", () => {
@@ -42,16 +42,18 @@ describe("My territory page logic", () => {
     expect(readyLine(["BN1", "BN2"])).toBe("Getting your territory (BN1, BN2) ready. The first time takes about half a minute; this page fills in by itself.");
   });
 
-  it("heads New in your areas with the count, shows a few first, then all", () => {
+  it("keeps the New in your areas page size between 1 and 50, ten when it makes no sense", () => {
+    expect([10, 25, 50, 7, "33"].map(clampNewSize)).toEqual([10, 25, 50, 7, 33]);
+    expect([0, 51, -3, "abc", null, undefined].map(clampNewSize)).toEqual([10, 10, 10, 10, 10, 10]);
+    expect(NEW_MAX).toBe(50);
+  });
+  it("heads New in your areas with the count and pages it ten at a time", () => {
     expect(newHeading(null)).toBe("");
     expect(newHeading({ days: 30, total: 0, rows: [] })).toBe("Nothing new in your areas in the last 30 days.");
-    const rows = Array.from({ length: 50 }, (_, i) => ({ id: `b${i}` }));
-    const info = { days: 30, total: 120, rows };
-    expect(newHeading(info)).toBe("120 new in your areas in the last 30 days");
-    expect(newRows(info)).toHaveLength(NEW_FIRST);
-    expect(newMoreText(info)).toBe("Show all 50");
-    expect(newRows(info, true)).toHaveLength(50);
-    expect(newMoreText(info, true)).toBe("The 50 newest are listed.");
-    expect(newMoreText({ days: 30, total: 3, rows: rows.slice(0, 3) })).toBe("");
+    expect(newHeading({ days: 30, total: 99, rows: [] })).toBe("99 new in your areas in the last 30 days");
+    expect(newPaging({ total: 99, page: 1, size: 10 })).toEqual({ from: 1, to: 10, total: 99, page: 1, pages: 10, prev: false, next: true });
+    expect(newPaging({ total: 99, page: 10, size: 10 })).toEqual({ from: 91, to: 99, total: 99, page: 10, pages: 10, prev: true, next: false });
+    expect(newPaging({ total: 3, page: 1, size: 10 }).pages).toBe(1);
+    expect(newPaging(null)).toMatchObject({ from: 0, to: 0, total: 0, pages: 1 });
   });
 });

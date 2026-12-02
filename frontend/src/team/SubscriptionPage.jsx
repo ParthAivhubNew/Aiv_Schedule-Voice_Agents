@@ -5,6 +5,7 @@ import { C, FONT_BODY, FONT_DISPLAY, FONT_MONO } from "../tokens";
 import { api } from "../api/apiClient";
 import { BILLING_CHANGED, takeBillingParam } from "../hub/BillingReturnBanner";
 import { goExternal } from "../utils/goExternal";
+import { useBrand } from "../brand/BrandContext";
 import { btn, day, fmt, heading, money, MonthlyUsage, WalletCard, WALLET_COLOUR } from "./CreditsTab";
 
 const card = { border: `1px solid ${C.border}`, borderRadius: 14, padding: "14px 16px", background: "#fff" };
@@ -27,6 +28,8 @@ export function SubscriptionPage({ wallet, back }) {
   const [ask, setAsk] = useState(null); // { text, yes, run } waiting for a yes
   const [leaving, setLeaving] = useState(null); // { reason, note } while the cancel questions are open
   const [qty, setQty] = useState({}); // top-up id -> how many to buy
+  // A branded account (FSB) does not sell its members monthly plans: the section is hidden, one-off top-ups and the card link stay.
+  const hidePlans = Boolean(useBrand()?.active);
   const [returned] = useState(takeBillingParam);
   const [notice, setNotice] = useState(returned === "success" ? "Payment received. Your plan and credits appear here within a minute." : returned ? "Checkout cancelled. Nothing was charged." : "");
 
@@ -226,9 +229,9 @@ export function SubscriptionPage({ wallet, back }) {
         <div style={{ fontSize: 13, color: C.slate, background: C.paperSoft, padding: "10px 12px", borderRadius: 10, marginTop: 16 }}>Online payments are coming soon. Until then the Outreach team adds credits for you.</div>
       ) : (
         <>
-          <div style={heading}>Monthly plans</div>
-          {plans.length === 0 && <div style={{ fontSize: 13, color: C.slate }}>No plans on sale yet.</div>}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+          {!hidePlans && <div style={heading}>Monthly plans</div>}
+          {!hidePlans && plans.length === 0 && <div style={{ fontSize: 13, color: C.slate }}>No plans on sale yet.</div>}
+          <div style={{ display: hidePlans ? "none" : "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
             {plans.map((p) => {
               const isMine = current?.id === p.id;
               return (
@@ -282,7 +285,7 @@ export function SubscriptionPage({ wallet, back }) {
           </div>
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
-            <div style={{ fontSize: 12, color: C.slate }}>Paid securely by card. Cards from other countries see and pay in their own currency.</div>
+            {hidePlans ? <div /> : <div style={{ fontSize: 12, color: C.slate }}>Paid securely by card. Cards from other countries see and pay in their own currency.</div>}
             {data.subscription.hasCustomer && (
               <button type="button" style={btn(false, busy === "portal")} disabled={busy === "portal"} onClick={() => toStripe("portal", () => api.openBillingPortal(back))}>
                 <CreditCard size={13} /> Card & invoices <ExternalLink size={11} />

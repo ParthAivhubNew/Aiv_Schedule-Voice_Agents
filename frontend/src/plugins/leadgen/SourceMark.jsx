@@ -5,7 +5,7 @@ import { Tooltip } from "../../app/ui";
 import { ApolloLogo } from "./ConnectorLogos";
 
 export const GOOGLE_NOTE = "From Google. You can see and use it in Outreach, but it can't be downloaded.";
-export const ENRICHMENT_NOTE = "From our enrichment data. You can see and use it in Outreach, but it can't be downloaded.";
+export const ENRICHMENT_NOTE = "From a licensed source. You can see and use it in Outreach, but it can't be downloaded.";
 
 const isGoogle = (source) => /google/i.test(String(source || ""));
 

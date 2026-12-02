@@ -106,7 +106,7 @@ KEYS: List[Dict[str, Any]] = [
     {"id": "key_tavily", "word": "tavily", "provider": "tavily", "rule": "search_engines", "name": "Tavily (search key)", "logo": "web",
      "desc": "Searches the web for a company's site, phone and e-mail.", "provides": ["website", "phone", "email"]},
     {"id": "key_apollo", "word": "apollo", "provider": "apollo", "rule": "apollo", "name": "Apollo (key)", "logo": "people",
-     "desc": "Enrichment data: people and company details. You can use it in Outreach, but it can't be downloaded.", "provides": ["people", "company", "email"]},
+     "desc": "Enrichment data: people and company details. You can use it in Outreach and download it.", "provides": ["people", "company", "email"]},
     {"id": "key_google_places", "word": "google_places", "provider": "google_places", "rule": "google", "name": "Google Places (key)",
      "logo": "google", "desc": "Google's business listings: phone, website and opening status. You can use them in Outreach, but they can't be downloaded.",
      "provides": ["phone", "website", "address"]},
@@ -382,18 +382,18 @@ async def _keys(org_id: str, uses: Dict[str, int], staff: bool, empty: Optional[
     out = []
     for k in KEYS:
         source = where.get(k["word"], "none")
-        if pol is None and k.get("rule"):
+        if pol is None and k.get("rule") and source != "own":
             status, why = "off", "Your company's rules couldn't be read just now. Try again in a minute."
-        elif pol is not None and k.get("rule") and pol.restricted(k["rule"]):
-            status, why = "off", "Switched off in your company's rules."
+        elif pol is not None and k.get("rule") and pol.restricted(k["rule"]) and source != "own":
+            status, why = "off", "Switched off in your company's rules."  # the platform's key obeys the rules; a key the company saved itself does not
         elif source == "none":
             status, why = "not_connected", "No key yet."
         elif k.get("provider") and not await plan_rules.provider_allowed(k["provider"], org_id):
             status, why = "not_in_plan", "Your plan doesn't include it."
         elif source == "platform" and k["word"] in (empty or ()):
-            status, why = "no_credit", "Aivhub's key has used up its credit for now, so look-ups with it fail until it's topped up."
+            status, why = "no_credit", "Outreach's key has used up its credit for now, so look-ups with it fail until it's topped up."
         else:
-            status, why = "connected", "Your own key." if source == "own" else "Provided by Aivhub."
+            status, why = "connected", "Your own key." if source == "own" else "Provided by Outreach."
         out.append(_entry(k["id"], k["name"], "keys", status, k["desc"], statusText=why, provides=list(k["provides"]), logo=k["logo"],
                           pricing=k["id"], keySource=source, uses30d=uses.get(k["provider"]) if k.get("provider") else None,
                           testable=status in ("connected", "no_credit") and (bool(k.get("provider")) or k["word"] in AI_CHECKS)))
@@ -409,7 +409,7 @@ async def _yours(by_origin: Dict[str, int]) -> List[Dict[str, Any]]:
                statusText="Built in.", provides=["yours"], logo="form", leads=by_origin.get("inbound_form", 0)),
         _entry("salesforce_file", "Salesforce update file", "yours", "connected",
                "From Import & match: a file of the new phones, websites and e-mails found for your records, ready to load into Salesforce.",
-               statusText="Built in. Values from Google or enrichment data are left out of the file.", provides=["yours"], logo="salesforce"),
+               statusText="Built in. Values from Google are left out of the file.", provides=["yours"], logo="salesforce"),
     ]
 
 

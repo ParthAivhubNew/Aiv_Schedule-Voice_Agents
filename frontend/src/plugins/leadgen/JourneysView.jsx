@@ -14,10 +14,10 @@ import { parseLeads } from "./OutreachViews";
 import { ConsentDeclaration } from "./ConsentDeclaration";
 import { niceName } from "./companyLogic";
 import { openPhone } from "../../utils/humanCall";
-import { ArrowDown, ArrowUp, Bot, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileText, Lock, Mail, MoreHorizontal, Pause, PenLine, Phone, Play, Plus, Share2, SlidersHorizontal, Sparkles, Trash2, Users, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Bot, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileText, Info, Lock, Mail, MoreHorizontal, Pause, PenLine, Phone, Play, Plus, Share2, SlidersHorizontal, Sparkles, Trash2, Users, X } from "lucide-react";
 import {
   CALL_OUTCOMES, FINISH_WORDS, PERSON_WORDS, STAGES, STATUS_TONES, STATUS_WORDS, STEP_TYPES, WEEKDAYS, addedText, blankStep, blockers, headline, moveStep, opensNote, rateText, resultsBar, sortTasks, stepLine, taskGroups,
-  stepTable, stepsForSave, typeOf, waitText, withTag,
+  SOURCE_EXAMPLES, placeAfterGreeting, sourceState, sourceTagEnd, stepTable, stepsForSave, typeOf, waitText, withSourceLine,
 } from "./journeyLogic";
 
 const btn = (primary, disabled) => ({ ...baseBtn(primary, disabled), ...(primary ? { background: "var(--ui-accent)" } : {}), minHeight: 36 });
@@ -171,9 +171,65 @@ function PreviewBox({ journeyId, people, steps }) {
           <strong style={{ fontSize: 14 }}>{shown.subject || "(same thread)"}</strong>
           <div style={{ fontSize: 13.5, lineHeight: 1.55, whiteSpace: "pre-wrap" }}>{shown.body_text}</div>
           <div style={{ ...small, whiteSpace: "pre-wrap", borderTop: `1px solid ${C.borderLight}`, paddingTop: 8 }}>{shown.footer_text}</div>
-          {shown.approval_note ? <div style={small}>{shown.approval_note}. It waits for you before it goes out.</div> : null}
+          {shown.approval_note ? <div style={small}>{shown.approval_note}. Approve it to send it.</div> : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+// "Say where you got their details": the law (UK GDPR Article 14) asks for it, so this box says what it is, whether the email has it yet, and gives
+// the two ways to add it. Both go straight after the greeting.
+function SourcePanel({ body, onAuto, onExample, open, setOpen, boxRef }) {
+  const state = sourceState(body);
+  const tone = state === "none" ? TONES.amber : TONES.green;
+  const status = state === "auto" ? "Added: each person's email names where we found them" : state === "written" ? "Added: your own wording" : "Not added yet";
+  return (
+    <div style={{ border: `1px solid ${tone.ink}`, background: tone.bg, borderRadius: 12, padding: "10px 12px", display: "grid", gap: 8 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+        <strong style={{ fontSize: 13, color: C.textInk }}>Say where you got their details</strong>
+        <span role="status" style={{ fontSize: 12, fontWeight: 700, color: tone.ink, display: "inline-flex", alignItems: "center", gap: 5 }}>
+          {state === "none" ? <Info size={13} /> : <Check size={13} />} {status}
+        </span>
+      </div>
+      <div style={{ ...small, color: C.textInk }}>The first email must tell people where you found them (UK GDPR). It goes right after the greeting.</div>
+      <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+        <div style={{ background: C.surface, borderRadius: 10, padding: "8px 10px", display: "grid", gap: 6, alignContent: "start" }}>
+          <strong style={{ fontSize: 12.5 }}>Automatic</strong>
+          <span style={small}>For companies found in Outreach. Each email says, for example: "We found Acme Ltd on the Companies House register on 3 Dec 2026."</span>
+          <button type="button" style={{ ...btn(false), minHeight: 40, justifySelf: "start" }} onClick={onAuto}>{state === "auto" ? "Go to the source line" : "Insert source line"}</button>
+        </div>
+        <div style={{ background: C.surface, borderRadius: 10, padding: "8px 10px", display: "grid", gap: 6, alignContent: "start", position: "relative" }}>
+          <strong style={{ fontSize: 12.5 }}>Write your own</strong>
+          <span style={small}>For a list you bought or imported (the automatic line stays empty there). Pick an example, then fill in the real source.</span>
+          <div style={{ position: "relative", justifySelf: "start" }}>
+            <button type="button" style={{ ...btn(false), minHeight: 40 }} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
+              Pick an example <ChevronDown size={13} />
+            </button>
+            {open ? (
+              <ul role="listbox" aria-label="Examples of where the details came from" style={{ position: "absolute", zIndex: 5, top: "calc(100% + 4px)", left: 0, margin: 0, padding: 4, listStyle: "none", width: 320, maxWidth: "80vw", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,0.12)" }}
+                onKeyDown={(e) => { if (e.key === "Escape") { setOpen(false); boxRef.current?.focus(); } }}>
+                {SOURCE_EXAMPLES.map((f, i) => (
+                  <li key={f.label} role="option" aria-selected="false">
+                    <button type="button" autoFocus={i === 0} style={{ all: "unset", boxSizing: "border-box", width: "100%", padding: "8px 10px", borderRadius: 8, cursor: "pointer", display: "grid", gap: 2 }}
+                      onMouseEnter={(e) => { e.currentTarget.style.background = C.paperSoft; }} onMouseLeave={(e) => { e.currentTarget.style.background = ""; }}
+                      onFocus={(e) => { e.currentTarget.style.background = C.paperSoft; }} onBlur={(e) => { e.currentTarget.style.background = ""; }}
+                      onClick={() => onExample(f)}
+                      onKeyDown={(e) => {
+                        const items = e.currentTarget.closest("ul").querySelectorAll("button");
+                        if (e.key === "ArrowDown") { e.preventDefault(); items[Math.min(i + 1, items.length - 1)].focus(); }
+                        if (e.key === "ArrowUp") { e.preventDefault(); items[Math.max(i - 1, 0)].focus(); }
+                      }}>
+                      <span style={{ fontSize: 13, fontWeight: 600, color: C.textInk }}>{f.label}</span>
+                      <span style={{ ...small, overflowWrap: "anywhere" }}>{f.text}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -185,6 +241,33 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
   const isEmail = step.channel === "email" || step.channel === "manual_email";
   const isCall = step.channel === "call";
   const second = Boolean(step.body_b || step.subject_b);
+  // The email box. A source statement goes right after the greeting, where a mail needs it, and the cursor is left after it for typing.
+  const bodyBox = useRef(null);
+  const cursorNext = useRef(null);
+  const [examplesOpen, setExamplesOpen] = useState(false);
+  useEffect(() => {
+    const at = cursorNext.current;
+    if (!at || !bodyBox.current) return;
+    cursorNext.current = null;
+    bodyBox.current.focus();
+    bodyBox.current.setSelectionRange(at.from, at.to);
+  }, [step.body]);
+  const putAfterGreeting = (text, pick = "") => {
+    const r = placeAfterGreeting(step.body, text, pick);
+    cursorNext.current = { from: r.from, to: r.to };
+    onChange({ ...step, body: r.body });
+    setExamplesOpen(false);
+  };
+  const addSourceLine = () => {
+    const end = sourceTagEnd(step.body);
+    if (end >= 0) { // already in the email: take the person to it, ready to write after it
+      cursorNext.current = null;
+      bodyBox.current?.focus();
+      bodyBox.current?.setSelectionRange(end, end);
+      return;
+    }
+    putAfterGreeting("{{source_line}}");
+  };
   return (
     <li style={{ border: `1px solid ${open ? C.cobalt : C.borderLight}`, borderRadius: 12, background: C.surface, overflow: "hidden" }}>
       <button type="button" onClick={onOpen} aria-expanded={open} style={{ all: "unset", boxSizing: "border-box", width: "100%", cursor: "pointer", display: "flex", gap: 10, alignItems: "center", padding: "10px 12px" }}>
@@ -210,12 +293,13 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
                 <input style={input} value={step.subject} onChange={set("subject")} maxLength={300} placeholder="Quick idea for {{company}}" />
               </label>
               <label style={label}>{step.channel === "manual_email" ? "The email you will send" : "Email"}
-                <textarea style={{ ...input, minHeight: 110, resize: "vertical" }} value={step.body} onChange={set("body")} placeholder={"Hi {{first_name}},\n\n"} />
+                <textarea ref={bodyBox} onFocus={() => setExamplesOpen(false)} style={{ ...input, minHeight: 110, resize: "vertical" }} value={step.body} onChange={set("body")} placeholder={"Hi {{first_name}},\n\n"} />
               </label>
-              <div style={{ ...small, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <span>Use {"{{first_name}}"}, {"{{last_name}}"}, {"{{company}}"}, {"{{personal_line}}"} and {"{{source_line}}"} (says where you found them).</span>
-                <button type="button" style={{ ...btn(false), minHeight: 40 }} onClick={() => onChange({ ...step, body: withTag(step.body, "{{source_line}}") })}>Insert source line</button>
+              <div style={{ ...small, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <span>Fills in for each person:</span>
+                {["first_name", "last_name", "company", "personal_line"].map((t) => <code key={t} style={{ background: C.paperSoft, borderRadius: 6, padding: "1px 6px", fontSize: 11.5 }}>{"{{" + t + "}}"}</code>)}
               </div>
+              <SourcePanel body={step.body} onAuto={addSourceLine} onExample={(f) => putAfterGreeting(f.text, f.pick)} open={examplesOpen} setOpen={setExamplesOpen} boxRef={bodyBox} />
               <FormPicker onPick={(id) => onChange({ ...step, body: [(step.body || "").trimEnd(), "{{form_link:" + id + "}}"].filter(Boolean).join(String.fromCharCode(10, 10)) })} />
               {step.channel === "email" ? (
                 second ? (
@@ -283,7 +367,7 @@ function NeedsYou({ tasks, replied, choices = 0, onDone, onSkip, onMail, busy })
   const [outcome, setOutcome] = useState({});
   const voiceOk = useConnection("call_step").available;
   const list = sortTasks(tasks);
-  if (!list.length && !replied) return <div style={{ ...small, padding: "2px 2px" }}>{choices ? `${choices} ${choices === 1 ? "person is" : "people are"} waiting for your quick choice above. Nothing else needs you.` : "Nothing needs you right now."}</div>;
+  if (!list.length && !replied) return choices ? <div style={{ ...small, padding: "2px 2px" }}>{`${choices} ${choices === 1 ? "person is" : "people are"} waiting for your quick choice above.`}</div> : null;
   return (
     <div style={{ ...card, display: "grid", gap: 10, padding: 12 }}>
       <strong style={{ fontSize: 14 }}>Needs you today</strong>
@@ -417,13 +501,13 @@ function AudienceCard({ audience, busy, onChoose, onDeclared }) {
 }
 
 // A card that starts closed. The title opens it; `action` (a button) stays visible beside the title, `hint` explains the card on hover.
-function Fold({ title, count, hint, action, defaultOpen = false, forceOpen = false, label: aria, children }) {
-  const [wanted, setOpen] = useState(defaultOpen);
-  const open = wanted || forceOpen;
+function Fold({ title, count, hint, action, defaultOpen = false, openSignal = 0, onClose, label: aria, children }) {
+  const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => { if (openSignal) setOpen(true); }, [openSignal]); // asked to open (a Fix button); the title still closes it afterwards
   return (
     <div style={{ ...card, display: "grid", gap: open ? 10 : 0, padding: 12 }} aria-label={aria}>
       <div style={{ ...row, justifyContent: "space-between", flexWrap: "nowrap" }}>
-        <button type="button" aria-expanded={open} title={hint ? `${hint} ${open ? "Click to close." : "Click to open."}` : open ? "Close" : "Open"} onClick={() => setOpen((o) => !o)}
+        <button type="button" aria-expanded={open} title={hint ? `${hint} ${open ? "Click to close." : "Click to open."}` : open ? "Close" : "Open"} onClick={() => { if (open && onClose) onClose(); setOpen((o) => !o); }}
           style={{ all: "unset", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1, minHeight: 36, fontSize: 14, fontWeight: 700 }}>
           {open ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
           <span style={{ overflowWrap: "anywhere" }}>{title}</span>
@@ -440,7 +524,7 @@ function Fold({ title, count, hint, action, defaultOpen = false, forceOpen = fal
 function ApprovalQueue({ items, reason, busy, onSave, onApprove, onApproveAll }) {
   const [open, setOpen] = useState("");
   const [draft, setDraft] = useState({ subject: "", body: "" });
-  if (!items.length) return reason ? <div style={small}>{reason}. Emails wait here for you before they go.</div> : null;
+  if (!items.length) return null; // the warnings above already say emails are checked first; no second line when none are waiting
   const edit = (a) => { setOpen(a.id); setDraft({ subject: a.subject, body: a.body }); };
   return (
     <Fold label="Emails waiting for you" title={`${items.length} ${items.length === 1 ? "email is" : "emails are"} waiting for you`}
@@ -566,6 +650,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
       ...(up ? { bottom: window.innerHeight - r.top + 4, maxHeight: above } : { top: r.bottom + 4, maxHeight: below }) });
   }, [addMenu]);
   const [adding, setAdding] = useState(false);
+  const [peopleSignal, setPeopleSignal] = useState(0); // bumped to open the People card
   const [rules, setRules] = useState(false);
   const [looks, setLooks] = useState(false); // the "Look of the emails" drawer
   const [brandOpen, setBrandOpen] = useState(false);
@@ -603,7 +688,14 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
   const red = blockers(j.preflight);
   const live = j.status === "running";
   const edit = (next) => { setSteps(next); setDirty(true); };
-  const fix = { people: () => setAdding(true), settings: () => setRules(true), mailboxes: () => onGo("mailboxes"), business: () => onGo("business"), credits: () => onGo("subscription"), voice: () => openPlans("voice"), steps: () => setAddMenu(true), quick_choice: () => document.getElementById(`aud-${j.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }) };
+  // Fix for "Step 1 does not say where you found them": puts {{source_line}} after the greeting, opens the step to show it. Each person's email
+  // gets the real sentence ("We found Acme Ltd on ... on 3 Dec 2026.") in its place; nobody ever sees the tag.
+  const addSourceLine = () => {
+    if (!steps.length) return;
+    edit(steps.map((x, k) => (k === 0 ? { ...x, body: withSourceLine(x.body) } : x)));
+    setOpenStep(0);
+  };
+  const fix = { people: () => { setAdding(true); setPeopleSignal((n) => n + 1); }, step1: addSourceLine, settings: () => setRules(true), mailboxes: () => onGo("mailboxes"), business: () => onGo("business"), credits: () => onGo("subscription"), voice: () => openPlans("voice"), steps: () => setAddMenu(true), quick_choice: () => document.getElementById(`aud-${j.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }) };
   const people = j.people || [];
   const shown = showAll ? people : people.slice(0, 5);
   const mailList = parseLeads(paste);
@@ -736,9 +828,9 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
           <div style={small}>This is an estimate. Each person's exact next send shows under People once the email campaign is running.</div>
         </div>
       ) : null}
-      <Fold label="People" title="People" count={j.results.people} forceOpen={adding}
+      <Fold label="People" title="People" count={j.results.people} openSignal={peopleSignal} onClose={() => setAdding(false)}
         hint="Everyone in this email campaign, with where they are and what happens next. Open to see them, add more or remove someone."
-        action={<button type="button" aria-expanded={adding} style={btn(false)} title="Add people from one of your lists, or paste their emails" onClick={() => setAdding((a) => !a)}><Plus size={14} /> Add people</button>}>
+        action={<button type="button" aria-expanded={adding} style={btn(false)} title="Add people from one of your lists, or paste their emails" onClick={() => { if (!adding) setPeopleSignal((n) => n + 1); setAdding((a) => !a); }}><Plus size={14} /> Add people</button>}>
         {adding ? (
           <div style={{ display: "grid", gap: 8 }}>
             <label style={label}>From one of your lists

@@ -2,8 +2,8 @@ import React, { useState } from "react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 
-// Where each key is saved. Google Places has no entry: only the platform holds that one.
-export const OWN_KEY_TARGET = { key_openai: "openai", key_deepseek: "deepseek", key_tavily: "tavily", key_apollo: "apollo" };
+// Where each key is saved. A company that brings its own Google Places key uses it, free of credits, whatever its rules say.
+export const OWN_KEY_TARGET = { key_openai: "openai", key_deepseek: "deepseek", key_tavily: "tavily", key_apollo: "apollo", key_google_places: "google_places" };
 
 const text = { fontFamily: FONT_BODY };
 

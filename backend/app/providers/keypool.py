@@ -73,17 +73,17 @@ class KeyPool:
         [] when the organisation's rules block this provider: every request then reports nothing found."""
         from app.services.secret_box import open_secret
 
-        if self.source:
-            from app.services import tenant_policy
-
-            if not await tenant_policy.source_allowed(None, self.source):
-                return []
         if self.own and not lead:
             from app.services import enrichment_service as E
 
             mine = (await E.own_key(self.own) or "").strip()
-            if mine:  # the organisation pays for its own key, so its plan's provider list does not apply; its rules (above) still do
+            if mine:  # the organisation's own key is its own licence and account: neither its plan's provider list nor its rules switch it off
                 return [("own", f"Your {self.main_label}", mine)]
+        if self.source:
+            from app.services import tenant_policy
+
+            if not await tenant_policy.source_allowed(None, self.source):
+                return []  # the rules switch the platform's keys off
         if self.plan_provider:
             from app.services.plan_rules import provider_allowed
 

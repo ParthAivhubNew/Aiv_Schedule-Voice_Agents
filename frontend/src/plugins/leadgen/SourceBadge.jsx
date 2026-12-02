@@ -17,7 +17,7 @@ const ABOUT = {
   import: "Came from a file you uploaded.",
   web: "Found by searching the web for this company.",
   check: "Confirmed by a phone number check.",
-  apollo: "From our enrichment data. You can see and use it in Outreach, but it can't be downloaded.",
+  apollo: "From our enrichment data.",
   research: "Found by our research on this company, not copied from a single listing.",
   licensed: "From licensed business data.",
   scrape: "Collected from the company's public web pages.",

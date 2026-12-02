@@ -152,7 +152,7 @@ async def test_every_status_and_count_comes_from_the_server(db, client, keys):
     assert "can't be downloaded" in bn["statusText"]
     assert "import_scrapegraph_bn" not in by  # not loaded here
     assert by["email_finders"]["status"] == "not_connected" and by["email_finders"]["testable"] is False
-    assert by["key_openai"]["status"] == "connected" and by["key_openai"]["statusText"] == "Provided by Aivhub."
+    assert by["key_openai"]["status"] == "connected" and by["key_openai"]["statusText"] == "Provided by Outreach."
     assert by["key_deepseek"]["status"] == "not_connected"
     assert by["telnyx_lookup"]["status"] == "not_connected" and by["provero_tps"]["status"] == "not_connected"
     assert by["file_import"]["leads"] == 1 and by["experian"]["status"] == "coming_soon" and by["hubspot"]["status"] == "coming_soon"
@@ -177,6 +177,24 @@ async def test_company_rules_and_plans_switch_connectors_off(db, client, keys):
         assert by["key_tavily"]["status"] == "connected"
     finally:
         TP.invalidate()  # the cached rules would switch Google off for the tests that run next
+
+
+async def test_a_restricted_source_with_the_companys_own_key_is_connected(db, client, keys):
+    from app.services import tenant_policy as TP
+
+    await db.execute(text("UPDATE organizations SET policy = CAST(:p AS JSON) WHERE id = 'org_default'"),
+                     {"p": json.dumps({"restricted_sources": {"google": True, "apollo": True}})})
+    await db.commit()
+    TP.invalidate()
+    keys["where"]["google_places"] = "own"  # the company saved its own Google key; Apollo is still the platform's, which the rules switch off
+    keys["where"]["apollo"] = "platform"
+    try:
+        by = {c["id"]: c for c in (await client.get("/api/leadgen/connectors")).json()["connectors"]}
+        assert by["key_google_places"]["status"] == "connected" and by["key_google_places"]["statusText"] == "Your own key."
+        assert by["key_apollo"]["status"] == "off" and "company's rules" in by["key_apollo"]["statusText"]
+        assert by["key_tavily"]["statusText"] == "Provided by Outreach."
+    finally:
+        TP.invalidate()
 
 
 async def test_the_test_button_shows_real_failures(db, client, keys, monkeypatch):

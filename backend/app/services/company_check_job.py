@@ -264,6 +264,19 @@ async def _uk_numbers(db, account_ids: List[str]) -> List[str]:
     return [n for n in _clean(raw) if n.startswith(UK)]
 
 
+async def own_key_steps() -> List[str]:
+    """Steps that run on a key the organisation saved itself, so no credits are taken for them (services/source_access.py): the deep web
+    search on its own Google key; web research and social pages on its own Tavily key."""
+    from app.services import source_access as SA
+
+    out: List[str] = []
+    if not (await SA.access("google")).charge:
+        out.append("deep")
+    if not (await SA.access("search_engines")).charge:
+        out += ["web", "social"]
+    return out
+
+
 async def estimate(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None) -> Dict[str, Any]:
     ready = apply_selection(await readiness(), selected)
     include_web = include_web and ready.get("web_on", True)
@@ -278,7 +291,13 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
     tps_numbers = len(await _uk_numbers(db, [a.id for a in accounts])) if ready.get("tps") else 0
     parts = cc.price_parts(rates, len(accounts), with_contact, registry=ready["registry"], deep=ready["deep"],
                            email=include_email and ready["email"], web_rows=web_rows, phone_rows=phone_rows, social_pages=social_pages, tps_numbers=tps_numbers)
-    return {"companies": len(accounts), "with_contact": with_contact, "web_rows": web_rows, "phone_rows": phone_rows, "social_pages": social_pages,
+    own = await own_key_steps()
+    if own:
+        for step in own:
+            if step in parts:
+                parts[step] = 0
+        parts["total"] = sum(v for k, v in parts.items() if k != "total")
+    return {"own_key_steps": own, "companies": len(accounts), "with_contact": with_contact, "web_rows": web_rows, "phone_rows": phone_rows, "social_pages": social_pages,
             "tps_numbers": tps_numbers, "ready": {k: ready[k] for k in ("registry", "deep", "email", "phone", "tps") if k in ready},
             "max_credits": parts, "balance": await credit.wallet_balance(db, "leadgen"),
             "rates": {i: rates[i]["credits"] for i in ("check_registry", "google_deep_search", "check_email", "lead_lookup", "lead_phone_check", "lead_social", "lead_tps_check") if i in rates}}
@@ -656,11 +675,12 @@ async def _settle(job_id: str, refs: List[str], doc: Dict[str, Any]) -> None:
     from app.database import AsyncSessionLocal
 
     charged = {}
+    own = set(await own_key_steps())  # steps that ran on the company's own key: nothing is charged for them
     async with AsyncSessionLocal() as db:
         await credit.release(db, refs)
         for step, item, label in _STEPS:
             used = int(doc["used"].get(step, 0))
-            if used > 0 and step != "registry":  # the register check is free
+            if used > 0 and step != "registry" and step not in own:  # the register check is free
                 try:
                     what = "numbers" if step in PER_FIVE else "email found" if step == "email" else "company"
                     charged[step] = await credit.charge(db, item, used / 5 if step in PER_FIVE else used, f"{job_id}:{step}", f"{label}: {used} {what}")

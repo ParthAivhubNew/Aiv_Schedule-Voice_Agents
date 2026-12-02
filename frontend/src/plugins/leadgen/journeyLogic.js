@@ -157,3 +157,56 @@ export const stepTable = (results) => ((results && results.by_step) || []).filte
 
 // Adds a tag on its own line at the end of the text, unless it is already there.
 export const withTag = (body, tag) => (String(body || "").includes(tag) ? body : [String(body || "").trimEnd(), tag].filter(Boolean).join("\n\n"));
+
+// Puts text where a source statement belongs in an email: straight after the greeting (the first paragraph), or on top when there is none.
+// Returns {body, from, to}: where the cursor goes, just after the text, so typing carries on. With `pick`, the part matching it is left
+// selected (a [placeholder]), so the next keystroke replaces it.
+export function placeAfterGreeting(body, text, pick = "") {
+  const src = String(body || "").replace(/^\s+/, "");
+  const cut = src.indexOf("\n\n");
+  let before;
+  let after;
+  if (cut >= 0) { before = src.slice(0, cut + 2); after = src.slice(cut + 2); }
+  else if (!src) { before = ""; after = ""; }
+  else if (/^(hi|hello|hey|dear)\b/i.test(src)) { before = src.trimEnd() + "\n\n"; after = ""; }
+  else { before = ""; after = src; }
+  const rest = after ? (after.startsWith("\n") ? "" : " ") + after : "";
+  const hit = pick ? text.indexOf(pick) : -1;
+  const from = hit >= 0 ? before.length + hit : before.length + text.length;
+  return { body: before + text + rest, from, to: hit >= 0 ? from + pick.length : from };
+}
+
+// Examples of how to say where the details came from, for lists that were bought or imported (their {{source_line}} is empty, because
+// Outreach did not find them). UK GDPR Article 14 expects the source to be named. The [bracket] part is selected for them to type over.
+export const SOURCE_EXAMPLES = [
+  { label: "A list we bought", text: "We got your business contact details from [name of the data supplier], a business data provider.", pick: "[name of the data supplier]" },
+  { label: "The public company register", text: "We found your company on the public Companies House register.", pick: "" },
+  { label: "Their own website", text: "We found your details on your website, [website address].", pick: "[website address]" },
+  { label: "A business directory", text: "Your business is listed on [directory name], which is where we found your contact details.", pick: "[directory name]" },
+  { label: "An event or trade body", text: "We have your details from [event or organisation], where businesses shared them for this kind of contact.", pick: "[event or organisation]" },
+  { label: "A personal recommendation", text: "[Name] suggested I get in touch with you.", pick: "[Name]" },
+  { label: "They contacted us before", text: "You got in touch with us before, on [date].", pick: "[date]" },
+];
+
+// True when the text already holds {{source_line}}, and where it ends.
+export function sourceTagEnd(body) {
+  const m = /\{\{\s*source_?line\s*\}\}/i.exec(String(body || ""));
+  return m ? m.index + m[0].length : -1;
+}
+
+// Whether an email says where the details came from: "auto" (it holds {{source_line}}), "written" (it holds one of the example sentences, with or
+// without the bracket parts filled in), or "none".
+export function sourceState(body) {
+  const text = String(body || "");
+  if (sourceTagEnd(text) >= 0) return "auto";
+  const written = SOURCE_EXAMPLES.some((e) => e.text.split(/\[[^\]]*\]/).some((piece) => piece.trim().length >= 14 && text.includes(piece.trim())));
+  return written ? "written" : "none";
+}
+
+// {{source_line}} goes after the greeting (the first paragraph), or on top when there is none. Every sent email carries the real sentence in its place.
+export function withSourceLine(body) {
+  const text = String(body || "");
+  if (/\{\{\s*source_?line\s*\}\}/i.test(text)) return text;
+  const cut = text.indexOf("\n\n");
+  return cut < 0 ? "{{source_line}}\n\n" + text : text.slice(0, cut + 2) + "{{source_line}} " + text.slice(cut + 2);
+}

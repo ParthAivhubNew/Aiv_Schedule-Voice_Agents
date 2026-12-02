@@ -25,7 +25,7 @@ def _rows(resp):
 
 
 async def _seed(db, org):
-    """Three companies: Alpha (Google phone, own-site website), Beta (own phone, a formula-looking name), Gamma (Apollo email)."""
+    """Three companies: Alpha (Google phone, own-site website), Beta (own phone, a formula-looking name), Gamma (Apollo email, which may be downloaded)."""
     with org_scope(org):
         db.add_all([
             LeadAccount(id="la_a", name="Alpha Ltd", phone="01273 111111", website="alpha.example", email="", contact_name="Ann Alpha", contact_title="Owner",
@@ -60,8 +60,8 @@ async def test_admin_only_and_preview_counts(db):
             assert r.status_code == 403 and r.json()["code"] == "export_off"
     async with _client(tok_admin) as c:
         p = (await c.post("/api/exports/preview", json=body)).json()
-        assert p["rows"] == 3 and p["withheld"] == 2 and p["withheld_fields"] == {"phone": 1, "website": 0, "email": 1}
-        assert p["restricted_sources"] == ["apollo", "google_places"] and p["popup"].startswith("Some of this data")
+        assert p["rows"] == 3 and p["withheld"] == 1 and p["withheld_fields"] == {"phone": 1, "website": 0, "email": 0}
+        assert p["restricted_sources"] == ["google_places"] and p["popup"].startswith("Some of this data")
         assert p["unscreened_phones"] == 1  # Beta's phone has no TPS result
         none = (await c.post("/api/exports/preview", json={"kind": "companies", "scope": {"ids": ["la_b"]}})).json()
         assert none["withheld"] == 0 and none["popup"] == ""
@@ -75,18 +75,18 @@ async def test_csv_drops_restricted_values_and_is_audited(db):
         lid = await _list(c, ["la_a", "la_b", "la_g"])
         r = await c.post("/api/exports", json={"kind": "companies", "scope": {"list_id": lid}, "format": "wide"})
         assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
-        assert r.headers["x-withheld-count"] == "2" and r.headers["x-export-rows"] == "3"
+        assert r.headers["x-withheld-count"] == "1" and r.headers["x-export-rows"] == "3"
         rows = _rows(r)
         assert rows[0][-1] == "restricted_values_withheld" and rows[0][rows[0].index("phone") + 1] == "tps_status"
         text = r.content.decode()
-        assert "01273 111111" not in text and "g@apollo.example" not in text and "alpha.example" in text and "hi@beta.example" in text
+        assert "01273 111111" not in text and "g@apollo.example" in text and "alpha.example" in text and "hi@beta.example" in text
         by = {x[1]: x for x in rows[1:]}
         assert by["Alpha Ltd"][-1] == "1" and by["'=Beta Ltd"][-1] == "0"  # the name that starts with = is written as text
         assert by["Alpha Ltd"][rows[0].index("phone")] == ""
     with org_scope("org_ex2"):
         audit = (await db.execute(AuditLog.__table__.select().where(AuditLog.action == "export.created"))).all()
     assert len(audit) == 1
-    assert audit[0].detail == {"kind": "companies", "rows": 3, "withheld": 2, "scope": "list", "format": "wide"}
+    assert audit[0].detail == {"kind": "companies", "rows": 3, "withheld": 1, "scope": "list", "format": "wide"}
 
 
 async def test_long_format_has_a_source_per_value(db):
@@ -249,7 +249,7 @@ async def test_account_payload_and_company_card_carry_provenance(db):
         assert a["phone"] == "01273 111111"  # still shown in the app
         assert a["field_sources"]["phone"] == "google_places" and a["restricted"] == {"phone": True, "website": False, "email": False}
         assert "can't be downloaded" in a["restricted_note"]["phone"] and "website" not in a["restricted_note"]
-        assert accts["la_g"]["restricted"]["email"] is True and "enrichment" in accts["la_g"]["restricted_note"]["email"]
+        assert accts["la_g"]["restricted"]["email"] is False  # Apollo's data may be downloaded
         assert accts["la_b"]["restricted"] == {"phone": False, "website": False, "email": False}
     biz = BusinessRecord(id="br_c", identity_hash="hc", name="Card Ltd", phone="01273 777777",
                          raw_data={"contacts_web": {"guardrail": True, "source": "google_places", "phones": ["01273 777777"], "emails": []}})

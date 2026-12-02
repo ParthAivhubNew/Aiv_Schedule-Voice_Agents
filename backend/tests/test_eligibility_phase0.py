@@ -98,7 +98,7 @@ def test_a_mailbox_still_warming_up_always_asks_for_approval():
     camp = EmailCampaign(mailbox_ids=["mb1"], approval_required=False)
     assert J.approval_reason(camp, [EmailMailbox(id="mb1", email="a@b.com", status="active")]) == ""
     assert "warming up" in J.approval_reason(camp, [EmailMailbox(id="mb1", email="a@b.com", status="warming")])
-    assert J.approval_reason(EmailCampaign(mailbox_ids=[], approval_required=True), []) == "You check each email before it goes"
+    assert J.approval_reason(EmailCampaign(mailbox_ids=[], approval_required=True), []) == "Emails wait for approval before they go"
 
 
 # ── on a real database ─────────────────────────────────────────────────────

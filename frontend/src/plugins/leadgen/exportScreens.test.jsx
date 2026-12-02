@@ -172,7 +172,7 @@ describe("the empty-cells note", () => {
     const h = html(<ExportBody kind="companies" preview={{ rows: 4, withheld_fields: {} }} fields={FIELDS.companies} format="wide" busy={false} message="" onToggle={noop} onFormat={noop} onClose={noop} onGo={noop} />);
     expect(h).toContain("Some cells in the file may stay empty");
     expect(h).toContain("Google");
-    expect(h).toContain("Apollo");
+    expect(h).not.toContain("Apollo"); // Apollo data may be downloaded
     expect(EMPTY_CELLS_NOTE).toContain("not allowed to be downloaded");
   });
 });

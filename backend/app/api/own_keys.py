@@ -20,7 +20,7 @@ from app.services.secret_box import config_get_secret, open_config, seal_config
 router = APIRouter(prefix="/own-keys", tags=["Own keys"])
 
 GROUP = "Own Keys"
-KEY_PROVIDERS = {"openai": "OpenAI", "deepseek": "DeepSeek", "tavily": "Tavily", "apollo": "Apollo.io"}
+KEY_PROVIDERS = {"openai": "OpenAI", "deepseek": "DeepSeek", "tavily": "Tavily", "apollo": "Apollo.io", "google_places": "Google Places"}
 BYO_AI = {
     "custom_rest_llm": "Custom Enterprise REST LLM", "azure_ai_gateway": "Azure AI Lead Intelligence", "aws_bedrock_gateway": "AWS Bedrock Pro",
     "google_vertex_ai": "Google Cloud Vertex AI", "private_vllm": "Self-Hosted Private LLM", "custom_reasoner": "Custom Lead Qualification Reasoner",

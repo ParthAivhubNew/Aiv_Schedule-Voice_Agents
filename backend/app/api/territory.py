@@ -87,6 +87,13 @@ async def people(request: Request, db: AsyncSession = Depends(get_db)):
     return {"people": await T.people(db, ctx["org_id"])}
 
 
+@router.get("/new")
+async def new_in_area_page(request: Request, page: int = 1, size: int = T.NEW_PAGE, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    terr = await _territory(db, ctx, request.query_params.get("for", ""))
+    return await T.new_page(db, ctx["org_id"], terr["districts"], page=max(1, min(int(page), 500)), size=max(1, min(int(size), T.NEW_MAX)))
+
+
 @router.get("")
 async def listing(request: Request, tile: str = "all", q: str = "", page: int = 1, size: int = T.PAGE, db: AsyncSession = Depends(get_db)):
     ctx = _ctx(request)

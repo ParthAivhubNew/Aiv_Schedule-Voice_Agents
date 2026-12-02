@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addedText, blankStep, blockers, headline, moveStep, opensNote, planWords, rateText, resultsBar, stepLine, stepTable, stepsForSave, waitText, withTag } from "./journeyLogic";
+import { addedText, blankStep, blockers, headline, moveStep, opensNote, planWords, rateText, resultsBar, stepLine, stepTable, stepsForSave, waitText, withTag, placeAfterGreeting, sourceState, sourceTagEnd, SOURCE_EXAMPLES } from "./journeyLogic";
 
 describe("what an email campaign's steps say", () => {
   it("describes the wait before each step", () => {
@@ -112,5 +112,42 @@ describe("taskGroups", () => {
     const g = taskGroups([t("late", "2026-11-12T10:00:00"), t("later", "2026-11-20T09:00:00"), t("today", "2026-11-13T17:00:00")], now);
     expect(g.map(([k, , rows]) => [k, rows.map((r) => r.id)])).toEqual([["overdue", ["late"]], ["today", ["today"]], ["later", ["later"]]]);
     expect(taskGroups([t("a", "2026-11-13T13:00:00")], now).map(([k]) => k)).toEqual(["today"]);
+  });
+});
+
+describe("placeAfterGreeting", () => {
+  it("puts the text after the greeting paragraph and leaves the cursor after it", () => {
+    const r = placeAfterGreeting("Hi Sam,\n\nI help firms like yours.", "{{source_line}}");
+    expect(r.body).toBe("Hi Sam,\n\n{{source_line}} I help firms like yours.");
+    expect(r.body.slice(r.from)).toBe(" I help firms like yours.");
+  });
+  it("adds a paragraph break after a greeting on its own, and works on an empty body", () => {
+    expect(placeAfterGreeting("Hi Sam,", "X").body).toBe("Hi Sam,\n\nX");
+    expect(placeAfterGreeting("", "X").body).toBe("X");
+  });
+  it("goes on top when there is no greeting", () => {
+    expect(placeAfterGreeting("Quick idea for you.", "X").body).toBe("X Quick idea for you.");
+  });
+  it("selects the bracket part of an example so typing replaces it", () => {
+    const e = SOURCE_EXAMPLES[0];
+    const r = placeAfterGreeting("Hi Sam,\n\nBody", e.text, e.pick);
+    expect(r.body.slice(r.from, r.to)).toBe(e.pick);
+  });
+  it("every example has a pick that is in its text", () => {
+    SOURCE_EXAMPLES.forEach((e) => expect(!e.pick || e.text.includes(e.pick)).toBe(true));
+  });
+  it("finds where an existing source line ends", () => {
+    expect(sourceTagEnd("Hi {{source_line}} there")).toBe(18);
+    expect(sourceTagEnd("Hi there")).toBe(-1);
+  });
+});
+
+describe("sourceState", () => {
+  it("tells the tag, a written example and nothing apart", () => {
+    expect(sourceState("Hi,\n\n{{source_line}} Hello")).toBe("auto");
+    expect(sourceState("Hi,\n\nWe found your company on the public Companies House register.")).toBe("written");
+    expect(sourceState("Hi,\n\nWe got your business contact details from Acme Data, a business data provider.")).toBe("written");
+    expect(sourceState("Hi,\n\nI help firms.")).toBe("none");
+    expect(sourceState("")).toBe("none");
   });
 });

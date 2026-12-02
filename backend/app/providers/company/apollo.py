@@ -1,5 +1,5 @@
 """Apollo: company data and people search. Its key is saved under Business Discovery and shared with the backup keys of
-services/apollo_pool.py, which also logs every call. Its data may not be exported (its terms)."""
+services/apollo_pool.py, which also logs every call. Its data may be exported; Google Places data may not."""
 from __future__ import annotations
 
 from typing import Any, Dict, Tuple
@@ -14,7 +14,7 @@ class Apollo(EmailFinder):
         id="apollo", name="Apollo", category="company_data", capabilities=("company_data", "email_finder"),
         provides=("email", "company", "people", "phone"), key_group="Business Discovery",
         pricing=Pricing(usd=0.0, unit="credit", billing="per_find"),  # a monthly plan with credits: staff set the price per credit
-        licence=Licence(exportable=False, client_label="Licensed business data"), credit_item="lead_lookup", default_order=40,
+        licence=Licence(exportable=True, client_label="Licensed business data"), credit_item="lead_lookup", default_order=40,
         docs_url="https://docs.apollo.io", note="Its people database is large, so it comes before the last two e-mail finders.")
 
     async def find_email(self, client: httpx.AsyncClient, key: str, p: Dict[str, str]) -> Tuple[str, str]:

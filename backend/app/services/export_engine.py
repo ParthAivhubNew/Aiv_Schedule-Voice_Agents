@@ -1,6 +1,6 @@
 """Builds the files an admin may download: companies, their people, and the Salesforce update file.
 
-Every value comes through services/data_policy: a value from a view-only source (Google, Apollo) is never written, it is counted.
+Every value comes through services/data_policy: a value from a view-only source (Google) is never written, it is counted.
 `preview` and the download run the same builder, so the number a person is shown before downloading is the number left out of the file.
 
 Phones carry their TPS/CTPS flag. With the brand policy `screening.block_unscreened` a phone without a fresh clear result is left out too.

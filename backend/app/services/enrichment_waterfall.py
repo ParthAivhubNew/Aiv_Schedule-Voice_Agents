@@ -275,6 +275,15 @@ async def _auto_enroll_prospect(
         logger.warning(f"[auto_enroll] Auto-enrollment failed: {err}")
 
 
+async def _own_key_found(provider: str) -> bool:
+    """True when the finder that found the address ran on a key this organisation saved itself (today only Apollo has one)."""
+    if str(provider or "").lower() != "apollo":
+        return False
+    from app.services import enrichment_service as E
+
+    return bool(await E.own_key("apollo"))
+
+
 async def lookup_person_waterfall(
     db: AsyncSession,
     org_id: str,
@@ -401,7 +410,7 @@ async def lookup_person_waterfall(
                            first_name=p["first_name"], last_name=p["last_name"], company_name=p["company"],
                            domain=p["domain"] or found_email.split("@")[-1].lower(), entity_type=entity,
                            entity_verified=False, verification_status=status, verified_at=now, source=winner))
-    if bill:
+    if bill and not await _own_key_found(winner):  # an address found with the company's own key costs it no credits
         await charge(db, "lead_lookup", 1, f"lead:{uuid.uuid4().hex[:16]}", f"Email found: {query}")
     await _auto_enroll_prospect(db, org_id, found_email, p, mission_id, prospect_id)
     await db.commit()

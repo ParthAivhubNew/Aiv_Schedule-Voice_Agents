@@ -46,7 +46,7 @@ export function EnrichmentSourcesModal({ open, onClose, initialData = null }) {
         <div style={{ padding: "18px 22px", borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, background: C.neutralBg }}>
           <div>
             <h2 id="enrichment-modal-title" style={{ ...head, margin: 0, fontSize: 18, color: C.ink }}>Where your data comes from</h2>
-            <p style={{ margin: "4px 0 0", fontSize: 13, color: C.slate }}>The sources switched on for your account. Values from Google or enrichment data can be used here but not downloaded.</p>
+            <p style={{ margin: "4px 0 0", fontSize: 13, color: C.slate }}>The sources switched on for your account. Values from Google can be used here but not downloaded.</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 36 }}><X size={16} /></button>
         </div>

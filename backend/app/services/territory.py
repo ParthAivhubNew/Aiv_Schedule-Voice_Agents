@@ -54,7 +54,8 @@ LIST_MAX = 8
 _LISTS: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}  # (org, snapshot id) -> {"order": [ids], "tiles": {id: set}, "counts": {}}
 
 NEW_DAYS = 30  # "New in your areas": registered, or a new director appointed, in this many days (plan 16, step 1.3)
-NEW_SHOWN = 50  # the newest this many are listed; the count covers them all
+NEW_PAGE = 10  # New in your areas is read this many at a time (10 unless the person chose 25, 50 or their own number up to NEW_MAX), newest first
+NEW_MAX = 50
 NEW_READ = 2000  # at most this many are read to sort
 
 NO_TERRITORY = "No territory is set for you yet. Ask your administrator to add your postcode districts in Administration."
@@ -544,6 +545,22 @@ async def _org_state(db) -> Dict[str, Any]:
     return {"biz": by_biz, "phone": by_phone, "email": by_email, "domain": by_domain, "perms": perms, "last": last}
 
 
+async def google_offered(db, org: str, person: bool = False) -> bool:
+    """False when this organisation's rules restrict Google (or, with person=True, the signed-in person's Google switch is off): the screen must
+    not then offer "Google lists a number" or a Show Google's number button, because pressing it is refused."""
+    from app.services import data_access as DA
+    from app.services import source_access as SA
+
+    if not (await SA.access("google", org_id=org)).allowed:
+        return False
+    if person:
+        try:
+            return bool((await DA.current_scope(db)).allow_google)
+        except Exception:
+            return False
+    return True
+
+
 async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[List[str]] = None) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
     """[(facts, overlay)] for every business of a snapshot (or only `ids`), with the TPS result, unsubscribes and opt-outs joined in the same
     query."""
@@ -564,6 +581,7 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
         query = query.where(or_(F.name.ilike(f"%{like}%", escape="\\"), F.postcode.ilike(f"{like}%", escape="\\"), F.region.ilike(f"%{like}%", escape="\\")))
     rows = (await db.execute(query)).all()
     state = await _org_state(db)
+    google_ok = await google_offered(db, org)
     from app.services import call_permission as CP
 
     fresh_since = datetime.utcnow() - timedelta(days=CP.RESCREEN_DAYS)
@@ -571,7 +589,7 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
     for r in rows:
         f = {"id": r.business_id, "name": r.name or "", "registration_number": r.registration_number or "", "kind": r.kind, "label": r.label,
              "corporate": bool(r.corporate), "postcode": r.postcode or "", "district": r.district or "", "region": r.region or "",
-             "address": bool(r.has_address), "phone": r.phone or "", "email": r.email or "", "google_phone": bool(r.google_phone),
+             "address": bool(r.has_address), "phone": r.phone or "", "email": r.email or "", "google_phone": bool(r.google_phone) and google_ok,
              "fit_raw": float(r.fit_raw or 0)}
         dnc = set(state["biz"].get(r.business_id, set()))
         tps = {"status": "unknown", "ctps": False, "fresh": False, "checked_at": None}
@@ -627,7 +645,7 @@ def _iso_day(value: Any) -> Any:
         return None
 
 
-async def new_in_area(db, snap_id: str, *, days: int = NEW_DAYS, today: Any = None) -> Dict[str, Any]:
+async def new_in_area(db, snap_id: str, *, days: int = NEW_DAYS, today: Any = None, page: int = 1, size: int = NEW_PAGE) -> Dict[str, Any]:
     """"New in your areas" (plan 16, step 1.3): the territory's businesses registered in the last `days` days, or with a director appointed in
     them, newest first. Read from the snapshot (rebuilt daily), so it opens as fast as the list, and it holds only what the list holds."""
     today = today or datetime.utcnow().date()
@@ -650,7 +668,17 @@ async def new_in_area(db, snap_id: str, *, days: int = NEW_DAYS, today: Any = No
             items.append({"id": r.business_id, "name": r.name or "", "type": r.label or "", "postcode": r.postcode or r.district or "",
                           "on": on.isoformat(), "why": " · ".join(why)})
     items.sort(key=lambda x: (x["on"], x["name"]), reverse=True)
-    return {"days": days, "total": len(items), "rows": items[:NEW_SHOWN]}
+    page = max(1, int(page or 1))
+    size = max(1, min(int(size or NEW_PAGE), NEW_MAX))
+    return {"days": days, "total": len(items), "page": page, "size": size, "rows": items[(page - 1) * size: page * size]}
+
+
+async def new_page(db, org: str, districts: Sequence[str], page: int = 1, size: int = NEW_PAGE) -> Dict[str, Any]:
+    """One page of "New in your areas" for the territory's current snapshot (the first page also comes with the list)."""
+    snap = (await snapshot_for(db, org, districts))["snapshot"]
+    if snap is None:
+        return {"days": NEW_DAYS, "total": 0, "page": 1, "size": NEW_PAGE, "rows": []}
+    return await new_in_area(db, snap.id, page=page, size=size)
 
 
 async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", q: str = "", page: int = 1, size: int = PAGE) -> Dict[str, Any]:
@@ -719,6 +747,8 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str) -> Di
 
     biz = await guard_business(db, org, districts, business_id)
     f = facts_of(biz)
+    if f["google_phone"] and not await google_offered(db, org, person=True):
+        f["google_phone"] = False  # Google is off for this organisation or person: no "Google lists a number", no button that would be refused
     o = (await overlays(db, [f]))[f["id"]]
     ch = decide_one(f, o)
     ctx = await ICP.context(db)

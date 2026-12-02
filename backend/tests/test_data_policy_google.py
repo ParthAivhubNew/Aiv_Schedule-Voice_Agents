@@ -124,7 +124,7 @@ async def test_the_deep_search_saves_only_what_the_site_confirmed_and_marks_the_
 async def test_export_blanks_restricted_values_and_counts_them(db):
     biz = await _legacy_record(db, "GP4", "Legacy Ltd")
     await _account(db, "org_exp", "Legacy Ltd", phone=GPHONE, website="https://mine.example", email="a@mine.example", business_record_id=biz.id)
-    await _account(db, "org_exp", "Marked Ltd", phone="0113 111 2222", website=GSITE, field_sources={"website": "apollo", "phone": "user"})
+    await _account(db, "org_exp", "Marked Ltd", phone="0113 111 2222", website=GSITE, field_sources={"website": "google_places", "phone": "user"})
     await _account(db, "org_exp", "Own Ltd", phone="0113 333 4444", field_sources={"phone": "website"})
     _, token = await make_user(db, "exp1", "Admin", org_id="org_exp")
     async with _client(token) as c:

@@ -613,9 +613,9 @@ def approval_reason(camp: EmailCampaign, boxes: List[Any]) -> str:
     """Why this journey's emails wait for approval, or "" when they go straight out. A mailbox still warming up always asks."""
     warming = [b.email for b in boxes if getattr(b, "status", "") == "warming" and b.id in (camp.mailbox_ids or [])]
     if warming:
-        return f"{warming[0]} is still warming up, so each email waits for you to approve it"
+        return f"{warming[0]} is still warming up, so emails wait for approval before they go"
     if camp.approval_required:
-        return "You check each email before it goes"
+        return "Emails wait for approval before they go"
     return ""
 
 
@@ -1198,7 +1198,7 @@ async def preflight(db: AsyncSession, camp: EmailCampaign, org_id: str, aud: Opt
     if not n_people:
         add("red", "Nobody is waiting to start: everyone in it has finished or left." if total_people else "Nobody is in this email campaign yet.", "people")
     if steps and kinds[0] == "email" and not SOURCE_TAG.search(steps[0].body_template or ""):
-        add("amber", "Step 1 does not say where you found them. Add {{source_line}} so people know (UK GDPR Article 14).", "steps")
+        add("amber", "Step 1 does not say where you found them. Add {{source_line}} so people know (UK GDPR Article 14).", "step1")
     if any(k == "email" for k in kinds):
         from app.models.models import CompanyProfile
 
@@ -1237,7 +1237,7 @@ async def preflight(db: AsyncSession, camp: EmailCampaign, org_id: str, aud: Opt
         boxes = (await db.execute(select(EmailMailbox))).scalars().all()
         why = approval_reason(camp, boxes)
         if why:
-            add("amber", f"{why}. They wait under Emails waiting for you.")
+            add("amber", f"{why}. Press Approve all under Emails to send them, or open one to read or edit it first.")
     manual = [k for k in kinds if k in TASK_KINDS]
     if manual:
         add("amber", f"{len(manual)} step{'s' if len(manual) != 1 else ''} will make tasks for you to do by hand. They show under Needs you today.")

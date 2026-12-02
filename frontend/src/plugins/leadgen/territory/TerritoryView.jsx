@@ -3,7 +3,7 @@ import { MapPin, Search, Sparkles } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
-import { CHANNELS, STALE_LINE, errorText, lastLine, newHeading, newMoreText, newRows, readyLine, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
+import { CHANNELS, STALE_LINE, errorText, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readyLine, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 
 // My territory: one row per business in the advisor's postcode districts, four tiles that filter the list, and a side panel per business.
@@ -39,28 +39,58 @@ function Row({ row, onOpen }) {
   );
 }
 
-// "New in your areas" (plan 16, step 1.3): businesses registered, or with a new director, in the last 30 days, newest first. A few show; the
-// rest open with "Show all". Each opens the same side panel as the list.
-function NewInArea({ info, onOpen }) {
-  const [all, setAll] = useState(false);
-  const rows = newRows(info, all);
-  const more = newMoreText(info, all);
+// "New in your areas" (plan 16, step 1.3): businesses registered, or with a new director, in the last 30 days, newest first, 10 to a page.
+// The first page comes with the list; Previous and Next ask the server for the others. Each row opens the same side panel as the list.
+function NewInArea({ info, forQ, onOpen }) {
+  const [shown, setShown] = useState(info);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [size, setSize] = useState(readNewSize); // 10, 25, 50 or their own number; kept for next time
+  const [custom, setCustom] = useState(false);
+  const pg = newPaging(shown);
+  const go = async (page, n = size) => {
+    setBusy(true); setFailed(false);
+    try { setShown(await api.getTerritoryNew(page, forQ, n)); } catch (_) { setFailed(true); }
+    setBusy(false);
+  };
+  const pick = (n) => { const v = clampNewSize(n); setSize(v); writeNewSize(v); go(1, v); };
+  // The list arrives with its first 10; when a different size was chosen earlier, ask for it once.
+  useEffect(() => { if (size !== 10) go(1, size); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, background: C.surface, display: "grid", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13.5, fontWeight: 700, color: C.textInk }}>
         <Sparkles size={15} aria-hidden="true" style={{ color: C.cobalt }} /> {newHeading(info)}
       </div>
-      {rows.map((r) => (
+      {(shown.rows || []).map((r) => (
         <button key={r.id} type="button" className="tr-row" onClick={() => onOpen(r.id)} aria-label={`${r.name}. ${r.why}`}>
           <span style={{ minWidth: 0 }}>
             <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{r.name}</span>
-            <span style={{ display: "block", ...muted }}>{[r.type, r.postcode].filter(Boolean).join(" · ")}</span>
+            <span style={{ display: "block", ...muted }}>{[r.type, r.postcode].filter(Boolean).join(" \u00b7 ")}</span>
           </span>
           <span style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{r.why}</span>
         </button>
       ))}
-      {more ? (all ? <div style={muted}>{more}</div>
-        : <div><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => setAll(true)}>{more}</button></div>) : null}
+      {pg.total > 10 || size !== 10 ? (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || !pg.prev} onClick={() => go(pg.page - 1)}>Previous</button>
+          <span style={muted}>{pg.from.toLocaleString()} to {pg.to.toLocaleString()} of {pg.total.toLocaleString()}</span>
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || !pg.next} onClick={() => go(pg.page + 1)}>Next</button>
+          <label style={{ ...muted, display: "inline-flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
+            Show
+            <select className="ui-input" style={{ height: 30, width: "auto" }} value={custom || !NEW_SIZES.includes(size) ? "custom" : String(size)}
+              onChange={(e) => { if (e.target.value === "custom") setCustom(true); else { setCustom(false); pick(e.target.value); } }}>
+              {NEW_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+              <option value="custom">Other…</option>
+            </select>
+            {custom || !NEW_SIZES.includes(size) ? (
+              <input className="ui-input" type="number" min={1} max={50} aria-label="How many to show, up to 50" defaultValue={size} style={{ height: 30, width: 70 }}
+                onChange={(e) => { const v = Number(e.target.value); if (v >= 1 && v <= 50) pick(v); }} />
+            ) : null}
+            a page
+          </label>
+          {failed ? <span role="alert" style={{ ...muted, color: C.dangerInk }}>Couldn't load that page. Try again.</span> : null}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -154,7 +184,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
         </div>
       ) : null}
 
-      {data?.counts && data.new_in_area && !q ? <NewInArea key={`${forId}:${data.built_at || ""}`} info={data.new_in_area} onOpen={setOpenId} /> : null}
+      {data?.counts && data.new_in_area && !q ? <NewInArea key={`${forId}:${data.built_at || ""}`} info={data.new_in_area} forQ={isAdmin ? forParam(forId) : ""} onOpen={setOpenId} /> : null}
 
       {data?.counts ? <FilterCards cards={tileCards(data.counts)} active={tile} onPick={(id) => setTile(id)} /> : null}
 

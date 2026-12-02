@@ -1,6 +1,6 @@
 """Which data may leave the app.
 
-Google-sourced and Apollo-sourced values can be seen and used inside Outreach but are never exported or returned to API callers.
+Google-sourced values can be seen and used inside Outreach but are never exported or returned to API callers. Apollo's may be exported.
 Only a phone number or website read from the company's own site (source "website") is ours to hand over.
 
 A LeadAccount carries `field_sources` ({"phone": "website", ...}). Values saved before that column existed have none, so
@@ -15,23 +15,24 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 def _non_exportable() -> frozenset:
     """Sources whose values never leave the app in an export: every registered provider whose licence says so (app/providers, today
-    Apollo), plus Google Places, which is not a provider file yet."""
+    none today), plus Google Places, which is not a provider file yet."""
     try:
         from app.providers import registry
 
         return frozenset({"google_places"} | registry.non_exportable())
     except Exception:  # the registry must never make an export rule disappear
-        return frozenset({"google_places", "apollo"})
+        return frozenset({"google_places"})
 
 
 NON_EXPORTABLE = _non_exportable()
+NAMED = NON_EXPORTABLE | {"apollo"}  # sources a value is recorded under by name, so it is labelled with it (Apollo's may be exported)
 FIELDS = ("phone", "website", "email")
 # Recorded sources that only say "copied from the shared company record": the record is checked again, because an older copy may
 # have called a value from a bulk dataset's Google fields "register".
 COPIED = frozenset({"register", "record"})
 
 TOOLTIP = "From Google. You can see and use it in Outreach, but it can't be downloaded."
-TOOLTIP_APOLLO = "From our enrichment data. You can see and use it in Outreach, but it can't be downloaded."
+TOOLTIP_APOLLO = ""  # Apollo's data may be downloaded
 EXPORT_POPUP = ("Some of this data came from Google's API. Google's rules don't allow us to let you download it. "
                 "You can see it and use it inside Outreach, but it is left out of the file.")
 
@@ -50,8 +51,6 @@ def exportable(source: Any) -> bool:
 
 def tooltip(source: Any) -> str:
     key = _key(source)
-    if key == "apollo":
-        return TOOLTIP_APOLLO
     return TOOLTIP if key in NON_EXPORTABLE else ""
 
 
@@ -117,7 +116,7 @@ _RANK = {"register": 0, "website": 1, "licensed": 2, "scrape": 2, "research": 2,
 def _claims(raw: Dict[str, Any]) -> List[Tuple[str, Dict[str, Set[str]]]]:
     """(provenance key, {field: values}) for every place a company record's raw_data lists phones, websites and e-mails. The keys are
     source_catalog's: "register:<x>" (or "register" for a register not named there), "website" (the company's own site), "licensed",
-    "scrape" or "research" (a bulk dataset), "web" (a web search, and anything else), and the view-only "google_places" and "apollo".
+    "scrape" or "research" (a bulk dataset), "web" (a web search, and anything else), and the view-only "google_places" (Apollo is exportable).
     A dataset whose phones came from Google gives a "google_places" claim for them and its own claim for the rest."""
     from app.services import source_catalog as SC
 
@@ -133,7 +132,7 @@ def _claims(raw: Dict[str, Any]) -> List[Tuple[str, Dict[str, Set[str]]]]:
             for em in rec.get("emails") or []:
                 vals["email"] |= {_norm("email", em.get("value") if isinstance(em, dict) else em)} - {""}
             src = _key(rec.get("source"))
-            out.append((src if src in NON_EXPORTABLE else "website", vals))
+            out.append((src if src in NAMED else "website", vals))
             continue
         vals = _entry_values(rec)
         head = _key(key)
@@ -141,7 +140,7 @@ def _claims(raw: Dict[str, Any]) -> List[Tuple[str, Dict[str, Set[str]]]]:
             out.append((SC.REGISTERS[key]["key"], vals))
         elif head.startswith("ds_"):
             out.append(("register", vals))
-        elif head in NON_EXPORTABLE:
+        elif head in NAMED:
             out.append((head, vals))
         elif key in SC.DATASETS:
             google = SC.google_fields(key, rec)

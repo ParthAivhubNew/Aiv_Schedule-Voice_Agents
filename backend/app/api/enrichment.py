@@ -186,9 +186,12 @@ async def _charge_deep_search(db: AsyncSession, what: str, once: str = "") -> bo
     (and the uncommitted work of the caller is rolled back with it)."""
     import uuid
 
+    from app.services import source_access as SA
     from app.services.credits import charge, charged_recently
 
     try:
+        if not (await SA.access("google")).charge:
+            return True  # the company's own Google key: no credits are taken
         ref = f"deepsearch:{once}" if once else f"deepsearch:{uuid.uuid4().hex[:16]}"
         if once:
             async with _once_lock(ref):

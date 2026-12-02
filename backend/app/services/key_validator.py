@@ -23,6 +23,8 @@ def identify_provider(provider_raw: str) -> str:
         return "tavily"
     if "apollo" in s:
         return "apollo"
+    if "google places" in s or "google_places" in s:
+        return "google_places"
     if "anthropic" in s or "claude" in s:
         return "anthropic"
     if "groq" in s:
@@ -251,6 +253,17 @@ async def _validate_tavily(client: httpx.AsyncClient, api_key: str, base_url: Op
     if res.status_code in (401, 403):
         return {"valid": False, "error": "Tavily authentication failed (invalid API key)."}
     return {"valid": False, "error": f"Tavily returned status {res.status_code}: {res.text[:150]}"}
+
+
+async def _validate_google_places(client: httpx.AsyncClient, api_key: str, base_url: Optional[str], account_sid: Optional[str], model: Optional[str], provider: str) -> Dict[str, Any]:
+    res = await client.post("https://places.googleapis.com/v1/places:searchText",
+                            headers={"X-Goog-Api-Key": api_key, "X-Goog-FieldMask": "places.id", "Content-Type": "application/json"},
+                            json={"textQuery": "bakery Brighton", "pageSize": 1})
+    if res.status_code == 200:
+        return {"valid": True, "provider": "Google Places", "details": "Authenticated successfully (business listings ready)."}
+    if res.status_code in (400, 401, 403):
+        return {"valid": False, "error": "Google Places did not accept this key. Check that the Places API (New) is switched on for it."}
+    return {"valid": False, "error": f"Google Places returned status {res.status_code}: {res.text[:150]}"}
 
 
 async def _validate_apollo(client: httpx.AsyncClient, api_key: str, base_url: Optional[str], account_sid: Optional[str], model: Optional[str], provider: str) -> Dict[str, Any]:
@@ -538,6 +551,7 @@ PROVIDER_HANDLERS = {
     "deepseek": _validate_deepseek,
     "tavily": _validate_tavily,
     "apollo": _validate_apollo,
+    "google_places": _validate_google_places,
     "openai": _validate_openai,
     "anthropic": _validate_anthropic,
     "groq": _validate_groq,

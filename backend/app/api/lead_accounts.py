@@ -1281,11 +1281,14 @@ async def company_google_view(company_id: str, response: Response, db: AsyncSess
     if biz is not None or acct is not None:
         await DA.guard_account(db, acct, biz) if acct is not None else await DA.guard(db, biz)
     await DA.require_google(db)  # 403 google_off when an admin switched Google details off for this person
-    if not await TP.source_allowed(org, "google"):
+    from app.services import source_access as SA
+
+    google = await SA.access("google", org_id=org)
+    if not google.allowed:
         raise HTTPException(status_code=403, detail="Google details are not available for your organisation.")
     if not _google_view_slot(org):
         raise HTTPException(status_code=429, detail="You have opened a lot of Google details this hour. Try again later.")
-    ok, why = await K.can_start(db, "google_view")
+    ok, why = (True, "") if not google.charge else await K.can_start(db, "google_view")  # the company's own key costs it no credits
     if not ok:
         raise HTTPException(status_code=402, detail=why)
 
@@ -1316,7 +1319,7 @@ async def company_google_view(company_id: str, response: Response, db: AsyncSess
 
         async with _once_lock(ref):
             await _once_db_lock(db, ref)
-            if not await K.charged_recently(db, ref, "google_view", days=1):
+            if google.charge and not await K.charged_recently(db, ref, "google_view", days=1):
                 charged = await K.charge(db, "google_view", 1, ref, "Google details view")
             await db.commit()
     except Exception as err:

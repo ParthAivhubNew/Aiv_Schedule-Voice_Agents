@@ -220,7 +220,7 @@ def points_of(biz: Any) -> List[Dict[str, str]]:
     # one row per (kind, comparable value): the strongest claim wins, then any real source over the record's own copy, then a source whose
     # values may be exported, then the first
     order = {"register": 0, "picked": 1, "confirmed": 2, "found": 3}
-    view_only = {"google_places", "apollo"}
+    view_only = {"google_places"}
 
     def rank(p: Dict[str, str]) -> Tuple[int, bool, bool]:
         return order.get(p["confidence"], 9), p["source"] == "record", p["source"] in view_only

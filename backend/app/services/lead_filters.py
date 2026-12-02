@@ -193,7 +193,7 @@ def card(biz) -> Dict[str, Any]:
         # No website of its own: the company's exact page on a directory or social site, labelled with the site and whether the page was confirmed.
         "listing_page": {k: v for k, v in ((biz.raw_data or {}).get("listing_page") or {}).items() if k in ("url", "site", "kind", "confirmed", "how", "why", "at", "also_seen")},
 
-        # View-only values (Google or Apollo): shown here, never exported. The web_* flags follow the lookup's own source.
+        # View-only values (Google): shown here, never exported. The web_* flags follow the lookup's own source.
         "restricted": _restricted(biz),
         # Where the phone, website and email came from, so the results show the source mark under the name like the lists do.
         **_provenance(biz),

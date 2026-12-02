@@ -5,7 +5,7 @@ POST /exports                               the file (CSV attachment); one audit
 POST /fsb/imports/{id}/salesforce/preview   rows and left-out values of the Salesforce update file
 POST /fsb/imports/{id}/salesforce.csv       the Salesforce update file (administrators and managers)
 
-Values from view-only sources (Google, Apollo) are never written. Signed-in people only: an API key cannot call these.
+Values from view-only sources (Google) are never written. Signed-in people only: an API key cannot call these.
 """
 from __future__ import annotations
 

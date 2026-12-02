@@ -389,17 +389,21 @@ async def fetch_deepseek(url: str) -> Optional[Dict[str, str]]:
 
 
 async def _source_allowed(source: str) -> bool:
-    """False when the current organisation's brand policy restricts this source (see services/tenant_policy.py)."""
-    from app.services import tenant_policy
+    """False when this source may not be used: the organisation's rules switch it off and it has no key of its own (services/source_access.py)."""
+    from app.services import source_access
 
-    return await tenant_policy.source_allowed(None, source)
+    return await source_access.allowed(source)
 
 
 async def google_places_key() -> str:
     """The Google Places key staff saved under Platform Keys -> Leads -> Business Discovery
     (same screen, same group as Tavily -- add a key there named "Google Places"), falling back
-    to the GOOGLE_PLACES_API_KEY environment variable."""
+    to the GOOGLE_PLACES_API_KEY environment variable. An organisation that saved its own Google Places key uses that one."""
     from sqlalchemy.future import select
+
+    own = await own_key("google places")
+    if own:
+        return own
 
     from app.core.platform import platform_org_id
     from app.core.tenancy import org_scope
