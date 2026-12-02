@@ -1018,7 +1018,8 @@ async def area_count(body: SearchIn, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=422, detail=str(err))
     except Exception as err:
         if "statement timeout" in str(err).lower():
-            raise HTTPException(status_code=504, detail="That area is too busy to count. Draw a smaller one.")
+            raise HTTPException(status_code=504, detail="That area holds too many companies to count quickly. Add a filter, such as an industry, "
+                                                        "or draw a smaller area.")
         raise
     answer = {"candidates": out["candidates"], "capped": out["capped"], "widened": bool(understood), "understood": understood,
               "broadened": bool(out.get("broadened"))}

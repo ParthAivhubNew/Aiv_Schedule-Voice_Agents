@@ -111,3 +111,39 @@ async def test_the_postcode_index_is_created_once(db):
         await migrations._business_record_postcode_index(conn)  # safe to run again
         found = (await conn.execute(text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_business_records_postcode_prefix'"))).scalar()
     assert found and "varchar_pattern_ops" in found
+
+
+# 2026-12-02: an area from Kendal to Sedbergh and Kirkby Lonsdale (about 45 km across) was refused as "too large" before anything was
+# counted. A wide area is now covered by the districts near each grid point; only an enormous shape is refused, with its size.
+KENDAL = [[54.38, -2.80], [54.47, -2.30], [54.45, -2.25], [54.20, -2.30], [54.17, -2.60], [54.25, -2.80]]
+
+
+def test_a_wide_area_is_looked_up_by_nearby_districts_not_refused(monkeypatch):
+    import asyncio
+
+    poly = geocoding.clean_polygon(KENDAL)
+    step = geocoding._grid_step_km(poly)
+    assert geocoding.MAX_STEP_KM < step <= geocoding.MAX_WIDE_STEP_KM
+
+    async def no_post(path, payload):
+        raise AssertionError("a wide area doesn't use the 2 km postcode lookup")
+
+    asked = []
+
+    async def fake_get(path, params):
+        asked.append(params)
+        return {"result": [{"outcode": "LA9"}, {"outcode": "la10"}]} if params["radius"] > geocoding.NEAR_RADIUS_M else {"result": [{"outcode": "LA6"}]}
+
+    geocoding._OUTCODE_CACHE.clear()
+    monkeypatch.setattr(geocoding, "_post", no_post)
+    monkeypatch.setattr(geocoding, "_get", fake_get)
+    assert asyncio.run(geocoding.outcodes_for_area(poly)) == ["LA9", "LA10", "LA6"]
+    wide = [a for a in asked if a["radius"] > geocoding.NEAR_RADIUS_M]
+    assert wide and all(a["radius"] <= 25000 for a in wide) and len(wide) <= geocoding.MAX_POINTS - 40
+
+
+def test_only_an_enormous_area_is_refused_and_the_message_says_how_big():
+    england = geocoding.clean_polygon([[50.0, -4.0], [50.0, 1.0], [55.0, 1.0], [55.0, -4.0]])
+    with pytest.raises(ValueError) as err:
+        geocoding.sample_points(england)
+    assert "km across" in str(err.value) and "filters" in str(err.value)
