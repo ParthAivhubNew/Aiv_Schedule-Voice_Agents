@@ -43,6 +43,8 @@ def tally_trail(total: Dict[str, Any], trail: Dict[str, Any]) -> Dict[str, Any]:
         row = total.setdefault(step, {"asked": 0, "found": 0, "skipped": {}, "by": {}, "sources": {}})
         if t.get("state") == "asked":
             row["asked"] += 1
+            if t.get("forced"):
+                row["forced"] = row.get("forced", 0) + 1  # asked again because the person chose to (plan 17, A2)
             if t.get("via"):
                 via = row.setdefault("via", {})
                 via[t["via"]] = via.get(t["via"], 0) + 1
@@ -189,6 +191,29 @@ def apply_selection(ready: Dict[str, Any], selected: Optional[List[str]]) -> Dic
     return ready
 
 
+# A source the person can force to be asked where the run would skip it -> the step it forces (plan 17, A2). Any e-mail finder's own id
+# forces the finder step too.
+FORCE_STEPS = {CH_REGISTER: "register", "companies_house": "register", "key_google_places": "deep", "key_tavily": "research",
+               "key_apollo": "finder", TPS_SOURCE: "screening"}
+
+
+def apply_force(ready: Dict[str, Any], selected: Optional[List[str]], force: Optional[List[str]]) -> Tuple[List[str], set]:
+    """The forced source ids that count (each must also be ticked; None ticked means every source that is on), and the steps they force.
+    ready: the run's readiness after apply_selection, whose finders are the e-mail finders that can run."""
+    if not force:
+        return [], set()
+    ticked = None if selected is None else set(selected)
+    finders = set(ready.get("finders") or [])
+    kept, steps = [], set()
+    for sid in force:
+        step = FORCE_STEPS.get(sid) or ("finder" if sid in finders else None)
+        if not step or (ticked is not None and sid not in ticked) or sid in kept:
+            continue
+        kept.append(sid)
+        steps.add(step)
+    return kept, steps
+
+
 def run_sources(ready: Dict[str, Any], options: Dict[str, Any], names: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
     """The places this run really asks, in the order a company meets them, named for the screen. Only what can run now is listed,
     so the count shown to the person is the true number of sources being checked. names: {source id: name} from the Enrich window's
@@ -266,6 +291,16 @@ async def _uk_numbers(db, account_ids: List[str]) -> List[str]:
     return [n for n in _clean(raw) if n.startswith(UK)]
 
 
+async def _numbers_to_screen(db, account_ids: List[str], forced: bool) -> int:
+    """How many UK numbers on these companies TPS screening would ask about: the ones not screened recently, or every one when forced."""
+    numbers = await _uk_numbers(db, account_ids)
+    if forced or not numbers:
+        return len(numbers)
+    from app.api.tps_check import _plan
+
+    return len((await _plan(db, numbers))[1])
+
+
 async def own_key_steps() -> List[str]:
     """Steps that run on a key the organisation saved itself, so no credits are taken for them (services/source_access.py): the deep web
     search on its own Google key; web research and social pages on its own Tavily key."""
@@ -279,8 +314,11 @@ async def own_key_steps() -> List[str]:
     return out
 
 
-async def estimate(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None) -> Dict[str, Any]:
+async def estimate(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None,
+                   force: Optional[List[str]] = None) -> Dict[str, Any]:
     ready = apply_selection(await readiness(), selected)
+    forced, steps = apply_force(ready, selected, force)
+    web_all = web_all or "research" in steps  # forced web research searches again where a search ran before
     include_web = include_web and ready.get("web_on", True)
     rates = await credit.rates(db)
     with_contact = sum(1 for a in accounts if len((a.contact_name or "").split()) >= 2)
@@ -289,8 +327,9 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
     web_rows = (len(accounts) if web_all else sum(1 for a in accounts if not a.researched_at)) if include_web else 0  # Enrich contact searches again even where a search ran before
     phone_rows = sum(1 for a in accounts if cc.phone_shape(a.phone or "") == "ok") if include_phone and ready.get("phone") else 0
     social_pages = len(accounts) * SOCIAL_PER_COMPANY if include_social and await search_on() else 0  # no web search: nothing to pay for
-    # TPS screening, when ticked: the most it can cost is every UK number on file now (numbers checked recently aren't charged)
-    tps_numbers = len(await _uk_numbers(db, [a.id for a in accounts])) if ready.get("tps") else 0
+    # TPS screening, when ticked: every UK number on file now that wasn't screened recently. Forced, the recent ones are asked (and
+    # charged) again too.
+    tps_numbers = await _numbers_to_screen(db, [a.id for a in accounts], "screening" in steps) if ready.get("tps") else 0
     parts = cc.price_parts(rates, len(accounts), with_contact, registry=ready["registry"], deep=ready["deep"],
                            email=include_email and ready["email"], web_rows=web_rows, phone_rows=phone_rows, social_pages=social_pages, tps_numbers=tps_numbers)
     own = await own_key_steps()
@@ -299,13 +338,14 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
             if step in parts:
                 parts[step] = 0
         parts["total"] = sum(v for k, v in parts.items() if k != "total")
-    return {"own_key_steps": own, "companies": len(accounts), "with_contact": with_contact, "web_rows": web_rows, "phone_rows": phone_rows, "social_pages": social_pages,
+    return {"own_key_steps": own, "force": forced, "companies": len(accounts), "with_contact": with_contact, "web_rows": web_rows, "phone_rows": phone_rows, "social_pages": social_pages,
             "tps_numbers": tps_numbers, "ready": {k: ready[k] for k in ("registry", "deep", "email", "phone", "tps") if k in ready},
             "max_credits": parts, "balance": await credit.wallet_balance(db, "leadgen"),
             "rates": {i: rates[i]["credits"] for i in ("check_registry", "google_deep_search", "check_email", "lead_lookup", "lead_phone_check", "lead_social", "lead_tps_check") if i in rates}}
 
 
-async def start(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None) -> Dict[str, Any]:
+async def start(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None,
+                force: Optional[List[str]] = None) -> Dict[str, Any]:
     """Hold the credits and start the run. Returns {error} when it can't start."""
     org = current_org()
     pointer = await _read(_latest_key(org))
@@ -315,7 +355,7 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
             return {"error": "A check is already running. Let it finish or cancel it first."}
     if not accounts:
         return {"error": "Pick at least one company to check."}
-    est = await estimate(db, accounts, include_email, include_web, include_phone, include_social, web_all, selected)
+    est = await estimate(db, accounts, include_email, include_web, include_phone, include_social, web_all, selected, force)
     job_id = f"chk_{uuid.uuid4().hex[:12]}"
     held = []
     for step, item, label in _STEPS:
@@ -328,9 +368,11 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
         return {"error": why}
     await db.commit()
     ready = apply_selection(await readiness(), selected)
+    forced, steps = apply_force(ready, selected, force)
     include_web = include_web and ready.get("web_on", True)
     doc = {"job_id": job_id, "org_id": org, "status": "running", "total": len(accounts), "done": 0, "cancel": False,
-           "options": {"email": bool(include_email and ready["email"]), "web": bool(include_web), "web_all": bool(include_web and web_all), "phone": bool(include_phone and ready.get("phone")), "social": bool(include_social), "tps": bool(ready.get("tps"))}, "max_credits": est["max_credits"],
+           "options": {"email": bool(include_email and ready["email"]), "web": bool(include_web), "web_all": bool(include_web and web_all), "phone": bool(include_phone and ready.get("phone")), "social": bool(include_social), "tps": bool(ready.get("tps")),
+                       "force": forced, "force_steps": sorted(steps)}, "max_credits": est["max_credits"],
            "counts": {v: 0 for v in cc.VERDICTS}, "used": {s: 0 for s, _, _ in _STEPS}, "charged": None,
            "ready": est["ready"], "started_at": datetime.utcnow().isoformat(), "updated_at": datetime.utcnow().isoformat()}
     listed = await _listed_sources(db, org)
@@ -389,6 +431,9 @@ async def _screen_numbers(job_id: str, doc: Dict[str, Any]) -> None:
         rows, todo = await _plan(db, numbers)
         if not numbers:
             row["skipped"]["no_phone"] = len(ids)
+        if "screening" in (doc["options"].get("force_steps") or []) and len(numbers) > len(todo):
+            row["forced"] = len(numbers) - len(todo)  # screened recently, asked again because the person chose to (and charged)
+            todo = list(numbers)
         if len(numbers) > len(todo):
             row["skipped"]["checked_recently"] = len(numbers) - len(todo)
         prov = await CP.provider()
@@ -425,7 +470,8 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                 org_id=org, job_id=job_id, report=report, registry_sources=ready["sources"], paces={s.id: cc.Pace() for s in ready["sources"]},
                 deep_ready=ready["deep"], finders=ready.get("only_finders"), find_emails=doc["options"]["email"], check_phones=doc["options"].get("phone", False),
                 phone_sem=asyncio.Semaphore(6), phone_client=_phone_client() if doc["options"].get("phone") else None,
-                web_sem=asyncio.Semaphore(10), dns_sem=asyncio.Semaphore(20), deep_sem=asyncio.Semaphore(4), email_sem=asyncio.Semaphore(3))
+                web_sem=asyncio.Semaphore(10), dns_sem=asyncio.Semaphore(20), deep_sem=asyncio.Semaphore(4), email_sem=asyncio.Semaphore(3),
+                force=set(doc["options"].get("force_steps") or []))
             queue: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue()
             snapshot = {r["id"]: r for r in rows}  # the companies as they were when the check began
 
@@ -478,10 +524,13 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                                   "phone": {"state": "unchecked"}, "website": {"state": "unchecked"},
                                   "checked_at": datetime.utcnow().isoformat() + "Z", "job_id": job_id, "pending_registry": False}
                     trail = result.setdefault("trail", {})
-                    if doc["options"].get("web") and (doc["options"].get("web_all") or not row.get("researched")):
+                    research_forced = "research" in ctx.force
+                    if doc["options"].get("web") and (doc["options"].get("web_all") or research_forced or not row.get("researched")):
                         report(row, "Searching the web for people, phones and emails", "research")
                         result.setdefault("spent", {})["web"] = await _web_research(row["id"], result)
                         trail["research"] = {"state": "asked", "found": bool(result["spent"]["web"])}
+                        if research_forced and row.get("researched") and not doc["options"].get("web_all"):
+                            trail["research"]["forced"] = True
                     elif doc["options"].get("web"):
                         trail["research"] = {"state": "skipped", "why": "researched_before"}
                     if doc["options"].get("social"):

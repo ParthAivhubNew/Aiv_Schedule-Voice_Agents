@@ -198,6 +198,11 @@ def decide(ev: Dict[str, Any]) -> Dict[str, Any]:
         verdict = "looks_ok"
         reasons.append("Found on a register but its status isn't clear")
 
+    if verdict and deep and deep.get("found") and str(deep.get("business_status") or "").upper() == "CLOSED_PERMANENTLY":
+        # Google was asked although our records or the register know the company (the person forced it, plan 17 A2). Their answer
+        # stands; Google's "closed" is only a reason to look again, never the Ended verdict.
+        reasons.append("Web search lists it as permanently closed, but the register or our records decide: check before you contact them")
+
     if not verdict:
         if deep and deep.get("found"):
             bs = str(deep.get("business_status") or "").upper()
@@ -568,6 +573,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     # can see that every source they ticked was asked, what it found, or why it wasn't needed.
     trail: Dict[str, Dict[str, Any]] = {}
     say = getattr(ctx, "report", None) or (lambda *_: None)  # tells the screen what this company is waiting on right now
+    force = getattr(ctx, "force", None) or set()  # steps the person chose to ask even where the run would skip them (plan 17, A2)
     if is_person(row.get("name"), row.get("contact_name"), row.get("domain"), row.get("website"), row.get("business_record_id")):
         return await _check_person(row, ctx, say)
     say(row, "Looking in our own records", "records")
@@ -601,15 +607,18 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     # B. the register, asked directly -- skipped when our own copy is solid and recent
     settled_by_store = bool(store and store["strong"] and store["fresh"] and status_class(store["status"]))
     link_id = None
-    if ctx.registry_sources and settled_by_store:
+    forced_register = settled_by_store and "register" in force
+    if ctx.registry_sources and settled_by_store and not forced_register:
         trail["register"] = {"state": "skipped", "why": "records_recent"}
-    if ctx.registry_sources and not settled_by_store:
+    if ctx.registry_sources and (not settled_by_store or forced_register):
         say(row, "Asking the company register", "register")
         reg = await live_registry(ctx.registry_sources, ctx.paces, row["name"], row.get("registration_number") or "")
         ev["registry"] = reg
         if reg.get("found") and not ev["identity"] and row_pc and normalise_postcode(reg.get("postcode")) == row_pc:
             ev["identity"] = True
         trail["register"] = {"state": "asked", "found": bool(reg.get("found"))}
+        if forced_register:
+            trail["register"]["forced"] = True
         if reg.get("found") or reg.get("asked"):
             stages.append("registry")
             spent["registry"] = 1
@@ -621,11 +630,13 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
             except Exception as err:
                 logger.debug(f"[company_check] save skipped: {err}")
 
-    # D. deep web search -- only when neither our records nor the register know the company
+    # D. deep web search -- only when neither our records nor the register know the company, unless the person forced it (never while
+    # the register's answer is still on its way)
     reg_ev = ev.get("registry")
     known = bool(store) or bool(reg_ev and reg_ev.get("found"))
     pending = bool(reg_ev and reg_ev.get("state") == "pending")
-    if not known and not pending and ctx.deep_ready:
+    ask_deep = (not known or "deep" in force) and not pending
+    if ask_deep and ctx.deep_ready:
         say(row, "Searching the web for this company", "web")
         async with ctx.deep_sem:
             from app.services.enrichment_service import search_google_places
@@ -644,8 +655,10 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     elif not known and not pending and not ctx.deep_ready:
         ev["deep"] = {"state": "off"}
     if ctx.deep_ready:
-        trail["web"] = ({"state": "asked", "found": bool((ev.get("deep") or {}).get("found"))} if not known and not pending
+        trail["web"] = ({"state": "asked", "found": bool((ev.get("deep") or {}).get("found"))} if ask_deep
                         else {"state": "skipped", "why": "register_pending" if pending else "already_known"})
+        if ask_deep and known:
+            trail["web"]["forced"] = True
     # No website of its own anywhere: the company's exact page on a directory or social site, shown beside the row, never put in its website field.
     listing: Dict[str, Any] = {}
     if ctx.deep_ready and not (row.get("website") or row.get("domain")) and not (ev.get("deep") or {}).get("website"):
@@ -691,7 +704,8 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     if ctx.find_emails and len(contact.split()) >= 2:
         # The address we already hold for this company is used first when it is plainly the contact's
         # own and its mail server is real: nothing is paid for it.
-        if email.get("state") == "ok" and email_matches_person(row.get("email") or "", contact):
+        on_file = email.get("state") == "ok" and email_matches_person(row.get("email") or "", contact)
+        if on_file and "finder" not in force:
             email = {**email, "note": "On file, matches the contact and the mail server looks right"}
             found = ""
             trail["finder"] = {"state": "skipped", "why": "email_on_file"}
@@ -699,6 +713,8 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
             say(row, f"Looking for {contact}'s own email" if via else "Looking for this contact's own email", "finder")
             found = await _find_email(row, ctx, contact)
             trail["finder"] = {"state": "asked", "found": bool(found), "by": row.get("_finder", "") if found else "", "via": via}
+            if on_file:
+                trail["finder"]["forced"] = True
         found_email = found
         if found:
             findings.append({"field": "email", "value": found, "source": row.get("_finder", "Email finder")})

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CheckRun, SourceRow, runEta, runFinds, trailLines } from "./CheckCompanies";
+import { CheckRun, SourceRow, forceChoices, handRerun, runEta, runFinds, takeRerun, trailLines } from "./CheckCompanies";
 import { SelectAllNotice } from "../../components/SelectAllNotice";
 
 const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
@@ -136,7 +136,7 @@ describe("after a run, what each ticked source did", () => {
 
   it("shows the list once the run is over, renames '+ Data sources', and keeps Add data source inside Leads", () => {
     const src = read("./CheckCompanies.jsx");
-    expect(src).toContain("{ended && job.trail && trailLines(job).length ? <SourceTrail job={job} /> :");
+    expect(src).toContain("{ended && job.trail && trailLines(job).length ? <SourceTrail job={job} onRerun={onMore ? (ids) => { handRerun(ids); setOpen(false); onMore(job); } : null} /> :");
     expect(src).toContain("{running || foundAll ? ("); // nothing found: no row of zeros
     expect(src).toContain('<details key={r.id} className="cr-co">'); // one line per company, opened for the detail
     expect(src).not.toContain("+ Data sources");
@@ -171,5 +171,66 @@ describe("the Enrich window names each source as Data sources does (plan 17, A1)
     expect(rows.web.title).toBe("Web search");
     expect(rows.web.names).toEqual(["Google Places (key)"]);
     expect(read("./CheckCompanies.jsx")).not.toContain('s.name === "Apollo"');
+  });
+});
+
+
+describe("asking a source again where the run would skip it (plan 17, A2)", () => {
+  const on = (id, name, logo = "") => ({ id, name, status: "connected", why: "", logo });
+  const SRC = {
+    records: [on("ds_companies_house", "Companies House (UK)", "companies_house")],
+    register: [on("companies_house", "Companies House (live register)", "companies_house")],
+    web: [on("key_google_places", "Google Places (key)")],
+    research: [on("key_tavily", "Tavily (search key)", "web")],
+    email: [on("hunter", "Hunter", "email"), on("icypeas", "Icypeas", "email"), { ...on("findymail", "Findymail", "email"), status: "not_connected" }],
+    phone: [on("telnyx_lookup", "Phone number check", "phone")],
+    screening: [on("provero_tps", "TPS & CTPS screening", "tps")],
+  };
+
+  it("offers a chip only for ticked sources that can be skipped, the finders as one, and says which skip it overrides", () => {
+    const picked = new Set(["key_google_places", "hunter", "icypeas", "telnyx_lookup", "provero_tps", "key_tavily"]);
+    const got = forceChoices(SRC, picked);
+    expect(got.map((c) => [c.step, c.ids, c.name])).toEqual([
+      ["web", ["key_google_places"], "Google Places (key)"], ["finder", ["hunter", "icypeas"], "Email finders"], ["screening", ["provero_tps"], "TPS & CTPS screening"]]);
+    expect(got[0].tip).toBe("Google Places (key) is usually skipped when our records or the register already know the company. Tick to ask it anyway.");
+    expect(got[1].tip).toContain("Email finders are usually skipped when the email on file already matches the contact");
+    // the phone check is never skipped, unticked sources can't be forced, and research is only skipped in Check & improve
+    expect(forceChoices(SRC, new Set(["telnyx_lookup", "companies_house"])).map((c) => c.step)).toEqual(["register"]);
+    expect(forceChoices(SRC, new Set(["key_tavily"]), { research: true }).map((c) => c.ids)).toEqual([["key_tavily"]]);
+    expect(forceChoices(SRC, new Set(["hunter"])).map((c) => c.name)).toEqual(["Hunter"]);
+    expect(forceChoices(null, picked)).toEqual([]);
+  });
+
+  it("sends the forced, ticked sources with the estimate and with Start, and the chips are off by default", () => {
+    const src = read("./CheckCompanies.jsx");
+    expect(src).toContain("const forceList = choices.filter((c) => forced.has(c.step)).flatMap((c) => c.ids);");
+    expect(src.match(/sources: pickedList, force: forceList \}/g)).toHaveLength(2);
+    expect(src).toContain("const [forced, setForced] = useState(() => new Set());");
+    expect(src).toContain("Ask again even where we already have the details:");
+  });
+
+  it("says a source was asked again by choice, and offers to run a skipped source again", () => {
+    const rows = Object.fromEntries(trailLines({
+      picked: [{ id: "key_google_places", name: "Google Places (key)", step: "web" }, { id: "hunter", name: "Hunter", step: "email" }],
+      trail: {
+        web: { asked: 3, found: 1, skipped: {}, by: {}, forced: 2 },
+        finder: { asked: 0, found: 0, skipped: { email_on_file: 2 }, by: {} },
+        screening: { asked: 0, found: 0, skipped: { no_phone: 2 }, result: {} },
+      },
+    }).map((r) => [r.key, r]));
+    expect(rows.web.lines).toContain("Asked again, as you chose, for 2 companies we already had the details for.");
+    expect(rows.web.rerun).toBeUndefined(); // it was asked: nothing to run again
+    expect(rows.finder.chip.text).toBe("Skipped · email on file");
+    expect(rows.finder.rerun).toEqual(["hunter"]);
+    expect(rows.screening.rerun).toBeUndefined(); // no numbers: asking again wouldn't change anything
+    const google = trailLines({ trail: { web: { asked: 0, found: 0, skipped: { already_known: 4 } } } })[0];
+    expect(google.rerun).toEqual(["key_google_places"]); // nothing was ticked in that run: the source the run used
+    expect(read("./CheckCompanies.jsx")).toContain(">Run again with this source</button>");
+  });
+
+  it("hands the source to the next box only, and only for a few seconds", () => {
+    handRerun(["key_google_places"]);
+    expect(takeRerun()).toEqual(["key_google_places"]);
+    expect(takeRerun(Date.now() + 6000)).toBeNull();
   });
 });

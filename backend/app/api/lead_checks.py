@@ -31,6 +31,9 @@ class CheckIn(BaseModel):
     sources: Optional[List[str]] = None  # the data sources ticked in the box (ids from GET /sources); None = every source that is on
     include_social: bool = False  # also look for the LinkedIn, Facebook, X and Instagram pages (2 credits for each page found)
     include_phone: bool = True  # ask the phone network whether each number is real (1 credit per 5 numbers)
+    # Source ids to ask even where the run would skip them (our records already know the company, the email on file matches, searched
+    # or screened recently). Each must also be ticked in `sources`; any other id is ignored. Plan 17, A2.
+    force: Optional[List[str]] = None
 
 
 async def _accounts(db: AsyncSession, body: CheckIn) -> List[LeadAccount]:
@@ -59,12 +62,12 @@ async def data_sources(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
 @router.post("/estimate")
 async def estimate(body: CheckIn, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """What a check would cost at most, and which checks can run right now. Charges nothing."""
-    return await job.estimate(db, await _accounts(db, body), body.include_email, body.include_web, body.include_phone, body.include_social, body.include_web_all, body.sources)
+    return await job.estimate(db, await _accounts(db, body), body.include_email, body.include_web, body.include_phone, body.include_social, body.include_web_all, body.sources, body.force)
 
 
 @router.post("")
 async def start_check(body: CheckIn, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
-    started = await job.start(db, await _accounts(db, body), body.include_email, body.include_web, body.include_phone, body.include_social, body.include_web_all, body.sources)
+    started = await job.start(db, await _accounts(db, body), body.include_email, body.include_web, body.include_phone, body.include_social, body.include_web_all, body.sources, body.force)
     if started.get("error"):
         raise HTTPException(status_code=402 if "credits" in started["error"].lower() else 409, detail=started["error"])
     return started

@@ -389,3 +389,143 @@ def test_a_number_is_matched_to_what_the_company_publishes():
     assert cc.phone_ownership("0113 550 0412", site=nums)["match"] == "differs"
     assert cc.phone_ownership("0113 550 0412", site=[], place="+44 113 550 0412")["match"] == "Google listing"
     assert cc.phone_ownership("0113 550 0412", site=[]) == {}
+
+
+# ── forcing a source to be asked again (plan 17, A2) ────────────────────────────────────────────────
+STORE_ACTIVE = {"status": "Active", "strong": True, "fresh": True, "ago": "", "sources": [], "id": "rec1", "postcode": "", "phone": ""}
+
+
+@pytest.fixture
+def one_company(monkeypatch):
+    """check_row with no network: our records know the company (active), Google says it closed for good, and a finder answers."""
+    calls = {"places": 0, "finder": 0, "register": 0}
+
+    async def store(db, row):
+        return dict(STORE_ACTIVE)
+
+    async def free(row, ctx):
+        return {"website": {"state": "live", "name_seen": True}, "email": {"state": "ok", "note": "Format and mail server look right"},
+                "phone": {"state": "ok", "note": ""}}
+
+    async def places(query, **_):
+        calls["places"] += 1
+        return {"name": "Acme Ltd", "business_status": "CLOSED_PERMANENTLY", "phone": "01632 960000", "website": "https://acme.example",
+                "name_match": True, "postcode_match": True}
+
+    async def find_email(row, ctx, contact=""):
+        calls["finder"] += 1
+        return "tom.barker@acme.co.uk"
+
+    async def registry(sources, paces, name, regno=""):
+        calls["register"] += 1
+        return {"found": True, "status": "Active", "name": "Acme Ltd"}
+
+    async def save(db, reg, store):
+        return None
+
+    monkeypatch.setattr(cc, "store_check", store)
+    monkeypatch.setattr(cc, "_free_checks", free)
+    monkeypatch.setattr(cc, "_find_email", find_email)
+    monkeypatch.setattr(cc, "live_registry", registry)
+    monkeypatch.setattr(cc, "save_register_answer", save)
+    monkeypatch.setattr("app.services.enrichment_service.search_google_places", places)
+    return calls
+
+
+def _ctx(force=(), registry=False):
+    return cc.Context(org_id="org_f", job_id="j_f", registry_sources=[object()] if registry else [], paces={}, deep_ready=True, finders=None,
+                      find_emails=True, check_phones=False, web_sem=asyncio.Semaphore(2), dns_sem=asyncio.Semaphore(2),
+                      deep_sem=asyncio.Semaphore(2), email_sem=asyncio.Semaphore(2), force=set(force))
+
+
+ROW = {"id": "a1", "name": "Acme Ltd", "website": "acme.co.uk", "domain": "acme.co.uk", "phone": "0113 550 0412", "email": "tom.barker@acme.co.uk",
+       "contact_name": "Tom Barker", "region": "", "business_record_id": "rec1", "registration_number": "", "postcode": ""}
+
+
+async def test_google_is_asked_about_a_known_company_only_when_forced(one_company):
+    plain = await cc.check_row(dict(ROW), _ctx())
+    assert one_company["places"] == 0 and plain["trail"]["web"] == {"state": "skipped", "why": "already_known"}
+
+    forced = await cc.check_row(dict(ROW), _ctx({"deep"}))
+    assert one_company["places"] == 1
+    assert forced["trail"]["web"] == {"state": "asked", "found": True, "forced": True}
+    # Google's "closed for good" never overrides our records: it is a reason line, not the Ended verdict
+    assert forced["verdict"] == "verified"
+    assert any("permanently closed" in r and "decide" in r for r in forced["reasons"])
+    assert "Deep web search: permanently closed" not in forced["reasons"]
+    # Google's details are still stripped once the verdict is made: nothing of theirs becomes a fix
+    assert not any("01632" in str(f.get("to")) or "acme.example" in str(f.get("to")) for f in forced.get("fixes") or [])
+
+
+def test_google_closed_still_ends_a_company_nobody_else_knows():
+    out = cc.decide({"deep": {"found": True, "business_status": "CLOSED_PERMANENTLY"}, "website": {"state": "none"}})
+    assert out["verdict"] == "problem" and out["reasons"] == ["Deep web search: permanently closed"]
+    reg = cc.decide({"registry": {"found": True, "status": "Active"}, "deep": {"found": True, "business_status": "CLOSED_PERMANENTLY"}, "website": {"state": "live"}})
+    assert reg["verdict"] == "verified" and any("permanently closed" in r for r in reg["reasons"])
+
+
+async def test_the_finder_runs_despite_a_matching_email_on_file_only_when_forced(one_company):
+    plain = await cc.check_row(dict(ROW), _ctx())
+    assert one_company["finder"] == 0 and plain["trail"]["finder"] == {"state": "skipped", "why": "email_on_file"}
+    forced = await cc.check_row(dict(ROW), _ctx({"finder"}))
+    assert one_company["finder"] == 1 and forced["trail"]["finder"]["forced"] is True and forced["trail"]["finder"]["state"] == "asked"
+
+
+async def test_the_register_is_asked_despite_recent_records_only_when_forced(one_company):
+    plain = await cc.check_row(dict(ROW), _ctx(registry=True))
+    assert one_company["register"] == 0 and plain["trail"]["register"] == {"state": "skipped", "why": "records_recent"}
+    forced = await cc.check_row(dict(ROW), _ctx({"register"}, registry=True))
+    assert one_company["register"] == 1 and forced["trail"]["register"] == {"state": "asked", "found": True, "forced": True}
+
+
+def test_forced_asks_are_counted_and_only_ticked_sources_can_be_forced():
+    total = job.tally_trail({}, {"web": {"state": "asked", "found": True, "forced": True}})
+    total = job.tally_trail(total, {"web": {"state": "asked", "found": False}})
+    assert total["web"]["asked"] == 2 and total["web"]["forced"] == 1
+    ready = {"finders": ["hunter", "apollo"]}
+    kept, steps = job.apply_force(ready, ["key_google_places", "hunter", "provero_tps"], ["key_google_places", "hunter", "key_tavily", "nonsense", "provero_tps"])
+    assert kept == ["key_google_places", "hunter", "provero_tps"] and steps == {"deep", "finder", "screening"}
+    assert job.apply_force(ready, None, ["ds_companies_house", "key_apollo"]) == (["ds_companies_house", "key_apollo"], {"register", "finder"})
+    assert job.apply_force(ready, [], ["key_google_places"]) == ([], set())
+    assert job.apply_force(ready, ["x"], None) == ([], set())
+
+
+@db_only
+async def test_the_estimate_goes_up_when_research_or_screening_is_forced_and_the_api_ignores_unticked_ids(db, fake_world, monkeypatch):
+    from datetime import datetime
+
+    from sqlalchemy import update
+
+    from app.models.models import LeadAccount
+
+    async def readiness():
+        from types import SimpleNamespace
+        return {"sources": [SimpleNamespace(id="ds_x", config={})], "registry": True, "deep": True, "email": True, "phone": False, "tps": True, "finders": []}
+
+    async def numbers(db, ids):
+        return ["01135500412", "01135500413", "01135500414"]
+
+    async def plan(db, nums):  # two of the three were screened in the last 28 days
+        return [], nums[:1]
+
+    monkeypatch.setattr(job, "readiness", readiness)
+    monkeypatch.setattr(job, "_uk_numbers", numbers)
+    monkeypatch.setattr("app.api.tps_check._plan", plan)
+    _, token = await make_user(db, "chkf", "Admin", org_id="org_force")
+    async with _client(token) as c:
+        saved = (await c.post("/api/leads/accounts", json={"accounts": [{"name": "Acme Ltd"}, {"name": "Beta Ltd"}, {"name": "Gamma Ltd"}]})).json()["accounts"]
+        ids = [a["id"] for a in saved]
+        from app.core.tenancy import org_scope
+
+        with org_scope("org_force"):
+            await db.execute(update(LeadAccount).where(LeadAccount.id.in_(ids[:2])).values(researched_at=datetime.utcnow()))
+            await db.commit()
+        body = {"ids": ids, "include_web": True, "sources": ["key_tavily", "provero_tps", "telnyx_lookup"]}
+        plain = (await c.post("/api/leads/checks/estimate", json=body)).json()
+        assert plain["web_rows"] == 1 and plain["tps_numbers"] == 1 and plain["force"] == []
+        forced = (await c.post("/api/leads/checks/estimate", json={**body, "force": ["key_tavily", "provero_tps", "key_google_places"]})).json()
+        assert forced["force"] == ["key_tavily", "provero_tps"]  # Google isn't ticked, so forcing it is ignored
+        assert forced["web_rows"] == 3 and forced["tps_numbers"] == 3
+        assert forced["max_credits"]["web"] > plain["max_credits"]["web"] and forced["max_credits"]["tps"] > plain["max_credits"]["tps"]
+        assert forced["max_credits"]["total"] > plain["max_credits"]["total"]
+        assert (await c.post("/api/leads/checks/estimate", json={**body, "force": "key_tavily"})).status_code == 422

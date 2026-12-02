@@ -814,6 +814,26 @@ const TRAIL_SHORT = {
   checked_recently: "checked recently", couldnt_check: "couldn't check", not_set_up: "not set up", search_off: "off in company rules", no_record: "no register match",
 };
 const howMany = (v, unit) => `${v.toLocaleString()} ${v === 1 ? unit : unit === "company" ? "companies" : `${unit}s`}`;
+
+// Sources a run can skip for a company, by trail step: when it is skipped (for the hover text), the reason the trail records, and the
+// source a run with nothing ticked would use. The person can force these to be asked anyway (plan 17, A2).
+export const FORCEABLE = {
+  register: { when: "our records are strong and recent", why: "records_recent", id: "companies_house" },
+  web: { when: "our records or the register already know the company", why: "already_known", id: "key_google_places" },
+  finder: { when: "the email on file already matches the contact", why: "email_on_file", id: "" },
+  research: { when: "the company was searched before", why: "researched_before", id: "key_tavily" },
+  screening: { when: "the number was screened in the last 28 days", why: "checked_recently", id: "provero_tps" },
+};
+
+// The ids to tick and force for "Run again with this source" on a trail step that was skipped for a forceable reason, else null.
+function rerunIds(key, from, t, picked) {
+  const f = FORCEABLE[key];
+  if (!f || !t || t.asked || !(t.skipped || {})[f.why]) return null;
+  let ids = picked.filter((p) => p.step === from).map((p) => p.id);
+  if (!ids.length && key === "register") ids = picked.filter((p) => p.id === "ds_companies_house").map((p) => p.id);
+  if (!ids.length && f.id) ids = [f.id];
+  return ids.length ? ids : null;
+}
 const FOUND_WORDS = { records: "found in our records", register: "found on the register", web: "found on the web", phone: "answered by the phone network",
   finder: "with an email found", research: "with something found", social: "with social pages found" };
 
@@ -842,9 +862,10 @@ export function trailLines(job) {
   const out = [];
   for (const [key, from, fallback, unit, only] of TRAIL_STEPS) {
     const t = trail[key];
-    const title = (only && (picked.find((p) => p.id === only) || {}).name) || fallback;
+    const itself = only ? picked.find((p) => p.id === only) : null;
+    const title = (itself && itself.name) || fallback;
     const names = picked.filter((p) => from && p.step === from && p.id !== only).map((p) => p.name);
-    if (!t && !names.length) continue;
+    if (!t && !names.length && !itself) continue; // a ticked one-source step still gets its line, saying it wasn't asked
     const lines = [];
     if (names.length) lines.push(`Sources: ${names.join(", ")}.`);
     if (!t) {
@@ -855,9 +876,11 @@ export function trailLines(job) {
       const parts = [r.clear ? `${r.clear} clear` : "", r.listed ? `${r.listed} on TPS` : "", r.ctps ? `${r.ctps} on CTPS` : "", r.couldnt_check ? `${r.couldnt_check} couldn't be checked` : ""].filter(Boolean);
       if (all) lines.push(`${howMany(all, "number")}: ${parts.join(", ")}.`);
       if (t.asked) lines.push(`${howMany(t.asked, "number")} screened in this run.`);
+      if (t.forced) lines.push(`Asked again, as you chose, for ${howMany(t.forced, "number")} screened recently.`);
     } else if (t.asked) {
       const by = Object.entries(t.by || {}).map(([who, n]) => `${who} ${n}`).join(", ");
       lines.push(`Asked about ${howMany(t.asked, unit)}: ${t.found.toLocaleString()} ${FOUND_WORDS[key] || "found"}${by ? ` (${by})` : ""}.`);
+      if (t.forced) lines.push(`Asked again, as you chose, for ${howMany(t.forced, unit)} we already had the details for.`);
       const viaDirector = (t.via || {}).director || 0;
       if (key === "finder" && viaDirector) lines.push(`${howMany(viaDirector, "company")} had no contact, so a director from Companies House was looked up.`);
       if (key === "records" && t.found) {
@@ -869,14 +892,16 @@ export function trailLines(job) {
       }
     }
     Object.entries(t?.skipped || {}).forEach(([why, n]) => lines.push(`Not asked for ${howMany(n, unit)}: ${TRAIL_WHY[why] || why}.`));
-    out.push({ key, title, names, chip: trailChip(key, t), lines });
+    const chip = trailChip(key, t);
+    const rerun = chip.tone === "skip" ? rerunIds(key, from, t, picked) : null;
+    out.push({ key, title, names, chip, lines, rerun: rerun || undefined });
   }
   return out;
 }
 
 const CHIP_TONES = { good: [C.green, C.greenSoft], warn: [C.amber, C.amberSoft], none: [C.slate, C.paperSoft], skip: [C.slate, "transparent"] };
 
-function SourceTrail({ job }) {
+function SourceTrail({ job, onRerun = null }) {
   const rows = trailLines(job);
   if (!rows.length) return null;
   return (
@@ -890,6 +915,10 @@ function SourceTrail({ job }) {
             <summary>
               <Logo size={22} />
               <span style={{ ...text, fontSize: 13.5, fontWeight: 600, color: r.chip.tone === "skip" ? C.slate : C.ink, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.title}</span>
+              {onRerun && r.rerun ? (
+                <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={`Open the box for the same companies with ${r.title} ticked, asked even where we already have the details`}
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRerun(r.rerun); }}>Run again with this source</button>
+              ) : null}
               <span style={{ ...text, fontSize: 12, fontWeight: 600, color: fg, background: bg, border: r.chip.tone === "skip" ? `1px solid ${C.border}` : "none", borderRadius: 999, padding: "2px 9px", whiteSpace: "nowrap", flex: "none" }}>{r.chip.text}</span>
               <ChevronDown size={14} className="cr-src-more" aria-hidden="true" />
             </summary>
@@ -1027,7 +1056,7 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
             {Object.entries(FIND_WORDS).map(([k, [label]]) => <Tile key={k} label={label} n={counts[k]} />)}
           </div>
         ) : null}
-        {ended && job.trail && trailLines(job).length ? <SourceTrail job={job} /> : (job.sources || []).length ? (
+        {ended && job.trail && trailLines(job).length ? <SourceTrail job={job} onRerun={onMore ? (ids) => { handRerun(ids); setOpen(false); onMore(job); } : null} /> : (job.sources || []).length ? (
           <div>
             <div style={{ ...text, fontSize: 11, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".05em" }}>{ended ? "Checked against" : "Checking against"} {n(job.sources.length, "source", "sources")}</div>
             <RunSteps job={job} />
@@ -1119,6 +1148,19 @@ function SourceChip({ s, picked = null, onToggle = null }) {
   );
 }
 
+// One "Ask again" chip: off by default; its hover text names the skip it overrides.
+function ForceChip({ c, on, onToggle }) {
+  return (
+    <button type="button" role="checkbox" aria-checked={on} onClick={onToggle} title={c.tip}
+      style={{ ...text, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, padding: "3px 9px 3px 6px", borderRadius: 999,
+        border: `1px solid ${on ? C.cobalt : C.border}`, background: on ? "var(--ui-accent-soft)" : "transparent", color: on ? C.ink : C.slate }}>
+      <span aria-hidden="true" style={{ width: 14, height: 14, borderRadius: 4, border: `1.5px solid ${on ? C.cobalt : C.slateLight}`, background: on ? C.cobalt : "transparent", color: C.onAccent, fontSize: 10, lineHeight: "11px", textAlign: "center" }}>{on ? "✓" : ""}</span>
+      <SourceLogo s={{ id: c.ids.length > 1 ? "" : c.ids[0], logo: c.logo }} />
+      <span style={{ fontWeight: 600 }}>{c.name}</span>
+    </button>
+  );
+}
+
 // The sources behind one step. `limit`: how many to name before "+N more".
 export function SourceRow({ items, limit = 6, picked = null, onToggle = null }) {
   if (!items || !items.length) return null;
@@ -1164,6 +1206,34 @@ export function addSource(hash = typeof window !== "undefined" ? window.location
   else openConnectionSettings();
 }
 
+// "Run again with this source" opens the box through the screen's own "Try other sources" (onMore), which knows the companies. The
+// sources to tick and force are handed over here, and the next box to open within a few seconds takes them (plan 17, A2).
+const rerunNext = { ids: null, at: 0 };
+export function handRerun(ids) { rerunNext.ids = ids; rerunNext.at = Date.now(); }
+export function takeRerun(now = Date.now()) { return rerunNext.ids && now - rerunNext.at < 5000 ? rerunNext.ids : null; }
+const clearRerun = () => { rerunNext.ids = null; }; // once the box has opened, so a box opened later starts as usual
+
+// The ticked sources a run may skip for some companies, as the box's "Ask again" chips: [{step, ids, name, tip}]. The e-mail finders
+// share one chip, as they share the step. Web research is only skipped in Check & improve (Enrich contact always searches again).
+export function forceChoices(src, picked, { research = false } = {}) {
+  if (!src || !picked) return [];
+  const out = [];
+  const add = (step, items) => {
+    const on = (items || []).filter((s) => s.status === "connected" && picked.has(s.id));
+    if (!on.length) return;
+    const many = on.length > 1;
+    const name = many ? "Email finders" : on[0].name;
+    out.push({ step, ids: on.map((s) => s.id), name, logo: many ? "email" : on[0].logo || "",
+      tip: `${name} ${many ? "are" : "is"} usually skipped when ${FORCEABLE[step].when}. Tick to ask ${many ? "them" : "it"} anyway.` });
+  };
+  add("register", [...(src.register || []), ...(src.records || []).filter((s) => s.id === "ds_companies_house")].slice(0, 1));
+  add("web", src.web);
+  add("finder", src.email);
+  if (research) add("research", src.research);
+  add("screening", src.screening);
+  return out;
+}
+
 // ---------------------------------------------------------------- the box before a run
 export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode = "check", alreadyUsed = null }) {
   // Phone and email checks are part of every run, not options: a company isn't checked until both are.
@@ -1175,25 +1245,36 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
   const [src, setSrc] = useState(null); // the data sources behind each step, from the same statuses as the Connectors screen
   const [mailOpen, setMailOpen] = useState(true);
   const [picked, setPicked] = useState(null); // the ids of the data sources ticked for this run; null until the list has loaded
+  const [rerun] = useState(() => takeRerun()); // "Run again with this source": only those sources, ticked and forced
+  const [forced, setForced] = useState(() => new Set()); // the steps to ask even where the run would skip them (see FORCEABLE)
+  useEffect(() => { clearRerun(); }, []);
   const everySource = src ? [...new Map(Object.values(src).flat().map((s) => [s.id, s])).values()] : [];
   const canUse = everySource.filter((s) => s.status === "connected");
   const canAdd = everySource.filter((s) => s.status !== "connected");
+  const firstForced = () => new Set(forceChoices(src, new Set(rerun || []), { research: true }).map((c) => c.step));
   useEffect(() => {
-    if (src && !picked) setPicked(new Set(canUse.filter((s) => !(alreadyUsed || []).includes(s.id)).map((s) => s.id))); // adding more sources starts from the ones not used yet
+    if (src && !picked && rerun) {
+      setPicked(new Set(canUse.filter((s) => rerun.includes(s.id)).map((s) => s.id)));
+      setForced(firstForced());
+    } else if (src && !picked) setPicked(new Set(canUse.filter((s) => !(alreadyUsed || []).includes(s.id)).map((s) => s.id))); // adding more sources starts from the ones not used yet
   }, [src]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleSource = (id) => setPicked((cur) => { const next = new Set(cur || []); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const toggleForce = (step) => setForced((cur) => { const next = new Set(cur); if (next.has(step)) next.delete(step); else next.add(step); return next; });
   const pickedList = picked ? [...picked] : undefined;
   const pickedKey = pickedList ? `[${pickedList.sort().join(",")}]` : ""; // "[]" (nothing ticked) must differ from "" (the list not loaded yet)
+  const choices = forceChoices(src, picked, { research: mode !== "contacts" && web });
+  const forceList = choices.filter((c) => forced.has(c.step)).flatMap((c) => c.ids); // only ticked sources can be forced
+  const forceKey = forceList.slice().sort().join(",");
   useEffect(() => { let alive = true; api.companyCheckSources().then((r) => { if (alive) setSrc(r); }).catch(() => {}); return () => { alive = false; }; }, []);
 
   useEffect(() => {
     let alive = true;
     setEst(null);
-    api.estimateCompanyCheck({ ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts", sources: pickedList })
+    api.estimateCompanyCheck({ ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts", sources: pickedList, force: forceList })
       .then((r) => { if (alive) setEst(r); })
       .catch((e) => { if (alive) setError(e.message || "Couldn't work out the cost."); });
     return () => { alive = false; };
-  }, [ids, pendingOnly, email, web, phone, mode, pickedKey]);
+  }, [ids, pendingOnly, email, web, phone, mode, pickedKey, forceKey]);
 
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -1207,7 +1288,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
     setBusy(true);
     setError("");
     try {
-      await onStart({ ids: fitOnly && affordable > 0 ? ids.slice(0, affordable) : ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts", sources: pickedList });
+      await onStart({ ids: fitOnly && affordable > 0 ? ids.slice(0, affordable) : ids, pending_only: pendingOnly, include_email: email, include_web: web, include_phone: phone, include_social: mode === "contacts", include_web_all: mode === "contacts", sources: pickedList, force: forceList });
       onClose();
     } catch (e) {
       setError(e.message || "Couldn't start the check.");
@@ -1232,12 +1313,13 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
         style={{ width: "min(100%, 520px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center" }}>
           <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>
-            {alreadyUsed ? "Try other sources on" : contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
+            {rerun ? "Run again on" : alreadyUsed ? "Try other sources on" : contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
           </div>
           <button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
         {contacts ? costBox : null}
-        {alreadyUsed && src ? <UsedBefore used={everySource.filter((s) => alreadyUsed.includes(s.id))} more={canUse.some((s) => !alreadyUsed.includes(s.id))} /> : null}
+        {rerun && src ? <div role="status" style={{ ...text, fontSize: 13, color: C.textInk, background: C.paperSoft, borderRadius: 6, padding: "8px 12px", lineHeight: 1.5 }}>Only the source you chose is ticked, and it is asked even where we already have the details.</div> : null}
+        {alreadyUsed && src && !rerun ? <UsedBefore used={everySource.filter((s) => alreadyUsed.includes(s.id))} more={canUse.some((s) => !alreadyUsed.includes(s.id))} /> : null}
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", marginRight: "auto" }}>Data sources</div>
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Opens Data sources, where another source can be connected. It then joins this list" onClick={() => { onClose(); addSource(); }}>+ Add data source</button>
@@ -1251,6 +1333,14 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
           {contacts ? <StepRow label="Web research" note={est ? `${est.rates.lead_lookup} credits per find` : ""} items={src && src.research} picked={picked} onToggle={toggleSource} /> : null}
           {contacts ? <StepRow label="Social pages" note={searchOff(src) ? "free: web search is off in your company's rules, so only their own websites are read" : est ? `${est.rates.lead_social} credits per page` : ""} items={null} /> : null}
         </div>
+        {choices.length ? (
+          <div>
+            <div style={{ ...text, fontSize: 12.5, color: C.slate }}>Ask again even where we already have the details:</div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+              {choices.map((c) => <ForceChip key={c.step} c={c} on={forced.has(c.step)} onToggle={() => toggleForce(c.step)} />)}
+            </div>
+          </div>
+        ) : null}
         {contacts ? null : <label title="A live search of the open web for the company's people, phone numbers and emails" style={{ ...li, display: "flex", gap: 8, alignItems: "center" }}>
           <input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} />
           <span>Also search the web for people, phones and emails{est ? ` (${est.rates.lead_lookup} credits per find)` : ""}</span>
@@ -1269,7 +1359,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
         ) : null}
         {error ? <div role="alert" style={{ ...text, fontSize: 13, color: C.red }}>{error}</div> : null}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-          <button type="button" className="ui-btn ui-btn--ghost" title="Put the choices back to how they were" onClick={() => { setWeb(true); setError(""); }}>Reset</button>
+          <button type="button" className="ui-btn ui-btn--ghost" title="Put the choices back to how they were" onClick={() => { setWeb(true); setForced(rerun ? firstForced() : new Set()); setError(""); }}>Reset</button>
           <button title="Close without saving" type="button" className="ui-btn ui-btn--ghost" onClick={onClose}>Cancel</button>
           <button type="button" className="ui-btn ui-btn--primary" title="Start now. You can pause or cancel any time, and unused credits are given back" disabled={!est || busy || est.companies === 0} onClick={go}>{busy ? "Starting…" : "Start"}</button>
         </div>
