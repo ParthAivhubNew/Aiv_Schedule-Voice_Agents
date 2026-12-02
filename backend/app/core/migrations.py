@@ -491,6 +491,34 @@ async def _clear_sample_company_profile(conn: AsyncConnection) -> None:
             {"v": value})
 
 
+# The newest appointment date of a company's current (not resigned) officers, as one indexed value, so "New director" is an index
+# lookup. As a check inside each row (EXISTS over the officers JSON) it read all 6.7 million companies: counting 27,835 took 2 m 43 s
+# on live, so the count, Best fit order and every page ran out of time. Dates are ISO text, so max() is the newest.
+NEWEST_DIRECTOR_FN = (
+    "CREATE OR REPLACE FUNCTION br_newest_director(officers json) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$ "
+    "SELECT max(o->>'appointed_on') FROM json_array_elements(CASE WHEN json_typeof(officers) = 'array' THEN officers ELSE '[]'::json END) o "
+    "WHERE o->>'resigned_on' IS NULL $$")
+NEWEST_DIRECTOR_INDEX = ("ix_business_records_newest_director ON business_records (br_newest_director(officers)) "
+                         "WHERE officers IS NOT NULL")
+
+
+async def _business_record_newest_director_index(conn: AsyncConnection) -> None:
+    """The function behind the "New director" filter, and its index. Building the index on the live register takes minutes and would
+    hold up writes, so on a big table it is built first without blocking anything, and this step then finds it done:
+    docker compose exec postgres psql -U <user> -d <db> -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_business_records_newest_director
+    ON business_records (br_newest_director(officers)) WHERE officers IS NOT NULL;"
+    Without the index the filter still works, as slowly as before."""
+    if conn.dialect.name != "postgresql":
+        return
+    await conn.execute(text(NEWEST_DIRECTOR_FN))
+    small = (await conn.execute(text(
+        "SELECT COALESCE(MAX(reltuples), 0) < 200000 FROM pg_class WHERE relname = 'business_records'"))).scalar()
+    if small:
+        await conn.execute(text(f"CREATE INDEX IF NOT EXISTS {NEWEST_DIRECTOR_INDEX}"))
+    else:
+        logger.warning("ix_business_records_newest_director is not built here: build it CONCURRENTLY (see this step's note)")
+
+
 async def _business_record_sic_text_trigram_index(conn: AsyncConnection) -> None:
     """The Find Leads box looks for a word in the name, the industry AND the official sector text
     (sic_text). The first two have trigram indexes (see _business_record_search_indexes); this one had
@@ -1536,6 +1564,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_19_ownerless_lists_to_admin", _ownerless_lists_to_admin),
     ("2026_12_20_territory_business_dnc", _territory_business_dnc),
     ("2026_12_21_territory_new_dates", _territory_new_dates),
+    ("2026_12_22_business_record_newest_director_index", _business_record_newest_director_index),
 ]
 
 

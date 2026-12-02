@@ -1011,7 +1011,8 @@ async def search_people(body: SearchIn, db: AsyncSession = Depends(get_db)):
         chips.append(lead_filters.closest_note(relaxed))
     return {"relaxed": relaxed, "people": people, "companies_total": out["companies_total"], "total_capped": out["total_capped"],
             "filters": out["filters"], "chips": chips, "fill_ids": out["fill_ids"], "broadened": broadened or bool(relaxed),
-            "broadened_note": lead_filters.closest_note(relaxed) if relaxed else (lead_filters.broadened_note(out["filters"]) if broadened else "")}
+            "broadened_note": lead_filters.closest_note(relaxed) if relaxed else (lead_filters.broadened_note(out["filters"]) if broadened else ""),
+            "slow_note": out.get("slow_note", "")}  # a page shown in register order: the people are there, with this warning
 
 
 async def _candidates_as_total(pending) -> Dict[str, Any]:

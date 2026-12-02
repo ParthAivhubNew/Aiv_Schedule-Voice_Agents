@@ -630,7 +630,41 @@ class _Uncounted(int):
     real total is still to come (total_pending), so the screen takes the summary's figure when it arrives, however small."""
 
 
+_COUNTS: Dict[str, Tuple[float, int]] = {}  # one count's query -> (when, count): the next page of the same search doesn't count again
+_COUNTS_TTL = 300.0
+
+
+def _count_key(where) -> str:
+    import json
+
+    from app.core import tenancy
+
+    compiled = where.compile()
+    return f"{tenancy.current_org()}|{compiled}|{json.dumps(compiled.params, sort_keys=True, default=str)}"  # the organisation: "my saved"
+
+
+async def _remember_count(db: AsyncSession, where) -> int:
+    """Count now (page 1) and keep it for the later pages of the same search."""
+    import time
+
+    n = await _count_now(db, where)
+    if len(_COUNTS) > 500:
+        _COUNTS.clear()
+    _COUNTS[_count_key(where)] = (time.monotonic(), n)
+    return n
+
+
 async def _search_count(db: AsyncSession, where) -> int:
+    """A later page: the count page 1 made, or a fresh one when it has lapsed (or page 1 was answered from the page cache)."""
+    import time
+
+    hit = _COUNTS.get(_count_key(where))
+    if hit and time.monotonic() - hit[0] < _COUNTS_TTL:
+        return hit[1]
+    return await _remember_count(db, where)
+
+
+async def _count_now(db: AsyncSession, where) -> int:
     """The capped total for a typed search. Counting 10,000 matches of a broad filter took 16 s on live, before the page was even read,
     and a count that ran out failed the whole search: now it has COUNT_SECONDS and then stands at "more than COUNT_CAP"."""
     if not _guarded():
@@ -639,10 +673,20 @@ async def _search_count(db: AsyncSession, where) -> int:
     return n if done else _Uncounted(COUNT_CAP + 1)
 
 
-async def _rows(db: AsyncSession, where, order: list, limit: int, offset: int) -> List[Any]:
+async def _rows(db: AsyncSession, where, order: list, limit: int, offset: int, ids: bool = False) -> List[Any]:
+    """A page of companies in this order, or only their ids (`ids`)."""
     if limit <= 0:
         return []
-    return list((await db.execute(select(BusinessRecord).where(where).order_by(*order).limit(limit).offset(max(0, offset)))).scalars().all())
+    what = BusinessRecord.id if ids else BusinessRecord
+    return list((await db.execute(select(what).where(where).order_by(*order).limit(limit).offset(max(0, offset)))).scalars().all())
+
+
+async def _by_ids(db: AsyncSession, ids: List[str]) -> List[Any]:
+    """These companies, in this order (one that has gone since is left out)."""
+    if not ids:
+        return []
+    got = {r.id: r for r in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(ids)))).scalars().all()}
+    return [got[i] for i in ids if i in got]
 
 
 def _newest_walks_index(f: Dict[str, Any], broadened: bool) -> bool:
@@ -650,17 +694,26 @@ def _newest_walks_index(f: Dict[str, Any], broadened: bool) -> bool:
     return not broadened and not _primary_trade_first(f)
 
 
-async def _newest_rows(db: AsyncSession, where, order: list, limit: int, offset: int) -> List[Any]:
+async def _newest_rows(db: AsyncSession, where, order: list, limit: int, offset: int, ids: bool = False) -> List[Any]:
     """Newest first, with the companies that have no incorporation date after all the dated ones. A plain DESC walk of the date index
     meets the ~700,000 undated companies first, checking every one against the filters before it reaches a dated company: a broad
     filter ran past a minute that way. The dated part is walked from the newest; the undated tail follows in register order."""
     B = BusinessRecord
     dated = and_(where, B.incorporated_on.isnot(None))
-    rows = await _rows(db, dated, order, limit, offset)
+    rows = await _rows(db, dated, order, limit, offset, ids)
     if len(rows) >= limit:
         return rows
     seen = offset + len(rows) if rows else await _count_upto(db, dated, offset)  # how many dated companies come before the tail
-    return rows + await _rows(db, and_(where, B.incorporated_on.is_(None)), [B.id], limit - len(rows), offset - seen)
+    return rows + await _rows(db, and_(where, B.incorporated_on.is_(None)), [B.id], limit - len(rows), offset - seen, ids)
+
+
+# Paging on: the order is worked out once for ORDER_BLOCK companies and kept, so pages 2 to 20 don't each score and sort the whole
+# list again. For a person's own areas in Best fit order that was every one of ~72,000 companies per page (20-45 s each when cold).
+# 500 holds a whole number of pages at every page size (25, 50, 100, 250). Page 1 stays a plain 25-row read, the quickest first answer.
+ORDER_BLOCK = 500
+BLOCK_SECONDS = 10
+_ORDERED: Dict[str, Tuple[float, Optional[List[str]]]] = {}  # search + order + block start -> (when, ids in order; None: too slow to read)
+_ORDERED_TTL = 300.0
 
 
 SORT_WORDS = {"best": "best match", "newest": "newest first", "name": "A to Z", "fit": "best fit"}
@@ -678,9 +731,10 @@ async def _page(db: AsyncSession, where, f: Dict[str, Any], used: str, broadened
     import time
 
     order = _order(used, f, broadened, fit)
+    newest = used == "newest" and _newest_walks_index(f, broadened)
 
     async def ordered():
-        if used == "newest" and _newest_walks_index(f, broadened):
+        if newest:
             return await _newest_rows(db, where, order, limit, offset)
         return await _rows(db, where, order, limit, offset)
 
@@ -688,6 +742,23 @@ async def _page(db: AsyncSession, where, f: Dict[str, Any], used: str, broadened
         return await ordered(), False
     hit = _SLOW_ORDERS.get(slow_key)
     if not (hit and time.monotonic() - hit < _SLOW_TTL):
+        start = offset - offset % ORDER_BLOCK
+        if offset and offset + limit <= start + ORDER_BLOCK:
+            key = f"{slow_key}|{start}"
+            kept = _ORDERED.get(key)
+            if not (kept and time.monotonic() - kept[0] < _ORDERED_TTL):
+
+                async def block():
+                    if newest:
+                        return await _newest_rows(db, where, order, ORDER_BLOCK, start, ids=True)
+                    return await _rows(db, where, order, ORDER_BLOCK, start, ids=True)
+
+                ids, done = await _within(db, BLOCK_SECONDS, block)
+                if len(_ORDERED) > 200:
+                    _ORDERED.clear()
+                kept = _ORDERED[key] = (time.monotonic(), list(ids) if done else None)  # None: this search reads its pages one by one
+            if kept[1] is not None:
+                return await _by_ids(db, kept[1][offset - start:offset - start + limit]), False
         rows, done = await _within(db, PAGE_SECONDS, ordered)
         if done:
             return rows, False
@@ -1045,13 +1116,11 @@ def _signal_condition(key: str, today: Any, f: Optional[Dict[str, Any]] = None) 
     if key == "new_company":
         return B.incorporated_on > today - timedelta(days=f.get("new_company_days") or FS.NEW_COMPANY_DAYS)
     # new_director: officers is a JSON list filled per company, so only companies whose directors were already read can match.
-    # Dates are ISO strings, so a string comparison is exact and needs no cast.
+    # br_newest_director (core/migrations.py) is the newest appointment of a current officer, and it is indexed: written exactly as the
+    # index is (with "officers IS NOT NULL"), so this is an index lookup, not a read of every company. Dates are ISO strings, so a string
+    # comparison is exact and needs no cast.
     since = (today - timedelta(days=f.get("new_director_days") or FS.NEW_DIRECTOR_DAYS)).isoformat()
-    return text(
-        "EXISTS (SELECT 1 FROM json_array_elements(CASE WHEN json_typeof(business_records.officers) = 'array' "
-        "THEN business_records.officers ELSE '[]'::json END) o "
-        "WHERE o->>'resigned_on' IS NULL AND o->>'appointed_on' >= :nd_since)"
-    ).bindparams(nd_since=since)
+    return and_(B.officers.isnot(None), func.br_newest_director(B.officers) >= since)
 
 
 def _site_condition(key: str) -> Any:
@@ -1638,7 +1707,12 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
     if used == "name" and not has_narrowing(f) and not await name_sort_ready(db):
         used = "newest"  # A to Z over the whole register needs its index: shown newest-first rather than timing out
     t1 = time.monotonic()
-    where, total, broadened = await matching(db, f, extra, count=_search_count, broaden=broaden, apply_policy=apply_policy)
+    offset = max(0, int(offset or 0))
+
+    async def count(db_, w):  # a later page of the same search reuses page 1's count; page 1 always counts afresh
+        return await (_search_count(db_, w) if offset else _remember_count(db_, w))
+
+    where, total, broadened = await matching(db, f, extra, count=count, broaden=broaden, apply_policy=apply_policy)
     t2 = time.monotonic()
     import json
 
@@ -1728,10 +1802,20 @@ async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str
     if word:  # a cheap pre-filter on the stored JSON text; the exact role match is made below
         with_people = and_(with_people, cast(B.officers, String).ilike(_like(word), escape="\\"))
     ranked = await ranking_ready(db)
-    order = _order(sort if ranked or sort != "best" else "newest", f, broadened)
-    total = await _capped_count(db, with_people)
-    matching_total = await _capped_count(db, base)  # all matching companies, so the screen can say "people at 50 of 503"
-    rows = (await db.execute(select(B).where(with_people).order_by(*order).limit(limit).offset(max(0, int(offset or 0))))).scalars().all()
+    used = sort if ranked or sort != "best" else "newest"
+    order = _order(used, f, broadened)
+    offset = max(0, int(offset or 0))
+    # The same guards as the Companies tab (search_filtered): each count has its own short limit and stands at "more than COUNT_CAP"
+    # when it runs out, and a page that can't be ordered in time is shown in register order with a note. With nothing asked for, this is
+    # the whole register, and one slow statement used to fail the whole tab.
+    total = await (_search_count(db, with_people) if offset else _remember_count(db, with_people))
+    matching_total = await _search_count(db, base)  # all matching companies ("people at 50 of 503"); usually the count the probe just made
+    import json
+
+    slow_key = json.dumps(["people", f, word, used, broadened], sort_keys=True, default=str)
+    if apply_policy:
+        slow_key += "|" + (await TP.effective(db)).cache_key()
+    rows, register_order = await _page(db, with_people, f, used, broadened, None, limit, offset, slow_key)
     people = []
     for biz in rows:
         for o in CC.active_officers(biz.officers):
@@ -1741,9 +1825,13 @@ async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str
     # Only companies the registry can still be asked about: not yet read, and with a company number to ask by. One that was read
     # and had no officers is marked as read, so "find people" moves on to new companies each time instead of repeating itself.
     unread = and_(base, B.officers.is_(None), B.people_checked_at.is_(None), func.coalesce(B.registration_number, "") != "")
-    fill = (await db.execute(select(B.id).where(unread).order_by(*order).limit(25))).scalars().all()
+    fill, done = await _within(db, COUNT_SECONDS, lambda: _rows(db, unread, order, 25, 0, ids=True)) if _guarded() else (
+        await _rows(db, unread, order, 25, 0, ids=True), True)
+    if not done:  # the best-ranked unread ones took too long to pick: any 25 unread, which needs no sort
+        fill = await _rows(db, unread, [B.id], 25, 0, ids=True)
     return {"people": people, "companies_total": min(total, COUNT_CAP), "companies_matching": min(matching_total, COUNT_CAP), "total_capped": total > COUNT_CAP, "filters": f, "fill_ids": list(fill),
-            "broadened": broadened}
+            "broadened": broadened, "slow_note": slow_order_note(sort) if register_order else "",
+            "total_pending": isinstance(total, _Uncounted)}
 
 
 _DISTRICTS: Dict[str, Any] = {}  # town -> (when, rows); the shared store changes slowly, so a town is counted once in a while
