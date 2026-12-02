@@ -82,7 +82,8 @@ STATUS_OF = {"interested": "Interested", "not_now": "Not now", "joined": "Joined
 STATUS_CODE = {"interested": "interested", "not_now": "not_now", "joined": "joined", "do_not_contact": "do_not_contact", "ceased_trading": "ended"}
 NEW_STATUS = {"code": "new", "label": "New"}
 CONTACTED = {"code": "contacted", "label": "Contacted"}
-TILES = CR.TILES + ("follow_up",)  # plan 17, C3: "Follow-ups due" beside the four channel tiles
+TILES = CR.TILES + ("follow_up",)
+RECENT_DAYS = 30  # plan 17, C4: "Another advisor called 3 days ago" shows for this long  # plan 17, C3: "Follow-ups due" beside the four channel tiles
 FOLLOW_UPS = {"3d": 3, "1w": 7, "2w": 14}
 BACKDATE_DAYS = 30
 NOTE_MAX = 1000
@@ -576,12 +577,14 @@ def lead_status(acts: Sequence[BusinessActivity]) -> Dict[str, str]:
 
 
 def no_activity() -> Dict[str, Any]:
-    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}}
+    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}, "recent": {}}
 
 
 def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any]]:
     """{business_id: {last, status, follow_ups}} from one organisation's activities (deleted ones already left out). `last` is the newest visit,
-    call or letter, for "Visited 3 days ago by Sam"; follow_ups is {advisor id: the day their newest open follow-up is due}."""
+    call or letter, for "Visited 3 days ago by Sam"; follow_ups is {advisor id: the day their newest open follow-up is due}; recent is
+    {advisor id: their newest visit, call or letter in the last 30 days}, so another advisor sees it (recent_other)."""
+    since = datetime.utcnow() - timedelta(days=RECENT_DAYS)
     by_biz: Dict[str, List[BusinessActivity]] = {}
     for r in sorted(rows, key=when_of, reverse=True):
         by_biz.setdefault(r.business_id, []).append(r)
@@ -592,7 +595,11 @@ def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any
         for a in acts:
             if a.follow_up_due and not a.follow_up_done_at and (a.by_id or "") not in follow_ups:
                 follow_ups[a.by_id or ""] = a.follow_up_due
-        out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts), "follow_ups": follow_ups}
+        recent: Dict[str, Dict[str, Any]] = {}
+        for a in acts:
+            if a.kind != "note" and when_of(a) >= since and (a.by_id or "") not in recent:
+                recent[a.by_id or ""] = {"by_name": a.by_name or "", "kind": a.kind, "at": _iso(when_of(a))}
+        out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts), "follow_ups": follow_ups, "recent": recent}
     return out
 
 
@@ -775,7 +782,7 @@ async def new_page(db, org: str, districts: Sequence[str], page: int = 1, size: 
 
 
 async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", q: str = "", page: int = 1, size: int = PAGE,
-                  owner: str = "") -> Dict[str, Any]:
+                  owner: str = "", viewer: str = "") -> Dict[str, Any]:
     """The territory page: tile counts (they always match the list behind them), one page of rows, and whether the territory was cut. While a
     territory's first snapshot is built, `building` is true and there are no rows yet; the page asks again."""
     from app.services import icp as ICP
@@ -809,14 +816,21 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
     return {**base, "counts": counts, "total": len(rows), "capped": bool(snap.capped), "notice": TOO_BIG.format(n=CAP) if snap.capped else "",
             "fit_on": bool(ctx), "built_at": snap.built_at.isoformat() + "Z" if snap.built_at else None,
             "new_in_area": await new_in_area(db, snap.id) if page == 1 else None,
-            "rows": [row_view(f, ch, o, fits.get(f["id"]), owner=owner) for f, ch, o in chunk]}
+            "rows": [row_view(f, ch, o, fits.get(f["id"]), owner=owner, viewer=viewer) for f, ch, o in chunk]}
 
 
-def row_view(f: Dict[str, Any], ch: Dict[str, Dict[str, Any]], o: Dict[str, Any], fit: Optional[float] = None, owner: str = "") -> Dict[str, Any]:
+def row_view(f: Dict[str, Any], ch: Dict[str, Dict[str, Any]], o: Dict[str, Any], fit: Optional[float] = None, owner: str = "",
+             viewer: str = "") -> Dict[str, Any]:
     """One row of the list. No phone or email here: the side panel shows them, and only for a channel that is allowed."""
     return {"id": f["id"], "name": f["name"], "kind": f["kind"], "type": f["label"], "postcode": f["postcode"], "district": f["district"],
             "area": f["region"], "fit": fit, "channels": ch, "reason": CR.blocked_line(ch), "dnc": CR.is_dnc(ch), "last": o.get("last"),
-            "status": o.get("status") or NEW_STATUS, "follow_up_due": _due_of(o, owner)}
+            "status": o.get("status") or NEW_STATUS, "follow_up_due": _due_of(o, owner), "recent_other": recent_other(o, viewer)}
+
+
+def recent_other(o: Dict[str, Any], viewer: str) -> Optional[Dict[str, Any]]:
+    """The newest visit, call or letter in the last 30 days by someone other than the person looking, as {by_name, kind, at}, or None."""
+    others = [v for k, v in (o.get("recent") or {}).items() if k != viewer]
+    return max(others, key=lambda v: v["at"]) if others else None
 
 
 def _due_of(o: Dict[str, Any], owner: str) -> str:
@@ -840,7 +854,7 @@ def _label(source: str) -> str:
     return SC.provenance_label(source) or ("From the business itself" if source == "business" else "")
 
 
-async def detail(db, org: str, districts: Sequence[str], business_id: str) -> Dict[str, Any]:
+async def detail(db, org: str, districts: Sequence[str], business_id: str, viewer: str = "") -> Dict[str, Any]:
     """The side panel: the four channels with their reasons, the phone or email only when that channel is allowed, the permissions and
     activities on record, and where each value came from."""
     from app.services import icp as ICP
@@ -872,7 +886,7 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str) -> Di
     return {
         "id": f["id"], "name": f["name"], "type": f["label"], "kind": f["kind"], "registration_number": f["registration_number"],
         "postcode": f["postcode"], "address": biz.address or "", "area": f["region"], "fit": fit,
-        "channels": ch, "dnc": CR.is_dnc(ch), "status": o.get("status") or NEW_STATUS,
+        "channels": ch, "dnc": CR.is_dnc(ch), "status": o.get("status") or NEW_STATUS, "recent_other": recent_other(o, viewer),
         "dnc_entry": {"reason": dnc_row.reason or "", "by": dnc_row.name or "", "at": dnc_row.at.isoformat() + "Z" if dnc_row.at else ""} if dnc_row else None,
         # Only for a channel that is allowed now (the build note): no number to dial, no address to write to, otherwise.
         "phone": f["phone"] if ch["call"]["state"] == CR.YES else "",

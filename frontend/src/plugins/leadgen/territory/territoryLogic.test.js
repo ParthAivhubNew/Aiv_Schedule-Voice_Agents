@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NEW_MAX, clampNewSize, ago, lastLine, newHeading, newPaging, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards,
-  PENDING_CALL_KEY, actionsFor, dueLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
+  PENDING_CALL_KEY, actionsFor, dueLine, recentLine, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
 
 const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
@@ -114,5 +114,10 @@ describe("My territory page logic", () => {
     expect(dueLine("2026-12-02", now)).toBe("Follow-up overdue since 2 Dec");
     expect(dueLine("2026-12-09", now)).toBe("Follow-up due 9 Dec");
     expect(dueLine("", now)).toBe("");
+  });
+  it("says another advisor contacted the business recently (plan 17, C4)", () => {
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    expect(recentLine({ by_name: "Sam", kind: "letter", at: "2026-12-01T09:00:00Z" }, now)).toBe("Another advisor (Sam) wrote 3 days ago");
+    expect(recentLine(null)).toBe("");
   });
 });

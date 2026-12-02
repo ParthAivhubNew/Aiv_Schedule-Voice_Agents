@@ -59,7 +59,7 @@ async def _business(db, ctx, for_id: str, business_id: str):
 
 
 async def _detail(db, ctx, terr, business_id: str) -> Dict[str, Any]:
-    out = await T.detail(db, ctx["org_id"], terr["districts"], business_id)
+    out = await T.detail(db, ctx["org_id"], terr["districts"], business_id, viewer=str(ctx.get("operator_id") or ""))
     out["wording"] = {c: CR.default_wording(c, await _org_name(db, ctx["org_id"])) for c in ("email", "call")}
     return out
 
@@ -98,7 +98,8 @@ async def new_in_area_page(request: Request, page: int = 1, size: int = T.NEW_PA
 async def listing(request: Request, tile: str = "all", q: str = "", page: int = 1, size: int = T.PAGE, db: AsyncSession = Depends(get_db)):
     ctx = _ctx(request)
     terr = await _territory(db, ctx, request.query_params.get("for", ""))
-    out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size, owner=terr["operator_id"])
+    out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size, owner=terr["operator_id"],
+                          viewer=str(ctx.get("operator_id") or ""))
     return {**out, "person": {"id": terr["operator_id"], "name": terr["name"], "own": terr["own"]}}
 
 

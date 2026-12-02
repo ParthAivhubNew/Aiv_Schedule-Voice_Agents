@@ -463,3 +463,31 @@ async def test_follow_ups_due_have_their_own_tile_oldest_first_and_close_on_the_
     with org_scope(ORG):
         old = (await db.execute(select(BusinessActivity).where(BusinessActivity.business_id == "b2", BusinessActivity.kind == "note"))).scalars().one()
         assert old.follow_up_done_at is not None
+
+
+# -- plan 17, C4: contacted recently by another advisor ----------------------------------------------------------------------
+async def test_another_advisor_sees_a_recent_contact_for_thirty_days(db):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    w = await world(db)
+    with org_scope(ORG):
+        await db.execute(update(OperatorDataScope).where(OperatorDataScope.operator_id == w["u2"].id).values(districts=["BN1", "BN2"]))
+        await db.commit()
+    T.forget()
+    async with client(w["t1"]) as c:
+        await log(c, "b1", kind="call", outcome="no_answer")
+        await log(c, "b2", kind="note", note="A note isn't a contact")
+        assert (await row_of(c, "b1"))["recent_other"] is None  # their own call
+    async with client(w["t2"]) as c:
+        rows = {r["id"]: r for r in (await page(c))["rows"]}
+        assert rows["b1"]["recent_other"]["by_name"] == "Tone" and rows["b1"]["recent_other"]["kind"] == "call"
+        assert rows["b2"]["recent_other"] is None
+        assert (await c.get("/api/territory/business/b1")).json()["recent_other"]["kind"] == "call"
+    with org_scope(ORG):
+        await db.execute(update(BusinessActivity).values(occurred_at=datetime.utcnow() - timedelta(days=31)))
+        await db.commit()
+    T.forget()
+    async with client(w["t2"]) as c:
+        assert (await row_of(c, "b1"))["recent_other"] is None

@@ -4,7 +4,7 @@ import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { Drawer } from "../FindLeadsParts";
 import { announceCreditsChanged } from "../CreditsChip";
-import { CHANNELS, METHODS, PERMISSION_WORDS, errorText, forParam, historyLine, permissionLine, pillOf } from "./territoryLogic";
+import { CHANNELS, METHODS, PERMISSION_WORDS, errorText, forParam, historyLine, permissionLine, pillOf, recentLine } from "./territoryLogic";
 import { ActionButtons, StatusChip } from "./OutcomeSheet";
 
 // The side panel of one business: the four channels with their reasons, the phone or email only when that channel is allowed (the server
@@ -126,6 +126,7 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
           ) : null}
 
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12 }}><span style={muted}>Status</span><StatusChip status={d.status} /></div>
+          {d.recent_other ? <div role="note" style={{ ...muted, color: C.amber, fontWeight: 600 }}>{recentLine(d.recent_other)}</div> : null}
           {canEdit && onAction ? (
             <div style={{ marginTop: 10 }}>
               <ActionButtons row={d} canEdit={canEdit} liveNumber={liveNumber} busy={busy}

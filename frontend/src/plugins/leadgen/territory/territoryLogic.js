@@ -248,6 +248,13 @@ export function dueLine(due, now = Date.now()) {
   return `Follow-up due ${day}`;
 }
 
+// Plan 17, C4: "Another advisor (Sam) called 3 days ago", in amber, so two advisors don't contact the same business twice in a month.
+const RECENT_VERBS = { visit: "visited", call: "called", letter: "wrote", email: "emailed" };
+export function recentLine(r, now = Date.now()) {
+  if (!r) return "";
+  return `Another advisor${r.by_name ? ` (${r.by_name})` : ""} ${RECENT_VERBS[r.kind] || "contacted them"} ${ago(r.at, now)}`;
+}
+
 // The status chip on a row and in the panel.
 const STATUS_TONES = { new: "slate", contacted: "info", interested: "success", not_now: "amber", joined: "success", do_not_contact: "slate", ended: "slate" };
 export function statusChip(status) {
