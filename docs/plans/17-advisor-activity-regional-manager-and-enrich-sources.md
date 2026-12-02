@@ -11,6 +11,13 @@
 - **Builds on:** plan 16 (`16-fsb-requirements-gap-and-plan.md`). Workstream C replaces the recording half of plan 16 step 1.7, and workstream D covers plan 16 decision 9.
 - **Deadline:** FSB advisors go live on **4 January 2027**. Section 9 sets out what goes in before then.
 - **The plan is split into workstreams** so that several sessions can work at once. Each workstream lists the files it owns. Two sessions must never edit the same files at the same time (section 8).
+- **2026-12-02, workstream B closed: the app sends no text (SMS) and no LinkedIn or social direct message to a business.** Checked on `main` at `ac67f57` (branch `fix/pecr-text-linkedin`):
+  - **SMS:** nothing sends one. Telnyx's messaging profile is used only for WhatsApp and for WhatsApp's own sign-up code (`api/telnyx_numbers.py` `messaging_webhook`). Voice missions store `"sms"` as a row channel and in `no_answer_fallbacks` (`api/missions.py`, `models.Mission`), but no code acts on either.
+  - **LinkedIn and other social networks:** the app only publishes posts, comments under the company's own posts and reads comments (`services/social_publisher.py`, `social_engagement.py`, `social_metrics.py`). No code calls a messaging API.
+  - **Journeys:** `linkedin_task` and `social_task` steps make a task for a person. Nothing is sent.
+  - **Open, for the owner (not changed):**
+    1. **WhatsApp is sent**, and under PECR a WhatsApp marketing message counts as electronic mail, like a text. Every send goes through `services/whatsapp.py` `send()`. Starting a new conversation with any number (`api/whatsapp_inbox.py` `start()`, and `POST /v1/whatsapp/threads` in `public_api/whatsapp.py`) applies no business-type or consent rule. Replies inside WhatsApp's 24-hour window answer someone who wrote first, and the meeting confirmations (`api/schedule.py` → `services/whatsapp_notify.py`) follow a booking. So neither of those is marketing. Should a first WhatsApp message follow the email row? It is keyed by phone number, not by a business, so it would first need a link from the number to a business.
+    2. **Sole traders are pointed at LinkedIn.** A sole trader who can't be emailed is routed to "Reach {who} on LinkedIn" (`services/journeys.py` `other_channel`, `services/eligibility.py` `OTHER_CHANNELS`, the `send_readiness.py` docstring). If the person then sends a LinkedIn message, the table needs consent for it, as for email. The task's wording could say "look at their profile, don't message without consent", or `other_channel` could stop picking LinkedIn for a sole trader with no consent.
 
 ## 1. Rules for every session that picks this up (read first)
 
