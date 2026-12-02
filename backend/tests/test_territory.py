@@ -156,7 +156,7 @@ async def test_a_logged_visit_shows_on_the_row(db):
     w = await world(db)
     async with client(w["t1"]) as c:
         assert (await c.post("/api/territory/business/b2/activities", json={"kind": "dance"})).status_code == 400
-        r = await c.post("/api/territory/business/b2/activities", json={"kind": "visit", "note": "Left a leaflet"})
+        r = await c.post("/api/territory/business/b2/activities", json={"kind": "visit", "outcome": "no_answer", "note": "Left a leaflet"})
         assert r.status_code == 200 and r.json()["activities"][0]["kind"] == "visit"
         row = next(x for x in (await page(c))["rows"] if x["id"] == "b2")
         assert row["last"]["kind"] == "visit" and row["last"]["by_name"] == "Tone"
@@ -316,3 +316,115 @@ async def test_new_in_your_areas_lists_new_companies_and_new_directors_newest_fi
     assert facts["b1"].incorporated_on == today - timedelta(days=10)
     assert facts["b4"].new_director_on == (today - timedelta(days=5)).isoformat()
     assert facts["b2"].new_director_on == ""  # the only recent one resigned
+
+
+# -- plan 17, C1: what came of each contact, and the lead status -----------------------------------------------------------
+async def log(c, biz, **body):
+    return await c.post(f"/api/territory/business/{biz}/activities", json=body)
+
+
+async def row_of(c, biz):
+    return next(x for x in (await page(c))["rows"] if x["id"] == biz)
+
+
+@pytest.mark.parametrize("outcome,status", [("interested", "Interested"), ("not_now", "Not now"), ("joined", "Joined FSB"),
+                                            ("do_not_contact", "Do not contact"), ("ceased_trading", "Ended"), ("no_answer", "Contacted")])
+async def test_each_outcome_sets_the_lead_status(db, outcome, status):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        assert (await row_of(c, "b1"))["status"]["label"] == "New"
+        r = await log(c, "b1", kind="visit", outcome=outcome, spoke_to="owner")
+        assert r.status_code == 200, r.text
+        assert r.json()["status"]["label"] == status and r.json()["saved"]["outcome"] == outcome
+        assert (await row_of(c, "b1"))["status"]["label"] == status
+
+
+async def test_a_later_no_answer_keeps_an_earlier_interest_and_a_letter_or_note_alone(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        assert (await log(c, "b2", kind="note", note="Owner is Sam")).json()["status"]["label"] == "New"  # a note isn't a contact
+        assert (await log(c, "b2", kind="letter")).json()["status"]["label"] == "Contacted"  # one tap, no outcome
+        await log(c, "b2", kind="visit", outcome="interested")
+        out = (await log(c, "b2", kind="visit", outcome="no_answer")).json()
+        assert out["status"]["label"] == "Interested"
+        assert (await row_of(c, "b2"))["last"]["outcome_label"] == "No answer or not in"
+
+
+async def test_asked_not_to_be_contacted_blocks_every_channel_at_once(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        out = (await log(c, "b1", kind="call", outcome="do_not_contact", spoke_to="manager")).json()
+        assert out["dnc"] is True
+        assert all(out["channels"][ch]["reason"] == "Asked not to be contacted" for ch in ("visit", "post", "call", "email"))
+        assert (await page(c))["counts"]["call"] == 0
+
+
+async def test_ceased_trading_is_ended_and_kept_out_of_calls_and_campaigns(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        out = (await log(c, "b1", kind="visit", outcome="ceased_trading")).json()
+        assert out["status"]["code"] == "ended" and out["dnc"] is True
+    with org_scope(ORG):
+        entry = (await db.execute(select(DoNotContact).where(DoNotContact.business_id == "b1"))).scalars().one()
+        assert entry.reason == "Ceased trading" and {"call", "email"} <= set(entry.channels) and entry.phone
+
+
+async def test_a_wrong_number_blocks_calls_to_that_number_only(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        out = (await log(c, "b1", kind="call", outcome="wrong_number")).json()
+        assert out["channels"]["call"]["state"] == "no" and out["channels"]["email"]["state"] == "yes"
+        assert out["dnc"] is False and out["status"]["label"] == "Contacted"
+    with org_scope(ORG):
+        entry = (await db.execute(select(DoNotContact).where(DoNotContact.reason == "Wrong number"))).scalars().one()
+        assert entry.channels == ["call"] and entry.phone and entry.business_id is None
+
+
+async def test_the_outcome_must_fit_the_kind(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        for body in ({"kind": "visit"}, {"kind": "call"}, {"kind": "visit", "outcome": "voicemail"}, {"kind": "visit", "outcome": "wrong_number"},
+                     {"kind": "note", "outcome": "interested"}, {"kind": "call", "outcome": "made_up"},
+                     {"kind": "visit", "outcome": "interested", "spoke_to": "the cat"}, {"kind": "note", "note": "x" * 1001}):
+            r = await log(c, "b1", **body)
+            assert r.status_code == 400, body
+        assert (await log(c, "b1", kind="call", outcome="voicemail")).status_code == 200
+    with org_scope(ORG):
+        assert len((await db.execute(select(BusinessActivity))).scalars().all()) == 1
+
+
+async def test_the_time_it_happened_and_the_follow_up(db):
+    from datetime import timedelta
+
+    w = await world(db)
+    now = datetime.utcnow()
+    async with client(w["t1"]) as c:
+        assert (await log(c, "b1", kind="note", occurred_at=(now + timedelta(hours=2)).isoformat() + "Z")).status_code == 400
+        assert (await log(c, "b1", kind="note", occurred_at=(now - timedelta(days=31)).isoformat() + "Z")).status_code == 400
+        assert (await log(c, "b1", kind="note", follow_up="next year")).status_code == 400
+        assert (await log(c, "b1", kind="note", follow_up=(now - timedelta(days=2)).date().isoformat())).status_code == 400
+        when = (now - timedelta(days=3)).replace(microsecond=0)
+        saved = (await log(c, "b1", kind="visit", outcome="not_now", occurred_at=when.isoformat() + "Z", follow_up="1w")).json()["saved"]
+        assert saved["at"].startswith(when.isoformat()) and saved["follow_up_due"] == (now.date() + timedelta(days=7)).isoformat()
+
+
+async def test_a_replayed_entry_is_saved_once(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        body = {"kind": "visit", "outcome": "interested", "client_id": "act_0123456789abcdef", "created_offline": True}
+        first = (await log(c, "b1", **body)).json()["saved"]
+        again = (await log(c, "b1", **body)).json()["saved"]
+        assert first["id"] == again["id"]
+        assert (await log(c, "b1", **{**body, "client_id": "bad id!"})).status_code == 400
+    with org_scope(ORG):
+        rows = (await db.execute(select(BusinessActivity))).scalars().all()
+        assert len(rows) == 1 and rows[0].created_offline is True
+
+
+async def test_the_panel_offers_the_outcomes_for_each_kind(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        out = (await c.get("/api/territory/business/b1")).json()
+        codes = {k: [o["code"] for o in v] for k, v in out["outcomes"].items()}
+        assert codes["call"] == ["no_answer", "voicemail", "interested", "not_now", "wrong_number", "ceased_trading", "joined", "do_not_contact"]
+        assert "voicemail" not in codes["visit"] and codes["letter"] == [] and codes["note"] == []

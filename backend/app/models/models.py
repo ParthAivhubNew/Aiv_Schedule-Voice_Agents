@@ -1837,16 +1837,31 @@ class TerritoryFact(Base):
 
 
 class BusinessActivity(Base):
-    """A visit, call or letter an advisor logged against a business, so two advisors (or two channels) don't contact it twice."""
+    """A visit, call, letter or note an advisor logged against a business, so two advisors (or two channels) don't contact it twice, with what
+    came of it (plan 17, C1). The business's lead status is worked out from the newest one with an outcome; it is never stored. A row is never
+    removed: an edit copies the old one to business_activity_versions first, and a delete only sets deleted_at."""
     __tablename__ = "business_activities"
+    __table_args__ = (Index("uq_business_activities_org_client", "org_id", "client_id", unique=True),)  # a replayed offline save lands once
     org_id = Column(String, index=True, server_default=FetchedValue())
     id = Column(String, primary_key=True, default=lambda: f"act_{uuid.uuid4().hex[:16]}")
     business_id = Column(String, nullable=False, index=True)
-    kind = Column(String, nullable=False)  # visit | call | letter | email
+    kind = Column(String, nullable=False)  # visit | call | letter | note (email: older rows)
     note = Column(Text, default="")
     by_id = Column(String, default="")
     by_name = Column(String, default="")
-    at = Column(DateTime, default=datetime.utcnow, index=True)
+    at = Column(DateTime, default=datetime.utcnow, index=True)  # when it was saved
+    occurred_at = Column(DateTime, nullable=True, index=True)  # when it happened (editable; at most 30 days back); NULL on older rows = `at`
+    spoke_to = Column(String, default="")  # owner | manager | staff | no_one | ""
+    outcome = Column(String, default="")  # territory.OUTCOMES, "" for a letter or a note
+    follow_up_due = Column(Date, nullable=True)
+    follow_up_done_at = Column(DateTime, nullable=True)  # set by a later activity on the business by the same advisor
+    client_id = Column(String, nullable=True)  # made on the phone (act_<uuid>); unique per organisation, so a replay is saved once
+    created_offline = Column(Boolean, default=False)
+    flag = Column(String, default="")  # "" or why the call was against the rules when it was logged (kept, never refused)
+    edited_at = Column(DateTime, nullable=True)
+    deleted_at = Column(DateTime, nullable=True)  # hidden from lists and counts; the row stays
+    salesforce_task_id = Column(String, default="")
+    sync_status = Column(String, default="")
 
 
 class ConnectionRules(Base):

@@ -6,7 +6,7 @@ GET  /territory/business/{id}                     the side panel: channels with 
 POST /territory/business/{id}/google              read Google's number live (never stored) and decide the call on it
 POST /territory/business/{id}/check-tps           screen the business's number against TPS/CTPS (paid, like every TPS check)
 POST /territory/business/{id}/permissions         "They said yes: record it" (or a withdrawal, as a new record)
-POST /territory/business/{id}/activities          log a visit, call or letter
+POST /territory/business/{id}/activities          log a visit, call, letter or note with its outcome, who they spoke to and a follow-up
 POST /territory/business/{id}/do-not-contact      mark the whole business do not contact
 
 The path follows the Leads section (core/permissions.py): reading needs View, every POST needs Full. `for` lets an admin work in one advisor's
@@ -200,21 +200,37 @@ async def permissions(business_id: str, body: PermissionBody, request: Request, 
 
 
 class ActivityBody(BaseModel):
-    kind: str  # visit | call | letter
+    kind: str  # visit | call | letter | note
+    outcome: str = ""  # territory.OUTCOMES; required for a visit or a call, none for a letter or a note
+    spoke_to: str = ""  # owner | manager | staff | no_one
+    occurred_at: str = ""  # ISO time it happened; now when empty; not in the future, at most 30 days back
     note: str = ""
+    follow_up: str = "none"  # none | 3d | 1w | 2w | YYYY-MM-DD
+    client_id: str = ""  # made on the phone: a replay of the same entry is saved once
+    created_offline: bool = False
 
 
 @router.post("/business/{business_id}/activities")
 async def activities(business_id: str, body: ActivityBody, request: Request, db: AsyncSession = Depends(get_db)):
+    from sqlalchemy.exc import IntegrityError
+
     ctx = _ctx(request)
     terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
     try:
-        await T.log_activity(db, biz, kind=body.kind, note=body.note, **_who(ctx))
+        row = await T.log_activity(db, biz, kind=body.kind, outcome=body.outcome, spoke_to=body.spoke_to, occurred_at=body.occurred_at,
+                                   note=body.note, follow_up=body.follow_up, client_id=body.client_id, created_offline=body.created_offline,
+                                   **_who(ctx))
+        saved = T.activity_dict(row)
+        await db.commit()
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
-    await db.commit()
+    except IntegrityError:  # the same entry, replayed at the same moment, landed first: that one stands
+        await db.rollback()
+        saved = None
+        saved = await T.saved_by_client_id(db, body.client_id)
     T.forget(ctx["org_id"])  # the list and tile counts follow at once
-    return await _detail(db, ctx, terr, business_id)
+    out = await _detail(db, ctx, terr, business_id)
+    return {**out, "saved": saved, "message": T.saved_message(saved)}
 
 
 class DncBody(BaseModel):
