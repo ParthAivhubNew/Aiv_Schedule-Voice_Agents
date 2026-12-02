@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { Ban, ClipboardCheck, Footprints, Mail, Phone, ShieldCheck } from "lucide-react";
+import { Ban, ClipboardCheck, Mail, Phone, ShieldCheck } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { Drawer } from "../FindLeadsParts";
 import { announceCreditsChanged } from "../CreditsChip";
-import { CHANNELS, METHODS, PERMISSION_WORDS, errorText, forParam, lastLine, permissionLine, pillOf } from "./territoryLogic";
+import { CHANNELS, METHODS, PERMISSION_WORDS, errorText, forParam, historyLine, permissionLine, pillOf } from "./territoryLogic";
+import { ActionButtons, StatusChip } from "./OutcomeSheet";
 
 // The side panel of one business: the four channels with their reasons, the phone or email only when that channel is allowed (the server
 // leaves them out otherwise), Google's number read live, and the actions an advisor takes at the door.
@@ -55,26 +56,11 @@ function PermissionForm({ channel, granted, wording, busy, onSave, onCancel }) {
   );
 }
 
-function ActivityForm({ kind, busy, onSave, onCancel }) {
-  const [note, setNote] = useState("");
-  const word = { visit: "visit", call: "call", letter: "letter" }[kind];
-  return (
-    <form style={{ ...box, background: C.surfaceCool }} onSubmit={(e) => { e.preventDefault(); onSave({ kind, note }); }}>
-      <label style={{ ...text, fontWeight: 700, fontSize: 13.5 }} htmlFor={`act-note-${kind}`}>Log a {word}</label>
-      <textarea id={`act-note-${kind}`} className="ui-input" rows={2} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} placeholder="What happened (optional)" style={{ height: "auto", padding: 8 }} />
-      <div style={{ display: "flex", gap: 8 }}>
-        <button type="submit" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy}>Save</button>
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onCancel} disabled={busy}>Cancel</button>
-      </div>
-    </form>
-  );
-}
-
-export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged, toast }) {
+export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged, toast, fresh, onAction }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState(null); // {type: "permission", channel, granted} | {type: "activity", kind} | {type: "dnc"}
+  const [form, setForm] = useState(null); // {type: "permission", channel, granted} | {type: "dnc"}
   const [google, setGoogle] = useState(null);
   const [reason, setReason] = useState("");
   const forQ = forParam(forId);
@@ -86,6 +72,9 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
     api.getTerritoryBusiness(businessId, forQ).then((r) => { if (live) setD(r); }).catch((e) => { if (live) setErr(errorText(e, "Couldn't open this business. Try again.")); });
     return () => { live = false; };
   }, [businessId, forQ]);
+
+  // A save made from the outcome sheet returns this business as it now stands.
+  useEffect(() => { if (fresh && fresh.id === businessId) setD(fresh); }, [fresh, businessId]);
 
   const act = async (fn, done) => {
     setBusy(true); setErr("");
@@ -121,6 +110,7 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
   const latest = (ch) => (d?.permissions || []).find((p) => p.channel === ch);
   const ch = d?.channels || {};
   const personRules = d && d.kind !== "company" && d.kind !== "llp";
+  const liveNumber = google && google.number && google.call?.state === "yes" ? google.number : "";
 
   return (
     <Drawer open={Boolean(businessId)} title={d?.name || "Business"} sub={d ? [d.type, d.postcode, d.area].filter(Boolean).join(" · ") : ""} onClose={onClose}>
@@ -132,6 +122,14 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
             <div style={{ ...box, marginTop: 12, borderColor: C.slateLight, background: C.surfaceCool }}>
               <div style={{ ...text, fontWeight: 700, display: "flex", gap: 6, alignItems: "center" }}><Ban size={15} aria-hidden="true" /> Do not contact</div>
               <div style={muted}>{d.dnc_entry?.reason || "Asked not to be contacted"}. Kept here, greyed out, so nobody contacts it again.</div>
+            </div>
+          ) : null}
+
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12 }}><span style={muted}>Status</span><StatusChip status={d.status} /></div>
+          {canEdit && onAction ? (
+            <div style={{ marginTop: 10 }}>
+              <ActionButtons row={d} canEdit={canEdit} liveNumber={liveNumber} busy={busy}
+                onAction={(k) => onAction(k, { id: d.id, name: d.name }, k === "call" ? (d.phone && ch.call?.state === "yes" ? d.phone : liveNumber) : "")} />
             </div>
           ) : null}
 
@@ -182,9 +180,6 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
                 {["email", "call"].map((c) => (latest(c)?.granted ? (
                   <button key={c} type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setForm({ type: "permission", channel: c, granted: false })}>They withdrew {PERMISSION_WORDS[c]}</button>
                 ) : null))}
-                <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => setForm({ type: "activity", kind: "visit" })}><Footprints size={14} /> Log a visit</button>
-                <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setForm({ type: "activity", kind: "call" })}>Log a call</button>
-                <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setForm({ type: "activity", kind: "letter" })}>Log a letter</button>
                 <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ color: C.dangerInk }} onClick={() => { setReason(""); setForm({ type: "dnc" }); }}><Ban size={14} /> Mark do not contact</button>
               </div>
               {ch.email?.state === "ask" ? <div style={{ ...muted, marginTop: 6 }}>Ask in person or on a call. Don't email to ask: that email is itself marketing.</div> : null}
@@ -192,10 +187,6 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
                 {form?.type === "permission" ? (
                   <PermissionForm key={`${form.channel}-${form.granted}`} channel={form.channel} granted={form.granted} wording={d.wording?.[form.channel]} busy={busy}
                     onCancel={() => setForm(null)} onSave={(body) => act(() => api.territoryPermission(businessId, body, forQ), body.granted ? "Permission recorded." : "Withdrawal recorded.")} />
-                ) : null}
-                {form?.type === "activity" ? (
-                  <ActivityForm key={form.kind} kind={form.kind} busy={busy} onCancel={() => setForm(null)}
-                    onSave={(body) => act(() => api.territoryActivity(businessId, body, forQ), "Logged.")} />
                 ) : null}
                 {form?.type === "dnc" ? (
                   <form style={{ ...box, background: C.surfaceCool }} onSubmit={(e) => { e.preventDefault(); act(() => api.territoryDoNotContact(businessId, { reason }, forQ), "Marked do not contact."); }}>
@@ -229,9 +220,9 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
 
           {d.activities?.length ? (
             <>
-              <h3 style={h}>Visits, calls and letters</h3>
+              <h3 style={h}>Visits, calls, letters and notes</h3>
               <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
-                {d.activities.map((a) => <li key={a.id} style={{ ...muted, color: C.textInk }}>{lastLine(a)}{a.note ? <div style={muted}>{a.note}</div> : null}</li>)}
+                {d.activities.map((a) => <li key={a.id} style={{ ...muted, color: C.textInk }}>{historyLine(a)}{a.note ? <div style={muted}>{a.note}</div> : null}</li>)}
               </ul>
             </>
           ) : null}

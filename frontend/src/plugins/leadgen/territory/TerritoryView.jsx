@@ -3,8 +3,10 @@ import { MapPin, Search, Sparkles } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
-import { CHANNELS, STALE_LINE, errorText, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readyLine, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
+import { CHANNELS, STALE_LINE, clearPendingCall, errorText, forParam, lastLine, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine,
+  savePendingCall, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
+import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
 
 // My territory: one row per business in the advisor's postcode districts, four tiles that filter the list, and a side panel per business.
 // Built for a phone in the field first: the rows stack, the panel fills the screen.
@@ -18,15 +20,24 @@ const css = `
 .tr-row:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .tr-row.is-dnc { opacity: 0.55; background: var(--ui-sunken); }
 .tr-pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.tr-card { display: grid; gap: 8px; padding: 0 0 10px; background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: var(--ui-r); }
+.tr-card > .tr-row { border: 0; }
+.tr-card > .tr-actions { padding: 0 14px; }
+.tr-card.is-dnc { background: var(--ui-sunken); }
 @media (max-width: 640px) { .tr-row { grid-template-columns: minmax(0, 1fr); } .tr-pills { justify-content: flex-start; } }
 `;
 
-function Row({ row, onOpen }) {
+// One business: the row opens the side panel; under it, the four buttons (plan 17, C2).
+function Row({ row, onOpen, canEdit, onAction }) {
   const last = lastLine(row.last);
   return (
-    <button type="button" className={row.dnc ? "tr-row is-dnc" : "tr-row"} onClick={() => onOpen(row.id)} aria-label={`${row.name}. ${row.reason || "Every channel allowed"}`}>
+    <div className={row.dnc ? "tr-card is-dnc" : "tr-card"}>
+      <button type="button" className={row.dnc ? "tr-row is-dnc" : "tr-row"} onClick={() => onOpen(row.id)} aria-label={`${row.name}. ${row.reason || "Every channel allowed"}`}>
       <span style={{ minWidth: 0 }}>
-        <span style={{ display: "block", fontSize: 14.5, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{row.name}</span>
+        <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 14.5, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{row.name}</span>
+          <StatusChip status={row.status} />
+        </span>
         <span style={{ display: "block", ...muted }}>
           {[row.type, row.postcode || row.district, row.area, row.fit != null ? `Fit ${Math.round(row.fit)}` : ""].filter(Boolean).join(" · ")}
         </span>
@@ -35,7 +46,9 @@ function Row({ row, onOpen }) {
         {last ? <span style={{ display: "block", ...muted }}>{last}</span> : null}
       </span>
       <span className="tr-pills">{CHANNELS.map((c) => <Pill key={c.id} channel={c.id} answer={row.channels?.[c.id]} />)}</span>
-    </button>
+      </button>
+      <ActionButtons row={row} canEdit={canEdit} onAction={(k) => onAction(k, row)} />
+    </div>
   );
 }
 
@@ -107,6 +120,10 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [openId, setOpenId] = useState("");
+  const [sheet, setSheet] = useState(null); // {target: {id, name}, kind, startedAt}
+  const [pending, setPending] = useState(null); // a call started from here, waiting for its outcome
+  const [fresh, setFresh] = useState(null); // the panel's business as the last save returned it
+  const [acting, setActing] = useState(false);
   const asked = useRef(0);
 
   useEffect(() => {
@@ -160,6 +177,67 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
     } catch (_) { /* the panel already showed what happened */ }
   }, [isAdmin, forId, tile, q, page]);
 
+  // Plan 17, C2: back from the dialler (the tab shows again, or the window gets focus) within two hours, the outcome sheet opens with the
+  // time the call started. A banner keeps the way back for a desktop with no dialler.
+  useEffect(() => {
+    const store = typeof sessionStorage !== "undefined" ? sessionStorage : null;
+    if (!store) return undefined;
+    setPending(readPendingCall(store));
+    const back = () => {
+      if (document.visibilityState === "hidden") return;
+      const p = readPendingCall(store);
+      if (!p || Date.now() - Number(p.started_at) < 2000) { setPending(p); return; }
+      clearPendingCall(store);
+      setPending(null);
+      setSheet({ target: { id: p.business_id, name: p.name }, kind: "call", startedAt: Number(p.started_at), forQ: p.forQ || "" });
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => { document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); };
+  }, []);
+
+  const forQ = isAdmin ? forParam(forId) : "";
+
+  const startCall = useCallback((target, number) => {
+    if (!number) return;
+    const entry = { business_id: target.id, name: target.name, started_at: Date.now(), forQ };
+    try { savePendingCall(sessionStorage, entry); } catch (_) { /* no session storage: the banner below still offers the sheet */ }
+    setPending(entry);
+    window.location.href = telHref(number);
+  }, [forQ]);
+
+  const onAction = useCallback(async (kind, target, number = "") => {
+    if (kind === "letter") {
+      setActing(true);
+      try {
+        const r = await logLetter(target.id, forQ);
+        if (r && r.id === openId) setFresh(r);
+        toast?.("Letter logged.");
+        refresh();
+      } catch (e) { toast?.(errorText(e)); }
+      setActing(false);
+      return;
+    }
+    if (kind === "call") {
+      if (number) { startCall(target, number); return; }
+      setActing(true);
+      try {
+        const d = await api.getTerritoryBusiness(target.id, forQ); // the number is only handed over when a call is allowed now
+        if (d.phone) startCall(target, d.phone); else toast?.(d.channels?.call?.reason || "No number to call.");
+      } catch (e) { toast?.(errorText(e)); }
+      setActing(false);
+      return;
+    }
+    setSheet({ target: { id: target.id, name: target.name }, kind, forQ });
+  }, [forQ, openId, refresh, startCall, toast]);
+
+  const saved = (r) => {
+    setSheet(null);
+    if (r && r.id === openId) setFresh(r);
+    toast?.(r?.message || "Logged.");
+    refresh();
+  };
+
   const person = isAdmin && people ? people.find((p) => p.id === forId) : null;
   const more = data ? showMoreText(rows.length, data.total) : "";
 
@@ -196,6 +274,17 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
         </div>
       ) : null}
 
+      {pending && !sheet ? (
+        <div role="status" style={{ ...muted, color: C.textInk, border: `1px solid ${C.border}`, borderRadius: 10, padding: 10, background: C.surface, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ flex: 1, minWidth: 180 }}>Call to {pending.name}: log what happened.</span>
+          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" style={{ minHeight: 44 }}
+            onClick={() => { clearPendingCall(sessionStorage); setPending(null); setSheet({ target: { id: pending.business_id, name: pending.name }, kind: "call", startedAt: Number(pending.started_at), forQ: pending.forQ || "" }); }}>
+            Log the call
+          </button>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 44 }} onClick={() => { clearPendingCall(sessionStorage); setPending(null); }}>Not now</button>
+        </div>
+      ) : null}
+
       {waiting ? (
         <div role="status" style={{ ...muted, color: C.textInk, border: `1px solid ${C.border}`, borderRadius: 10, padding: 14, background: C.surface }}>
           {readyLine(data.districts)}
@@ -209,13 +298,18 @@ export function TerritoryView({ isAdmin, canEdit = true, toast }) {
 
       {data?.counts && !rows.length && !loading ? <div style={muted}>{q ? "No business matches that." : "No business in this view."}</div> : null}
       <div style={{ display: "grid", gap: 8 }}>
-        {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} />)}
+        {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={canEdit && !acting} onAction={onAction} />)}
       </div>
       {more ? (
         <div><button type="button" className="ui-btn ui-btn--secondary" disabled={loading} onClick={() => load(page + 1, true)}>{loading ? "Loading…" : more}</button></div>
       ) : null}
 
-      <TerritoryPanel businessId={openId} forId={isAdmin ? forId : ""} canEdit={canEdit} onClose={() => setOpenId("")} onChanged={refresh} toast={toast} />
+      <TerritoryPanel businessId={openId} forId={isAdmin ? forId : ""} canEdit={canEdit} onClose={() => setOpenId("")} onChanged={refresh} toast={toast}
+        fresh={fresh} onAction={onAction} />
+      {sheet ? (
+        <OutcomeSheet key={`${sheet.target.id}:${sheet.kind}:${sheet.startedAt || 0}`} target={sheet.target} kind={sheet.kind} startedAt={sheet.startedAt}
+          choices={data} forQ={sheet.forQ ?? forQ} onSaved={saved} onClose={() => setSheet(null)} />
+      ) : null}
     </div>
   );
 }

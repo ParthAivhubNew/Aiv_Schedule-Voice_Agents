@@ -766,7 +766,8 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
     page = max(1, int(page or 1))
     s = await snapshot_for(db, org, districts)
     snap = s["snapshot"]
-    base = {"districts": list(districts), "tile": tile, "q": q, "page": page, "size": size, "building": s["building"], "stale": s["stale"]}
+    base = {"districts": list(districts), "tile": tile, "q": q, "page": page, "size": size, "building": s["building"], "stale": s["stale"],
+            **choices()}
     if snap is None:
         return {**base, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [], "built_at": None, "new_in_area": None}
     worked = await _worked_out(db, org, snap.id, q)
@@ -860,7 +861,7 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str) -> Di
         "activities": [activity_dict(a) for a in acts],
         "where_from": where_from,
         "wording": {c: CR.default_wording(c) for c in ("email", "call")}, "wording_version": CR.WORDING_VERSION,
-        "outcomes": outcome_options(), "spoke_to_options": [{"code": k, "label": v} for k, v in SPOKE_TO.items()],
+        **choices(),
     }
 
 
@@ -912,6 +913,11 @@ async def record_permission(db, biz: BusinessRecord, *, channel: str, granted: b
 def outcome_options() -> Dict[str, List[Dict[str, str]]]:
     """The outcomes the sheet offers for each kind, in the owner's order: the screen never keeps its own copy."""
     return {k: [{"code": c, "label": lab} for c, (lab, kinds) in OUTCOMES.items() if k in kinds] for k in KINDS}
+
+
+def choices() -> Dict[str, Any]:
+    """What the outcome sheet offers, sent with the list and the panel."""
+    return {"outcomes": outcome_options(), "spoke_to_options": [{"code": k, "label": v} for k, v in SPOKE_TO.items()]}
 
 
 def _naive_utc(d: datetime) -> datetime:

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { NEW_MAX, clampNewSize, ago, lastLine, newHeading, newPaging, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
+import { NEW_MAX, clampNewSize, ago, lastLine, newHeading, newPaging, permissionLine, pillOf, readyLine, showMoreText, territoryQuery, tileCards,
+  PENDING_CALL_KEY, actionsFor, activityBody, clearPendingCall, historyLine, outcomeChoices, readPendingCall, savePendingCall, sheetProblem, telHref } from "./territoryLogic";
+
+const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
 describe("My territory page logic", () => {
   it("draws each pill from the server's answer: tick, question mark, struck through, or Google", () => {
@@ -55,5 +58,54 @@ describe("My territory page logic", () => {
     expect(newPaging({ total: 99, page: 10, size: 10 })).toEqual({ from: 91, to: 99, total: 99, page: 10, pages: 10, prev: true, next: false });
     expect(newPaging({ total: 3, page: 1, size: 10 }).pages).toBe(1);
     expect(newPaging(null)).toMatchObject({ from: 0, to: 0, total: 0, pages: 1 });
+  });
+
+  // plan 17, C2
+  it("requires an outcome for a visit or a call, but not for a letter or a note", () => {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    expect(sheetProblem({ kind: "visit", outcome: "", now })).toBe("Choose what happened.");
+    expect(sheetProblem({ kind: "call", outcome: "", now })).toBe("Choose what happened.");
+    expect(sheetProblem({ kind: "note", outcome: "", note: "x", now })).toBe("");
+    expect(sheetProblem({ kind: "letter", now })).toBe("");
+    expect(sheetProblem({ kind: "visit", outcome: "interested", note: "x".repeat(1001), now })).toMatch(/1,000/);
+  });
+  it("refuses a time in the future or more than 30 days back, and a date follow-up with no date", () => {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    expect(sheetProblem({ kind: "visit", outcome: "interested", when: "2026-12-02T14:00:00Z", now })).toBe("That time is in the future.");
+    expect(sheetProblem({ kind: "visit", outcome: "interested", when: "2026-10-30T12:00:00Z", now })).toMatch(/30 days/);
+    expect(sheetProblem({ kind: "visit", outcome: "interested", when: "2026-11-30T12:00:00Z", now })).toBe("");
+    expect(sheetProblem({ kind: "note", note: "x", followUp: "date", followDate: "", now })).toBe("Choose the follow-up date.");
+  });
+  it("sends only what the kind takes", () => {
+    expect(activityBody({ kind: "call", outcome: "voicemail", spokeTo: "", note: " hi ", followUp: "1w", clientId: "act_x" }))
+      .toEqual({ kind: "call", outcome: "voicemail", note: "hi", follow_up: "1w", client_id: "act_x" });
+    expect(activityBody({ kind: "note", outcome: "interested", spokeTo: "owner", note: "n", followUp: "date", followDate: "2026-12-20" }))
+      .toEqual({ kind: "note", note: "n", follow_up: "2026-12-20" });
+  });
+  it("offers Call only when allowed, Visit and Letter unless do-not-contact, Note always", () => {
+    const ch = (call) => ({ channels: { call: { state: call } }, dnc: false });
+    expect(actionsFor(ch("yes"))).toEqual(["call", "visit", "letter", "note"]);
+    expect(actionsFor(ch("no"))).toEqual(["visit", "letter", "note"]);
+    expect(actionsFor({ ...ch("no"), dnc: true })).toEqual(["note"]);
+    expect(actionsFor(ch("yes"), { canEdit: false })).toEqual([]);
+  });
+  it("keeps a started call for two hours, then forgets it", () => {
+    const store = memory();
+    savePendingCall(store, { business_id: "b1", name: "Alpha", started_at: 1000 });
+    expect(readPendingCall(store, 1000 + 60000)).toMatchObject({ business_id: "b1" });
+    expect(readPendingCall(store, 1000 + 2 * 3600 * 1000 + 1)).toBe(null);
+    expect(store.getItem(PENDING_CALL_KEY)).toBe(null);
+    savePendingCall(store, { business_id: "b1", started_at: 5 });
+    clearPendingCall(store);
+    expect(readPendingCall(store, 6)).toBe(null);
+    expect(telHref("01273 100 001")).toBe("tel:01273100001");
+  });
+  it("reads the outcomes from the server and writes a history line", () => {
+    expect(outcomeChoices("call", { call: [{ code: "no_answer", label: "No answer or not in" }] })).toEqual([{ code: "no_answer", label: "No answer or not in" }]);
+    expect(outcomeChoices("call", null)).toEqual([]);
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    expect(historyLine({ kind: "call", at: "2026-12-01T09:00:00Z", by_name: "Sam", outcome_label: "Spoke: interested", follow_up_due: "2026-12-09" }, now))
+      .toBe("Called 3 days ago by Sam · Spoke: interested · follow up 9 Dec");
+    expect(historyLine({ kind: "note", at: "2026-12-04T09:00:00Z", by_name: "Sam" }, now)).toBe("Note today by Sam");
   });
 });

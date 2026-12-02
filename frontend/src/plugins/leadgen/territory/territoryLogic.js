@@ -34,7 +34,7 @@ export function pillOf(channel, answer) {
   return { label, mark: "", state: "no", tone: C.slateLight, bg: "transparent", struck: true, title: `${label}: not allowed. ${reason}` };
 }
 
-export const KIND_WORDS = { visit: "Visited", call: "Called", letter: "Wrote", email: "Emailed" };
+export const KIND_WORDS = { visit: "Visited", call: "Called", letter: "Wrote", email: "Emailed", note: "Note" };
 
 export function ago(iso, now = Date.now()) {
   if (!iso) return "";
@@ -133,4 +133,111 @@ export function newPaging(info) {
   const from = total ? (page - 1) * size + 1 : 0;
   const to = Math.min(total, page * size);
   return { from, to, total, page, pages: Math.max(1, Math.ceil(total / size)), prev: page > 1, next: to < total };
+}
+
+// -- Logging what happened (plan 17, C2) -------------------------------------------------------------------------------------------------
+// The outcomes and who-they-spoke-to choices come from the server (the panel's `outcomes`); these helpers hold only the sheet's own rules,
+// which the server checks again.
+export const KIND_WORDS_LOG = { visit: "visit", call: "call", letter: "letter", note: "note" };
+export const NEEDS_OUTCOME = ["visit", "call"];
+export const NOTE_MAX = 1000;
+export const BACKDATE_DAYS = 30;
+export const FOLLOW_UPS = [
+  { id: "none", label: "None" },
+  { id: "3d", label: "3 days" },
+  { id: "1w", label: "1 week" },
+  { id: "2w", label: "2 weeks" },
+  { id: "date", label: "A date" },
+];
+export function outcomeChoices(kind, fromServer) {
+  const list = fromServer && fromServer[kind];
+  return Array.isArray(list) ? list.map((o) => ({ code: o.code, label: o.label })) : [];
+}
+
+// One line of a business's history: "Called 3 days ago by Sam · Spoke: interested · follow up 9 Dec".
+export function historyLine(a, now = Date.now()) {
+  if (!a) return "";
+  const head = a.kind === "note" ? `Note ${ago(a.at, now)}${a.by_name ? ` by ${a.by_name}` : ""}` : lastLine(a, now);
+  const due = a.follow_up_due && !a.follow_up_done ? `follow up ${new Date(`${a.follow_up_due}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : "";
+  return [head, a.outcome_label, due].filter(Boolean).join(" · ");
+}
+
+// Which of the four buttons a business gets. Call only when the server says a call is allowed now (it then holds a number we may dial, or
+// Google's live number was read in the panel); Visit and Letter unless the business is do-not-contact; Note always. None when read-only.
+export function actionsFor(row, { canEdit = true, liveNumber = "" } = {}) {
+  if (!canEdit || !row) return [];
+  const out = [];
+  const call = row.channels && row.channels.call;
+  if (call && call.state === "yes") out.push("call");
+  else if (liveNumber) out.push("call");
+  if (!row.dnc) out.push("visit", "letter");
+  out.push("note");
+  return out;
+}
+
+// A datetime-local value ("2026-12-02T14:05") for a time, in this browser's own time zone.
+export function localInput(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// The sheet's own check before saving: "" when it may be saved, else the sentence to show.
+export function sheetProblem({ kind, outcome, note, when, now = Date.now(), followUp, followDate, emailYes, email }) {
+  if (NEEDS_OUTCOME.includes(kind) && !outcome) return "Choose what happened.";
+  if (String(note || "").trim().length > NOTE_MAX) return "Keep the note under 1,000 characters.";
+  const t = when ? Date.parse(when) : now;
+  if (Number.isNaN(t)) return "Give the date and time it happened.";
+  if (t > now + 5 * 60000) return "That time is in the future.";
+  if (t < now - BACKDATE_DAYS * 86400000) return "You can log something up to 30 days back.";
+  if (followUp === "date" && !followDate) return "Choose the follow-up date.";
+  if (emailYes && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim())) return "Give the email address they said yes for.";
+  return "";
+}
+
+// The body the server takes (api/territory.py ActivityBody).
+export function activityBody({ kind, outcome, spokeTo, note, when, followUp, followDate, clientId }) {
+  const body = { kind, note: String(note || "").trim(), follow_up: followUp === "date" ? followDate : followUp || "none" };
+  if (NEEDS_OUTCOME.includes(kind)) { body.outcome = outcome; if (spokeTo) body.spoke_to = spokeTo; }
+  if (when) body.occurred_at = new Date(when).toISOString();
+  if (clientId) body.client_id = clientId;
+  return body;
+}
+
+export function newClientId() {
+  const c = globalThis.crypto;
+  const hex = c && c.randomUUID ? c.randomUUID().replace(/-/g, "") : `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  return `act_${hex.slice(0, 32)}`;
+}
+
+// The Call button keeps {business_id, name, started_at} in this tab while the dialler is open; on coming back within two hours the outcome
+// sheet opens with the time filled in. Nothing about the call itself is recorded.
+export const PENDING_CALL_KEY = "aivhub_territory_call";
+export const PENDING_CALL_MS = 2 * 3600 * 1000;
+
+export function savePendingCall(store, entry) {
+  try { store.setItem(PENDING_CALL_KEY, JSON.stringify(entry)); } catch { /* the sheet just won't open by itself */ }
+}
+
+export function readPendingCall(store, now = Date.now()) {
+  try {
+    const raw = store.getItem(PENDING_CALL_KEY);
+    if (!raw) return null;
+    const e = JSON.parse(raw);
+    if (!e || !e.business_id || !(now - Number(e.started_at) < PENDING_CALL_MS)) { store.removeItem(PENDING_CALL_KEY); return null; }
+    return e;
+  } catch { return null; }
+}
+
+export function clearPendingCall(store) {
+  try { store.removeItem(PENDING_CALL_KEY); } catch { /* nothing kept */ }
+}
+
+export const telHref = (number) => `tel:${String(number || "").replace(/[^\d+]/g, "")}`;
+
+// The status chip on a row and in the panel.
+const STATUS_TONES = { new: "slate", contacted: "info", interested: "success", not_now: "amber", joined: "success", do_not_contact: "slate", ended: "slate" };
+export function statusChip(status) {
+  const s = status || { code: "new", label: "New" };
+  return { label: s.label || "New", tone: STATUS_TONES[s.code] || "slate" };
 }
