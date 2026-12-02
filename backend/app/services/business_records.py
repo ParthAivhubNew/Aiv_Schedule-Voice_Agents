@@ -1797,7 +1797,10 @@ async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str
     if db.get_bind().dialect.name == "postgresql":
         await _search_limits(db)
     base, _, broadened = await matching(db, f, apply_policy=apply_policy)  # the same companies as the Companies tab
-    with_people = and_(base, B.officers.isnot(None), cast(B.officers, String) != "[]")  # a company read and found to have no officers is not a result
+    # A company read and found to have no officers is not a result. Written without "officers IS NOT NULL": that is the condition of the
+    # New director index, and with it Postgres fetched every company with officers (~1 million) through that index and sorted them, where
+    # walking the register in order stops after 25 (30 s and a timeout against 1 s, measured on live).
+    with_people = and_(base, func.coalesce(cast(B.officers, String), "[]") != "[]")
     word = str(title or "").strip().lower()[:60]
     if word:  # a cheap pre-filter on the stored JSON text; the exact role match is made below
         with_people = and_(with_people, cast(B.officers, String).ilike(_like(word), escape="\\"))
