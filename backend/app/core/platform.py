@@ -7,6 +7,7 @@ company, including Aivhub (the original "org_default"), is a normal paying clien
 """
 from __future__ import annotations
 
+from app.core.schema_guard import add_column
 import logging
 import os
 
@@ -38,7 +39,7 @@ async def split_platform(conn: AsyncConnection) -> None:
     calendars and data, and gets its real name."""
     platform = platform_org_id()
     try:
-        await conn.execute(text("ALTER TABLE connections ADD COLUMN IF NOT EXISTS org_id VARCHAR DEFAULT 'org_default'"))
+        await add_column(conn, ("ALTER TABLE connections ADD COLUMN IF NOT EXISTS org_id VARCHAR DEFAULT 'org_default'"))
         await conn.execute(text("UPDATE connections SET org_id = 'org_default' WHERE org_id IS NULL"))
     except Exception:
         pass

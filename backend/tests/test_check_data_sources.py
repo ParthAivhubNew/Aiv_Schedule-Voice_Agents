@@ -21,7 +21,7 @@ async def test_every_step_lists_its_sources_and_the_email_services(db):
         assert r.status_code == 200, r.text
         got = r.json()
     assert set(got) == {"records", "register", "web", "research", "email", "phone", "screening"}
-    assert got["web"][0]["name"] == "Google Places"
+    assert got["web"][0]["name"] == "Google Places (key)"  # the Data sources screen's name (plan 17, A1)
     assert got["email"], "the email finders are listed one by one"
     for items in got.values():
         for s in items:
@@ -39,5 +39,24 @@ async def test_google_is_listed_with_its_reason_when_the_companys_rules_switch_i
     async with _client(token) as c:
         got = (await c.get("/api/leads/checks/sources")).json()
     google = got["web"][0]
-    assert google["name"] == "Google Places" and google["status"] == "off"
+    assert google["name"] == "Google Places (key)" and google["status"] == "off"
     assert "rules" in google["why"].lower()
+
+
+async def test_every_source_with_a_card_on_data_sources_carries_that_cards_name(db):
+    """The Enrich window calls a source what the Data sources screen calls it. Only the individual e-mail finders, which share one
+    card there, keep their provider's name."""
+    from app.services import connector_catalog as CC
+
+    await make_user(db, "src3", "Admin", org_id="org_src3")
+    cards = {c["id"]: c["name"] for c in (await CC.catalogue(db, "org_src3"))["connectors"]}
+    listed = await CC.enrich_sources(db, "org_src3")
+    seen = [s for items in listed.values() for s in items if s["id"] in cards]
+    assert {s["id"] for s in seen} >= {"key_google_places", "key_tavily", "telnyx_lookup", "provero_tps", "companies_house"}
+    for s in seen:
+        assert s["name"] == cards[s["id"]], s["id"]
+    names = {s["id"]: s["name"] for s in seen}
+    assert names["key_google_places"] == "Google Places (key)" and names["key_tavily"] == "Tavily (search key)"
+    assert names["provero_tps"] == "TPS & CTPS screening"
+    if "key_apollo" in names:
+        assert names["key_apollo"] == "Apollo (key)"

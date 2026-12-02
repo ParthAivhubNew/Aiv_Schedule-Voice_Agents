@@ -151,7 +151,9 @@ export function ResultsCard({
               {areaStep.phase === "running" ? (
                 <div style={{ width: "100%" }}>
                   <SearchStatus title={`Reading the area: ${(areaStep.found || 0).toLocaleString()} of ${(areaStep.target || 0).toLocaleString()} found`}
-                    detail={`Checked ${(areaStep.scanned || 0).toLocaleString()} of up to ${(areaStep.candidates || 0).toLocaleString()} companies in the shape. Pins appear as they are found.`}
+                    detail={areaStep.candidates
+                      ? `Checked ${(areaStep.scanned || 0).toLocaleString()} of up to ${areaStep.candidates.toLocaleString()}${areaStep.capped ? "+" : ""} companies in the shape. Pins appear as they are found.`
+                      : `Checked ${(areaStep.scanned || 0).toLocaleString()} companies so far, while the area is counted. Pins appear as they are found.`}
                     found={areaStep.found} total={areaStep.target} paused={paused}
                     onPause={() => { pausedRef.current = true; setPaused(true); }} onResume={() => { pausedRef.current = false; setPaused(false); }}
                     onCancel={() => { stopArea.current = true; pausedRef.current = false; setPaused(false); }} cancelLabel="Stop and keep what's found" />
@@ -161,9 +163,14 @@ export function ResultsCard({
                 <>
                   <span style={{ ...text, fontSize: 13, color: C.textInk, marginRight: "auto" }}>
                     {areaStep.shown
-                      ? `Showing ${areaStep.shown.toLocaleString()}${areaStep.candidates ? ` of up to ${areaStep.candidates.toLocaleString()}` : ""} companies in this area · ${pinCount.toLocaleString()} on the map.`
+                      ? `Showing ${areaStep.shown.toLocaleString()}${areaStep.candidates ? ` of up to ${areaStep.candidates.toLocaleString()}${areaStep.capped ? "+" : ""}` : ""} companies in this area · ${pinCount.toLocaleString()} on the map.`
                       : "No companies from our data are inside this exact shape."}
                   </span>
+                  {areaStep.capped ? (
+                    <span style={{ ...muted, fontSize: 12.5, width: "100%", order: 9 }}>
+                      This area holds more than {(areaStep.candidates || 0).toLocaleString()} companies. Add a filter, such as an industry, or draw a smaller area to narrow it.
+                    </span>
+                  ) : null}
                   {areaStep.candidates ? amountChoices(areaStep.candidates).filter((o) => o.value > (areaStep.shown || 0)).slice(0, 3).map((o) => (
                     <button title="Read this many companies from the area" key={String(o.value)} type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => pickAmount(o.value)}>
                       Show {o.label}

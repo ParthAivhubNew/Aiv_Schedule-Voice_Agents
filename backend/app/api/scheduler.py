@@ -1,3 +1,4 @@
+from app.core.schema_guard import add_column
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, FileResponse
 from sqlalchemy import text, update
@@ -156,7 +157,7 @@ async def _repair_social_posts_schema() -> None:
                             ("social_post_versions", [("media", "JSON")])):
             for col, col_type in cols:
                 try:
-                    await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {col_type}"))
+                    await add_column(conn, (f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {col_type}"))
                 except Exception:
                     pass
 

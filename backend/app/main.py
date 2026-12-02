@@ -1,5 +1,6 @@
 from dotenv import load_dotenv
 load_dotenv()
+from app.core.schema_guard import add_column  # noqa: E402
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Depends, BackgroundTasks
 from app.core import test_copy as TEST_COPY
@@ -480,12 +481,12 @@ async def lifespan(app: FastAPI):
         # Safe migration for new columns on existing tables (PostgreSQL & SQLite)
         try:
             from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE voice_assistants ADD COLUMN IF NOT EXISTS settings JSON;"))
+            await add_column(conn, ("ALTER TABLE voice_assistants ADD COLUMN IF NOT EXISTS settings JSON;"))
         except Exception as col_err:
             logger.warning(f"Could not add voice_assistants.settings: {col_err}")
         try:
             from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE live_calls ADD COLUMN IF NOT EXISTS carrier_sid VARCHAR;"))
+            await add_column(conn, ("ALTER TABLE live_calls ADD COLUMN IF NOT EXISTS carrier_sid VARCHAR;"))
         except Exception:
             try:
                 await conn.execute(text("ALTER TABLE live_calls ADD COLUMN carrier_sid VARCHAR;"))
@@ -494,7 +495,7 @@ async def lifespan(app: FastAPI):
 
         try:
             from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE knowledge_sources ADD COLUMN IF NOT EXISTS chunk_count INTEGER DEFAULT 0;"))
+            await add_column(conn, ("ALTER TABLE knowledge_sources ADD COLUMN IF NOT EXISTS chunk_count INTEGER DEFAULT 0;"))
         except Exception:
             try:
                 await conn.execute(text("ALTER TABLE knowledge_sources ADD COLUMN chunk_count INTEGER DEFAULT 0;"))
@@ -503,7 +504,7 @@ async def lifespan(app: FastAPI):
 
         try:
             from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE knowledge_sources ADD COLUMN IF NOT EXISTS last_error TEXT;"))
+            await add_column(conn, ("ALTER TABLE knowledge_sources ADD COLUMN IF NOT EXISTS last_error TEXT;"))
         except Exception:
             try:
                 await conn.execute(text("ALTER TABLE knowledge_sources ADD COLUMN last_error TEXT;"))
@@ -512,7 +513,7 @@ async def lifespan(app: FastAPI):
 
         try:
             from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE knowledge_sources ADD COLUMN IF NOT EXISTS crawled_at TIMESTAMPTZ;"))
+            await add_column(conn, ("ALTER TABLE knowledge_sources ADD COLUMN IF NOT EXISTS crawled_at TIMESTAMPTZ;"))
         except Exception:
             try:
                 await conn.execute(text("ALTER TABLE knowledge_sources ADD COLUMN crawled_at TIMESTAMP;"))
@@ -539,7 +540,7 @@ async def lifespan(app: FastAPI):
             ("published_at", "VARCHAR"),
         ]:
             try:
-                await conn.execute(text(f"ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS {col} {col_type};"))
+                await add_column(conn, (f"ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS {col} {col_type};"))
             except Exception:
                 try:
                     await conn.execute(text(f"ALTER TABLE social_posts ADD COLUMN {col} {col_type};"))
@@ -553,7 +554,7 @@ async def lifespan(app: FastAPI):
             ("demo_script", "TEXT"),
         ]:
             try:
-                await conn.execute(text(f"ALTER TABLE conversation_templates ADD COLUMN IF NOT EXISTS {col} {col_type};"))
+                await add_column(conn, (f"ALTER TABLE conversation_templates ADD COLUMN IF NOT EXISTS {col} {col_type};"))
             except Exception:
                 try:
                     await conn.execute(text(f"ALTER TABLE conversation_templates ADD COLUMN {col} {col_type};"))
@@ -574,7 +575,7 @@ async def lifespan(app: FastAPI):
             ("starts_at_utc", "TIMESTAMP"),
         ]:
             try:
-                await conn.execute(text(f"ALTER TABLE meetings ADD COLUMN IF NOT EXISTS {col} {col_type};"))
+                await add_column(conn, (f"ALTER TABLE meetings ADD COLUMN IF NOT EXISTS {col} {col_type};"))
             except Exception:
                 try:
                     await conn.execute(text(f"ALTER TABLE meetings ADD COLUMN {col} {col_type};"))
@@ -596,7 +597,7 @@ async def lifespan(app: FastAPI):
             ("approver_emails", "JSON"),
         ]:
             try:
-                await conn.execute(text(f"ALTER TABLE company_profile ADD COLUMN IF NOT EXISTS {col} {col_type};"))
+                await add_column(conn, (f"ALTER TABLE company_profile ADD COLUMN IF NOT EXISTS {col} {col_type};"))
             except Exception:
                 try:
                     await conn.execute(text(f"ALTER TABLE company_profile ADD COLUMN {col} {col_type};"))
@@ -605,13 +606,13 @@ async def lifespan(app: FastAPI):
 
         try:
             from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE org_telnyx ADD COLUMN IF NOT EXISTS credential_connection_id VARCHAR DEFAULT '';"))
+            await add_column(conn, ("ALTER TABLE org_telnyx ADD COLUMN IF NOT EXISTS credential_connection_id VARCHAR DEFAULT '';"))
         except Exception:
             pass
 
         try:
             from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE social_oauth_apps ADD COLUMN IF NOT EXISTS config_id VARCHAR DEFAULT '';"))
+            await add_column(conn, ("ALTER TABLE social_oauth_apps ADD COLUMN IF NOT EXISTS config_id VARCHAR DEFAULT '';"))
         except Exception:
             try:
                 await conn.execute(text("ALTER TABLE social_oauth_apps ADD COLUMN config_id VARCHAR DEFAULT '';"))
@@ -628,7 +629,7 @@ async def lifespan(app: FastAPI):
             ("invite_html_host", "TEXT"),
         ]:
             try:
-                await conn.execute(text(f"ALTER TABLE calcom_settings ADD COLUMN IF NOT EXISTS {col} {col_type};"))
+                await add_column(conn, (f"ALTER TABLE calcom_settings ADD COLUMN IF NOT EXISTS {col} {col_type};"))
             except Exception:
                 try:
                     await conn.execute(text(f"ALTER TABLE calcom_settings ADD COLUMN {col} {col_type};"))
@@ -640,7 +641,7 @@ async def lifespan(app: FastAPI):
             ("carrier", "VARCHAR"),
         ]:
             try:
-                await conn.execute(text(f"ALTER TABLE live_calls ADD COLUMN IF NOT EXISTS {col} {col_type};"))
+                await add_column(conn, (f"ALTER TABLE live_calls ADD COLUMN IF NOT EXISTS {col} {col_type};"))
             except Exception:
                 try:
                     await conn.execute(text(f"ALTER TABLE live_calls ADD COLUMN {col} {col_type};"))
@@ -660,7 +661,7 @@ async def lifespan(app: FastAPI):
             ("meeting_id", "VARCHAR"),
         ]:
             try:
-                await conn.execute(text(f"ALTER TABLE schedule_items ADD COLUMN IF NOT EXISTS {col} {col_type};"))
+                await add_column(conn, (f"ALTER TABLE schedule_items ADD COLUMN IF NOT EXISTS {col} {col_type};"))
             except Exception:
                 try:
                     await conn.execute(text(f"ALTER TABLE schedule_items ADD COLUMN {col} {col_type};"))
@@ -670,7 +671,7 @@ async def lifespan(app: FastAPI):
         # Safe migration for multi-tenant org_id
         for tbl in ["operators", "company_profile", "missions", "live_calls", "connections"]:
             try:
-                await conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS org_id VARCHAR;"))
+                await add_column(conn, (f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS org_id VARCHAR;"))
             except Exception:
                 try:
                     await conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN org_id VARCHAR;"))

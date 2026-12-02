@@ -485,7 +485,10 @@ function LiveFeed({ job }) {
 }
 
 const FIELD_NAME = { phone: "Phone", email: "Email", website: "Website" };
-const sourceBits = (name) => ({ id: name === "Apollo" ? "apollo" : name === "Google Places" ? "key_google_places" : name, name, logo: name === "Web research" ? "web" : "email" });
+// A find keeps the word for who gave it on the record ("Google Places", "Apollo"; the Google no-export rule reads it), not a source id.
+// This turns those stored words into the source's id, so its logo is picked by id like everywhere else in the window.
+const STORED_SOURCE_IDS = { Apollo: "apollo", "Google Places": "key_google_places" };
+const sourceBits = (name) => ({ id: STORED_SOURCE_IDS[name] || name, name, logo: name === "Web research" ? "web" : "email" });
 
 // After a run: what was found, with the logo and name of the source that gave each value, so the person can judge whether it is right.
 // Which data sources gave something in this run, and how much. The details themselves are in the companies list below, so none are repeated here.
@@ -773,12 +776,14 @@ function RunFeed({ feed, running, now }) {
 // and why it was skipped for the rest (job.trail). job.picked names the sources that were ticked. Together they answer "did it
 // really go through every source I picked, and what did each one give?", one short line per source, with the detail a click away.
 const TRAIL_STEPS = [
-  // [trail step, the box's step its ticked sources come from, title, what it is asked about]
+  // [trail step, the box's step its ticked sources come from, title, what it is asked about, the one source the step is (by id)]
+  // A step that is one source takes that source's name from the run's ticked list (the Data sources screen's name), so the title
+  // and the source are never said twice. The title here is only for a run with no ticked list.
   ["records", "records", "Our records", "company"],
   ["register", "register", "Company register", "company"],
   ["web", "web", "Web search", "company"],
-  ["phone", "phone", "Phone number check", "number"],
-  ["screening", "screening", "TPS and CTPS screening", "number"],
+  ["phone", "phone", "Phone number check", "number", "telnyx_lookup"],
+  ["screening", "screening", "TPS & CTPS screening", "number", "provero_tps"],
   ["finder", "email", "Email finders", "company"],
   ["research", "research", "Web research", "company"],
   ["social", "", "Social pages", "company"],
@@ -832,9 +837,10 @@ export function trailLines(job) {
   const trail = job?.trail || {};
   const picked = job?.picked || [];
   const out = [];
-  for (const [key, from, title, unit] of TRAIL_STEPS) {
+  for (const [key, from, fallback, unit, only] of TRAIL_STEPS) {
     const t = trail[key];
-    const names = picked.filter((p) => from && p.step === from).map((p) => p.name).filter((nm) => nm !== title);
+    const title = (only && (picked.find((p) => p.id === only) || {}).name) || fallback;
+    const names = picked.filter((p) => from && p.step === from && p.id !== only).map((p) => p.name);
     if (!t && !names.length) continue;
     const lines = [];
     if (names.length) lines.push(`Sources: ${names.join(", ")}.`);
@@ -1028,7 +1034,7 @@ const SOURCE_STATE = { connected: ["On", "success"], off: ["Switched off in your
 
 function SourceLogo({ s, size = 18 }) {
   if (s.id === "key_google_places") return <GoogleG size={size} title="Google" />;
-  if (s.id === "apollo" || s.id === "key_apollo" || s.name === "Apollo") return <ApolloLogo size={size} />;
+  if (s.id === "apollo" || s.id === "key_apollo") return <ApolloLogo size={size} />;
   return <ConnectorLogo name={s.logo} size={size} />;
 }
 
@@ -1060,7 +1066,7 @@ function SourceChip({ s, picked = null, onToggle = null }) {
 }
 
 // The sources behind one step. `limit`: how many to name before "+N more".
-function SourceRow({ items, limit = 6, picked = null, onToggle = null }) {
+export function SourceRow({ items, limit = 6, picked = null, onToggle = null }) {
   if (!items || !items.length) return null;
   const shown = items.slice(0, limit);
   return (

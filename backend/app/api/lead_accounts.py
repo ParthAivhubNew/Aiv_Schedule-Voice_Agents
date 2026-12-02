@@ -381,9 +381,17 @@ async def _registry_for(db: AsyncSession, account_id: str, enrich: bool = False)
     return (await db.execute(select(BusinessRecord).where(BusinessRecord.id == row.business_record_id))).scalars().first()
 
 
+# How many big list reads (an opening list: every company within a person's limits) may run at once, and how many of those may be background
+# work (the warm-up, a list finished after the person stopped waiting). On 2026-12-02 ten ran side by side on the 4-core database, each took
+# 30-110 s instead of 2, and paging looked broken. More wait their turn here instead of slowing everyone in the database.
+_HEAVY = asyncio.Semaphore(3)
+_BACKGROUND = asyncio.Semaphore(1)
 _PAGE_CACHE: Dict[str, Any] = {}  # one page of results for these filters -> (when, answer, ttl). Public company facts only, so it is shared.
 _PAGE_TTL = 300.0
-_BROWSE_TTL = 1200.0  # the opening list (no filters) changes slowly; it is also made ready at start-up and every 15 minutes (see warm_browse_pages)
+# The opening list (no filters) changes slowly, and its rows are read fresh each time it is served: only its order is kept. An hour, so lists
+# kept in Redis are still good after a restart and the warm-up (every 15 minutes, see warm_browse_pages) refreshes a few at a time, not
+# all at once (all at once after a restart slowed everyone's first list on 2026-12-02).
+_BROWSE_TTL = 3600.0
 
 
 def _page_key(filters, sort, limit, offset, drop_terms, default_on=False, policy_key="") -> str:
@@ -392,6 +400,48 @@ def _page_key(filters, sort, limit, offset, drop_terms, default_on=False, policy
     # "main-activity": a trade now matches a company's main activity first (see business_records.matching), so pages kept
     # under the older any-activity rule are never served again.
     return json.dumps(["main-activity-v2", filters, sort, limit, offset, drop_terms, business_records._RANKING[1], default_on, policy_key], sort_keys=True, default=str)  # default_on: a page opened by default carries a note a typed search does not
+
+
+# A kept opening page is refreshed by the warm-up when it has less than this long to live: the warm-up runs every 15 minutes, so an opening
+# list is always ready instead of lapsing between two warm-ups.
+_REFRESH_LEFT = 1020.0
+FIT_PENDING_NOTE = "Best fit is still being worked out for this list, so it shows best match for now and switches by itself when it's ready"
+
+
+async def _kept(key: str):
+    """A kept page as (when, answer, ttl): from memory, or an opening page kept in Redis before a restart (put back in memory)."""
+    import time
+
+    from app.services import page_store
+
+    hit = _PAGE_CACHE.get(key)
+    if hit and time.monotonic() - hit[0] < hit[2]:
+        return hit
+    got = await page_store.get(key)
+    if got and got[0] < _BROWSE_TTL:
+        hit = (time.monotonic() - got[0], got[1], _BROWSE_TTL)
+        _PAGE_CACHE[key] = hit
+        return hit
+    return None
+
+
+async def _keep(key: str, answer: Dict[str, Any], ttl: float) -> None:
+    """Keep a page in memory; an opening page also goes to Redis, so a restart doesn't empty it (page_store)."""
+    import time
+
+    from app.services import page_store
+
+    if len(_PAGE_CACHE) > 500:
+        _PAGE_CACHE.clear()
+    _PAGE_CACHE[key] = (time.monotonic(), answer, ttl)
+    if ttl == _BROWSE_TTL:
+        await page_store.put(key, answer, ttl)
+
+
+def _key_for(shown_filters: Dict[str, Any], body: "SearchIn", default_on: bool, policy, fit_ctx) -> str:
+    """The key a page is kept under: its filters, sort, size and place, the organisation's policy and, in fit order, its ICP."""
+    return _page_key(shown_filters, body.sort, body.limit, body.offset, body.drop_terms, default_on,
+                     policy.cache_key() + (_fit_key(fit_ctx) if body.sort == "fit" else ""))
 
 
 def forget_pages() -> None:
@@ -410,8 +460,13 @@ async def warm_browse_pages() -> None:
     from app.services import lead_filters
 
     opening, _ = business_records.with_default_browse({})
+    done: set = set()
     for limit in (25, 50, 100):
-        async with AsyncSessionLocal() as db:
+        if limit == 50:
+            # Each person's own opening list at 25 rows, in the order their screen opens, comes before the larger shared pages: after a
+            # restart that is the list someone is waiting for (plan: Find Leads never waits on a cold Best fit read).
+            await warm_area_pages(first=True, done=done)
+        async with _BACKGROUND, AsyncSessionLocal() as db:
             out = await business_records.opening_page(db, opening, limit=limit, offset=0, sort="best")
             cards = [lead_filters.card(r) for r in out["rows"]]
         if not cards:
@@ -420,11 +475,11 @@ async def warm_browse_pages() -> None:
                   "chips": _browse_chips(lead_filters.describe(out["filters"]), True, out), "points": {}, "next_scan": None, "understood": [],
                   "tiers": None, "saved_total": None, "total_all": None, "ranked": out.get("ranked", True), "timing_ms": out.get("timing_ms"),
                   "query_filters": out["filters"], "relaxed": []}
-        _PAGE_CACHE[_page_key(out["filters"], "best", limit, 0, [], True)] = (time.monotonic(), answer, _BROWSE_TTL)
-    await warm_area_pages()
+        await _keep(_page_key(out["filters"], "best", limit, 0, [], True), answer, _BROWSE_TTL)
+    await warm_area_pages(done=done)
 
 
-async def warm_area_pages() -> None:
+async def warm_area_pages(first: bool = False, done: Optional[set] = None) -> None:
     """The opening list of each person with their own areas or their organisation's rules, read ahead (every 15 minutes, with the list above), in the order their
     screen opens on: Best fit when their organisation has an ICP, else best match. People with the same areas and rules share one
     reading. Someone who has not signed in for 30 days is left out; their list is read when they next open it."""
@@ -437,8 +492,9 @@ async def warm_area_pages() -> None:
     with tenancy.system_scope():
         async with AsyncSessionLocal() as db:
             people = (await db.execute(select(Operator.id, Operator.org_id).where(
-                Operator.is_active.is_(True), Operator.org_id.isnot(None), Operator.last_login_at >= since))).all()
-    done = set()
+                Operator.is_active.is_(True), Operator.org_id.isnot(None), Operator.last_login_at >= since)
+                .order_by(Operator.last_login_at.desc()))).all()  # the people most likely to open it now come first
+    done = set() if done is None else done
     for op_id, org_id in people:
         try:
             with tenancy.org_scope(org_id), tenancy.actor_scope(op_id), tenancy.scope_actor(op_id):
@@ -450,14 +506,17 @@ async def warm_area_pages() -> None:
                     # screen may ask for either. Every page size the screen offers is read, so a person who chose 50 or 100 rows
                     # is not left with a cold read on their first open.
                     sorts = ["fit", "best"] if await ICP.context(db) else ["best"]
+                    if first:  # the first pass: only the list their screen opens on, at the usual size
+                        sorts = sorts[:1]
                     for sort in sorts:
-                        for size in (25, 50, 100):
+                        for size in ((25,) if first else (25, 50, 100)):
                             if (policy.cache_key(), sort, size) in done:
                                 continue
                             done.add((policy.cache_key(), sort, size))
                             token = business_records.SEARCH_TIMEOUT.set("120s")  # no one is waiting on this reading
                             try:
-                                await _search_companies(SearchIn(filters={}, sort=sort, limit=size, offset=0), db)
+                                async with _BACKGROUND:
+                                    await _search_companies(SearchIn(filters={}, sort=sort, limit=size, offset=0), db, refresh=True)
                             finally:
                                 business_records.SEARCH_TIMEOUT.reset(token)
         except Exception as err:
@@ -550,17 +609,30 @@ async def search_companies(body: SearchIn, db: AsyncSession = Depends(get_db)):
     from app.services import icp as ICP
 
     policy = await TP.effective(db)
-    fit = _fit_key(await ICP.context(db)) if body.sort == "fit" else ""
+    fit_ctx = await ICP.context(db) if body.sort == "fit" else None
+    fit = _fit_key(fit_ctx) if body.sort == "fit" else ""
+    if fit_ctx and not body.offset and not await _opening_ready(body, policy, fit_ctx):
+        # Best fit isn't worked out for this list yet (after a restart it took 50-71 s, longer than the browser waits). It is worked out
+        # in the background, and the best-match list answers now; the screen asks again and switches when Best fit is ready.
+        _finish_opening_in_background(body)
+        best = body.model_copy(update={"sort": "best"})
+        best_key = json.dumps([policy.cache_key(), "", "best", body.limit, body.offset, body.drop_terms], default=str)
+        async with _OPENING_LOCKS.setdefault(best_key, asyncio.Lock()):
+            answer = await _search_companies(best, db)
+        return {**answer, "fit_pending": True, "fit_pending_note": FIT_PENDING_NOTE}
     key = json.dumps([policy.cache_key(), fit, body.sort, body.limit, body.offset, body.drop_terms], default=str)
     if len(_OPENING_LOCKS) > 500:
         _OPENING_LOCKS.clear()
-    token = business_records.SEARCH_TIMEOUT.set("60s")
+    # The first page may take up to a minute when it isn't kept; a later page is the same list further on and gets the usual 25 s.
+    token = business_records.SEARCH_TIMEOUT.set("25s" if body.offset else "60s")
     try:
         async with _OPENING_LOCKS.setdefault(key, asyncio.Lock()):
             return await _search_companies(body, db)
     except HTTPException as err:
         if err.status_code != 504:
             raise
+        if body.offset:  # only the first page is finished in the background: later pages piled up two-minute reads nobody waited for
+            raise HTTPException(status_code=503, detail="That page is taking too long just now. Try again in a moment.")
         _finish_opening_in_background(body)
         raise HTTPException(status_code=503, detail="Your list is still being prepared. Try again in a minute.")
     finally:
@@ -586,7 +658,7 @@ def _finish_opening_in_background(body: "SearchIn") -> None:
     async def work():
         token = business_records.SEARCH_TIMEOUT.set("120s")
         try:
-            async with AsyncSessionLocal() as db:
+            async with _BACKGROUND, AsyncSessionLocal() as db:
                 await _search_companies(body.model_copy(), db)
         except Exception as err:
             logger.warning(f"[FindLeads] Background opening read failed: {err}")
@@ -597,7 +669,13 @@ def _finish_opening_in_background(body: "SearchIn") -> None:
     _OPENING_BG[key] = asyncio.create_task(work())
 
 
-async def _search_companies(body: SearchIn, db: AsyncSession):
+async def _opening_ready(body: "SearchIn", policy, fit_ctx) -> bool:
+    """Whether this opening list is already worked out and kept (in memory, or in Redis from before a restart)."""
+    filters, default_on = business_records.with_default_browse(dict(body.filters or {}))
+    return bool(await _kept(_key_for(business_records.normalize_filters(filters), body, default_on, policy, fit_ctx)))
+
+
+async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = False):
     """The Apollo-style filter search over the shared company store (the same one the chat runs).
     Free: it reads our own data and calls no paid service -- credits are only used when contacts
     are looked up. Every row is a stored record with its trust tier; nothing here is generated."""
@@ -625,12 +703,13 @@ async def _search_companies(body: SearchIn, db: AsyncSession):
             import time
 
             policy = await TP.effective(db)  # a brand's policy changes the list: its pages are kept per organisation and policy
-            fit_key = _fit_key(fit_ctx) if body.sort == "fit" else ""
-            key = _page_key(shown_filters, body.sort, body.limit, body.offset, body.drop_terms, default_on, policy.cache_key() + fit_key)
+            key = _key_for(shown_filters, body, default_on, policy, fit_ctx)
             # A "my saved lists" page depends on the organisation: never shared. A page in fit order is kept under its organisation and ICP.
             shareable = not body.exclude_ids and not shown_filters.get("saved")
-            hit = _PAGE_CACHE.get(key) if shareable else None
-            if hit and time.monotonic() - hit[0] < hit[2]:
+            hit = await _kept(key) if shareable else None
+            if hit and refresh and hit[2] - (time.monotonic() - hit[0]) < _REFRESH_LEFT:
+                hit = None  # the warm-up reads a kept list again before it lapses, so it never runs out between two warm-ups
+            if hit:
                 cached = hit[1]
                 if hit[2] == _BROWSE_TTL:  # an opening page is kept through company updates: its order is kept, its rows are read fresh
                     from app.services import lead_filters as LF
@@ -655,7 +734,11 @@ async def _search_companies(body: SearchIn, db: AsyncSession):
                 return business_records.search_filtered(db, f, limit=body.limit, offset=body.offset, exclude_ids=body.exclude_ids,
                                                         sort=sort, stats=False, fit=fit_ctx)
 
-            out, understood, relaxed_by = await search_resolve.resolve(db, body.filters, body.drop_terms, run, relax=not body.exclude_ids)
+            if default_on:  # a big list read (every company within the limits) waits its turn; a typed search is narrow and goes straight on
+                async with _HEAVY:
+                    out, understood, relaxed_by = await search_resolve.resolve(db, body.filters, body.drop_terms, run, relax=not body.exclude_ids)
+            else:
+                out, understood, relaxed_by = await search_resolve.resolve(db, body.filters, body.drop_terms, run, relax=not body.exclude_ids)
             out = {**out, "relaxed": relaxed_by}
     except ValueError as err:
         raise HTTPException(status_code=422, detail=str(err))
@@ -696,11 +779,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession):
     if guess and not out.get("total"):  # offered only when the typed town found nothing: "Boston" that found companies is not "Bolton"
         answer["did_you_mean"] = guess  # {"Leds": "Leeds"}: the screen offers the right town
     if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not understood and cards:  # an empty answer is never remembered
-        import time
-
-        if len(_PAGE_CACHE) > 500:
-            _PAGE_CACHE.clear()
-        _PAGE_CACHE[key] = (time.monotonic(), {**answer, "companies": cards}, _BROWSE_TTL if default_on else _PAGE_TTL)
+        await _keep(key, {**answer, "companies": cards}, _BROWSE_TTL if default_on else _PAGE_TTL)
     return await DA.with_notice(db, answer, shown_filters, answer.get("total"))  # access_notice only when a personal area limit hid what was asked for
 
 
@@ -952,7 +1031,8 @@ async def area_count(body: SearchIn, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=422, detail=str(err))
     except Exception as err:
         if "statement timeout" in str(err).lower():
-            raise HTTPException(status_code=504, detail="That area is too busy to count. Draw a smaller one.")
+            raise HTTPException(status_code=504, detail="That area holds too many companies to count quickly. Add a filter, such as an industry, "
+                                                        "or draw a smaller area.")
         raise
     answer = {"candidates": out["candidates"], "capped": out["capped"], "widened": bool(understood), "understood": understood,
               "broadened": bool(out.get("broadened"))}

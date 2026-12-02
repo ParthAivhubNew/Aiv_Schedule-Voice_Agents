@@ -25,7 +25,10 @@ API = "https://api.postcodes.io"
 BULK = 100          # postcodes.io accepts at most 100 per bulk request
 MAX_POINTS = 100
 MAX_VERTICES = 300
-MAX_STEP_KM = 4.0   # a drawn area wider than ~40 km would need a coarser sample than we trust
+MAX_STEP_KM = 4.0   # up to this grid step, the districts under each grid point are read directly (postcodes within 2 km)
+# A wider area (2026-12-02: Kendal to Sedbergh, about 45 km across, was refused before anything was counted) is covered by the districts
+# whose centre is within about one step of each grid point. postcodes.io looks at most 25 km around a point, so that is the widest step.
+MAX_WIDE_STEP_KM = 25.0
 MIN_STEP_KM = 1.5
 NEAR_RADIUS_M = 3000  # how far from the outline a district's centre may be and still be considered
 
@@ -78,8 +81,10 @@ def _grid_step_km(poly: List[Point]) -> float:
     height_km = (north - south) * 111.0
     width_km = (east - west) * 111.0 * math.cos(math.radians(mid))
     step = max(MIN_STEP_KM, math.sqrt(max(height_km * width_km, 0.01) / 60))
-    if step > MAX_STEP_KM:
-        raise ValueError("That area is too large to search. Draw a smaller one, around a town or a few postcodes.")
+    if step > MAX_WIDE_STEP_KM:
+        across = int(round(max(height_km, width_km), -1))
+        raise ValueError(f"That area is about {across:,} km across, too big to map in one go. Draw a smaller one, or search by town "
+                         "or industry with the filters instead.")
     return step
 
 
@@ -149,12 +154,7 @@ async def outcodes_for_area(poly: List[Point]) -> List[str]:
     if key in _OUTCODE_CACHE:
         return _OUTCODE_CACHE[key]
     points = sample_points(poly)
-    try:
-        data = await _post("/postcodes", {"geolocations": [
-            {"latitude": lat, "longitude": lng, "radius": 2000, "limit": 10} for lat, lng in points]})
-    except Exception as err:
-        logger.warning(f"[geocoding] area lookup failed: {err}")
-        raise ValueError("The map service didn't answer, so the area couldn't be searched. Try again in a moment.")
+    step = _grid_step_km(poly)
     found: List[str] = []
 
     def add(code: Any) -> None:
@@ -162,21 +162,38 @@ async def outcodes_for_area(poly: List[Point]) -> List[str]:
         if code and code not in found:
             found.append(code)
 
-    for item in data.get("result") or []:
-        for hit in (item or {}).get("result") or []:
-            add(hit.get("outcode"))
     sem = asyncio.Semaphore(8)
 
-    async def near(point: Point) -> List[str]:
+    async def near(point: Point, radius: int = NEAR_RADIUS_M, limit: int = 5) -> Optional[List[str]]:
         async with sem:
             try:
-                res = await _get("/outcodes", {"lat": point[0], "lon": point[1], "radius": NEAR_RADIUS_M, "limit": 5})
+                res = await _get("/outcodes", {"lat": point[0], "lon": point[1], "radius": radius, "limit": limit})
             except Exception:
-                return []  # best effort: the districts under the shape are already in
+                return None
         return [h.get("outcode") for h in res.get("result") or []]
 
-    for codes in await asyncio.gather(*(near(p) for p in edge_points(poly, _grid_step_km(poly)))):
-        for code in codes:
+    if step <= MAX_STEP_KM:
+        try:
+            data = await _post("/postcodes", {"geolocations": [
+                {"latitude": lat, "longitude": lng, "radius": 2000, "limit": 10} for lat, lng in points]})
+        except Exception as err:
+            logger.warning(f"[geocoding] area lookup failed: {err}")
+            raise ValueError("The map service didn't answer, so the area couldn't be searched. Try again in a moment.")
+        for item in data.get("result") or []:
+            for hit in (item or {}).get("result") or []:
+                add(hit.get("outcode"))
+    else:
+        # A wide area: the districts whose centre is within a step of each grid point (a little over, so none between two points is missed).
+        radius = int(min(MAX_WIDE_STEP_KM, step * 1.15) * 1000)
+        answers = await asyncio.gather(*(near(p, radius, 30) for p in points[:MAX_POINTS - 40]))
+        if all(a is None for a in answers):
+            raise ValueError("The map service didn't answer, so the area couldn't be searched. Try again in a moment.")
+        for codes in answers:
+            for code in codes or []:
+                add(code)
+
+    for codes in await asyncio.gather(*(near(p) for p in edge_points(poly, step))):
+        for code in codes or []:  # best effort: the districts under the shape are already in
             add(code)
     if len(_OUTCODE_CACHE) > 64:
         _OUTCODE_CACHE.clear()
