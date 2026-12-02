@@ -124,6 +124,8 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const stepOf = Object.fromEntries(nowList.map((n) => [n.id, n.step]));
   const lastRun = lastRunId(base);
   const stateOf = (a) => checkState(a, lastRun, nowIds);
+  // One colour for the whole row. The pinned columns (the name) read it as --gt-bg, so they follow the row instead of staying white.
+  const rowBg = (a) => (a.verification?.verdict === "problem" ? C.redSoft : stateOf(a) === "now" ? "var(--ui-accent-soft, #EEF2FE)" : stateOf(a) === "new" ? C.successBg : C.surface);
   const newRows = base.filter((a) => stateOf(a) === "new");
   const nowRows = base.filter((a) => stateOf(a) === "now");
   const pinned = !narrow && !picksOnly;
@@ -479,7 +481,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
             </thead>
             <tbody>
               {paged.map((a) => (
-                <tr key={a.id} data-check={stateOf(a)} style={{ background: a.verification?.verdict === "problem" ? C.redSoft : stateOf(a) === "now" ? "var(--ui-accent-soft, #EEF2FE)" : stateOf(a) === "new" ? C.successBg : C.surface,
+                <tr key={a.id} data-check={stateOf(a)} style={{ background: rowBg(a), "--gt-bg": rowBg(a),
                   boxShadow: stateOf(a) === "now" ? `inset 3px 0 0 ${C.cobalt}` : stateOf(a) === "new" ? `inset 3px 0 0 ${C.success}` : undefined }}>
                   <td style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}><label className="row-tick" title="Select this company"><input type="checkbox" checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} aria-label={`Select ${a.name}`} /></label></td>
                   <td>

@@ -11,7 +11,7 @@ import { asAccount } from "./findLogic";
 import { numbersToCheck } from "../phoneNumbers";
 
 // Find Leads contact actions: free reveals, one-click web look-ups for a missing website or phone, calling, and Enrich contact for many companies. Moved out of FindLeadsSearch unchanged; it takes what it uses and returns what the screen uses.
-export function useContactActions({ setCompanies, setOpenCo, store, tab, view }) {
+export function useContactActions({ setCompanies, setOpenCo, setPeople = () => {}, store, tab, view }) {
   const saveOne = (c) => store.save([asAccount(c)]);
   // One click on an empty website or phone: look on the web (and, if that finds no website, the deeper search), fill the row.
   const [lookups, setLookups] = useState({}); // `${company id}:${website|phone}` -> "busy" | "none": each button has its own lookup
@@ -22,6 +22,7 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
   const applyCompany = (id, company) => {
     if (!company) return;
     setCompanies((rows) => rows.map((x) => (x.id === id ? { ...x, ...company, saved: x.saved } : x)));
+    setPeople((rows) => rows.map((p) => (p.company.id === id ? { ...p, company: { ...p.company, ...company, saved: p.company.saved } } : p)));
     setOpenCo((o) => (o && o.id === id ? { ...o, ...company, saved: o.saved } : o));
   };
   // Opens one contact our registry holds. Free, once; it stays visible after that. It never searches for anything.
@@ -51,7 +52,10 @@ export function useContactActions({ setCompanies, setOpenCo, store, tab, view })
     try {
       const r = SOCIAL.includes(kind) ? await api.findSocial(c.id, kind) : await api.findCompanyWebsite(c.id, kind);
       if (r.charged) announceCreditsChanged();
-      if (r.company) setCompanies((rows) => rows.map((x) => (x.id === c.id ? { ...x, ...r.company, saved: x.saved } : x)));
+      if (r.company) {
+        setCompanies((rows) => rows.map((x) => (x.id === c.id ? { ...x, ...r.company, saved: x.saved } : x)));
+        setPeople((rows) => rows.map((p) => (p.company.id === c.id ? { ...p, company: { ...p.company, ...r.company, saved: p.company.saved } } : p)));
+      }
       setOpenCo((o) => (o && o.id === c.id && r.company ? { ...o, ...r.company, saved: o.saved } : o));
       const matches = !r.found && (r.options || []).length ? r.options : null;
       setLookups((m) => { const n = { ...m }; if (r.found) delete n[key]; else n[key] = matches ? "options" : "none"; return n; });

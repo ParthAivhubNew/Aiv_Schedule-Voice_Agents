@@ -8,7 +8,7 @@ import { LIA_FIELDS, liaStatus } from "./liaText";
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
 
-export function LiaCard() {
+export function LiaCard({ onChanged }) {
   const [doc, setDoc] = useState(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
@@ -17,7 +17,7 @@ export function LiaCard() {
   const set = (k) => (e) => { setDoc((d) => ({ ...d, [k]: e.target.value })); setNote(""); };
   const save = async () => {
     setBusy(true);
-    try { setDoc(await api.saveLia(Object.fromEntries(LIA_FIELDS.map(([k]) => [k, doc[k]])))); setNote("Saved."); }
+    try { setDoc(await api.saveLia(Object.fromEntries(LIA_FIELDS.map(([k]) => [k, doc[k]])))); setNote("Saved."); onChanged?.(); }
     catch (e) { setNote(e.message || "Couldn't save it."); }
     finally { setBusy(false); }
   };

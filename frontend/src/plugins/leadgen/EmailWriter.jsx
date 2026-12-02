@@ -6,8 +6,7 @@ import { announceCreditsChanged } from "./CreditsChip";
 import { C, FONT_BODY } from "../../tokens";
 import { askText } from "./Dialogs";
 import { SearchStatus } from "./SearchStatus";
-import { IcpEditor } from "./IcpEditor";
-import { LiaCard } from "./LiaCard"; // Phase 7c
+import { FooterPreview, IntroPreview } from "./ProfilePreview";
 import { priceWord, useRate } from "../../app/usePrice";
 
 // Smart email writing. The AI is given two things only: what the user told us about their own business
@@ -35,7 +34,9 @@ export function unknownFields(...parts) {
 const BLANK = { company: "", website: "", sells: "", audience: "", offer: "", tone: "", sender_name: "", sender_title: "", proof: [], legal_name: "", postal_address: "" };
 
 // "About your business": the only things the AI may say about the sender.
-export function ProfileBox({ onReady, onManage, page = false, compact = false }) {
+// On the Company profile page, `section` shows only one part of the form: "about" (what the AI may say) or "footer" (the legal name and postal
+// address printed at the bottom of every email). Both save the same profile. `onChanged` runs after a save so the page's statuses stay current.
+export function ProfileBox({ onReady, onManage, page = false, compact = false, section = "", onChanged }) {
   const [saved, setSaved] = useState(null);
   const [form, setForm] = useState(BLANK);
   const [proof, setProof] = useState("");
@@ -61,6 +62,7 @@ export function ProfileBox({ onReady, onManage, page = false, compact = false })
     try {
       apply(await api.emailSaveWritingProfile({ ...form, proof: proof.split("\n").map((p) => p.trim()).filter(Boolean) }));
       setOpen(false);
+      onChanged?.();
     } catch (e) {
       setError(e.message || "Couldn't save.");
     } finally {
@@ -70,11 +72,13 @@ export function ProfileBox({ onReady, onManage, page = false, compact = false })
   if (!saved) return error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null;
   const ready = !saved.missing.length;
   const locked = saved.can_edit === false;
+  const showAbout = section !== "footer";
+  const showFooter = !section || section === "footer";
   const box = (
-    <div className="ui-card" style={{ padding: 12, display: "grid", gap: 10, borderColor: ready ? undefined : C.amber }}>
+    <div className="ui-card" style={{ padding: 12, display: "grid", gap: 10, borderColor: ready || section === "footer" ? undefined : C.amber }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         {page ? null : <strong style={{ ...text, fontSize: 13.5, color: C.ink }} title="The same company profile your other Outreach tools use">About your business</strong>}
-        {!ready || (!open && !page) ? (
+        {(!ready && section !== "footer") || (!open && !page) ? (
           <span style={{ ...muted, fontSize: 12.5, flex: "1 1 240px" }}>
             {ready ? `${saved.profile.company} is set up. The AI will write from it.` : `The AI writes only from what it knows about your business. Still needed: ${saved.missing.join(", ")}.`}
           </span>
@@ -107,27 +111,28 @@ export function ProfileBox({ onReady, onManage, page = false, compact = false })
         </div>
       ) : open ? (
         <div style={{ display: "grid", gap: 10 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, alignItems: "end" }}>
+          {showAbout ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, alignItems: "end" }}>
             <label style={label} title="Your company's trading name">Company name (required)<input className="ui-input" value={form.company} onChange={set("company")} maxLength={120} /></label>
             <label style={label} title="Optional">Website<input className="ui-input" value={form.website} onChange={set("website")} maxLength={200} placeholder="https://" /></label>
             <label style={label} title="The name the emails are signed with">Sign-off name (required)<input className="ui-input" value={form.sender_name} onChange={set("sender_name")} maxLength={80} placeholder="For example Priya Shah" /></label>
             <label style={label} title="Optional, shown under the name">Sign-off job title<input className="ui-input" value={form.sender_title} onChange={set("sender_title")} maxLength={80} placeholder="For example Founder" /></label>
-          </div>
+          </div> : null}
           {locked ? <div role="status" style={{ ...muted, fontSize: 12.5, color: C.amber }}>Only an admin can change this, because every tool reads it. Ask an admin to update it.</div> : null}
-          <div style={{ ...muted, fontSize: 12 }}>This is your company profile, shared with your other Outreach tools: change it here and it changes there.{saved.services ? ` Your ${saved.services} saved service${saved.services === 1 ? " is" : "s are"} included automatically.` : ""}</div>
-          <label style={label} title="Plain words. The AI cannot say more about you than this">What your business does (required)
-            <textarea className="ui-input" rows={3} value={form.sells} onChange={set("sells")} maxLength={700} style={{ height: "auto", padding: "8px 10px" }} placeholder="For example Bookkeeping and year-end accounts for small shops and cafes" /></label>
-          <label style={label} title="Who you help. Helps the AI aim the email">Who it is for<input className="ui-input" value={form.audience} onChange={set("audience")} maxLength={400} placeholder="For example Owner-run shops with fewer than 10 staff" /></label>
-          <label style={label} title="The only results, numbers or customers the AI may quote. Leave empty and it quotes none">Proof it may quote, one per line (only true things)
-            <textarea className="ui-input" rows={3} value={proof} onChange={(e) => setProof(e.target.value)} style={{ height: "auto", padding: "8px 10px" }} placeholder="We have looked after 40 local shops since 2015" /></label>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, alignItems: "end" }}>
+          {showAbout ? <div style={{ ...muted, fontSize: 12 }}>This is your company profile, shared with your other Outreach tools: change it here and it changes there.{saved.services ? ` Your ${saved.services} saved service${saved.services === 1 ? " is" : "s are"} included automatically.` : ""}</div> : null}
+          {showAbout ? <label style={label} title="Plain words. The AI cannot say more about you than this">What your business does (required)
+            <textarea className="ui-input" rows={3} value={form.sells} onChange={set("sells")} maxLength={700} style={{ height: "auto", padding: "8px 10px" }} placeholder="For example Bookkeeping and year-end accounts for small shops and cafes" /></label> : null}
+          {showAbout ? <label style={label} title="Who you help. Helps the AI aim the email">Who it is for<input className="ui-input" value={form.audience} onChange={set("audience")} maxLength={400} placeholder="For example Owner-run shops with fewer than 10 staff" /></label> : null}
+          {showAbout ? <label style={label} title="The only results, numbers or customers the AI may quote. Leave empty and it quotes none">Proof it may quote, one per line (only true things)
+            <textarea className="ui-input" rows={3} value={proof} onChange={(e) => setProof(e.target.value)} style={{ height: "auto", padding: "8px 10px" }} placeholder="We have looked after 40 local shops since 2015" /></label> : null}
+          {showAbout ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, alignItems: "end" }}>
             <label style={label} title="What you offer the reader as the next step">What to offer them<input className="ui-input" value={form.offer} onChange={set("offer")} maxLength={300} placeholder="For example a free 15-minute review of their books" /></label>
             <label style={label} title="For example friendly, formal, direct">Tone<input className="ui-input" value={form.tone} onChange={set("tone")} maxLength={60} placeholder="Friendly and direct" /></label>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, alignItems: "start" }}>
+          </div> : null}
+          {showFooter ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, alignItems: "start" }}>
             <label style={label} title="The registered name of the company sending. Printed at the bottom of every marketing email">Registered company name (printed in every email)<input className="ui-input" value={form.legal_name} onChange={set("legal_name")} maxLength={160} placeholder="Legal entity name" /></label>
             <label style={label} title="Where a person can write to you. Printed at the bottom of every marketing email, as UK law requires">Postal address (printed in every email)<textarea className="ui-input" rows={2} value={form.postal_address} onChange={set("postal_address")} maxLength={400} style={{ height: "auto", padding: "8px 10px" }} placeholder="Street, town, postcode" /></label>
-          </div>
+          </div> : null}
+          {showFooter && section === "footer" ? <div style={{ ...muted, fontSize: 12 }}>An unsubscribe link is always added. It can't be switched off.</div> : null}
           {error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null}
           {locked ? null : (
             <div style={{ display: "flex", gap: 8 }}>
@@ -139,8 +144,11 @@ export function ProfileBox({ onReady, onManage, page = false, compact = false })
       ) : null}
     </div>
   );
-  // The full page also holds the ideal customer: who to sell to sits beside what you sell.
-  return page ? <>{box}<IcpEditor /><LiaCard /></> : box;
+  // On the Company profile page a live example sits beside the form: how the AI will introduce you, or the bottom of every email.
+  if (page && section) {
+    return <div className="cp-split">{box}{section === "footer" ? <FooterPreview form={form} /> : <IntroPreview form={form} />}</div>;
+  }
+  return box;
 }
 
 // "Write with AI" for the whole sequence.

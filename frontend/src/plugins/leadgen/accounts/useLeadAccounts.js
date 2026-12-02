@@ -125,9 +125,9 @@ export function useLeadAccounts(onToast, onListsChanged) {
     // Saves new accounts; ones already saved are skipped by the server.
     // Every save lands in a list (Unsorted unless a name is given); a company already saved is not copied,
     // it is just added to that list too.
-    save: async (list, listName = "Unsorted", { quiet = false, onExisting } = {}) => {
+    save: async (list, listName = "Unsorted", { quiet = false, onExisting, listId } = {}) => {
       try {
-        const r = await api.saveLeadAccounts(list, listName, onExisting);
+        const r = await api.saveLeadAccounts(list, listName, onExisting, listId);
         if (r.accounts?.length) setAccounts((prev) => [...r.accounts, ...prev]);
         (r.updated || []).forEach(replace); // companies already saved that the file filled in
         if (onListsChanged) onListsChanged();

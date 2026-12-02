@@ -6,6 +6,7 @@ import { Check, Download, ListChecks, Megaphone, Pencil, Plus, ShieldCheck, X } 
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 import { AccountsView, contactFor, emailFor, MoreMenu, openFixes, phoneFor } from "./AccountsViews";
+import { SavedPeople } from "./SavedPeople";
 import { ExportDialog } from "./ExportDialog";
 import { EnrichmentSourcesModal } from "./EnrichmentSourcesModal";
 import { LeadSourcesCard } from "./LeadSources";
@@ -119,6 +120,8 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
     return called ? ` · called ${called.toLocaleString()} of ${ids.length.toLocaleString()}${interested ? ` · ${interested.toLocaleString()} interested` : ""}` : "";
   };
   const [openId, setOpenId] = useState(takePendingList); // a list id, "all" for every company, or "" for the overview
+  const [listShows, setListShows] = useState("companies"); // a list's page shows its companies or its people
+  useEffect(() => { setListShows("companies"); }, [openId]);
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState(""); // id of the list whose name is being edited
   const [consentFor, setConsentFor] = useState(""); // id of the list whose consent question is open
@@ -239,7 +242,18 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
           <ConsentDeclaration key={open.id} listId={open.id} scope="list" count={open.ids.length} onClose={() => setConsentFor("")}
             onDone={(_, msg) => { store.toast?.(msg); store.reload?.(); }} />
         ) : null}
-        <AccountsView store={store} listsStore={listsStore} onOpen={onOpen} onAdd={onAdd} onGo={onGo} onCampaign={onCampaign} scopeIds={scope} listId={open ? open.id : ""} moreInHeader canExport={canExport} />
+        {open ? (
+          <div role="tablist" aria-label="What this list shows" className="sv-tabs" style={{ alignSelf: "flex-start" }}>
+            {[["companies", "Companies"], ["people", "People"]].map(([id, name]) => (
+              <button key={id} type="button" role="tab" aria-selected={listShows === id} data-on={listShows === id} className="sv-tab" onClick={() => setListShows(id)}>{name}</button>
+            ))}
+          </div>
+        ) : null}
+        {open && listShows === "people" ? (
+          <SavedPeople store={{ ...store, accounts: store.accounts.filter((a) => scope && scope.has(a.id)) }} onOpen={onOpen} onGo={onGo} />
+        ) : (
+          <AccountsView store={store} listsStore={listsStore} onOpen={onOpen} onAdd={() => onAdd(open ? { id: open.id, name: open.name } : null)} onGo={onGo} onCampaign={onCampaign} scopeIds={scope} listId={open ? open.id : ""} moreInHeader canExport={canExport} />
+        )}
         {call.dialog}
         {exportTarget && canExport ? <ExportDialog kind="companies" scope={exportTarget} onClose={() => setExportTarget(null)} /> : null}
         <EnrichmentSourcesModal open={enrichModalOpen} onClose={() => setEnrichModalOpen(false)} />
@@ -276,7 +290,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
             store.toast(e.message || "Couldn't create the list.");
           }
         }}><Plus size={14} /> New list</button>
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Type in one company yourself" onClick={onAdd}>Add one by hand</button>
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Type in one company yourself" onClick={() => onAdd(null)}>Add one by hand</button>
       </div>
       {!lists.length && !store.accounts.length ? (
         <div className="ui-card" style={{ padding: "40px 24px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>

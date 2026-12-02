@@ -104,6 +104,17 @@ export function asAccount(c) {
     registration_number: c.registration_number || "", postcode: c.postcode || "", address: c.address || "" };
 }
 
+// A person from the People tab, saved as a contact: the company's details with the person's name and job title on the same row, so the
+// contact always carries the company behind it. Two people at one company are two contacts on that company.
+export const personName = (p) => (p.first_name || p.last_name ? `${p.first_name || ""} ${p.last_name || ""}`.trim() : String(p.name || "").trim());
+export const sameName = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+export const personKey = (p) => `${p.company.id}:${personName(p).toLowerCase()}`;
+export function asPersonAccount(p, email = "") {
+  const co = asAccount(p.company);
+  const role = p.role || "Officer";
+  return { ...co, ...(email ? { email } : {}), contact_name: personName(p), contact_title: role, notes: [`${role} at ${p.company.name}`, p.appointed_on ? `on the register since ${p.appointed_on}` : "", co.notes].filter(Boolean).join(" · ") };
+}
+
 // The second line under an officer: how long in the role, nationality, trade, where they live, birth year. Only what the register publishes.
 export function personLine(o) {
   const years = o.years_in_role == null ? "" : o.years_in_role === 0 ? "joined this year" : `${o.years_in_role} ${o.years_in_role === 1 ? "year" : "years"} in the role`;

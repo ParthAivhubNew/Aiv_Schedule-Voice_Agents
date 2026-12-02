@@ -68,7 +68,7 @@ import { ConnectorsView } from "./ConnectorsView";
 import { canUseRecords, isAdminOperator } from "./importMatchLogic";
 import { pendingList, returnToList } from "./openList";
 import { CompanyPage } from "./CompanyPage";
-import { ProfileBox } from "./EmailWriter";
+import { CompanyProfilePage } from "./CompanyProfilePage";
 import { SavedPeople, SavedTabs, peopleOf } from "./SavedPeople";
 import { takeOpenLead } from "../../connections/ConnectedHome";
 import { openWorkflows } from "../../workflows/openWorkflows";
@@ -198,6 +198,8 @@ export default function LeadGenerationPlugin({
     api.getReviewQueue({ status: "open", limit: 1 }).then((r) => setReviewWaiting(r.total || 0)).catch(() => {});
   }, [isLocked, embedViews, operator]);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [addToList, setAddToList] = useState(null); // the list that was open when "Add a row" was pressed: the new company goes into it
+  const openAddForm = (list) => { setAddToList(list && list.id ? { id: list.id, name: list.name } : null); setShowAddModal(true); };
   const [assistantOpen, setAssistantOpen] = useState(false); // the AI assistant panel beside the page
   const [journeyId, setJourneyId] = useState(""); // a journey to open on the Journeys page (from the chat)
   const [journeyList, setJourneyList] = useState(""); // a list to start a new journey with (from Lists)
@@ -429,9 +431,9 @@ export default function LeadGenerationPlugin({
           {(view === "saved_companies" || view === "lists") ? <AccessNotice message={savedNotice.first ? savedAccessText(access.districts) : ""} /> : null}
           {(view === "saved_companies" || view === "lists") && access.exportOff ? <p role="status" style={{ margin: "0 0 10px", fontSize: 13, color: "#4B5260" }}>{EXPORT_OFF_LINE}</p> : null}
 
-          {view === "saved_companies" && <AccountsView canExport={isAdminOperator(operator) || !access.exportOff} store={store} listsStore={listsStore} onOpen={setOpenAccount} onAdd={() => setShowAddModal(true)} onGo={goTo} onCampaign={startJourney} onOpenJourney={openJourney} />}
+          {view === "saved_companies" && <AccountsView canExport={isAdminOperator(operator) || !access.exportOff} store={store} listsStore={listsStore} onOpen={setOpenAccount} onAdd={openAddForm} onGo={goTo} onCampaign={startJourney} onOpenJourney={openJourney} />}
 
-          {view === "lists" && <ListsView key={listsKey} canExport={isAdminOperator(operator) || !access.exportOff} store={store} listsStore={listsStore} onGo={goTo} onOpen={setOpenAccount} onAdd={() => setShowAddModal(true)} onCampaign={startJourney} onOpenJourney={openJourney} />}
+          {view === "lists" && <ListsView key={listsKey} canExport={isAdminOperator(operator) || !access.exportOff} store={store} listsStore={listsStore} onGo={goTo} onOpen={setOpenAccount} onAdd={openAddForm} onCampaign={startJourney} onOpenJourney={openJourney} />}
 
           {view === "account" && accountPageId && (store.accounts.find((a) => a.id === accountPageId)
             ? <AccountPanel key={accountPageId} page account={store.accounts.find((a) => a.id === accountPageId)} store={store}
@@ -462,7 +464,7 @@ export default function LeadGenerationPlugin({
           {view === "changes" && !embedViews && canUseRecords(operator) && <MonthlyChangesView toast={showToast} />}
           {view === "connectors" && !embedViews && <ConnectorsView />}
           {view === "retention" && !embedViews && <RetentionReview toast={showToast} onGo={goTo} />}
-          {view === "business" && <ProfileBox page />}
+          {view === "business" && <CompanyProfilePage />}
           {view === "member_list" && memberSuppression && operator?.is_admin && <MemberList toast={showToast} />}
           {view === "data_access" && showDataAccess && <DataAccess />}
           {view === "administration" && showDataAccess && <AdministrationView operator={operator} />}
@@ -490,7 +492,7 @@ export default function LeadGenerationPlugin({
 
       {openAccount && <AccountPanel key={openAccount.id} account={openAccount} store={store} onClose={() => setOpenAccount(null)} onOpenPage={openAccountPage} />}
 
-      {showAddModal && <AddAccountForm store={store} onClose={() => setShowAddModal(false)} />}
+      {showAddModal && <AddAccountForm store={store} list={addToList} onClose={() => setShowAddModal(false)} />}
 
       {/* Toast */}
       <DialogHost />

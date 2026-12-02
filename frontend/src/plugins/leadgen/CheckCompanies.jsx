@@ -684,6 +684,7 @@ function Ring({ pct, done }) {
   );
 }
 
+const PILL_KEY = "aivhub_check_pill_at";
 const RUN_CSS = `
 .cr-ring{position:relative;width:52px;height:52px;flex:none;display:inline-flex}
 .cr-ring-num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:600 12.5px ${FONT_BODY};color:${C.ink}}
@@ -702,6 +703,8 @@ details[open]>summary .cr-src-more{transform:rotate(180deg)}
 .cr-feed-row{display:flex;gap:8px;align-items:baseline;padding:5px 0;font:13px ${FONT_BODY};color:${C.textInk};min-width:0;animation:cr-in .45s ease}
 .cr-pill{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:900;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;
   background:#fff;border:1px solid ${C.border};border-radius:999px;box-shadow:0 10px 30px rgba(15,18,28,.16);font:13px ${FONT_BODY};color:${C.ink};cursor:pointer;animation:cr-in .3s ease}
+.cr-pill{cursor:grab;touch-action:none;user-select:none;width:max-content;max-width:calc(100vw - 16px);white-space:nowrap}
+.cr-pill:active{cursor:grabbing}
 .cr-pill:hover{border-color:${C.cobalt}}
 .cr-pill-bar{width:90px;height:5px;border-radius:3px;background:var(--ui-accent-soft,#EEF2FE);overflow:hidden}
 .cr-pill-bar>i{display:block;height:100%;background:var(--ui-accent,#3457D5);transition:width .4s}
@@ -918,6 +921,54 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+  // The pill can be dragged out of the way; where the person left it is kept. Before the first drag it sits at the foot, in the middle.
+  const pillRef = useRef(null);
+  const drag = useRef(null);
+  const suppressClick = useRef(false); // set when a drag ends, so the click that follows it does not open the window
+  const [pillAt, setPillAt] = useState(() => { try { const v = JSON.parse(localStorage.getItem(PILL_KEY)); return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? v : null; } catch { return null; } });
+  const keepOnScreen = (x, y, el) => {
+    const w = el ? el.offsetWidth : 0;
+    const h = el ? el.offsetHeight : 0;
+    return { x: Math.min(Math.max(8, x), Math.max(8, window.innerWidth - w - 8)), y: Math.min(Math.max(8, y), Math.max(8, window.innerHeight - h - 8)) };
+  };
+  useEffect(() => { // a smaller window must not leave it off the screen
+    if (!pillAt) return undefined;
+    const back = () => setPillAt((p) => (p ? keepOnScreen(p.x, p.y, pillRef.current) : p));
+    window.addEventListener("resize", back);
+    return () => window.removeEventListener("resize", back);
+  }, [pillAt]);
+  const savePill = (p) => { try { localStorage.setItem(PILL_KEY, JSON.stringify(p)); } catch { /* it just starts in the middle next time */ } };
+  const pillDown = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const r = pillRef.current.getBoundingClientRect();
+    drag.current = { sx: e.clientX, sy: e.clientY, x: r.left, y: r.top, moved: false };
+    pillRef.current.setPointerCapture?.(e.pointerId);
+  };
+  const pillMove = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.sx;
+    const dy = e.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < 5) return; // a click is not a drag
+    d.moved = true;
+    setPillAt(keepOnScreen(d.x + dx, d.y + dy, pillRef.current));
+  };
+  const pillUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d && d.moved) { setPillAt((p) => { if (p) savePill(p); return p; }); suppressClick.current = true; }
+  };
+  const pillKey = (e) => {
+    const step = e.shiftKey ? 48 : 16;
+    const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (move) { // arrow keys move it for people who do not use a mouse
+      e.preventDefault();
+      const r = pillRef.current.getBoundingClientRect();
+      const p = keepOnScreen(r.left + move[0], r.top + move[1], pillRef.current);
+      setPillAt(p);
+      savePill(p);
+    } else if (e.key === "Enter" || e.key === " ") setOpen(true);
+  };
   if (!job) return null;
   const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
   const { counts, feed } = runFinds(job);
@@ -938,12 +989,15 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
     return (
       <>
         <style>{RUN_CSS}</style>
-        <div className="cr-pill" role="button" tabIndex={0} aria-label={`${head}. Open to see progress`} onClick={() => setOpen(true)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(true)}>
+        <div ref={pillRef} className="cr-pill" role="button" tabIndex={0} aria-label={`${head}. Open to see progress. Drag, or use the arrow keys, to move it`} title="Drag to move"
+          data-moved={pillAt ? "true" : undefined} style={pillAt ? { left: pillAt.x, top: pillAt.y, bottom: "auto", transform: "none", animation: "none" } : undefined}
+          onPointerDown={pillDown} onPointerMove={pillMove} onPointerUp={pillUp} onPointerCancel={pillUp}
+          onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } setOpen(true); }} onKeyDown={pillKey}>
           {running && !job.pause ? <Spinner size={14} /> : ended ? <Check size={15} color="#15803D" /> : <Pause size={14} />}
           <span style={{ fontWeight: 600 }}>{running ? `${title} · ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : head}</span>
           {running ? <span className="cr-pill-bar" aria-hidden="true"><i style={{ width: `${Math.max(pct, 4)}%` }} /></span> : null}
           {foundAll ? <span style={{ color: "#15803D", fontWeight: 600 }}>{n(foundAll, "find", "finds")}</span> : null}
-          {ended ? <button type="button" className="ui-icon-btn" aria-label="Dismiss" onClick={(e) => { e.stopPropagation(); check.dismiss(); }}><X size={14} /></button> : null}
+          {ended ? <button type="button" className="ui-icon-btn" aria-label="Dismiss" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); check.dismiss(); }}><X size={14} /></button> : null}
         </div>
       </>
     );

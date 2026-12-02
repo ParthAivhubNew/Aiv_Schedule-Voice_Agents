@@ -1,3 +1,4 @@
+import { C } from "../../../tokens";
 import { inboxKind } from "../inboxes";
 import { ORIGIN_LABEL, ORIGIN_WORDS, originWords } from "../originLabels";
 
@@ -178,6 +179,14 @@ export function checkState(a, lastRun, nowIds) {
   if (nowIds && nowIds.has(a.id)) return "now";
   if (!a?.verification?.checked_at) return "never";
   return lastRun && a.verification.job_id === lastRun ? "new" : "before";
+}
+
+// The colour of a saved company's row, or of a person's row in the People table: ended, checking now, just checked, otherwise plain.
+export function rowTint(a, state) {
+  if (a?.verification?.verdict === "problem") return C.redSoft;
+  if (state === "now") return "var(--ui-accent-soft, #EEF2FE)";
+  if (state === "new") return C.successBg;
+  return "";
 }
 
 // "3 Nov 2026" from a saved result's time, or "".

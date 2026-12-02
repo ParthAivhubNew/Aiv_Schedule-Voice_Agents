@@ -28,7 +28,7 @@ export function ResultsCard({
   results: { companies, rows, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView },
-  selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave },
+  selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
   contacts: { store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
   onSetIcp,
   controls,
@@ -37,6 +37,13 @@ export function ResultsCard({
   const [runShown, setRunShown] = React.useState(0); // moves on at each Start, which opens the run window
   // The companies the table shows: everything found, or only what the map's legend filter keeps.
   const one = (n) => (n === 1 ? "company" : "companies");
+  // One selection bar for both tabs. On People it acts on the companies the ticked people work at; Remove hides the people.
+  const onPeople = tab === "people";
+  const barCount = onPeople ? peopleSel.count : sel.count;
+  const barRows = onPeople ? pickedPeopleCompanies : pickedRows;
+  const barLabel = onPeople ? `${peopleSel.count.toLocaleString()} of ${people.length.toLocaleString()} selected` : selectedWord;
+  const barClear = onPeople ? peopleSel.clear : sel.clear;
+  const barSave = onPeople ? bulkSavePeople : bulkSave;
   const saveShown = async () => {
     const name = await askList({ title: `Add ${rows.length.toLocaleString()} ${one(rows.length)} to a list`, confirm: "Add" });
     if (!name) return;
@@ -187,6 +194,34 @@ export function ResultsCard({
           </div>
         </div>
       ) : null}
+            <SelectionBar count={barCount} label={barLabel} onClear={barClear} noun={onPeople ? "people" : "companies"}>
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Save the ticked companies to your Unsorted list" onClick={() => barSave("Unsorted")}><Plus size={14} /> Save {barCount.toLocaleString()}</button>
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Put the ticked companies in a list you name" onClick={async () => { const name = await askList({ title: `Add ${barRows.length.toLocaleString()} ${barRows.length === 1 ? "company" : "companies"} to a list`, confirm: "Add" }); if (name) barSave(name); }}><List size={14} /> Add to list</button>
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Put the ticked companies in your Favourites list" onClick={() => barSave(FAVOURITES)}><Star size={14} /> Favourite</button>
+            {barRows.length ? (
+              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={preparing || contactCheck.job?.status === "running"}
+                title="Look for the website, phone and email these companies are missing. You see the most it can cost, and what you get, before anything is charged"
+                onClick={() => getContacts(barRows)}>
+                <ShieldCheck size={14} /> {preparing ? "Getting ready…" : `Enrich contact (${barRows.length.toLocaleString()})`}
+              </button>
+            ) : null}
+            {barRows.length ? (
+              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={preparing || !barRows.some((c) => c.phone)}
+                title="Check every phone number on the ticked companies against the TPS and CTPS registers. You see the cost first."
+                onClick={() => openTps(barRows)}>
+                <ShieldCheck size={14} /> Check TPS/CTPS
+              </button>
+            ) : null}
+            {barRows.some((c) => Object.keys(c.closed || {}).length) ? (
+              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Show the website, phone and email we hold for the ticked companies. Free." onClick={() => revealMany(barRows)}>Reveal {barRows.filter((c) => Object.keys(c.closed || {}).length).length.toLocaleString()}</button>
+            ) : null}
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!barRows.some((c) => c.phone)} title="Save them and have your AI caller phone the ones with a number" onClick={() => callAll(barRows)}>Call</button>
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Hide the ticked companies from this search" onClick={() => { if (onPeople) { removePeople(); return; } const n = pickedRows.length; pickedRows.forEach(removeCompany); sel.clear(); notice(`Hid ${n.toLocaleString()} ${n === 1 ? "company" : "companies"} from this search.`); }}><X size={14} /> Remove</button>
+          </SelectionBar>
+      <CheckRun check={contactCheck} openSignal={runShown} title="Enriching" onShowCompanies={(ids) => { pendingRun.ids = ids; navigateHash("#/leadgen/saved_companies"); }}
+            onMore={lastRun ? (job) => setChecking({ ids: lastRun.ids, alreadyUsed: job.selected || null }) : undefined} />
+          {tpsNumbers ? <TpsCheckDialog numbers={tpsNumbers} wallet="leadgen" onClose={() => setTpsNumbers(null)} onDone={() => store.reload()} /> : null}
+          {checking ? <CheckDialog ids={checking.ids} mode="contacts" alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastRun({ ids: b.ids }); setRunShown((k) => k + 1); return contactCheck.start(b); }} onClose={() => setChecking(null)} /> : null}
       {tab === "people" ? (
         <>
           {filling ? (
@@ -206,7 +241,9 @@ export function ResultsCard({
             <div style={{ ...muted, fontSize: 12.5, padding: "6px 14px" }}>People are on file for {peopleTotal.toLocaleString()} of {peopleOf.toLocaleString()} matching companies.</div>
           ) : null}
           {people.length ? (
-            <PeopleTable rows={people} onOpen={setOpenCo} isSaved={(c) => isSaved(c) || c.saved} onSave={saveOne} />
+            <PeopleTable rows={people} onOpen={(c, p) => { setOpenPerson(p || null); setOpenCo(c); }} isSaved={isPersonSaved} onSave={savePerson}
+              rowStates={rowStates} found={personEmails} onFindEmail={findPersonEmail} onGetContacts={getContacts} onReveal={reveal} onFindSite={findSite} lookups={lookups}
+              picked={peopleSel.ids} onPick={peopleSel.toggle} onPickAll={() => peopleSel.togglePage(people.map((p) => p.id))} />
           ) : searched && !busy && !filling ? (
             <div style={{ ...muted, padding: 16 }}>
               {fillIds.length
@@ -218,34 +255,6 @@ export function ResultsCard({
         </>
       ) : (
         <>
-          <SelectionBar count={sel.count} label={selectedWord} onClear={sel.clear}>
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Save the ticked companies to your Unsorted list" onClick={() => bulkSave("Unsorted")}><Plus size={14} /> Save {sel.count.toLocaleString()}</button>
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Put the ticked companies in a list you name" onClick={async () => { const name = await askList({ title: `Add ${pickedRows.length.toLocaleString()} ${pickedRows.length === 1 ? "company" : "companies"} to a list`, confirm: "Add" }); if (name) bulkSave(name); }}><List size={14} /> Add to list</button>
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Put the ticked companies in your Favourites list" onClick={() => bulkSave(FAVOURITES)}><Star size={14} /> Favourite</button>
-            {pickedRows.length ? (
-              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={preparing || contactCheck.job?.status === "running"}
-                title="Look for the website, phone and email these companies are missing. You see the most it can cost, and what you get, before anything is charged"
-                onClick={() => getContacts(pickedRows)}>
-                <ShieldCheck size={14} /> {preparing ? "Getting ready…" : `Enrich contact (${pickedRows.length.toLocaleString()})`}
-              </button>
-            ) : null}
-            {pickedRows.length ? (
-              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={preparing || !pickedRows.some((c) => c.phone)}
-                title="Check every phone number on the ticked companies against the TPS and CTPS registers. You see the cost first."
-                onClick={() => openTps(pickedRows)}>
-                <ShieldCheck size={14} /> Check TPS/CTPS
-              </button>
-            ) : null}
-            {pickedRows.some((c) => Object.keys(c.closed || {}).length) ? (
-              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Show the website, phone and email we hold for the ticked companies. Free." onClick={() => revealMany(pickedRows)}>Reveal {pickedRows.filter((c) => Object.keys(c.closed || {}).length).length.toLocaleString()}</button>
-            ) : null}
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!pickedRows.some((c) => c.phone)} title="Save them and have your AI caller phone the ones with a number" onClick={() => callAll(pickedRows)}>Call</button>
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Hide the ticked companies from this search" onClick={() => { const n = pickedRows.length; pickedRows.forEach(removeCompany); sel.clear(); notice(`Hid ${n.toLocaleString()} ${n === 1 ? "company" : "companies"} from this search.`); }}><X size={14} /> Remove</button>
-          </SelectionBar>
-          <CheckRun check={contactCheck} openSignal={runShown} title="Enriching" onShowCompanies={(ids) => { pendingRun.ids = ids; navigateHash("#/leadgen/saved_companies"); }}
-            onMore={lastRun ? (job) => setChecking({ ids: lastRun.ids, alreadyUsed: job.selected || null }) : undefined} />
-          {tpsNumbers ? <TpsCheckDialog numbers={tpsNumbers} wallet="leadgen" onClose={() => setTpsNumbers(null)} onDone={() => store.reload()} /> : null}
-          {checking ? <CheckDialog ids={checking.ids} mode="contacts" alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastRun({ ids: b.ids }); setRunShown((k) => k + 1); return contactCheck.start(b); }} onClose={() => setChecking(null)} /> : null}
           {inArea || mapNarrowed ? (
             <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 14px", borderBottom: `1px solid ${C.border}` }}>
               <MapIcon size={14} aria-hidden="true" />
@@ -268,7 +277,7 @@ export function ResultsCard({
               showFit={icpSet} fitSorted={sort === "fit"} onSortFit={area ? undefined : () => changeSort("fit")}
               onPick={sel.toggle}
               onPickAll={() => sel.togglePage(rows.map((c) => c.id))}
-              onOpen={setOpenCo} isSaved={(c) => isSaved(c) || c.saved} onSave={saveOne} onFindSite={findSite} onReveal={reveal} onRevealRow={revealRow} lookups={lookups} />
+              onOpen={(c) => { setOpenPerson(null); setOpenCo(c); }} isSaved={(c) => isSaved(c) || c.saved} onSave={saveOne} onFindSite={findSite} onReveal={reveal} onRevealRow={revealRow} lookups={lookups} />
           ) : mapNarrowed && companies.length ? (
             <div style={{ ...muted, padding: 16 }}>None of these companies matches the map's filter. Use "Show everything" to see them all.</div>
           ) : searched && !inArea && !busy ? (

@@ -384,14 +384,14 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
 
 // ---------------------------------------------------------------- add by hand
 const BLANK_ACCOUNT = { name: "", website: "", phone: "", email: "", contact_name: "", contact_title: "" };
-export function AddAccountForm({ store, onClose }) {
+export function AddAccountForm({ store, onClose, list = null }) {
   const [form, setForm] = useState(BLANK_ACCOUNT);
   const [busy, setBusy] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
     if (!form.name.trim() || busy) return;
     setBusy(true);
-    const r = await store.save([{ ...form, source: "manual" }]);
+    const r = await store.save([{ ...form, source: "manual" }], list ? list.name : "Unsorted", list ? { listId: list.id } : {});
     setBusy(false);
     if (r) onClose();
   };
@@ -400,7 +400,7 @@ export function AddAccountForm({ store, onClose }) {
       <form role="dialog" aria-label="Add an account" onClick={(e) => e.stopPropagation()} onSubmit={submit} className="ui-card"
         style={{ width: "min(100%, 480px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center" }}>
-          <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>Add an account</div>
+          <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>{list ? `Add an account to ${list.name}` : "Add an account"}</div>
           <button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
         <AccountFieldGrid fields={ACCOUNT_FIELDS.slice(0, 6)} form={form} setForm={setForm} autoFocusFirst />

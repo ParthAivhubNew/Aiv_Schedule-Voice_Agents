@@ -1,4 +1,6 @@
 import { NewTag } from "./accounts/accountParts";
+import { PersonEmail } from "./find/PersonPanel";
+import { personKey } from "./find/findLogic";
 import React, { useEffect, useRef, useState } from "react";
 import { GridTools } from "../../components/GridTools";
 import { openPhone } from "../../utils/humanCall";
@@ -482,7 +484,7 @@ export function CompaniesTable({ rowStates = {}, newOn = {}, onGetContacts, rows
             return (
               <React.Fragment key={c.id}>
                 {head ? <Divider profile={head} count={tier} cols={cols} /> : null}
-                <tr className={`fl-row${state ? ` fl-row--${state}` : ""}`} onClick={() => onOpen(c)} style={{ cursor: "pointer", background: bg }} data-company-row={c.id} data-state={state || undefined}>
+                <tr className={`fl-row${state ? ` fl-row--${state}` : ""}`} onClick={() => onOpen(c)} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-company-row={c.id} data-state={state || undefined}>
                   <Cell style={{ ...pinned(0), width: 48, padding: 0, background: bg }} onClick={(e) => e.stopPropagation()}>
                     <label className="row-tick" title="Select this company"><input type="checkbox" aria-label={`Select ${c.name}`} checked={on} onChange={() => onPick(c.id)} /></label>
                   </Cell>
@@ -534,7 +536,7 @@ export function CompaniesTable({ rowStates = {}, newOn = {}, onGetContacts, rows
   );
 }
 
-function PersonCards({ rows, onOpen, isSaved, onSave }) {
+function PersonCards({ rows, onOpen, isSaved, onSave, picked, onPick, found = {}, onFindEmail }) {
   return (
     <div className="fl-cards">
       <style>{CARDS_CSS}</style>
@@ -543,21 +545,22 @@ function PersonCards({ rows, onOpen, isSaved, onSave }) {
         const name = p.first_name || p.last_name ? `${p.first_name} ${p.last_name}`.trim() : p.name;
         const where = [c.region, c.postcode].filter(Boolean).join(" ");
         return (
-          <article key={p.id} className="fl-co fl-co--person" onClick={() => onOpen(c)} data-person-row={p.id}>
+          <article key={p.id} className="fl-co fl-co--person" onClick={() => onOpen(c, p)} data-person-row={p.id}>
             <div className="fl-co-body" style={{ gridColumn: "1 / -1", padding: "10px 12px 12px" }}>
               <div className="fl-co-top">
+                {onPick ? <label className="row-tick" title="Select this person" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${name}`} checked={picked.has(p.id)} onChange={() => onPick(p.id)} /></label> : null}
                 <Avatar name={name} />
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <button type="button" className="fl-co-name" onClick={(e) => { e.stopPropagation(); onOpen(c); }}>{name}</button>
+                  <button type="button" className="fl-co-name" onClick={(e) => { e.stopPropagation(); onOpen(c, p); }}>{name}</button>
                   <div className="fl-co-sub">{p.role || "Officer"}{p.appointed_on ? ` · on the register since ${p.appointed_on}` : ""}</div>
                 </div>
-                <SaveCell saved={isSaved(c)} onSave={() => onSave(c)} />
+                <SaveCell saved={isSaved(p)} onSave={() => onSave(p)} />
               </div>
               <div className="fl-co-meta" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{c.name} <ProfileBadge profile={c.profile} /></div>
               {where ? <div className="fl-co-sub">{where}</div> : null}
               <div className="fl-co-reach" onClick={(e) => e.stopPropagation()}>
-                <Reach value="" kind="email" onFind={() => onOpen(c)} />
-                {c.phone ? <Reach value={c.phone} who={c.name} kind="phone" onFind={() => onOpen(c)} /> : null}
+                <PersonEmail state={found[personKey(p)]} onFind={() => onFindEmail?.(p)} />
+                {c.phone ? <Reach value={c.phone} who={c.name} kind="phone" onFind={() => onOpen(c, p)} /> : null}
               </div>
             </div>
           </article>
@@ -567,15 +570,18 @@ function PersonCards({ rows, onOpen, isSaved, onSave }) {
   );
 }
 
-export function PeopleTable({ rows, onOpen, isSaved, onSave }) {
-  if (useNarrow()) return <PersonCards rows={rows} onOpen={onOpen} isSaved={isSaved} onSave={onSave} />;
+export function PeopleTable({ rows, onOpen, isSaved, onSave, picked = new Set(), onPick, onPickAll, found = {}, onFindEmail, onGetContacts, onReveal, onFindSite, lookups = {}, rowStates = {} }) {
+  if (useNarrow()) return <PersonCards rows={rows} onOpen={onOpen} isSaved={isSaved} onSave={onSave} picked={picked} onPick={onPick} found={found} onFindEmail={onFindEmail} />;
+  const allOn = rows.length > 0 && rows.every((p) => picked.has(p.id));
   return (
     <>
     <GridTools id="find-people" pinned={NAME_PIN} into="fl-grid-tools" />
+    <style>{ROW_CSS}</style>
     <div className="ui-scroll fl-table">
       <table style={{ borderCollapse: "separate", borderSpacing: 0, width: "100%", minWidth: 960 }}>
         <thead>
           <tr>
+            {onPick ? <th style={{ ...th, ...pinned(0, 4), width: 48, padding: 0, background: C.neutralBg }}><label className="row-tick" title="Select every person shown"><input type="checkbox" aria-label="Select every person shown" checked={allOn} onChange={(e) => onPickAll(e.target.checked)} /></label></th> : null}
             <th style={{ ...th, background: C.neutralBg, minWidth: 230 }}>Name</th>
             <th style={th}>Role</th>
             <th style={th}>Company</th>
@@ -590,8 +596,16 @@ export function PeopleTable({ rows, onOpen, isSaved, onSave }) {
           {rows.map((p) => {
             const c = p.company;
             const name = p.first_name || p.last_name ? `${p.first_name} ${p.last_name}`.trim() : p.name;
+            const on = picked.has(p.id);
+            const state = rowStates[c.id]; // enriching | done | problem: the same colours as the company row
+            const bg = state ? ROW_TONE[state].bg : on ? "#F6F8FE" : "#fff";
             return (
-              <tr key={p.id} onClick={() => onOpen(c)} style={{ cursor: "pointer" }} data-person-row={p.id}>
+              <tr key={p.id} className={`fl-row${state ? ` fl-row--${state}` : ""}`} data-state={state || undefined} onClick={() => onOpen(c, p)} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-person-row={p.id}>
+                {onPick ? (
+                  <Cell style={{ ...pinned(0), width: 48, padding: 0, background: bg }} onClick={(e) => e.stopPropagation()}>
+                    <label className="row-tick" title="Select this person"><input type="checkbox" aria-label={`Select ${name}`} checked={on} onChange={() => onPick(p.id)} /></label>
+                  </Cell>
+                ) : null}
                 <Cell style={{ minWidth: 230 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     <Avatar name={name} />
@@ -600,12 +614,12 @@ export function PeopleTable({ rows, onOpen, isSaved, onSave }) {
                   </div>
                 </Cell>
                 <Cell style={{ whiteSpace: "nowrap" }}>{p.role || "Officer"}</Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{c.name} <ProfileBadge profile={c.profile} /></span></Cell>
+                <Cell style={{ whiteSpace: "nowrap" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{c.name} <ProfileBadge profile={c.profile} />{state ? <span className="fl-state" style={{ ...text, fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 7px", background: ROW_TONE[state].chipBg, color: ROW_TONE[state].ink, whiteSpace: "nowrap" }}>{ROW_TONE[state].label}</span> : null}</span></Cell>
                 <Cell style={{ whiteSpace: "nowrap" }}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}</Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}><Reach value="" kind="email" onFind={() => onOpen(c)} /></Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}>{c.phone ? <Reach value={c.phone} who={c.name} kind="phone" onFind={() => onOpen(c)} /> : <span style={{ color: C.slateLight }}>–</span>}</Cell>
+                <Cell style={{ whiteSpace: "nowrap" }}><PersonEmail state={found[personKey(p)] || (p.work_email ? { email: p.work_email, status: p.work_email_status || "" } : null)} onFind={() => onFindEmail?.(p)} /></Cell>
+                <Cell style={{ whiteSpace: "nowrap" }}><Reach value={c.phone} who={c.name} kind="phone" quiet onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal?.(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite?.(c, "phone")} /></Cell>
                 <Cell>{p.appointed_on || "–"}</Cell>
-                <Cell style={{ textAlign: "right" }}><SaveCell saved={isSaved(c)} onSave={() => onSave(c)} /></Cell>
+                <Cell style={{ textAlign: "right" }}><SaveCell saved={isSaved(p)} onSave={() => onSave(p)} /></Cell>
               </tr>
             );
           })}
@@ -645,10 +659,10 @@ export function Pager({ page, size, total, capped, shown, onPage, busy, unit, si
 }
 
 // What shows when rows are ticked: one bar with the things to do with them.
-export function SelectionBar({ count, label, onClear, children }) {
+export function SelectionBar({ count, label, onClear, children, noun = "companies" }) {
   if (!count) return null;
   return (
-    <div role="toolbar" aria-label="Selected companies" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "6px 12px", background: C.cobaltSoft, borderBottom: `1px solid ${C.border}` }}>
+    <div role="toolbar" aria-label={`Selected ${noun}`} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "6px 12px", background: C.cobaltSoft, borderBottom: `1px solid ${C.border}` }}>
       <span style={{ ...text, fontSize: 13, fontWeight: 600, color: C.cobaltDeep }}>{label || `${count.toLocaleString()} selected`}</span>
       {children}
       <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ marginLeft: "auto" }} onClick={onClear}>Clear</button>

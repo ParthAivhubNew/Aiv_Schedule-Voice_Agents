@@ -30,9 +30,10 @@ import { summaryChips } from "../filterSummary";
 import { filterNarrowed } from "../filterNarrowed";
 import { AccessNotice } from "../AccessNotice";
 import { isOutsideAccess, limitedLine } from "../accessLogic";
-import { appliedWords, asAccount, EMPTY_FORM, FAVOURITES, filtersToForm, FIRST_KEY, formToFilters, GROUP_KEYS, isOn, SELECT_ALL_LIMIT, splitList, summaryKey } from "./findLogic";
+import { appliedWords, asAccount, asPersonAccount, personKey, personName, sameName, EMPTY_FORM, FAVOURITES, filtersToForm, FIRST_KEY, formToFilters, GROUP_KEYS, isOn, SELECT_ALL_LIMIT, splitList, summaryKey } from "./findLogic";
 import { CHECK_TIPS, muted, text } from "./findParts";
 import { ContactsPanel } from "./ContactsPanel";
+import { PersonPanel } from "./PersonPanel";
 import { useMapArea } from "./useMapArea";
 import { FilterPanel } from "./FilterPanel";
 import { ResultsCard } from "./ResultsCard";
@@ -108,11 +109,14 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const [savedTotal, setSavedTotal] = useState(null); // null until the count is known: a loading dash, never a wrong 0
   const [selKey, setSelKey] = useState(""); // the search the ticks belong to: a new search (not a new page) clears them
   const sel = useBulkSelect(selKey);
+  const [hiddenPeople, setHiddenPeople] = useState(() => new Set()); // people taken out of this search with Remove
   selKeyRef.current = selKey;
   const cardsById = useRef(new Map()); // every company card seen in this search, so ticks on other pages still have their row
   const lastQuery = useRef(null); // the request behind the results on screen, for "Select all"
   const [selecting, setSelecting] = useState(false);
   const [openCo, setOpenCo] = useState(null); // the company whose profile is open in the side drawer
+  const [openPerson, setOpenPerson] = useState(null); // the person it was opened from (People tab), or null
+  const [personEmails, setPersonEmails] = useState({}); // personKey -> {busy | email, status | none | error}: shared by the table and the drawer
   const [draft, setDraft] = useState(null); // { asked }: the list the AI assistant opened here, until the person is done with it
   // Plan 13, step 6: the filters are a panel that slides over the page when asked for, so the results get the whole width.
   const [filtersShown, setFiltersShown] = useState(false);
@@ -125,7 +129,9 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     return () => document.removeEventListener("keydown", esc);
   }, [filtersShown]);
   const [groups, setGroups] = useState({ industry: true });
-  const [people, setPeople] = useState([]);
+  const [allPeople, setPeople] = useState([]);
+  const people = useMemo(() => allPeople.filter((p) => !hiddenPeople.has(p.id)), [allPeople, hiddenPeople]);
+  const peopleSel = useBulkSelect(JSON.stringify(["people", selKey, tab, page])); // ticks on people; a new search or page starts clear
   const [peopleTotal, setPeopleTotal] = useState(0); // companies that have people on file
   const [fillIds, setFillIds] = useState([]);
   const [filling, setFilling] = useState(null); // null, or {done, of} while the registry is being read for people
@@ -591,7 +597,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       if (gone.length) sel.drop(gone);
     }
   };
-  const { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ setCompanies, setOpenCo, store, tab, view });
+  const { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ setCompanies, setOpenCo, setPeople, store, tab, view });
   // Favourites are an ordinary list called Favourites, so they can be enriched and emailed like any other.
   const { isFavourite } = useFavourites({ listsStore, store });
   const statusOf = (c) => ({ saved: isSaved(c), favourite: isFavourite(c) });
@@ -634,6 +640,31 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   // What a closed group shows under its name: its values as chips, each removing just that value.
   const chipsFor = (k) => summaryChips(k, form, sicLabels).map((c) => ({ id: c.id, text: c.text, onRemove: () => setForm((f) => ({ ...f, ...c.patch(f) })) }));
   companies.forEach((c) => cardsById.current.set(c.id, c));
+  // The people ticked on this page, and the companies they work at (a company appears once however many of its people are ticked).
+  const pickedPeople = people.filter((p) => peopleSel.ids.has(p.id));
+  const pickedPeopleCompanies = [...new Map(pickedPeople.map((p) => [p.company.id, p.company])).values()];
+  // A ticked person is saved as a contact with their company behind them, so the list shows who and where they work.
+  const bulkSavePeople = async (listName) => {
+    if (!pickedPeople.length) return;
+    const r = await store.save(pickedPeople.map((p) => asPersonAccount(p, personEmails[personKey(p)]?.email || p.work_email || "")), listName);
+    if (r) { peopleSel.clear(); offerIfNew(r); }
+  };
+  const savePerson = (p) => store.save([asPersonAccount(p, personEmails[personKey(p)]?.email || p.work_email || "")]);
+  // Find this person's work email: one credit, only if one is found. The answer is kept here so the table and the drawer both show it.
+  const findPersonEmail = async (p) => {
+    const key = personKey(p);
+    if (personEmails[key]?.busy) return;
+    setPersonEmails((m) => ({ ...m, [key]: { busy: true } }));
+    try {
+      const r = await api.findPersonEmail(p.company.id, { name: p.name, first_name: p.first_name, last_name: p.last_name });
+      if (r.charged) announceCreditsChanged();
+      setPersonEmails((m) => ({ ...m, [key]: r.found ? { email: r.email, status: r.verification_status } : { none: true } }));
+    } catch (e) {
+      setPersonEmails((m) => ({ ...m, [key]: { error: e.message || "Couldn't look that up." } }));
+    }
+  };
+  const isPersonSaved = (p) => store.accounts.some((a) => a.business_record_id && a.business_record_id === p.company.id && sameName(a.contact_name, personName(p)));
+  const removePeople = () => { const gone = new Set(peopleSel.ids); setHiddenPeople((h) => new Set([...h, ...gone])); peopleSel.clear(); notice(`Hid ${gone.size.toLocaleString()} ${gone.size === 1 ? "person" : "people"} from this search.`); };
   const { bulkSave, pickedRows, selectAllMatching, selectReach, selectedWord } = useSelectionActions({ cardsById, companies: shownCompanies, excludedRef, inArea: inArea || mapNarrowed, lastQuery, runId, sel, selKeyRef, setSelecting, store, total, capped });
   const field = { display: "flex", flexDirection: "column", gap: 4, flex: "1 1 0", minWidth: 0 };
   const label = { ...text, fontSize: 12, fontWeight: 600, color: C.slate };
@@ -770,15 +801,22 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
       </div>
       </div>
-      <CompanyDrawer openCo={openCo} store={store} onClose={() => setOpenCo(null)} onReveal={reveal}
+      <CompanyDrawer openCo={openCo} store={store} onClose={() => { setOpenCo(null); setOpenPerson(null); }} onReveal={reveal}
+        person={openCo && openPerson && openPerson.company.id === openCo.id ? openPerson : null}
+        personTitle={openPerson ? personName(openPerson) : ""}
+        personSub={openPerson ? `${openPerson.role || "Officer"}${openPerson.appointed_on ? ` \u00b7 on the register since ${openPerson.appointed_on}` : ""}` : ""}
+        personPanel={openCo && openPerson && openPerson.company.id === openCo.id ? <PersonPanel person={openPerson} name={personName(openPerson)} found={personEmails[personKey(openPerson)] || (openPerson.work_email ? { email: openPerson.work_email, status: openPerson.work_email_status || "" } : null)}
+          onFindEmail={() => findPersonEmail(openPerson)} onEnrich={() => getContacts([openCo])} onTps={() => openTps([openCo])} saved={isPersonSaved(openPerson)} onSave={() => savePerson(openPerson)} preparing={preparing} /> : null}
         saved={openCo ? store.accounts.find((a) => a.business_record_id && a.business_record_id === openCo.id) || null : null}
         onOpenPage={openCo && onOpenCompany ? () => { const id = openCo.id; setOpenCo(null); onOpenCompany(id); } : null}
         contacts={openCo ? <ContactsPanel key={openCo.id} company={openCo} /> : null}
-        saveAction={openCo ? (isSaved(openCo) || openCo.saved ? <span style={{ ...text, fontSize: 13, color: C.green, display: "inline-flex", alignItems: "center", gap: 4 }}><Check size={14} /> Saved</span>
+        saveAction={openCo && openPerson && openPerson.company.id === openCo.id ? (isPersonSaved(openPerson) ? <span style={{ ...text, fontSize: 13, color: C.green, display: "inline-flex", alignItems: "center", gap: 4 }}><Check size={14} /> Saved</span>
+          : <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Save this person as a contact, with their company's details" onClick={() => savePerson(openPerson)}><Plus size={14} /> Save contact</button>)
+          : openCo ? (isSaved(openCo) || openCo.saved ? <span style={{ ...text, fontSize: 13, color: C.green, display: "inline-flex", alignItems: "center", gap: 4 }}><Check size={14} /> Saved</span>
           : <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Save this company to your Unsorted list" onClick={() => saveOne(openCo)}><Plus size={14} /> Save</button>) : null}
         actions={openCo ? (
           <>

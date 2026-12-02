@@ -14,6 +14,8 @@ import { sourceOptions } from "./listFilters";
 import { TpsCheckDialog } from "./TpsCheckDialog";
 import { uniqueNumbers } from "./tpsCheck";
 import { EmptyState } from "../../app/ui";
+import { useCompanyCheck } from "./CheckCompanies";
+import { checkState, lastRunId, rowTint } from "./accounts/accountsLogic";
 
 // Saved records > People: every named person across the companies you saved, in one table. A person is the contact you saved or
 // imported on a company, plus the team members a research run found there. Nothing is invented: a person with no email shows a dash.
@@ -45,6 +47,10 @@ export function SavedPeople({ store, onOpen, onGo }) {
   const [fromSource, setFromSource] = useState("");
   const [tpsNumbers, setTpsNumbers] = useState(null); // the numbers of the people shown, while the check dialog is open
   const people = useMemo(() => peopleOf(store.accounts), [store.accounts]);
+  // A person's row takes the colour of their company's row in the Companies table: checking now, just checked, or ended.
+  const check = useCompanyCheck({ onToast: store.toast, reload: store.reload });
+  const nowIds = new Set((check.job?.status === "running" && !check.job.pause ? check.job.now || [] : []).map((n) => n.id));
+  const lastRun = lastRunId(store.accounts);
   if (store.loading) return <CardsSkeleton count={4} label="Loading your people" />;
   if (!people.length) {
     return (
@@ -83,23 +89,25 @@ export function SavedPeople({ store, onOpen, onGo }) {
       <div className="ui-card" style={{ overflow: "hidden" }}>
         <GridTools id="saved-people" />
         <div className="ui-scroll" style={{ overflowX: "auto" }}>
-          <table className="ui-table" style={{ minWidth: 860 }}>
+          <table className="ui-table" style={{ minWidth: 1000 }}>
             <thead>
-              <tr><th>Name</th><th>Job title</th><th>Company</th><th>Email</th><th>Phone</th><th>Stage</th><th>Where from</th></tr>
+              <tr><th>Name</th><th>Job title</th><th>Company</th><th>Where</th><th>Website</th><th>Email</th><th>Phone</th><th>Stage</th><th>Where from</th></tr>
             </thead>
             <tbody>
               {rows.slice(0, shown).map((p) => (
-                <tr key={p.id} style={{ cursor: "pointer" }} title={`Open ${p.account.name}`} onClick={() => onOpen(p.account)}>
+                <tr key={p.id} style={{ cursor: "pointer", ...(rowTint(p.account, checkState(p.account, lastRun, nowIds)) ? { background: rowTint(p.account, checkState(p.account, lastRun, nowIds)), "--gt-bg": rowTint(p.account, checkState(p.account, lastRun, nowIds)) } : {}) }} title={`Open ${p.account.name}`} onClick={() => onOpen(p.account)}>
                   <td style={{ fontWeight: 600, color: C.ink }}>{p.name} <NotesButton companyId={p.account.id} person={p.name} name={p.name} /></td>
                   <td style={{ color: C.slate }}>{p.title || "-"}</td>
                   <td>{p.account.name}</td>
+                  <td style={{ color: C.slate, whiteSpace: "nowrap" }}>{[p.account.region, p.account.postcode].filter(Boolean).join(" ") || "-"}</td>
+                  <td style={{ color: p.account.website ? C.ink : C.slate }}>{p.account.website ? String(p.account.website).replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") : "-"}</td>
                   <td style={{ color: p.email ? C.ink : C.slate }}>{p.email || "-"}{p.own && p.email ? <FieldMark flags={p.account.restricted} notes={p.account.restricted_note} sources={p.account.field_sources} field="email" /> : null}</td>
                   <td style={{ color: p.phone ? C.ink : C.slate, whiteSpace: "nowrap" }}>{p.phone || "-"}{p.own && p.phone ? <FieldMark flags={p.account.restricted} notes={p.account.restricted_note} sources={p.account.field_sources} field="phone" /> : null}{p.phone ? <TpsChip screening={personTps(p)} /> : null}</td>
                   <td><StageBadge stage={p.account.connection?.stage || "new"} /></td>
                   <td style={{ color: C.slate, whiteSpace: "nowrap" }}>{p.found ? "Found by a company check" : "Saved or imported"}</td>
                 </tr>
               ))}
-              {!rows.length ? <tr><td colSpan={7} style={{ ...muted, textAlign: "center", padding: 24 }}>{q ? `No one matches “${filter}”.` : "No one matches these filters."}</td></tr> : null}
+              {!rows.length ? <tr><td colSpan={9} style={{ ...muted, textAlign: "center", padding: 24 }}>{q ? `No one matches “${filter}”.` : "No one matches these filters."}</td></tr> : null}
             </tbody>
           </table>
         </div>

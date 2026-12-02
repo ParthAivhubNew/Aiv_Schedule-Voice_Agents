@@ -71,7 +71,7 @@ export function SicPicker({ value, labels, onChange, disabled }) {
 }
 
 // "Your ideal customer": who to look for, which drives the fit score and the list Find Leads opens on.
-export function IcpEditor() {
+export function IcpEditor({ onChanged }) {
   const [saved, setSaved] = useState(null);
   const [form, setForm] = useState(BLANK);
   const [areasText, setAreasText] = useState("");
@@ -100,6 +100,7 @@ export function IcpEditor() {
       const r = await api.saveIcp(body());
       apply(r);
       icpChanged(r);
+      onChanged?.();
       setNote(r.is_set ? "Saved. Lists now show how well each company fits, and Find Leads opens on these companies." : "Saved.");
     } catch (e) {
       setError(e.message || "Couldn't save.");

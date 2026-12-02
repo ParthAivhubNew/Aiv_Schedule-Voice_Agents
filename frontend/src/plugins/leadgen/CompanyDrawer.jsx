@@ -23,7 +23,7 @@ const TABS = [
 ];
 
 // openCo: the result row. saved: the saved company linked to it, if any. contacts: the contact details panel for it.
-export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveAction, contacts, onOpenPage, onReveal }) {
+export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveAction, contacts, onOpenPage, onReveal, person = null, personPanel = null, personTitle = "", personSub = "" }) {
   const [tab, setTab] = useProfileTab("drawer.v2", TABS.map((t) => t.id), "summary");
   const summary = useCompanyProfile(openCo?.id || "", tab === "summary");
   const notesApi = useNotes({ companyId: openCo?.id || "", accountId: saved?.id || "" });
@@ -32,12 +32,13 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
   const facts = openCo ? [openCo.registration_number, openCo.status, legalTag(openCo.company_category, openCo.registration_number), openCo.incorporation_date, size, openCo.address] : [];
   const sub = openCo ? [plainSector(openCo.industry), openCo.region].filter(Boolean).join(" · ") : "";
   return (
-    <Drawer open={Boolean(openCo)} onClose={onClose} avatar={openCo ? <CompanyAvatar c={openCo} size={40} /> : null} title={niceName(openCo?.name || "")}
-      sub={openCo ? <>{sub ? <div>{sub}</div> : null}<LatestNote note={notesApi.notes[0]} onOpen={() => setTab("notes")} style={{ marginTop: 3, maxWidth: "100%" }} /></> : ""}
+    <Drawer open={Boolean(openCo)} onClose={onClose} avatar={openCo ? <CompanyAvatar c={openCo} size={40} /> : null} title={person ? personTitle : niceName(openCo?.name || "")}
+      sub={openCo ? <>{person ? <div>{personSub}</div> : null}{sub ? <div>{person ? `At ${niceName(openCo.name)} · ${sub}` : sub}</div> : null}<LatestNote note={notesApi.notes[0]} onOpen={() => setTab("notes")} style={{ marginTop: 3, maxWidth: "100%" }} /></> : ""}
       actions={actions}
       footer={openCo ? <BottomBar note={notesApi.notes[0]} onOpenNotes={() => setTab("notes")} journey={<JourneyControl companyId={openCo.id} accountId={saved?.id || ""} companyName={openCo.name} />} actions={saveAction} /> : null}>
       {openCo ? (
         <>
+          {personPanel}
           <ProfileTabs idBase={base} label={`${openCo.name} sections`} value={tab} onChange={setTab} style={{ margin: "0 -16px", padding: "0 8px" }}
             tabs={TABS.map((t) => (t.id === "notes" ? { ...t, count: notesApi.notes.length || 0 } : t))} />
           <TabPanel idBase={base} id="summary" value={tab}>
