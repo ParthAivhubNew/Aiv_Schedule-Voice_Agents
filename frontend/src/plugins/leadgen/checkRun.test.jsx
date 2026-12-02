@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CheckRun, runEta, runFinds, trailLines } from "./CheckCompanies";
+import { CheckRun, SourceRow, runEta, runFinds, trailLines } from "./CheckCompanies";
 import { SelectAllNotice } from "../../components/SelectAllNotice";
 
 const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
@@ -94,7 +94,7 @@ describe("after a run, what each ticked source did", () => {
     status: "done", done: 2, total: 2,
     picked: [
       { id: "ds_companies_house", name: "Companies House (UK)", step: "records" }, { id: "ds_ico", name: "ICO register of fee payers", step: "records" },
-      { id: "telnyx_lookup", name: "Phone number check", step: "phone" }, { id: "provero_tps", name: "TPS and CTPS screening", step: "screening" },
+      { id: "telnyx_lookup", name: "Phone number check", step: "phone" }, { id: "provero_tps", name: "TPS & CTPS screening", step: "screening" },
       { id: "icypeas", name: "Icypeas", step: "email" }, { id: "hunter", name: "Hunter", step: "email" },
     ],
     trail: {
@@ -129,8 +129,8 @@ describe("after a run, what each ticked source did", () => {
     expect(social.lines).toEqual(["Not asked for 2 companies: web search is switched off in your company's rules, so only their own websites were read."]);
     const tpsListed = trailLines({ trail: { screening: { asked: 2, found: 2, skipped: {}, result: { clear: 1, listed: 1 } } } })[0];
     expect(tpsListed.chip).toEqual({ text: "1 on TPS · 1 clear", tone: "warn" });
-    const tickedOnly = trailLines({ picked: [{ id: "key_tavily", name: "Tavily", step: "research" }], trail: {} });
-    expect(tickedOnly).toEqual([{ key: "research", title: "Web research", names: ["Tavily"], chip: { text: "Not used", tone: "skip" }, lines: ["Sources: Tavily.", "Not asked in this run."] }]);
+    const tickedOnly = trailLines({ picked: [{ id: "key_tavily", name: "Tavily (search key)", step: "research" }], trail: {} });
+    expect(tickedOnly).toEqual([{ key: "research", title: "Web research", names: ["Tavily (search key)"], chip: { text: "Not used", tone: "skip" }, lines: ["Sources: Tavily (search key).", "Not asked in this run."] }]);
     expect(trailLines(null)).toEqual([]);
   });
 
@@ -144,5 +144,32 @@ describe("after a run, what each ticked source did", () => {
     expect(src).toContain('if (String(hash || "").startsWith("#/leadgen")) navigateHash("#/leadgen/connectors");');
     expect(src).toContain("onClick={() => { onClose(); addSource(); }}>+ Add data source</button>");
     expect(src).toContain('const pickedKey = pickedList ? `[${pickedList.sort().join(",")}]` : "";');
+  });
+});
+
+
+describe("the Enrich window names each source as Data sources does (plan 17, A1)", () => {
+  const items = [
+    { id: "key_google_places", name: "Google Places (key)", status: "connected", why: "", logo: "" },
+    { id: "key_apollo", name: "Apollo (key)", status: "connected", why: "", logo: "people" },
+    { id: "hunter", name: "Hunter", status: "connected", why: "", logo: "email" },
+  ];
+
+  it("shows the catalogue's names on the chips, and still shows Apollo's logo now that it isn't called plain 'Apollo'", () => {
+    const html = renderToStaticMarkup(<SourceRow items={items} picked={new Set(["key_google_places", "key_apollo"])} onToggle={() => {}} />);
+    expect(html).toContain("Google Places (key)");
+    expect(html).toContain("Apollo (key)");
+    expect(html).toContain('aria-label="Apollo"');
+    expect(html).toContain("Hunter");
+  });
+
+  it("titles a one-source step with that source's name, matched by id, and never says it twice", () => {
+    const rows = Object.fromEntries(trailLines({ picked: [{ id: "provero_tps", name: "TPS & CTPS screening", step: "screening" },
+      { id: "key_google_places", name: "Google Places (key)", step: "web" }], trail: {} }).map((r) => [r.key, r]));
+    expect(rows.screening.title).toBe("TPS & CTPS screening");
+    expect(rows.screening.names).toEqual([]);
+    expect(rows.web.title).toBe("Web search");
+    expect(rows.web.names).toEqual(["Google Places (key)"]);
+    expect(read("./CheckCompanies.jsx")).not.toContain('s.name === "Apollo"');
   });
 });

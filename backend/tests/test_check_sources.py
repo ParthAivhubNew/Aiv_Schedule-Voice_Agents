@@ -22,7 +22,7 @@ def test_only_google_and_apollo_are_named_and_only_where_the_call_says_so():
 
     chips = J.run_sources({"sources": [object()], "deep": True}, {"email": True, "social": True, "web": True})
     labels = {s["key"]: s["label"] for s in chips}
-    assert labels["web"] == "Web search (Google)"  # the deep search is a Google Places lookup
+    assert labels["web"] == "Web search (Google)"  # the deep search is a Google Places lookup (no names given: the old words)
     assert labels["research"] == "Web research" and labels["finder"] == "Contact email finder"  # no single provider answers these, so none is named
     text = " ".join(labels.values()).lower()
     for supplier in ("telnyx", "xai", "provero", "companies house", "apollo", "hunter"):
@@ -183,3 +183,15 @@ def test_finders_asked_by_a_directors_name_are_counted():
     total = J.tally_trail({}, {"finder": {"state": "asked", "found": True, "by": "Hunter", "via": "director"}})
     J.tally_trail(total, {"finder": {"state": "asked", "found": False, "via": ""}})
     assert total["finder"]["asked"] == 2 and total["finder"]["via"] == {"director": 1}
+
+
+def test_running_sources_take_the_data_sources_screens_names():
+    """Plan 17, A1: the Google search and TPS screening are named as the Data sources screen names them, from the window's own list."""
+    listed = {"web": [{"id": "key_google_places", "name": "Google Places (key)"}], "screening": [{"id": "provero_tps", "name": "TPS & CTPS screening"}],
+              "email": [{"id": "hunter", "name": "Hunter"}]}
+    names = J.source_names(listed)
+    assert names == {"key_google_places": "Google Places (key)", "provero_tps": "TPS & CTPS screening", "hunter": "Hunter"}
+    labels = {s["key"]: s["label"] for s in J.run_sources({"sources": [], "deep": True}, {"tps": True}, names)}
+    assert labels["web"] == "Google Places (key)" and labels["screening"] == "TPS & CTPS screening"
+    assert J._picked_names(listed, ["provero_tps"]) == [{"id": "provero_tps", "name": "TPS & CTPS screening", "step": "screening"}]
+    assert J._picked_names(listed, None) == [] and J.source_names({}) == {}

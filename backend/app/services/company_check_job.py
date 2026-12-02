@@ -189,14 +189,16 @@ def apply_selection(ready: Dict[str, Any], selected: Optional[List[str]]) -> Dic
     return ready
 
 
-def run_sources(ready: Dict[str, Any], options: Dict[str, Any]) -> List[Dict[str, str]]:
+def run_sources(ready: Dict[str, Any], options: Dict[str, Any], names: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
     """The places this run really asks, in the order a company meets them, named for the screen. Only what can run now is listed,
-    so the count shown to the person is the true number of sources being checked."""
+    so the count shown to the person is the true number of sources being checked. names: {source id: name} from the Enrich window's
+    list (source_names), so a source keeps the name the Data sources screen gives it (plan 17, A1)."""
+    names = names or {}
     out = [{"key": "records", "label": "Our records"}]
     if ready.get("sources"):
         out.append({"key": "register", "label": "Company register"})
     if ready.get("deep"):
-        out.append({"key": "web", "label": "Web search (Google)"})  # the deep search is a Google Places lookup
+        out.append({"key": "web", "label": names.get("key_google_places") or "Web search (Google)"})  # the deep search is a Google Places lookup
     if options.get("web"):
         out.append({"key": "research", "label": "Web research"})
     out += [{"key": "website", "label": "Company website"}, {"key": "email", "label": "Email address"}, {"key": "phone", "label": "Phone number"}]
@@ -206,7 +208,7 @@ def run_sources(ready: Dict[str, Any], options: Dict[str, Any]) -> List[Dict[str
     if options.get("social"):
         out.append({"key": "social", "label": "Social pages"})
     if options.get("tps"):
-        out.append({"key": "screening", "label": "TPS and CTPS screening"})
+        out.append({"key": "screening", "label": names.get(TPS_SOURCE) or "TPS and CTPS screening"})
     return out
 
 
@@ -331,9 +333,10 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
            "options": {"email": bool(include_email and ready["email"]), "web": bool(include_web), "web_all": bool(include_web and web_all), "phone": bool(include_phone and ready.get("phone")), "social": bool(include_social), "tps": bool(ready.get("tps"))}, "max_credits": est["max_credits"],
            "counts": {v: 0 for v in cc.VERDICTS}, "used": {s: 0 for s, _, _ in _STEPS}, "charged": None,
            "ready": est["ready"], "started_at": datetime.utcnow().isoformat(), "updated_at": datetime.utcnow().isoformat()}
-    doc["sources"] = run_sources(ready, doc["options"])
+    listed = await _listed_sources(db, org)
+    doc["sources"] = run_sources(ready, doc["options"], source_names(listed))
     doc["selected"] = selected  # the ticked data sources, so "add more sources" can offer the rest
-    doc["picked"] = await _picked_names(db, org, selected)  # their names, for "what each source did" after the run
+    doc["picked"] = _picked_names(listed, selected)  # their names, for "what each source did" after the run
     doc["trail"] = {}
     await _write(_key(org, job_id), doc)
     await _write(_ids_key(org, job_id), {"ids": [a.id for a in accounts]})
@@ -343,16 +346,25 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
     return {"job": doc}
 
 
-async def _picked_names(db, org: str, selected: Optional[List[str]]) -> List[Dict[str, str]]:
-    """The ticked data sources as {id, name, step} in the order the box lists them. Empty when nothing was ticked or the list can't be read."""
-    if not selected:
-        return []
+async def _listed_sources(db, org: str) -> Dict[str, List[Dict[str, Any]]]:
+    """The Enrich window's sources per step (connector_catalog.enrich_sources). Empty when the list can't be read."""
     try:
         from app.services.connector_catalog import enrich_sources
 
-        listed = await enrich_sources(db, org)
+        return await enrich_sources(db, org)
     except Exception as err:
         logger.warning(f"[company_check] source names unread: {err}")
+        return {}
+
+
+def source_names(listed: Dict[str, List[Dict[str, Any]]]) -> Dict[str, str]:
+    """{source id: the name the Enrich window and the Data sources screen give it}."""
+    return {s["id"]: s["name"] for items in (listed or {}).values() for s in items or [] if s.get("id")}
+
+
+def _picked_names(listed: Dict[str, List[Dict[str, Any]]], selected: Optional[List[str]]) -> List[Dict[str, str]]:
+    """The ticked data sources as {id, name, step} in the order the box lists them. Empty when nothing was ticked or the list can't be read."""
+    if not selected:
         return []
     out, seen = [], set()
     for step, items in listed.items():
