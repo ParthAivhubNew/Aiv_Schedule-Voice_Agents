@@ -18,7 +18,7 @@ from __future__ import annotations
 import contextvars
 import logging
 from contextlib import contextmanager
-from typing import Iterator, List
+from typing import Iterator, List, Optional
 
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -196,6 +196,23 @@ async def _table_exists(conn: AsyncConnection, name: str) -> bool:
     return bool((await conn.execute(text("SELECT to_regclass(:n)"), {"n": f"public.{name}"})).scalar())
 
 
+async def _org_column(conn: AsyncConnection, table: str):
+    """(nullable, default) of the table's org_id column, or None when it has none yet."""
+    row = (await conn.execute(text(
+        "SELECT is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = :t AND column_name = 'org_id'"),
+        {"t": table})).first()
+    return None if row is None else (row[0] == "YES", row[1] or "")
+
+
+async def _policy_qual(conn: AsyncConnection, table: str, name: str) -> Optional[str]:
+    return (await conn.execute(text("SELECT qual FROM pg_policies WHERE schemaname = 'public' AND tablename = :t AND policyname = :p"),
+                               {"t": table, "p": name})).scalar()
+
+
+async def _rls_on(conn: AsyncConnection, table: str) -> bool:
+    return bool((await conn.execute(text("SELECT relrowsecurity FROM pg_class WHERE oid = CAST(:t AS regclass)"), {"t": f"public.{table}"})).scalar())
+
+
 async def ensure_tenancy(conn: AsyncConnection) -> None:
     """Idempotent: org_id columns, per-org keys, the app role, grants and RLS policies.
     Runs at every startup (after create_all) so new tables are covered too."""
@@ -213,21 +230,32 @@ async def ensure_tenancy(conn: AsyncConnection) -> None:
     await conn.execute(text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {APP_ROLE}"))
     await conn.execute(text(f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {APP_ROLE}"))
 
+    # Each step checks first and changes only what is missing. ALTER TABLE, ENABLE ROW LEVEL SECURITY and CREATE/DROP POLICY take an
+    # exclusive lock even when they change nothing: run on every start, they queued behind searches still running from the old process,
+    # held up every other query on the table, and on 2026-12-02 deadlocked ("Application startup failed").
     for table in TENANT_TABLES:
         if not await _table_exists(conn, table):
             continue
-        await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS org_id VARCHAR"))
+        col = await _org_column(conn, table)
+        if col is None:
+            await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS org_id VARCHAR"))
+            col = (True, "")
         await conn.execute(text(f"UPDATE {table} SET org_id = '{DEFAULT_ORG}' WHERE org_id IS NULL OR org_id IN ('', 'default')"))
-        await conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN org_id SET DEFAULT {ORG_DEFAULT_SQL}"))
-        await conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN org_id SET NOT NULL"))
-        await conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_org_id ON {table} (org_id)"))
-        await conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
-        await conn.execute(text(f"DROP POLICY IF EXISTS org_isolation ON {table}"))
-        await conn.execute(text(
-            f"CREATE POLICY org_isolation ON {table} "
-            f"USING (org_id = current_setting('app.org_id', true)) "
-            f"WITH CHECK (org_id = current_setting('app.org_id', true))"
-        ))
+        if "app.org_id" not in col[1]:
+            await conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN org_id SET DEFAULT {ORG_DEFAULT_SQL}"))
+        if col[0]:
+            await conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN org_id SET NOT NULL"))
+        if not await _table_exists(conn, f"ix_{table}_org_id"):
+            await conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_org_id ON {table} (org_id)"))
+        if not await _rls_on(conn, table):
+            await conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
+        if "app.org_id" not in (await _policy_qual(conn, table, "org_isolation") or ""):
+            await conn.execute(text(f"DROP POLICY IF EXISTS org_isolation ON {table}"))
+            await conn.execute(text(
+                f"CREATE POLICY org_isolation ON {table} "
+                f"USING (org_id = current_setting('app.org_id', true)) "
+                f"WITH CHECK (org_id = current_setting('app.org_id', true))"
+            ))
 
     # Client organisations use Outreach's own AI and telephony providers without holding or
     # seeing the keys: they may read (never change) the platform's provider connections.
@@ -239,11 +267,13 @@ async def ensure_tenancy(conn: AsyncConnection) -> None:
 
         platform = platform_org_id().replace("'", "")
         shared = ", ".join(f"'{g}'" for g in SHARED_PROVIDER_GROUPS)
-        await conn.execute(text("DROP POLICY IF EXISTS platform_providers ON connections"))
-        await conn.execute(text(
-            f"CREATE POLICY platform_providers ON connections FOR SELECT "
-            f"USING (org_id = '{platform}' AND group_name IN ({shared}))"
-        ))
+        qual = await _policy_qual(conn, "connections", "platform_providers") or ""
+        if f"'{platform}'" not in qual or not all(f"'{g}'" in qual for g in SHARED_PROVIDER_GROUPS):
+            await conn.execute(text("DROP POLICY IF EXISTS platform_providers ON connections"))
+            await conn.execute(text(
+                f"CREATE POLICY platform_providers ON connections FOR SELECT "
+                f"USING (org_id = '{platform}' AND group_name IN ({shared}))"
+            ))
 
     # Fixed-id rows (id = "default") exist once per organisation.
     for table in PER_ORG_SINGLETONS:
@@ -258,12 +288,18 @@ async def ensure_tenancy(conn: AsyncConnection) -> None:
 
     # Names that were unique across the whole app are unique per organisation.
     if await _table_exists(conn, "meeting_event_types"):
-        await conn.execute(text("DROP INDEX IF EXISTS ix_meeting_event_types_slug"))
-        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_meeting_event_types_slug ON meeting_event_types (slug)"))
-        await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_meeting_event_types_org_slug ON meeting_event_types (org_id, slug)"))
+        unique = (await conn.execute(text(
+            "SELECT i.indisunique FROM pg_index i WHERE i.indexrelid = to_regclass('public.ix_meeting_event_types_slug')"))).scalar()
+        if unique is None or unique:  # missing, or still the old app-wide unique one
+            await conn.execute(text("DROP INDEX IF EXISTS ix_meeting_event_types_slug"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_meeting_event_types_slug ON meeting_event_types (slug)"))
+        if not await _table_exists(conn, "uq_meeting_event_types_org_slug"):
+            await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_meeting_event_types_org_slug ON meeting_event_types (org_id, slug)"))
     if await _table_exists(conn, "voices"):
-        await conn.execute(text("ALTER TABLE voices DROP CONSTRAINT IF EXISTS uq_voices_provider_voice"))
-        await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_voices_org_provider_voice ON voices (org_id, provider, voice_id)"))
+        if (await conn.execute(text("SELECT 1 FROM pg_constraint WHERE conname = 'uq_voices_provider_voice'"))).first():
+            await conn.execute(text("ALTER TABLE voices DROP CONSTRAINT IF EXISTS uq_voices_provider_voice"))
+        if not await _table_exists(conn, "uq_voices_org_provider_voice"):
+            await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_voices_org_provider_voice ON voices (org_id, provider, voice_id)"))
     await ensure_append_only(conn)
     _rls_ready = True
     logger.info("Organisation isolation (row-level security) is active on %d tables.", len(TENANT_TABLES))
@@ -282,6 +318,9 @@ async def ensure_append_only(conn: AsyncConnection) -> None:
     for table in APPEND_ONLY_TABLES:
         if not await _table_exists(conn, table):
             continue
+        if (await conn.execute(text("SELECT 1 FROM pg_trigger WHERE tgname = :n AND tgrelid = CAST(:t AS regclass)"),
+                               {"n": f"{table}_append_only", "t": f"public.{table}"})).first():
+            continue  # already there: re-creating it took an exclusive lock on every start
         await conn.execute(text(f"DROP TRIGGER IF EXISTS {table}_append_only ON {table}"))
         await conn.execute(text(
             f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table} "

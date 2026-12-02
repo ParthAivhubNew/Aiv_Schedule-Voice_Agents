@@ -373,9 +373,6 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
         setCapped(r.total_all == null && r.total_capped);
         loadSummary(sumFilters, sumExclude);
       }
-      // The next page is read ahead, quietly, so "Next" shows at once (the server keeps it for a few minutes).
-      const next = offset + pageRef.current;
-      if (next < Math.min(r.total_all ?? r.total ?? 0, 10000)) api.searchCompanies({ ...query, limit: pageRef.current, offset: next }).catch(() => {});
       setApplied(r.filters);
       setChips(r.chips || []);
       setDidYouMean(r.did_you_mean || {});

@@ -1,6 +1,7 @@
 """OAuth 2.0 connect-flow for X, LinkedIn, Facebook, Instagram, Threads and Reddit."""
 from __future__ import annotations
 
+from app.core.schema_guard import add_column
 import base64
 import hashlib
 import json
@@ -77,7 +78,7 @@ def _oauth_config_id(platform: str, row_config: str = "") -> str:
 async def _ensure_oauth_app_schema(db: AsyncSession) -> None:
     try:
         from sqlalchemy import text
-        await db.execute(text("ALTER TABLE social_oauth_apps ADD COLUMN IF NOT EXISTS config_id VARCHAR DEFAULT ''"))
+        await add_column(db, ("ALTER TABLE social_oauth_apps ADD COLUMN IF NOT EXISTS config_id VARCHAR DEFAULT ''"))
         await db.commit()
     except Exception:
         await db.rollback()

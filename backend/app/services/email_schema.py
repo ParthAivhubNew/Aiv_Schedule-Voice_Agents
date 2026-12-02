@@ -5,6 +5,7 @@ first version gets the later columns here (idempotent; runs at every startup).
 """
 from __future__ import annotations
 
+from app.core.schema_guard import add_column
 import logging
 
 from sqlalchemy import text
@@ -35,13 +36,19 @@ async def ensure_email_schema(conn) -> None:
     for table, cols in _COLUMNS.items():
         for name, ddl in cols:
             try:
-                await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} {ddl}"))
+                await add_column(conn, (f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} {ddl}"))
             except Exception as err:
                 logger.warning(f"[Email] {table}.{name} not added: {err}")
     # Leads no longer have to be voice prospects (cold email leads carry their own address).
     try:
-        await conn.execute(text("ALTER TABLE email_enrollments ALTER COLUMN prospect_id DROP NOT NULL"))
-        await conn.execute(text("ALTER TABLE email_enrollments DROP CONSTRAINT IF EXISTS email_enrollments_prospect_id_fkey"))
+        # Looked up first: each ALTER takes an exclusive lock on the table even when it changes nothing (see core/schema_guard.py).
+        nullable = (await conn.execute(text(
+            "SELECT is_nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'email_enrollments' "
+            "AND column_name = 'prospect_id'"))).scalar()
+        if nullable == "NO":
+            await conn.execute(text("ALTER TABLE email_enrollments ALTER COLUMN prospect_id DROP NOT NULL"))
+        if (await conn.execute(text("SELECT 1 FROM pg_constraint WHERE conname = 'email_enrollments_prospect_id_fkey'"))).first():
+            await conn.execute(text("ALTER TABLE email_enrollments DROP CONSTRAINT IF EXISTS email_enrollments_prospect_id_fkey"))
     except Exception as err:
         logger.warning(f"[Email] enrollment prospect link not relaxed: {err}")
     # Step rows follow their campaign's organisation.

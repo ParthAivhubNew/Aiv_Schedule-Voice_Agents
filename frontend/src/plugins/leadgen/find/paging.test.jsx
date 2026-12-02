@@ -23,11 +23,12 @@ describe("paging through Find Leads", () => {
     expect(summaryKey({ postcode_prefixes: ["BN2"] }, ["x1", "x2"], 893)).not.toBe(a);
   });
 
-  it("asks for the figures only for a new search, reads the next page ahead, and wires the picker", () => {
+  it("asks for the figures only for a new search, doesn't read pages ahead, and wires the picker", () => {
     const search = read("./FindLeadsSearch.jsx");
     expect(search).toContain("if (sumKey !== lastSummary.current) {");
     expect(search.match(/loadSummary\(/g)).toHaveLength(1); // one call, inside the "new search" check
-    expect(search).toContain("api.searchCompanies({ ...query, limit: pageRef.current, offset: next }).catch(() => {})");
+    // Reading the next page ahead doubled the big reads and helped overload the database on 2026-12-02: each page is read when asked.
+    expect(search).not.toContain("offset: next }).catch(() => {})");
     expect(read("./ResultsCard.jsx")).toContain("sizes={PAGE_SIZES} onSize={changePageSize}");
   });
 });

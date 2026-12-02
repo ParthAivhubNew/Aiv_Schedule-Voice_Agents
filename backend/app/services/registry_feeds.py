@@ -107,11 +107,23 @@ def norm_name(name: str) -> str:
     return re.sub(r"\s+", "", s)
 
 
+_KNOWN_LOCK = asyncio.Lock()  # the two streams and the Gazette ask at the same moment: one reading serves all three
+
+
 async def known_companies(force: bool = False) -> Dict[str, Tuple[str, str, str]]:
-    """The Companies House companies we hold in the followed area, reloaded every 6 hours."""
+    """The Companies House companies we hold in the followed area, reloaded every 6 hours. Read once even when the three feeds ask
+    together (on 2026-12-02 three copies of this 50-second scan ran side by side after a restart and slowed every search)."""
     global _known_at
     if _KNOWN and not force and time.time() - _known_at < 6 * 3600:
         return _KNOWN
+    async with _KNOWN_LOCK:
+        if _KNOWN and not force and time.time() - _known_at < 6 * 3600:
+            return _KNOWN  # another feed read it while this one waited
+        return await _load_known()
+
+
+async def _load_known() -> Dict[str, Tuple[str, str, str]]:
+    global _known_at
     from app.database import AsyncSessionLocal
 
     async with AsyncSessionLocal() as s:

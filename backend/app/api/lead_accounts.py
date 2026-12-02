@@ -381,6 +381,11 @@ async def _registry_for(db: AsyncSession, account_id: str, enrich: bool = False)
     return (await db.execute(select(BusinessRecord).where(BusinessRecord.id == row.business_record_id))).scalars().first()
 
 
+# How many big list reads (an opening list: every company within a person's limits) may run at once, and how many of those may be background
+# work (the warm-up, a list finished after the person stopped waiting). On 2026-12-02 ten ran side by side on the 4-core database, each took
+# 30-110 s instead of 2, and paging looked broken. More wait their turn here instead of slowing everyone in the database.
+_HEAVY = asyncio.Semaphore(3)
+_BACKGROUND = asyncio.Semaphore(1)
 _PAGE_CACHE: Dict[str, Any] = {}  # one page of results for these filters -> (when, answer, ttl). Public company facts only, so it is shared.
 _PAGE_TTL = 300.0
 # The opening list (no filters) changes slowly, and its rows are read fresh each time it is served: only its order is kept. An hour, so lists
@@ -461,7 +466,7 @@ async def warm_browse_pages() -> None:
             # Each person's own opening list at 25 rows, in the order their screen opens, comes before the larger shared pages: after a
             # restart that is the list someone is waiting for (plan: Find Leads never waits on a cold Best fit read).
             await warm_area_pages(first=True, done=done)
-        async with AsyncSessionLocal() as db:
+        async with _BACKGROUND, AsyncSessionLocal() as db:
             out = await business_records.opening_page(db, opening, limit=limit, offset=0, sort="best")
             cards = [lead_filters.card(r) for r in out["rows"]]
         if not cards:
@@ -510,7 +515,8 @@ async def warm_area_pages(first: bool = False, done: Optional[set] = None) -> No
                             done.add((policy.cache_key(), sort, size))
                             token = business_records.SEARCH_TIMEOUT.set("120s")  # no one is waiting on this reading
                             try:
-                                await _search_companies(SearchIn(filters={}, sort=sort, limit=size, offset=0), db, refresh=True)
+                                async with _BACKGROUND:
+                                    await _search_companies(SearchIn(filters={}, sort=sort, limit=size, offset=0), db, refresh=True)
                             finally:
                                 business_records.SEARCH_TIMEOUT.reset(token)
         except Exception as err:
@@ -617,13 +623,16 @@ async def search_companies(body: SearchIn, db: AsyncSession = Depends(get_db)):
     key = json.dumps([policy.cache_key(), fit, body.sort, body.limit, body.offset, body.drop_terms], default=str)
     if len(_OPENING_LOCKS) > 500:
         _OPENING_LOCKS.clear()
-    token = business_records.SEARCH_TIMEOUT.set("60s")
+    # The first page may take up to a minute when it isn't kept; a later page is the same list further on and gets the usual 25 s.
+    token = business_records.SEARCH_TIMEOUT.set("25s" if body.offset else "60s")
     try:
         async with _OPENING_LOCKS.setdefault(key, asyncio.Lock()):
             return await _search_companies(body, db)
     except HTTPException as err:
         if err.status_code != 504:
             raise
+        if body.offset:  # only the first page is finished in the background: later pages piled up two-minute reads nobody waited for
+            raise HTTPException(status_code=503, detail="That page is taking too long just now. Try again in a moment.")
         _finish_opening_in_background(body)
         raise HTTPException(status_code=503, detail="Your list is still being prepared. Try again in a minute.")
     finally:
@@ -649,7 +658,7 @@ def _finish_opening_in_background(body: "SearchIn") -> None:
     async def work():
         token = business_records.SEARCH_TIMEOUT.set("120s")
         try:
-            async with AsyncSessionLocal() as db:
+            async with _BACKGROUND, AsyncSessionLocal() as db:
                 await _search_companies(body.model_copy(), db)
         except Exception as err:
             logger.warning(f"[FindLeads] Background opening read failed: {err}")
@@ -725,7 +734,11 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
                 return business_records.search_filtered(db, f, limit=body.limit, offset=body.offset, exclude_ids=body.exclude_ids,
                                                         sort=sort, stats=False, fit=fit_ctx)
 
-            out, understood, relaxed_by = await search_resolve.resolve(db, body.filters, body.drop_terms, run, relax=not body.exclude_ids)
+            if default_on:  # a big list read (every company within the limits) waits its turn; a typed search is narrow and goes straight on
+                async with _HEAVY:
+                    out, understood, relaxed_by = await search_resolve.resolve(db, body.filters, body.drop_terms, run, relax=not body.exclude_ids)
+            else:
+                out, understood, relaxed_by = await search_resolve.resolve(db, body.filters, body.drop_terms, run, relax=not body.exclude_ids)
             out = {**out, "relaxed": relaxed_by}
     except ValueError as err:
         raise HTTPException(status_code=422, detail=str(err))
