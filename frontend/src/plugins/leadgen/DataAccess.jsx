@@ -6,6 +6,7 @@ import { api } from "../../api/apiClient";
 import { AdminCrown } from "../../components/AdminCrown";
 import { AccessEditor, useAccessDraft } from "./admin/AccessEditor";
 import { accessChanges, confirmTwice, roleSetChanges } from "./admin/confirmChange";
+import { MANAGER_HELP, NO_MANAGER, managerChange, managerName } from "./team/teamLogic";
 
 export { AREAS_HELP, AREA_ERROR, NEED_AREAS_LINE, NO_LIMIT_LINE, cleanArea, previewLine } from "./admin/AccessEditor";
 
@@ -18,26 +19,31 @@ export const EMPTY_LINE = "No other users yet. Add people in Users and roles.";
 export const HEADING_LINE = "Choose what each person in your organisation can see and do. Admins always see everything.";
 
 // One person's settings. The saved copy comes from the server; the draft is what the screen holds until Save.
-export function UserCard({ user, roles, allowed, onSaved, initialPreview = null, initialError = "", bare = false }) {
+export function UserCard({ user, roles, allowed, onSaved, managers = [], initialPreview = null, initialError = "", bare = false }) {
   const startRole = user.roles && user.roles[0] ? user.roles[0].id : "";
   const [roleId, setRoleId] = useState(startRole);
+  const startManager = user.manager_id || "";
+  const [managerId, setManagerId] = useState(startManager);
+  const pickable = managers.filter((m) => m.id !== user.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(initialError);
   const [saved, setSaved] = useState("");
   const draft = useAccessDraft(user, user.id, { initialPreview, onTouch: () => { setSaved(""); setError(""); } });
 
-  const dirty = roleId !== startRole || draft.dirty;
+  const dirty = roleId !== startRole || managerId !== startManager || draft.dirty;
   const roleLines = roleId !== startRole ? roleSetChanges(startRole ? [startRole] : [], roleId ? [roleId] : [], roles) : [];
+  const managerLines = managerChange(startManager, managerId, managers);
   const base = `da-${user.id}`;
 
   const save = async () => {
-    const changes = [...roleLines, ...accessChanges(user, draft)];
+    const changes = [...roleLines, ...managerLines, ...accessChanges(user, draft)];
     const sure = await confirmTwice({ title: `Save changes to ${user.name}?`, changes, subject: user.name });
     if (!sure) return;
     setBusy(true); setError(""); setSaved("");
     try {
       const body = draft.body();
       if (roleId) body.role_id = roleId;
+      if (managerId !== startManager) body.manager_id = managerId;
       const updated = await api.setDataAccess(user.id, body);
       onSaved(updated);
       setSaved("Saved.");
@@ -66,6 +72,18 @@ export function UserCard({ user, roles, allowed, onSaved, initialPreview = null,
         <span style={{ ...muted, fontSize: 12.5 }}>Controls which apps they can use</span>
       </div>
 
+      {pickable.length || startManager ? (
+        <div style={{ display: "grid", gap: 4 }}>
+          <label htmlFor={`${base}-manager`} style={{ ...text, fontSize: 13, fontWeight: 600, color: C.textInk }}>Regional manager</label>
+          <select id={`${base}-manager`} value={managerId} onChange={(e) => { setManagerId(e.target.value); setSaved(""); setError(""); }} style={field}>
+            <option value="">{NO_MANAGER}</option>
+            {startManager && !pickable.some((m) => m.id === startManager) ? <option value={startManager}>{managerName(startManager, managers)}</option> : null}
+            {pickable.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+          <span style={{ ...muted, fontSize: 12.5 }}>{MANAGER_HELP}</span>
+        </div>
+      ) : null}
+
       <AccessEditor draft={draft} allowed={allowed} idBase={base} disabled={busy} />
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -87,7 +105,7 @@ export const areasSummary = (user) => {
 const pill = { ...text, fontSize: 12, padding: "2px 8px", borderRadius: 999, background: C.neutralSoft, color: C.slate, whiteSpace: "nowrap" };
 
 // One person as a single line. Clicking it opens their settings below the line.
-function UserRow({ user, roles, allowed, onSaved, open, onToggle }) {
+function UserRow({ user, roles, allowed, onSaved, open, onToggle, managers = [] }) {
   const role = (user.roles && user.roles[0] && user.roles[0].name) || "No role";
   const panel = `da-panel-${user.id}`;
   const limited = (user.districts || []).length > 0;
@@ -102,6 +120,7 @@ function UserRow({ user, roles, allowed, onSaved, open, onToggle }) {
         <span style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center" }}>
           <span style={pill}>{role}</span>
           <span style={{ ...pill, background: limited ? C.tealSoft : C.neutralSoft, color: limited ? C.teal : C.slate }}>{areasSummary(user)}</span>
+          {user.manager_id ? <span style={pill}>Manager: {managerName(user.manager_id, managers)}</span> : null}
           {user.allow_export === false ? <span style={pill}>No export</span> : null}
           {user.allow_google === false ? <span style={pill}>No Google details</span> : null}
         </span>
@@ -109,7 +128,7 @@ function UserRow({ user, roles, allowed, onSaved, open, onToggle }) {
       </button>
       {open ? (
         <div id={panel} style={{ padding: "4px 14px 16px", background: C.neutralBg }}>
-          <UserCard bare user={user} roles={roles} allowed={allowed} onSaved={onSaved} />
+          <UserCard bare user={user} roles={roles} allowed={allowed} onSaved={onSaved} managers={managers} />
         </div>
       ) : null}
     </div>
@@ -153,7 +172,7 @@ export function DataAccessBody({ data, error, loading, onSaved, initialOpen = ""
               </div>
               {shown.length === 0 ? <div style={{ ...muted, padding: "10px 14px", borderTop: `1px solid ${C.borderLight}` }}>Nobody matches that.</div> : null}
               {shown.map((u) => (
-                <UserRow key={u.id} user={u} roles={data.roles || []} allowed={data.districts_allowed || []} onSaved={onSaved} open={openId === u.id} onToggle={() => setOpenId(openId === u.id ? "" : u.id)} />
+                <UserRow key={u.id} user={u} roles={data.roles || []} managers={data.managers || []} allowed={data.districts_allowed || []} onSaved={onSaved} open={openId === u.id} onToggle={() => setOpenId(openId === u.id ? "" : u.id)} />
               ))}
             </section>
           ) : null}
