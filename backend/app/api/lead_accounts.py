@@ -528,7 +528,7 @@ def _browse_chips(chips: List[str], default_on: bool, out: Dict[str, Any]) -> Li
     chips = list(chips)
     if default_on:
         chips.append("Every company on the register, trading companies with the fullest records first. Add an industry, town or name to search anything else.")
-    if out.get("sort_asked") == "name" and out.get("sort_used") != "name":
+    if out.get("sort_asked") == "name" and out.get("sort_used") not in ("name", "register"):  # register order says so itself (slow_note)
         chips.append("A to Z is not ready for the whole register yet, so this is newest first. Add an industry or town to sort by name.")
     return chips
 
@@ -744,6 +744,8 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
         raise HTTPException(status_code=422, detail=str(err))
     except Exception as err:
         if "statement timeout" in str(err).lower():
+            if body.offset:  # page 1 always shows (see business_records._page); a page far into a very broad list can still be too slow
+                raise HTTPException(status_code=504, detail="That page is too far into a very large list to read in time. Go back a page, or add a town or a narrower sector.")
             raise HTTPException(status_code=504, detail="That search is too broad to finish. Add a town or a narrower sector and try again.")
         raise
     applied = out["filters"]  # what was really searched (the default sector, nearby words, a corrected town): the figures beside the list use this
@@ -772,13 +774,15 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
               "next_scan": out.get("next_scan"), "understood": understood,
               "tiers": out.get("tiers"), "saved_total": out.get("saved_total"), "total_all": out.get("total_all"), "ranked": out.get("ranked", True),
               "timing_ms": out.get("timing_ms"), "broadened": broadened or bool(relaxed),
-              "broadened_note": relaxed_note or (lead_filters.broadened_note(out["filters"]) if broadened else ""), "relaxed": relaxed, "query_filters": applied}
+              "broadened_note": relaxed_note or (lead_filters.broadened_note(out["filters"]) if broadened else ""), "relaxed": relaxed, "query_filters": applied,
+              "slow_note": out.get("slow_note", "")}  # a broad search shown in register order: the page is there, with this warning
     from app.services import search_towns
 
     guess = search_towns.suggest((body.filters or {}).get("towns") or [])
     if guess and not out.get("total"):  # offered only when the typed town found nothing: "Boston" that found companies is not "Bolton"
         answer["did_you_mean"] = guess  # {"Leds": "Leeds"}: the screen offers the right town
-    if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not understood and cards:  # an empty answer is never remembered
+    # An empty answer is never remembered, nor one in register order (a later page may be read in the order asked, and the pages would not agree).
+    if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not understood and cards and not out.get("slow_note"):
         await _keep(key, {**answer, "companies": cards}, _BROWSE_TTL if default_on else _PAGE_TTL)
     return await DA.with_notice(db, answer, shown_filters, answer.get("total"))  # access_notice only when a personal area limit hid what was asked for
 

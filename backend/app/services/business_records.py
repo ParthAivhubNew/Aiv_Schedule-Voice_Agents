@@ -592,6 +592,104 @@ async def _search_limits(db: AsyncSession) -> None:
     limit = SEARCH_TIMEOUT.get()
     await db.execute(text(f"SET LOCAL statement_timeout = '{limit if limit in SEARCH_TIMEOUTS else '25s'}'"))
     await db.execute(text(f"SET LOCAL work_mem = '{SEARCH_WORK_MEM}'"))
+
+
+# A typed search never fails for being broad: the count and the ordered page each get their own share of the time. A count that runs
+# out means "more than COUNT_CAP" (the summary works out the real figure later); a page that can't be put in the order asked for in time
+# is read in register order instead, with a note, so the first page always shows and the person can still page through.
+COUNT_SECONDS = 8
+PAGE_SECONDS = 15
+_SLOW_ORDERS: Dict[str, float] = {}  # search + order -> when it last ran out of time: its later pages go straight to register order
+_SLOW_TTL = 600.0
+
+
+async def _within(db: AsyncSession, seconds: int, work) -> Tuple[Any, bool]:
+    """(result, True), or (None, False) when a statement of `work` ran past its own `seconds`. The search's usual limits come back after."""
+    if db.get_bind().dialect.name != "postgresql":
+        return await work(), True
+    try:
+        async with db.begin_nested():
+            await db.execute(text(f"SET LOCAL statement_timeout = '{int(seconds)}s'"))
+            out = await work()
+    except Exception as err:
+        if "statement timeout" not in str(err).lower():
+            raise
+        await _search_limits(db)
+        return None, False
+    await _search_limits(db)  # a released savepoint keeps its SET LOCAL: put the search's own limit back
+    return out, True
+
+
+def _guarded() -> bool:
+    """Only a typed search (the usual 25 s) splits its time. The opening list has its own longer limit and background reading."""
+    return SEARCH_TIMEOUT.get() == SEARCH_TIMEOUTS[0]
+
+
+async def _search_count(db: AsyncSession, where) -> int:
+    """The capped total for a typed search. Counting 10,000 matches of a broad filter took 16 s on live, before the page was even read,
+    and a count that ran out failed the whole search: now it has COUNT_SECONDS and then stands at "more than COUNT_CAP"."""
+    if not _guarded():
+        return await _capped_count(db, where)
+    n, done = await _within(db, COUNT_SECONDS, lambda: _capped_count(db, where))
+    return n if done else COUNT_CAP + 1
+
+
+async def _rows(db: AsyncSession, where, order: list, limit: int, offset: int) -> List[Any]:
+    if limit <= 0:
+        return []
+    return list((await db.execute(select(BusinessRecord).where(where).order_by(*order).limit(limit).offset(max(0, offset)))).scalars().all())
+
+
+def _newest_walks_index(f: Dict[str, Any], broadened: bool) -> bool:
+    """Whether "newest first" is the plain date order (no main-trade-first part), the one that walks the date index."""
+    return not broadened and not _primary_trade_first(f)
+
+
+async def _newest_rows(db: AsyncSession, where, order: list, limit: int, offset: int) -> List[Any]:
+    """Newest first, with the companies that have no incorporation date after all the dated ones. A plain DESC walk of the date index
+    meets the ~700,000 undated companies first, checking every one against the filters before it reaches a dated company: a broad
+    filter ran past a minute that way. The dated part is walked from the newest; the undated tail follows in register order."""
+    B = BusinessRecord
+    dated = and_(where, B.incorporated_on.isnot(None))
+    rows = await _rows(db, dated, order, limit, offset)
+    if len(rows) >= limit:
+        return rows
+    seen = offset + len(rows) if rows else await _count_upto(db, dated, offset)  # how many dated companies come before the tail
+    return rows + await _rows(db, and_(where, B.incorporated_on.is_(None)), [B.id], limit - len(rows), offset - seen)
+
+
+SORT_WORDS = {"best": "best match", "newest": "newest first", "name": "A to Z", "fit": "best fit"}
+
+
+def slow_order_note(sort: str) -> str:
+    return (f"So many companies match that they couldn't be put in {SORT_WORDS.get(sort, 'that')} order in time, so they're listed "
+            "in register order. Add a town or a narrower sector to sort them")
+
+
+async def _page(db: AsyncSession, where, f: Dict[str, Any], used: str, broadened: bool, fit, limit: int, offset: int,
+                slow_key: str) -> Tuple[List[Any], bool]:
+    """(rows, in_register_order). The page in the order asked for; when that order can't be worked out in PAGE_SECONDS, the same
+    companies in register (id) order, which needs no sort, so a broad search still shows its first page and can be paged through."""
+    import time
+
+    order = _order(used, f, broadened, fit)
+
+    async def ordered():
+        if used == "newest" and _newest_walks_index(f, broadened):
+            return await _newest_rows(db, where, order, limit, offset)
+        return await _rows(db, where, order, limit, offset)
+
+    if not _guarded():
+        return await ordered(), False
+    hit = _SLOW_ORDERS.get(slow_key)
+    if not (hit and time.monotonic() - hit < _SLOW_TTL):
+        rows, done = await _within(db, PAGE_SECONDS, ordered)
+        if done:
+            return rows, False
+        if len(_SLOW_ORDERS) > 500:
+            _SLOW_ORDERS.clear()
+        _SLOW_ORDERS[slow_key] = time.monotonic()  # page 2 must be in the same order as page 1
+    return await _rows(db, where, [BusinessRecord.id], limit, offset), True
 # A trade search returns companies whose MAIN activity is the trade. When fewer than this many do, the search also takes
 # companies that list the trade only as a side activity (a later SIC code), and says so ("broadened").
 BROADEN_BELOW = 5
@@ -1167,9 +1265,11 @@ def _order(sort: str, f: Optional[Dict[str, Any]] = None, broadened: bool = Fals
     if broadened:
         first = [case((and_(*_trade_conditions(f or {}, False)), 0), else_=1)] + first
     if sort == "newest":
-        # Plain DESC (empty dates first, there are almost none) is the order the existing date index can walk; NULLS LAST is not,
-        # and would read and sort every company.
-        return first + [B.incorporated_on.desc(), B.id]  # also while the rank index is missing: main trade first
+        if first:  # a trade search is sorted, not walked: the undated companies go last
+            return first + [B.incorporated_on.desc().nullslast(), B.id]
+        # Plain DESC is the order the date index can walk (NULLS LAST is not). Empty dates would come first, and there are ~700,000 of
+        # them, so search_filtered reads the dated companies and the undated ones apart (see _newest_rows).
+        return [B.incorporated_on.desc(), B.id]  # also while the rank index is missing
     if first:
         # Fullest profiles first even inside a trade search: the tier (Full / Partial / Basic) leads, so each tier is one block
         # under one divider, and the main-activity companies come first within it.
@@ -1533,18 +1633,21 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
     if used == "name" and not has_narrowing(f) and not await name_sort_ready(db):
         used = "newest"  # A to Z over the whole register needs its index: shown newest-first rather than timing out
     t1 = time.monotonic()
-    where, total, broadened = await matching(db, f, extra, count=_capped_count, broaden=broaden, apply_policy=apply_policy)
+    where, total, broadened = await matching(db, f, extra, count=_search_count, broaden=broaden, apply_policy=apply_policy)
     t2 = time.monotonic()
-    rows = (await db.execute(
-        select(BusinessRecord).where(where).order_by(*_order(used, f, broadened, fit))
-        .limit(limit).offset(max(0, int(offset or 0)))
-    )).scalars().all()
+    import json
+
+    slow_key = json.dumps([f, used, broadened, sorted(exclude_ids or []), bool(fit)], sort_keys=True, default=str)
+    if apply_policy:
+        slow_key += "|" + (await TP.effective(db)).cache_key()
+    rows, register_order = await _page(db, where, f, used, broadened, fit, limit, max(0, int(offset or 0)), slow_key)
     t3 = time.monotonic()
     timing = {"ready": int((t1 - t0) * 1000), "count": int((t2 - t1) * 1000), "page": int((t3 - t2) * 1000)}
     if t3 - t0 > 3:
         logger.warning(f"[business_records] slow search {timing} ranked={ranked} sort={sort} filters={f}")
     out = {"rows": list(rows), "total": min(total, COUNT_CAP), "total_capped": total > COUNT_CAP, "filters": f, "ranked": ranked,
-           "timing_ms": timing, "broadened": broadened, "sort_used": used, "sort_asked": asked}
+           "timing_ms": timing, "broadened": broadened, "sort_used": "register" if register_order else used, "sort_asked": asked,
+           "slow_note": slow_order_note(asked) if register_order else ""}
     if stats and ranked:
         out.update(await result_stats(db, where, out["total"]))
     elif stats:

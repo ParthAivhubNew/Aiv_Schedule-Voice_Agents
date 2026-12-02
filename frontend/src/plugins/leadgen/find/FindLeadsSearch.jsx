@@ -4,8 +4,9 @@ import { createPortal } from "react-dom";
 import { useHeadSlot, useWideHead } from "../../../hub/headSlot";
 import { PickOptions, SOCIAL } from "../PickOptions";
 import { Spinner, TableSkeleton, TopBar } from "../../../app/Loader";
-import { Building2, Check, List, Map as MapIcon, SlidersHorizontal, Plus, RefreshCw, RotateCcw, Search, Sparkles, Star, Upload, Users, X, ArrowLeft } from "lucide-react";
+import { AlertTriangle, Building2, Check, List, Map as MapIcon, SlidersHorizontal, Plus, RefreshCw, RotateCcw, Search, Sparkles, Star, Upload, Users, X, ArrowLeft } from "lucide-react";
 import { C } from "../../../tokens";
+import { Banner } from "../../../app/ui";
 import { api } from "../../../api/apiClient";
 import { domainOf } from "../accounts/accountsLogic";
 import { ImportView } from "../accounts/ImportView";
@@ -156,6 +157,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const [understood, setUnderstood] = useState([]);
   // Too few companies had the trade as their main activity, so side-activity ones were included: the server's sentence saying so.
   const [broadenedNote, setBroadenedNote] = useState("");
+  const [slowNote, setSlowNote] = useState(""); // a very broad search shown in register order: the list is there, with this warning
   const [dropTerms, setDropTerms] = useState([]);
   const dropFor = useRef("");
   // Every search can be cancelled: a newer run id makes the older one's answer be ignored when it arrives.
@@ -350,7 +352,8 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     try {
       r = await api.searchCompanies({ ...query, limit: pageRef.current, offset });
     } catch (err) {
-      if (myRun === runId.current) searchHold.settle(() => { if (myRun !== runId.current) return; lastSummary.current = ""; setCompanies([]); setTotal(0); setTiers(null); if (isOutsideAccess(err)) { setAccessNotice(err.message); } else { setError(err.message || "The search didn't finish. Try again."); } setBusy(false); });
+      // A later page that couldn't be read keeps the page already on screen; a first page that failed leaves nothing that belongs to it.
+      if (myRun === runId.current) searchHold.settle(() => { if (myRun !== runId.current) return; if (!offset) { lastSummary.current = ""; setCompanies([]); setTotal(0); setTiers(null); setSlowNote(""); } if (isOutsideAccess(err)) { setAccessNotice(err.message); } else { setError(err.message || "The search didn't finish. Try again."); } setBusy(false); });
       return;
     }
     if (myRun !== runId.current) return; // cancelled while it was running
@@ -384,6 +387,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       setDidYouMean(r.did_you_mean || {});
       setUnderstood(r.understood || []);
       setBroadenedNote(r.fit_pending ? r.fit_pending_note || "" : r.broadened ? r.broadened_note || "" : "");
+      setSlowNote(r.slow_note || "");
       setSearched(true);
       setBusy(false);
       // Best fit wasn't worked out yet, so the server answered with best match and is working it out. Ask again quietly every few
@@ -783,6 +787,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       ) : null}
       {access && access.limited && access.districts.length ? <div style={{ ...muted, fontSize: 12.5 }}>{limitedLine(access.districts)}</div> : null}
       <AccessNotice message={accessNotice} />
+      {slowNote && !busy && tab === "companies" ? <Banner tone="warn" icon={AlertTriangle} role="status">{slowNote}.</Banner> : null}
       {error ? (
         <div role="alert" style={{ ...muted, color: C.red, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           {error}
