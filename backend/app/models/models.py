@@ -2935,6 +2935,7 @@ class OperatorDataScope(Base):
     districts = Column(JSON, nullable=False, default=list)
     allow_export = Column(Boolean, nullable=False, default=True)
     allow_google = Column(Boolean, nullable=False, default=True)
+    manager_id = Column(String, nullable=True, index=True)  # their regional manager (plan 17, D1): sees their activity and list, view only
     updated_by = Column(String, default="")
     updated_at = Column(DateTime, default=datetime.utcnow)
 

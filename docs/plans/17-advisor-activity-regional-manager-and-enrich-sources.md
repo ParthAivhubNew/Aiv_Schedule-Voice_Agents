@@ -3,6 +3,7 @@
 ## Status
 
 - **Written 2026-12-02**. Nothing in this plan is built yet.
+- **2026-12-02: workstream D, steps D1–D3, built on branch `feat/regional-manager` (not merged).** The "Regional manager" role (Leads view only; the migration `2026_12_23_regional_manager` gives it to every existing organisation once), `operator_data_scope.manager_id` with a picker in Administration → Data access, the view-only guard `team_activity.write_guard` with an API test that every territory write from the role returns 403 (wiring it into `api/territory.py` waits for C: see D2), and the Team activity page with its CSV (`/team/activity`, `/team/activity.csv`). A regional manager lands on Team activity and sees nothing else in Leads. The interested, joined, follow-up and flagged-call figures read C1's columns, so they show 0 until C is merged (tested against C's columns). Not done: D4 (needs C), and the FSB `fsbmanager` user (created on live only after the merge, with the owner's go-ahead and email address).
 - **Sources:**
   - the developer note "Advisor activity recording and regional manager view" (2 Dec 2026),
   - prototype boards 6 ("My territory v2") and 7 ("Advisor: recording visits and calls") in *Outreach LeadFlow – campaign builder and workflows prototype 3*,
@@ -371,6 +372,14 @@ One session. Branch `feat/regional-manager`.
 - Add an explicit check in the territory write routes too: when `not terr["own"]` and the caller isn't an admin, return 403. That protects against a custom role with Leads "full".
 - **Admins keep writing (D1).**
 - Test: every territory write from the manager role returns 403, through the API and not only the UI.
+- **Built on `feat/regional-manager` (2026-12-02):** the check is `services/team_activity.write_guard(ctx, terr)`, which raises `ViewOnly` (403). Tests: `tests/test_regional_manager_view_only.py`.
+- **Still to do, after workstream C is merged** (`api/territory.py` is C's file until then): wire the check into the territory write routes.
+  1. In `api/territory.py` `_business()`, which every POST route uses, after `terr = await _territory(...)`:
+     `try: TA.write_guard(ctx, terr)` / `except TA.ViewOnly as err: raise HTTPException(status_code=err.status, detail=err.detail)`
+     (`from app.services import team_activity as TA`).
+  2. Do the same in any write route C added that doesn't go through `_business()` (for example C7's `PATCH` / `DELETE /territory/activities/{id}`, which are own-entry only anyway).
+  3. Until D4 lets a manager resolve `for=<advisor>`, `territory.resolve()` already refuses `for` to anyone but an admin, so nothing is open meanwhile.
+  4. Run `tests/test_regional_manager_view_only.py` and `tests/test_territory.py`.
 
 ### D3. The Team activity page. Size: M
 

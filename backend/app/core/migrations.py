@@ -1589,3 +1589,34 @@ async def run_migrations(conn: AsyncConnection) -> None:
             text("INSERT INTO schema_migrations (id, applied_at) VALUES (:i, :t)"),
             {"i": step_id, "t": datetime.utcnow()},
         )
+
+
+# -- Workstream D (plan 17): the Regional manager --------------------------------------------------------------------------------------------
+# Kept at the end of the file, apart from the other workstreams' blocks, so merges don't meet on the same lines. run_migrations reads STEPS
+# when it is called, so a step added here still runs.
+async def _regional_manager(conn: AsyncConnection) -> None:
+    """D1: who manages whom (an advisor has at most one regional manager: operator_data_scope.manager_id), and the "Regional manager" starter
+    role in every organisation that already has roles (a new organisation gets it from ensure_system_roles). Once only: a role an admin later
+    deletes stays deleted. A role of that name the organisation made itself is left as it is."""
+    from app.core.permissions import REGIONAL_MANAGER, SYSTEM_ROLES
+
+    await conn.execute(text("ALTER TABLE operator_data_scope ADD COLUMN IF NOT EXISTS manager_id VARCHAR"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_operator_data_scope_manager_id ON operator_data_scope (manager_id)"))
+    spec = SYSTEM_ROLES[REGIONAL_MANAGER]
+    now = datetime.utcnow()
+    orgs = [r[0] for r in (await conn.execute(text("SELECT DISTINCT org_id FROM roles WHERE org_id IS NOT NULL"))).all()]
+    for org in orgs:
+        have = (await conn.execute(text("SELECT 1 FROM roles WHERE org_id = :o AND lower(name) = lower(:n)"), {"o": org, "n": REGIONAL_MANAGER})).first()
+        if have:
+            continue
+        suffix = "default" if org == "org_default" else org
+        await conn.execute(text(
+            "INSERT INTO roles (id, org_id, name, description, is_admin, is_system, levels, created_at, updated_at) "
+            "VALUES (:id, :o, :n, :d, FALSE, TRUE, CAST(:lv AS JSON), :now, :now) ON CONFLICT (id) DO NOTHING"),
+            {"id": f"role_{suffix}_regional_manager", "o": org, "n": REGIONAL_MANAGER, "d": spec["description"], "lv": json.dumps(spec["levels"]),
+             "now": now})
+
+
+STEPS += [
+    ("2026_12_23_regional_manager", _regional_manager),
+]

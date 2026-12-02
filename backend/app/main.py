@@ -84,6 +84,7 @@ from app.api.fsb import router as fsb_router
 from app.api.exports import router as exports_router
 from app.api.data_access import router as data_access_router
 from app.api.territory import router as territory_router
+from app.api.team_activity import router as team_activity_router
 from app.api.email_outreach import router as email_outreach_router
 from app.api.email_design import router as email_design_router
 from app.api.journeys import router as journeys_router
@@ -1248,6 +1249,7 @@ app.include_router(fsb_router, prefix=settings.API_PREFIX)  # FSB import, review
 app.include_router(exports_router, prefix=settings.API_PREFIX)  # admin downloads and the Salesforce update file
 app.include_router(data_access_router, prefix=settings.API_PREFIX)  # per-user areas and export/Google switches (admins)
 app.include_router(territory_router, prefix=settings.API_PREFIX)  # My territory: who an advisor may contact, and how
+app.include_router(team_activity_router, prefix=settings.API_PREFIX)  # Team activity: advisors' counts for their regional manager (plan 17, D3)
 app.include_router(email_outreach_router, prefix=settings.API_PREFIX)
 app.include_router(email_design_router, prefix=settings.API_PREFIX)
 app.include_router(journeys_router, prefix=settings.API_PREFIX)

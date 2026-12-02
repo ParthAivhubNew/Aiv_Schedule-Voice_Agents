@@ -320,7 +320,8 @@ async def test_the_admin_api_is_admin_only_and_stays_in_the_organisation(db):
         assert other.id not in ids and w["u1"].id in ids
         one = next(u for u in got["users"] if u["id"] == w["u1"].id)
         assert one == {"id": w["u1"].id, "name": "One", "username": "one", "email": "", "is_admin": False, "active": True,
-                       "roles": [{"id": one["roles"][0]["id"], "name": "Membership advisor"}], "districts": [], "allow_export": True, "allow_google": True}
+                       "roles": [{"id": one["roles"][0]["id"], "name": "Membership advisor"}], "districts": [], "allow_export": True, "allow_google": True,
+                       "manager_id": ""}
         prev = (await a.get(f"/api/org/data-access/{w['u2'].id}/preview")).json()
         assert prev == {"companies": 3, "districts": [], "capped": False}  # the preview now says when its count stopped at the cap
         await limit(a, w["u1"].id, districts=["BN1", "BN2"])

@@ -34,7 +34,7 @@ import {
   FileSpreadsheet,
   Upload,
   Workflow,
-  FileText, FileUp, CalendarClock, CreditCard, MapPin } from "lucide-react";
+  FileText, FileUp, CalendarClock, CreditCard, MapPin, UsersRound } from "lucide-react";
 import { PluginHeader, PluginSidebar } from "../../hub/PluginShell";
 import { AppChrome } from "../../app/ui";
 import { MobileNavBackdrop, MobileNavButton, useMobileNav } from "../../components/MobileNav";
@@ -58,6 +58,8 @@ import { TerritoryView } from "./territory/TerritoryView";
 import { RetentionReview } from "./RetentionReview";
 import { MemberList } from "./MemberList";
 import { DataAccess } from "./DataAccess";
+import { TeamActivity } from "./team/TeamActivity";
+import { isRegionalManagerOnly, isRegionalManagerRole } from "./team/teamLogic";
 import { AdministrationView } from "./admin/AdministrationView";
 import { AccessNotice, useAccessNotice } from "./AccessNotice";
 import { accessFlags, EXPORT_OFF_LINE, savedAccessText } from "./accessLogic";
@@ -81,7 +83,7 @@ const LEADS_ACCENT = APPS.find((a) => a.id === "leadgen")?.accent; // the app's 
 
 const SAVED_VIEWS = ["saved_people", "saved_companies", "lists"];
 // Every screen this plugin can show. Any other address under #/leadgen/ gets a "Page not found" instead of a blank page.
-const KNOWN_VIEWS = ["find_leads", "lists", "territory", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "inbound_forms", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "subscription", "assistant", "connectors"];
+const KNOWN_VIEWS = ["find_leads", "lists", "territory", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "inbound_forms", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "subscription", "assistant", "connectors", "team"];
 
 export default function LeadGenerationPlugin({
   operator,
@@ -106,9 +108,14 @@ export default function LeadGenerationPlugin({
   const { memberSuppression } = useBrand();
   const access = accessFlags(operator, null);
   const showDataAccess = isAdminOperator(operator); // the screen and its menu item are for admins only
+  // Team activity (plan 17, D3) is for admins and regional managers. Someone who is only a regional manager sees that page and nothing else:
+  // no Find Leads, Lists or My territory actions (D1).
+  const managerOnly = isRegionalManagerOnly(operator);
+  const showTeam = isAdminOperator(operator) || (operator?.roles || []).some(isRegionalManagerRole);
   const isLocked = !planLoading && !hasPlan;
 
   const [view, setView] = useState(() => {
+    if (managerOnly) return "team";
     try {
       const hash = routeHash().replace(/^#\/?/, "");
       const parts = hash.split("/");
@@ -191,6 +198,7 @@ export default function LeadGenerationPlugin({
   }, [view, companyId]);
   const [openAccount, setOpenAccount] = useState(null); // the saved account shown in the side panel
   useEffect(() => { if (view === "account" && !accountPageId) setView("saved_companies"); }, [view, accountPageId]); // a reload has no company to show
+  useEffect(() => { if (managerOnly && view !== "team") setView("team"); }, [managerOnly, view]); // a regional manager stays on Team activity (D1)
   const [toastMessage, setToastMessage] = useState(null);
   const [reviewWaiting, setReviewWaiting] = useState(0); // records waiting for a person to confirm; shown beside Import & match
   useEffect(() => {
@@ -300,11 +308,12 @@ export default function LeadGenerationPlugin({
 
   // Pages of the app (plan 13): the everyday work in the menu, the setup under Settings. The AI Assistant is the header's button
   // (the same chat); only a partner's embed, which has no header of ours, lists it as a page.
-  const navItems = onlyEmbedViews([
+  const allNavItems = onlyEmbedViews([
     ...(embedViews ? [{ id: "assistant", label: "AI Assistant", short: "Ask", icon: Bot, group: "Leads", embedIds: ["assistant"] }] : []),
     { id: "find_leads", label: "Find Leads", short: "Find", icon: Search, group: "Leads" },
     { id: "lists", label: "Lists", short: "Lists", icon: List, count: store.accounts.length || null, group: "Leads", embedIds: ["lists", "saved_people", "saved_companies"] }, // Companies and People are tabs on the same page
     { id: "territory", label: "My territory", short: "Territory", icon: MapPin, group: "Leads", title: "Who you may contact in your postcode districts, and how" },
+    ...(showTeam && !embedViews ? [{ id: "team", label: "Team activity", short: "Team", icon: UsersRound, group: "Leads", title: "What each advisor logged, for their regional manager" }] : []),
     { id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engagement" },
     { id: "mail", label: "Mail", icon: Mail, group: "Engagement", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
     { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
@@ -315,6 +324,7 @@ export default function LeadGenerationPlugin({
     ...(showDataAccess ? [{ id: "administration", label: "Administration", icon: Shield, group: "Settings", title: "Users, roles and what each person can see and do" }] : []),
     { id: "subscription", label: "Plan & credits", icon: CreditCard, group: "Settings", title: "Your Leads plan and credits" },
   ], embedViews);
+  const navItems = managerOnly ? allNavItems.filter((item) => item.id === "team") : allNavItems;
   const [leadsGroup, engageGroup, setupGroup] = [["Leads"], ["Engagement"], ["Settings"]].map(([label]) => ({
     label,
     items: navItems.filter((item) => item.group === label).map((item) => ({
@@ -358,6 +368,7 @@ export default function LeadGenerationPlugin({
     saved_companies: { title: "Lists · Companies", desc: "Every company you saved or imported, whichever list it is in. Check and improve them, then start an email campaign." },
     lists: { title: "Lists", desc: "Everything you save or import lands in a list. Get contact details, fix what is wrong, then start an email campaign." },
     territory: { title: "My territory", desc: "Every business in your postcode districts, and whether you may visit, write, call or email it. The rules are checked on the server." },
+    team: { title: "Team activity", desc: "What each advisor logged: visits, calls, letters, email permissions and follow-ups." },
     outreach: { title: "Email campaigns", desc: "A path through emails, calls and tasks for each person: set it up once, and it stops when they reply, book or opt out." },
     mail: { title: "Mail", desc: "Everything your email campaigns sent and got back: replies, sent emails and the do-not-email list." },
     inbound_forms: { title: "Forms", desc: "Build a web form, share its link, and every answer with a working email becomes a lead in the list you choose." },
@@ -386,7 +397,7 @@ export default function LeadGenerationPlugin({
         
         <PluginHeader assistant={false} nav={nav} slot={view === "find_leads" && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
           accountBar={accountBar ? cloneElement(accountBar, { wallet: !isLocked || view === "subscription" ? "leadgen" : null, app: "Leads", onOpenPlan: () => setView("subscription") }) : null}>
-          {!isLocked && !embedViews && view !== "assistant" ? <AssistantButton open={assistantOpen} onClick={() => setAssistantOpen((v) => !v)} /> : null}
+          {!isLocked && !embedViews && !managerOnly && view !== "assistant" ? <AssistantButton open={assistantOpen} onClick={() => setAssistantOpen((v) => !v)} /> : null}
           {(view === "lists" || view === "saved_companies" || view === "saved_people") && (
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm phone-gone" title="Type in one company yourself" onClick={() => setShowAddModal(true)}>
               <Plus size={14} /> Add one company
@@ -458,7 +469,8 @@ export default function LeadGenerationPlugin({
           {view === "mail" && <MailView operator={operator} outreach={outreach} start={inboxStart} onOpenMailboxes={() => setView("mailboxes")} key={inboxStart ? `${inboxStart.sub}${inboxStart.mailboxId || ""}` : "mail"} />}
 
           {view === "mailboxes" && <MailboxesView outreach={outreach} onViewSent={(id) => { setInboxStart({ sub: "sent", mailboxId: id }); setView("mail"); }} />}
-          {view === "territory" && <TerritoryView isAdmin={isAdminOperator(operator)} toast={showToast} />}
+          {view === "territory" && !managerOnly && <TerritoryView isAdmin={isAdminOperator(operator)} toast={showToast} />}
+          {view === "team" && showTeam && <TeamActivity toast={showToast} />}
           {view === "inbound_forms" && <InboundFormsView toast={showToast} onOpenLead={async (id) => { await Promise.all([store.reload(), listsStore.reload()]); setWantedLead(id); setView("saved_companies"); }} />}
           {view === "import_match" && !embedViews && canUseRecords(operator) && <ImportMatchView operator={operator} toast={showToast} onReviewCount={setReviewWaiting} />}
           {view === "changes" && !embedViews && canUseRecords(operator) && <MonthlyChangesView toast={showToast} />}
@@ -469,7 +481,7 @@ export default function LeadGenerationPlugin({
           {view === "data_access" && showDataAccess && <DataAccess />}
           {view === "administration" && showDataAccess && <AdministrationView operator={operator} />}
 
-          {(!KNOWN_VIEWS.includes(view) || ((view === "data_access" || view === "administration") && !showDataAccess)) && (
+          {(!KNOWN_VIEWS.includes(view) || ((view === "data_access" || view === "administration") && !showDataAccess) || (view === "team" && !showTeam)) && (
             <div role="alert" style={{ padding: "48px 16px", display: "grid", gap: 10, justifyItems: "start", maxWidth: 520 }}>
               <h2 style={{ margin: 0, fontSize: 20 }}>Page not found</h2>
               <p style={{ margin: 0, color: "#4B5260" }}>There is no page at this address. It may have moved, or the link may be mistyped.</p>
@@ -483,7 +495,7 @@ export default function LeadGenerationPlugin({
 
       </div>
 
-      {!isLocked && !embedViews && view !== "assistant" ? (
+      {!isLocked && !embedViews && !managerOnly && view !== "assistant" ? (
         <AssistantPanel webOff={access.limited} workspace={() => ({ screen: workflowsOpenNow() ? WORKFLOWS_HEADER[0] : (viewTitles[view]?.title || "") })} open={assistantOpen} onClose={() => setAssistantOpen(false)} onGo={goTo} store={store} onImport={goImport} onExpand={() => { setAssistantOpen(false); setView("assistant"); }}
           lists={listsStore.lists.map((l) => ({ id: l.id, name: l.name, count: (l.ids || []).length }))}
           onOpenList={openList} onCampaign={startJourney} onOpenJourney={openJourney} onOpenCompany={openCompany} seed={assistantSeed}

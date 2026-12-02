@@ -36,6 +36,9 @@ SECTION_KEYS = [s[0] for s in SECTIONS]
 # The starter role that used to be called "Operator". Old labels on a person still point at it.
 DEFAULT_ROLE = "Membership advisor"
 LEGACY_ROLE_NAMES = {"operator": DEFAULT_ROLE}
+# Plan 17 (workstream D): sees the activity and lists of the advisors they manage (operator_data_scope.manager_id), and changes nothing.
+# Leads "view" means every POST, PUT, PATCH and DELETE under /territory is refused by the path rule below; the territory routes check again.
+REGIONAL_MANAGER = "Regional manager"
 
 SYSTEM_ROLES: Dict[str, Dict] = {
     "Admin": {
@@ -61,6 +64,11 @@ SYSTEM_ROLES: Dict[str, Dict] = {
             "connections": VIEW, "team": NONE,
         },
     },
+    REGIONAL_MANAGER: {
+        "is_admin": False,
+        "description": "Sees their advisors' activity and lists. View only.",
+        "levels": {**{k: NONE for k in SECTION_KEYS}, "leadgen": VIEW},
+    },
     "Viewer": {
         "is_admin": False,
         "description": "Can look but not change anything.",
@@ -71,6 +79,16 @@ SYSTEM_ROLES: Dict[str, Dict] = {
         },
     },
 }
+
+
+def is_regional_manager(role_name: Optional[str]) -> bool:
+    return str(role_name or "").strip().lower() == REGIONAL_MANAGER.lower()
+
+
+def only_regional_manager(role_names: Iterable[str], is_admin: bool = False) -> bool:
+    """True for a person whose every role is Regional manager: they land on Team activity and see no Find Leads, Lists or My territory actions."""
+    names = [n for n in role_names if str(n or "").strip()]
+    return not is_admin and bool(names) and all(is_regional_manager(n) for n in names)
 
 
 def rank(level: Optional[str]) -> int:
@@ -122,6 +140,7 @@ _PATH_RULES: List[Tuple[re.Pattern, Optional[str]]] = [
     (re.compile(r"^/org/activity$"), "team"),  # admin activity history: Users & roles (the handler also requires an admin)
     (re.compile(r"^/inbound(/|$)"), "leadgen"),
     (re.compile(r"^/territory(/|$)"), "leadgen"),  # My territory: reading needs Leads View, recording a permission, visit or do-not-contact needs Full
+    (re.compile(r"^/team/activity(\.csv)?$"), "leadgen"),  # Team activity (plan 17, D3): reading only; the handler allows admins and regional managers
     (re.compile(r"^/human-calls(/|$)"), "calling"),
     (re.compile(r"^/voice/call-permissions(/|$)"), "calling"),
     (re.compile(r"^/jobs(/|$)"), None),  # filtered inside by what the organisation has bought

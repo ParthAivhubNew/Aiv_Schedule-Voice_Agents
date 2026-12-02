@@ -1,7 +1,8 @@
 """An admin sets what each person in their organisation can see and do with company data.
 
 GET /org/data-access                          the areas the organisation can use, its roles, and every user with their areas and switches
-PUT /org/data-access/{operator_id}            change one person's areas (districts), export and Google switches, or their one non-admin role
+PUT /org/data-access/{operator_id}            change one person's areas (districts), export and Google switches, their one non-admin role, or
+                                              their regional manager (manager_id: someone with the Regional manager role; "" for none)
 GET /org/data-access/{operator_id}/preview    how many companies that person can reach, counted through the same search path they use
 
 Admins only, checked in each handler. Never crosses organisations (an id from another organisation is 404). Admins are never narrowed.
@@ -36,6 +37,11 @@ class AccessPatch(BaseModel):
     allow_export: Optional[bool] = None
     allow_google: Optional[bool] = None
     role_id: Optional[str] = None
+    manager_id: Optional[str] = None  # "" clears it
+
+
+NOT_A_MANAGER = "Choose someone with the Regional manager role."
+NOT_OWN_MANAGER = "Someone can't be their own regional manager."
 
 
 def _admin(request: Request) -> Dict[str, Any]:
@@ -68,7 +74,15 @@ def _user(op: Operator, roles: List[Role], scope: Optional[OperatorDataScope]) -
     return {"id": op.id, "name": op.name, "username": op.username, "email": op.email or "", "is_admin": any(r.is_admin and r.is_active is not False for r in roles),
             "active": op.is_active is not False, "roles": [{"id": r.id, "name": r.name} for r in roles],
             "districts": list(scope.districts or []) if scope else [], "allow_export": scope.allow_export is not False if scope else True,
-            "allow_google": scope.allow_google is not False if scope else True}
+            "allow_google": scope.allow_google is not False if scope else True, "manager_id": (scope.manager_id or "") if scope else ""}
+
+
+def _managers(ops: List[Operator], by_op: Dict[str, List[Role]]) -> List[Dict[str, str]]:
+    """The people an admin can pick as someone's regional manager: active, holding an active Regional manager role."""
+    from app.core.permissions import is_regional_manager
+
+    return [{"id": o.id, "name": o.name or o.username or ""} for o in ops if o.is_active is not False
+            and any(is_regional_manager(r.name) and r.is_active is not False for r in by_op.get(o.id, []))]
 
 
 async def _scope_row(db: AsyncSession, operator_id: str, org_id: str) -> Optional[OperatorDataScope]:
@@ -84,7 +98,7 @@ async def overview(request: Request, db: AsyncSession = Depends(get_db)) -> Dict
     by_op = await _roles_by_operator(db, org)
     scopes = {s.operator_id: s for s in (await db.execute(select(OperatorDataScope).where(OperatorDataScope.org_id == org))).scalars().all()}
     return {"districts_allowed": await _lock(db, org), "any_district": True, "roles": [{"id": r.id, "name": r.name, "is_admin": bool(r.is_admin), "is_active": r.is_active is not False} for r in roles],
-            "users": [_user(o, by_op.get(o.id, []), scopes.get(o.id)) for o in ops]}
+            "users": [_user(o, by_op.get(o.id, []), scopes.get(o.id)) for o in ops], "managers": _managers(ops, by_op)}
 
 
 @router.put("/{operator_id}")
@@ -110,9 +124,21 @@ async def change(operator_id: str, body: AccessPatch, request: Request, db: Asyn
             raise HTTPException(status_code=404, detail="That role isn't in your organisation.")
         if new_role.is_admin:
             raise HTTPException(status_code=400, detail="To make someone an admin, use Users & roles.")
+    manager_id: Optional[str] = None
+    if body.manager_id is not None:
+        manager_id = str(body.manager_id or "").strip()
+        if manager_id == op.id:
+            raise HTTPException(status_code=400, detail=NOT_OWN_MANAGER)
+        if manager_id:
+            boss = (await db.execute(select(Operator).where(Operator.id == manager_id, Operator.org_id == org))).scalars().first()
+            if boss is None:
+                raise HTTPException(status_code=404, detail="That user isn't in your organisation.")
+            if not _managers([boss], await _roles_by_operator(db, org)):
+                raise HTTPException(status_code=400, detail=NOT_A_MANAGER)
     row = await _scope_row(db, op.id, org)
     old = {"districts": list(row.districts or []) if row else [], "allow_export": row.allow_export is not False if row else True,
            "allow_google": row.allow_google is not False if row else True, "roles": [r.name for r in roles]}
+    old_manager = (row.manager_id or "") if row else ""
     if row is None:
         row = OperatorDataScope(operator_id=op.id, org_id=org, districts=[], allow_export=True, allow_google=True)
         db.add(row)
@@ -122,6 +148,8 @@ async def change(operator_id: str, body: AccessPatch, request: Request, db: Asyn
         row.allow_export = bool(body.allow_export)
     if body.allow_google is not None:
         row.allow_google = bool(body.allow_google)
+    if manager_id is not None:
+        row.manager_id = manager_id or None
     row.updated_by = ctx.get("operator_id") or ""
     from datetime import datetime
 
@@ -134,6 +162,8 @@ async def change(operator_id: str, body: AccessPatch, request: Request, db: Asyn
     await db.flush()
     new = {"districts": list(row.districts or []), "allow_export": row.allow_export is not False, "allow_google": row.allow_google is not False,
            "roles": [new_role.name] if new_role is not None else old["roles"]}
+    if old_manager or row.manager_id:  # only on the record when someone has a regional manager
+        old["manager_id"], new["manager_id"] = old_manager, row.manager_id or ""
     if old != new:
         await audit.record(db, "access.updated", target=op.id, detail={"user": op.username, "name": op.name, "old": old, "new": new},
                            actor_id=ctx.get("operator_id") or "", actor_name=str(ctx.get("name") or ctx.get("username") or ""))
