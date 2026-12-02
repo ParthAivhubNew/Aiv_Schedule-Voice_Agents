@@ -82,8 +82,8 @@ async def test_an_advisor_sees_their_districts_without_members_and_the_tiles_mat
     async with client(w["t1"]) as c:
         out = await page(c)
         assert names(out) == ["Alpha Ltd", "Gee Ltd", "Sam the Sole Trader"]  # BN2, the member list and the Salesforce match are left out
-        assert out["counts"] == {"all": 3, "call": 1, "email": 1, "visit": 2}
-        for tile in ("all", "call", "email", "visit"):
+        assert out["counts"] == {"all": 3, "call": 1, "email": 1, "visit": 2, "follow_up": 0}
+        for tile in ("all", "call", "email", "visit", "follow_up"):
             assert (await page(c, tile=tile))["total"] == out["counts"][tile]
         rows = {r["name"]: r for r in out["rows"]}
         assert rows["Sam the Sole Trader"]["channels"]["email"]["state"] == "ask"
@@ -122,7 +122,8 @@ async def test_a_permission_is_a_new_row_each_time_and_is_audited(db):
     w = await world(db)
     async with client(w["t1"]) as c:
         r = await c.post("/api/territory/business/b2/permissions", json={"channel": "email", "method": "visit", "person_name": "Sam",
-                                                                         "wording": "Happy to get emails about membership."})
+                                                                         "wording": "Happy to get emails about membership.",
+                                                                         "email": "sam@samsplumbing.co.uk"})
         assert r.status_code == 200, r.text
         out = r.json()
         assert out["channels"]["email"]["state"] == "yes" and out["email"] == "sam@samsplumbing.co.uk"
@@ -156,7 +157,7 @@ async def test_a_logged_visit_shows_on_the_row(db):
     w = await world(db)
     async with client(w["t1"]) as c:
         assert (await c.post("/api/territory/business/b2/activities", json={"kind": "dance"})).status_code == 400
-        r = await c.post("/api/territory/business/b2/activities", json={"kind": "visit", "note": "Left a leaflet"})
+        r = await c.post("/api/territory/business/b2/activities", json={"kind": "visit", "outcome": "no_answer", "note": "Left a leaflet"})
         assert r.status_code == 200 and r.json()["activities"][0]["kind"] == "visit"
         row = next(x for x in (await page(c))["rows"] if x["id"] == "b2")
         assert row["last"]["kind"] == "visit" and row["last"]["by_name"] == "Tone"
@@ -316,3 +317,341 @@ async def test_new_in_your_areas_lists_new_companies_and_new_directors_newest_fi
     assert facts["b1"].incorporated_on == today - timedelta(days=10)
     assert facts["b4"].new_director_on == (today - timedelta(days=5)).isoformat()
     assert facts["b2"].new_director_on == ""  # the only recent one resigned
+
+
+# -- plan 17, C1: what came of each contact, and the lead status -----------------------------------------------------------
+async def log(c, biz, **body):
+    return await c.post(f"/api/territory/business/{biz}/activities", json=body)
+
+
+async def row_of(c, biz):
+    return next(x for x in (await page(c))["rows"] if x["id"] == biz)
+
+
+@pytest.mark.parametrize("outcome,status", [("interested", "Interested"), ("not_now", "Not now"), ("joined", "Joined FSB"),
+                                            ("do_not_contact", "Do not contact"), ("ceased_trading", "Ended"), ("no_answer", "Contacted")])
+async def test_each_outcome_sets_the_lead_status(db, outcome, status):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        assert (await row_of(c, "b1"))["status"]["label"] == "New"
+        r = await log(c, "b1", kind="visit", outcome=outcome, spoke_to="owner")
+        assert r.status_code == 200, r.text
+        assert r.json()["status"]["label"] == status and r.json()["saved"]["outcome"] == outcome
+        assert (await row_of(c, "b1"))["status"]["label"] == status
+
+
+async def test_a_later_no_answer_keeps_an_earlier_interest_and_a_letter_or_note_alone(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        assert (await log(c, "b2", kind="note", note="Owner is Sam")).json()["status"]["label"] == "New"  # a note isn't a contact
+        assert (await log(c, "b2", kind="letter")).json()["status"]["label"] == "Contacted"  # one tap, no outcome
+        await log(c, "b2", kind="visit", outcome="interested")
+        out = (await log(c, "b2", kind="visit", outcome="no_answer")).json()
+        assert out["status"]["label"] == "Interested"
+        assert (await row_of(c, "b2"))["last"]["outcome_label"] == "No answer or not in"
+
+
+async def test_asked_not_to_be_contacted_blocks_every_channel_at_once(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        out = (await log(c, "b1", kind="call", outcome="do_not_contact", spoke_to="manager")).json()
+        assert out["dnc"] is True
+        assert all(out["channels"][ch]["reason"] == "Asked not to be contacted" for ch in ("visit", "post", "call", "email"))
+        assert (await page(c))["counts"]["call"] == 0
+
+
+async def test_ceased_trading_is_ended_and_kept_out_of_calls_and_campaigns(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        out = (await log(c, "b1", kind="visit", outcome="ceased_trading")).json()
+        assert out["status"]["code"] == "ended" and out["dnc"] is True
+    with org_scope(ORG):
+        entry = (await db.execute(select(DoNotContact).where(DoNotContact.business_id == "b1"))).scalars().one()
+        assert entry.reason == "Ceased trading" and {"call", "email"} <= set(entry.channels) and entry.phone
+
+
+async def test_a_wrong_number_blocks_calls_to_that_number_only(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        out = (await log(c, "b1", kind="call", outcome="wrong_number")).json()
+        assert out["channels"]["call"]["state"] == "no" and out["channels"]["email"]["state"] == "yes"
+        assert out["dnc"] is False and out["status"]["label"] == "Contacted"
+    with org_scope(ORG):
+        entry = (await db.execute(select(DoNotContact).where(DoNotContact.reason == "Wrong number"))).scalars().one()
+        assert entry.channels == ["call"] and entry.phone and entry.business_id is None
+
+
+async def test_the_outcome_must_fit_the_kind(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        for body in ({"kind": "visit"}, {"kind": "call"}, {"kind": "visit", "outcome": "voicemail"}, {"kind": "visit", "outcome": "wrong_number"},
+                     {"kind": "note", "outcome": "interested"}, {"kind": "call", "outcome": "made_up"},
+                     {"kind": "visit", "outcome": "interested", "spoke_to": "the cat"}, {"kind": "note", "note": "x" * 1001}):
+            r = await log(c, "b1", **body)
+            assert r.status_code == 400, body
+        assert (await log(c, "b1", kind="call", outcome="voicemail")).status_code == 200
+    with org_scope(ORG):
+        assert len((await db.execute(select(BusinessActivity))).scalars().all()) == 1
+
+
+async def test_the_time_it_happened_and_the_follow_up(db):
+    from datetime import timedelta
+
+    w = await world(db)
+    now = datetime.utcnow()
+    async with client(w["t1"]) as c:
+        assert (await log(c, "b1", kind="note", occurred_at=(now + timedelta(hours=2)).isoformat() + "Z")).status_code == 400
+        assert (await log(c, "b1", kind="note", occurred_at=(now - timedelta(days=31)).isoformat() + "Z")).status_code == 400
+        assert (await log(c, "b1", kind="note", follow_up="next year")).status_code == 400
+        assert (await log(c, "b1", kind="note", follow_up=(now - timedelta(days=2)).date().isoformat())).status_code == 400
+        when = (now - timedelta(days=3)).replace(microsecond=0)
+        saved = (await log(c, "b1", kind="visit", outcome="not_now", occurred_at=when.isoformat() + "Z", follow_up="1w")).json()["saved"]
+        assert saved["at"].startswith(when.isoformat()) and saved["follow_up_due"] == (now.date() + timedelta(days=7)).isoformat()
+
+
+async def test_a_replayed_entry_is_saved_once(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        body = {"kind": "visit", "outcome": "interested", "client_id": "act_0123456789abcdef", "created_offline": True}
+        first = (await log(c, "b1", **body)).json()["saved"]
+        again = (await log(c, "b1", **body)).json()["saved"]
+        assert first["id"] == again["id"]
+        assert (await log(c, "b1", **{**body, "client_id": "bad id!"})).status_code == 400
+    with org_scope(ORG):
+        rows = (await db.execute(select(BusinessActivity))).scalars().all()
+        assert len(rows) == 1 and rows[0].created_offline is True
+
+
+async def test_the_panel_offers_the_outcomes_for_each_kind(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        out = (await c.get("/api/territory/business/b1")).json()
+        codes = {k: [o["code"] for o in v] for k, v in out["outcomes"].items()}
+        assert codes["call"] == ["no_answer", "voicemail", "interested", "not_now", "wrong_number", "ceased_trading", "joined", "do_not_contact"]
+        assert "voicemail" not in codes["visit"] and codes["letter"] == [] and codes["note"] == []
+
+
+# -- plan 17, C3: follow-ups ------------------------------------------------------------------------------------------------
+async def test_follow_ups_due_have_their_own_tile_oldest_first_and_close_on_the_next_entry(db):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        await log(c, "b1", kind="visit", outcome="not_now", follow_up="3d")
+        await log(c, "b2", kind="note", note="Ring back", follow_up="1w")
+        await log(c, "b4", kind="note", note="Not due yet", follow_up="2w")
+        out = await page(c)
+        assert out["counts"]["follow_up"] == 0  # nothing is due today yet
+        # Move the first two into the past: b2 became due before b1.
+        with org_scope(ORG):
+            today = datetime.utcnow().date()
+            await db.execute(update(BusinessActivity).where(BusinessActivity.business_id == "b1").values(follow_up_due=today))
+            await db.execute(update(BusinessActivity).where(BusinessActivity.business_id == "b2").values(follow_up_due=today - timedelta(days=2)))
+            await db.commit()
+        T.forget()
+        due = await page(c, tile="follow_up")
+        assert [r["id"] for r in due["rows"]] == ["b2", "b1"] and due["counts"]["follow_up"] == 2 == due["total"]
+        assert due["rows"][0]["follow_up_due"] == (today - timedelta(days=2)).isoformat()
+        # Another advisor's follow-ups aren't theirs to do.
+    async with client(w["adm"]) as c:
+        assert (await page(c, **{"for": w["u2"].id}))["counts"]["follow_up"] == 0
+    async with client(w["t1"]) as c:
+        await log(c, "b2", kind="letter")
+        after = await page(c, tile="follow_up")
+        assert [r["id"] for r in after["rows"]] == ["b1"]
+    with org_scope(ORG):
+        old = (await db.execute(select(BusinessActivity).where(BusinessActivity.business_id == "b2", BusinessActivity.kind == "note"))).scalars().one()
+        assert old.follow_up_done_at is not None
+
+
+# -- plan 17, C4: contacted recently by another advisor ----------------------------------------------------------------------
+async def test_another_advisor_sees_a_recent_contact_for_thirty_days(db):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    w = await world(db)
+    with org_scope(ORG):
+        await db.execute(update(OperatorDataScope).where(OperatorDataScope.operator_id == w["u2"].id).values(districts=["BN1", "BN2"]))
+        await db.commit()
+    T.forget()
+    async with client(w["t1"]) as c:
+        await log(c, "b1", kind="call", outcome="no_answer")
+        await log(c, "b2", kind="note", note="A note isn't a contact")
+        assert (await row_of(c, "b1"))["recent_other"] is None  # their own call
+    async with client(w["t2"]) as c:
+        rows = {r["id"]: r for r in (await page(c))["rows"]}
+        assert rows["b1"]["recent_other"]["by_name"] == "Tone" and rows["b1"]["recent_other"]["kind"] == "call"
+        assert rows["b2"]["recent_other"] is None
+        assert (await c.get("/api/territory/business/b1")).json()["recent_other"]["kind"] == "call"
+    with org_scope(ORG):
+        await db.execute(update(BusinessActivity).values(occurred_at=datetime.utcnow() - timedelta(days=31)))
+        await db.commit()
+    T.forget()
+    async with client(w["t2"]) as c:
+        assert (await row_of(c, "b1"))["recent_other"] is None
+
+
+# -- plan 17, C5: the email address a sole trader gives ----------------------------------------------------------------------
+async def test_the_address_a_sole_trader_gives_becomes_their_email_here(db):
+    from app.models.models import LeadAccount
+
+    w = await world(db)
+    await db.execute(text("UPDATE business_records SET email = '' WHERE id = 'b2'"))
+    await db.commit()
+    with org_scope(ORG):
+        db.add(LeadAccount(id="la_b2", name="Sam the Sole Trader", business_record_id="b2", email=""))
+        await db.commit()
+    async with client(w["t1"]) as c:
+        before = (await c.get("/api/territory/business/b2")).json()
+        assert before["channels"]["email"] == {"state": "no", "reason": "No email address yet", "action": "record_permission"}
+        body = {"channel": "email", "method": "visit", "wording": "Yes, email me."}
+        assert (await c.post("/api/territory/business/b2/permissions", json=body)).status_code == 400  # the address is needed
+        out = (await c.post("/api/territory/business/b2/permissions", json={**body, "email": "Sam@Example.co.uk"})).json()
+        assert out["channels"]["email"]["state"] == "yes" and out["email"] == "sam@example.co.uk"
+        assert out["email_source"] == "From the business itself"
+        assert out["permissions"][0]["email"] == "sam@example.co.uk"
+        assert next(r for r in (await page(c))["rows"] if r["id"] == "b2")["channels"]["email"]["state"] == "yes"
+        # A withdrawal stops it, and the address goes on the suppression list.
+        out = (await c.post("/api/territory/business/b2/permissions", json={"channel": "email", "granted": False, "method": "call"})).json()
+        assert out["channels"]["email"]["state"] == "no" and out["email"] == ""
+    with org_scope(ORG):
+        acc = (await db.execute(select(LeadAccount).where(LeadAccount.id == "la_b2"))).scalars().one()
+        assert acc.email == "sam@example.co.uk" and acc.field_sources["email"] == "business"
+    from app.models.models import EmailSuppression
+
+    assert "sam@example.co.uk" in {e.lower() for e in (await db.execute(select(EmailSuppression.email))).scalars().all()}
+
+
+async def test_they_said_yes_to_email_on_the_outcome_sheet(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        bad = await log(c, "b2", kind="visit", outcome="interested", email_permission={"granted": True, "email": "nope"})
+        assert bad.status_code == 400 and "email address" in bad.json()["detail"]
+        out = (await log(c, "b2", kind="visit", outcome="interested", email_permission={"granted": True, "email": "sam@samsplumbing.co.uk"})).json()
+        assert out["channels"]["email"]["state"] == "yes"
+        assert out["permissions"][0]["method"] == "visit" and "Test Org" in out["permissions"][0]["wording"]
+
+
+# -- plan 17, C6: a call against the rules is kept and flagged (D3) ----------------------------------------------------------
+async def test_a_call_to_a_tps_number_is_kept_flagged_and_shown_to_admins(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        r = await log(c, "b2", kind="call", outcome="interested", spoke_to="owner")  # Sam is a sole trader on TPS
+        assert r.status_code == 200, r.text
+        assert r.json()["saved"]["flag"] == "Number is on TPS"
+        assert r.json()["message"] == "Logged. This number is on TPS, so your administrator will see this call."
+        ok = (await log(c, "b1", kind="call", outcome="interested")).json()  # a company, number clear: allowed
+        assert ok["saved"]["flag"] == "" and ok["message"] == "Logged."
+        # A "do not contact" outcome blocks calls only after the call: the call itself was allowed.
+        assert (await log(c, "b1", kind="call", outcome="do_not_contact")).json()["saved"]["flag"] == ""
+        mine = await page(c)
+        assert "flagged" not in mine["counts"]  # advisors don't get the administrators' filter
+        assert (await page(c, tile="flagged"))["tile"] == "all"
+    async with client(w["adm"]) as c:
+        out = await page(c, **{"for": w["u1"].id})
+        assert out["counts"]["flagged"] == 1
+        assert [r["id"] for r in (await page(c, tile="flagged", **{"for": w["u1"].id}))["rows"]] == ["b2"]
+    with org_scope(ORG):
+        assert "activity.flagged" in set((await db.execute(select(AuditLog.action))).scalars().all())
+        assert len((await db.execute(select(BusinessActivity))).scalars().all()) == 3  # nothing refused
+
+
+# -- plan 17, C7: edit or delete your own entry within 24 hours ---------------------------------------------------------------
+async def test_an_advisor_edits_or_deletes_only_their_own_entry_within_a_day_and_the_old_version_stays(db):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from app.models.models import BusinessActivityVersion
+
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        saved = (await log(c, "b1", kind="visit", outcome="not_now", note="Busy")).json()["saved"]
+        other = (await log(c, "b4", kind="note", note="Gone by tomorrow")).json()["saved"]
+        panel = (await c.get("/api/territory/business/b1")).json()
+        assert panel["activities"][0]["can_edit"] is True
+        r = await c.patch(f"/api/territory/activities/{saved['id']}", json={"outcome": "interested", "note": "Come back Tuesday"})
+        assert r.status_code == 200, r.text
+        assert r.json()["status"]["label"] == "Interested" and r.json()["saved"]["edited"] is True
+        assert (await c.patch(f"/api/territory/activities/{saved['id']}", json={"outcome": "voicemail"})).status_code == 400  # not for a visit
+    async with client(w["adm"]) as c:  # D1 covers creating only: nobody else may change an advisor's entry
+        assert (await c.patch(f"/api/territory/activities/{saved['id']}", json={"note": "x"})).status_code == 403
+        assert (await c.delete(f"/api/territory/activities/{saved['id']}")).status_code == 403
+    async with client(w["t2"]) as c:
+        assert (await c.delete(f"/api/territory/activities/{saved['id']}")).status_code == 403
+    with org_scope(ORG):
+        old = (await db.execute(select(BusinessActivityVersion))).scalars().one()
+        assert old.activity_id == saved["id"] and old.old["outcome"] == "not_now" and old.old["note"] == "Busy"
+        await db.execute(update(BusinessActivity).where(BusinessActivity.id == other["id"]).values(at=datetime.utcnow() - timedelta(hours=25)))
+        await db.commit()
+    async with client(w["t1"]) as c:
+        assert (await c.patch(f"/api/territory/activities/{other['id']}", json={"note": "late"})).status_code == 403  # more than 24 hours
+        r = await c.delete(f"/api/territory/activities/{saved['id']}")
+        assert r.status_code == 200 and r.json()["status"]["label"] == "New" and r.json()["activities"] == []
+        assert (await row_of(c, "b1"))["last"] is None
+        assert (await c.patch(f"/api/territory/activities/{saved['id']}", json={"note": "x"})).status_code == 404
+    with org_scope(ORG):
+        kept = (await db.execute(select(BusinessActivity).where(BusinessActivity.id == saved["id"]))).scalars().one()
+        assert kept.deleted_at is not None and kept.note == "Come back Tuesday"  # hidden, never removed
+        assert {"activity.edited", "activity.deleted"} <= set((await db.execute(select(AuditLog.action))).scalars().all())
+
+
+def test_the_versions_table_is_row_level_secured():
+    assert "business_activity_versions" in TENANT_TABLES
+
+
+# -- plan 17, C8: the soft opt-in ---------------------------------------------------------------------------------------------
+async def test_a_soft_opt_in_lets_a_sole_trader_be_emailed_like_a_permission(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        base = {"channel": "email", "method": "soft_opt_in", "email": "sam@samsplumbing.co.uk"}
+        assert (await c.post("/api/territory/business/b2/permissions", json={**base, "basis": "friend"})).status_code == 400
+        assert (await c.post("/api/territory/business/b2/permissions", json={**base, "basis": "lapsed_customer"})).status_code == 400  # no date
+        assert (await c.post("/api/territory/business/b2/permissions", json={**base, "channel": "call", "basis": "lapsed_customer",
+                                                                           "basis_on": "2025-06-01"})).status_code == 400  # email only
+        r = await c.post("/api/territory/business/b2/permissions", json={**base, "basis": "lapsed_customer", "basis_on": "2025-06-01"})
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["channels"]["email"]["state"] == "yes" and out["channels"]["email"]["reason"].startswith("Soft opt-in")
+        p = out["permissions"][0]
+        assert p["method"] == "soft_opt_in" and p["basis"] == "lapsed_customer" and p["basis_on"] == "2025-06-01"
+        assert "Past (lapsed) customer since 2025-06-01" in p["wording"]
+        assert out["channels"]["call"]["reason"] == "Number is on TPS"  # never a call permission
+
+
+# -- plan 17, C9: the advisor's own CSV ---------------------------------------------------------------------------------------
+async def test_an_advisor_exports_only_their_own_activity_and_only_with_export_on(db):
+    import csv
+    import io
+
+    from sqlalchemy import update
+
+    w = await world(db)
+    with org_scope(ORG):
+        await db.execute(update(OperatorDataScope).where(OperatorDataScope.operator_id == w["u2"].id).values(districts=["BN1", "BN2"]))
+        await db.commit()
+    T.forget()
+    async with client(w["t1"]) as c:
+        await log(c, "b1", kind="visit", outcome="interested", spoke_to="owner", note="=HYPERLINK(1)", follow_up="1w")
+        await log(c, "b2", kind="letter")
+    async with client(w["t2"]) as c:
+        await log(c, "b1", kind="call", outcome="no_answer")
+    async with client(w["t1"]) as c:
+        r = await c.get("/api/territory/activities.csv")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+        rows = list(csv.reader(io.StringIO(r.text)))
+        assert rows[0] == T.CSV_COLUMNS and len(rows) == 3  # their visit and letter; not the other advisor's call
+        visit = rows[1]
+        assert visit[1:6] == ["Alpha Ltd", "01234561", "Visit", "Spoke: interested", "The owner"]
+        assert visit[6] == "'=HYPERLINK(1)" and visit[8] == "no"  # never run as a formula
+        assert (await c.get("/api/territory/activities.csv", params={"from": "2030-01-02", "to": "2030-01-01"})).status_code == 400
+        old = await c.get("/api/territory/activities.csv", params={"from": "2020-01-01", "to": "2020-01-31"})
+        assert len(list(csv.reader(io.StringIO(old.text)))) == 1
+    with org_scope(ORG):
+        await db.execute(update(OperatorDataScope).where(OperatorDataScope.operator_id == w["u1"].id).values(allow_export=False))
+        await db.commit()
+    async with client(w["t1"]) as c:
+        assert (await c.get("/api/territory/activities.csv")).status_code == 403

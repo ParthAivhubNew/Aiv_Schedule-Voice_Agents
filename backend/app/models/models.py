@@ -1783,6 +1783,9 @@ class ContactPermission(Base):
     by_id = Column(String, default="")
     by_name = Column(String, default="")
     at = Column(DateTime, default=datetime.utcnow, index=True)
+    email = Column(String, default="")  # the address an email permission covers (plan 17, C5): the business's own data, so it may be exported
+    basis = Column(String, default="")  # soft opt-in only (C8): existing_customer | lapsed_customer | similar_enquiry
+    basis_on = Column(Date, nullable=True)  # soft opt-in only: when they became a customer, lapsed, or enquired
 
 
 class TerritorySnapshot(Base):
@@ -1837,16 +1840,43 @@ class TerritoryFact(Base):
 
 
 class BusinessActivity(Base):
-    """A visit, call or letter an advisor logged against a business, so two advisors (or two channels) don't contact it twice."""
+    """A visit, call, letter or note an advisor logged against a business, so two advisors (or two channels) don't contact it twice, with what
+    came of it (plan 17, C1). The business's lead status is worked out from the newest one with an outcome; it is never stored. A row is never
+    removed: an edit copies the old one to business_activity_versions first, and a delete only sets deleted_at."""
     __tablename__ = "business_activities"
+    __table_args__ = (Index("uq_business_activities_org_client", "org_id", "client_id", unique=True),)  # a replayed offline save lands once
     org_id = Column(String, index=True, server_default=FetchedValue())
     id = Column(String, primary_key=True, default=lambda: f"act_{uuid.uuid4().hex[:16]}")
     business_id = Column(String, nullable=False, index=True)
-    kind = Column(String, nullable=False)  # visit | call | letter | email
+    kind = Column(String, nullable=False)  # visit | call | letter | note (email: older rows)
     note = Column(Text, default="")
     by_id = Column(String, default="")
     by_name = Column(String, default="")
-    at = Column(DateTime, default=datetime.utcnow, index=True)
+    at = Column(DateTime, default=datetime.utcnow, index=True)  # when it was saved
+    occurred_at = Column(DateTime, nullable=True, index=True)  # when it happened (editable; at most 30 days back); NULL on older rows = `at`
+    spoke_to = Column(String, default="")  # owner | manager | staff | no_one | ""
+    outcome = Column(String, default="")  # territory.OUTCOMES, "" for a letter or a note
+    follow_up_due = Column(Date, nullable=True)
+    follow_up_done_at = Column(DateTime, nullable=True)  # set by a later activity on the business by the same advisor
+    client_id = Column(String, nullable=True)  # made on the phone (act_<uuid>); unique per organisation, so a replay is saved once
+    created_offline = Column(Boolean, default=False)
+    flag = Column(String, default="")  # "" or why the call was against the rules when it was logged (kept, never refused)
+    edited_at = Column(DateTime, nullable=True)
+    deleted_at = Column(DateTime, nullable=True)  # hidden from lists and counts; the row stays
+    salesforce_task_id = Column(String, default="")
+    sync_status = Column(String, default="")
+
+
+class BusinessActivityVersion(Base):
+    """A logged visit, call, letter or note as it was before the advisor who logged it edited it (plan 17, C7: their own, within 24 hours).
+    Never changed; the activity row itself is never removed."""
+    __tablename__ = "business_activity_versions"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    id = Column(String, primary_key=True, default=lambda: f"actv_{uuid.uuid4().hex[:16]}")
+    activity_id = Column(String, nullable=False, index=True)
+    old = Column(JSON, default=dict)  # the fields as they were: occurred_at, spoke_to, outcome, note, follow_up_due
+    replaced_at = Column(DateTime, default=datetime.utcnow)
+    by_id = Column(String, default="")
 
 
 class ConnectionRules(Base):

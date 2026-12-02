@@ -24,14 +24,15 @@ import copy
 import hashlib
 import json
 import logging
+import re
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import and_, delete, exists, func, insert, literal_column, or_, select, text, update
 
-from app.models.models import (BusinessActivity, BusinessRecord, ContactPermission, DoNotContact, EmailSuppression, FsbImportRow,
+from app.models.models import (BusinessActivity, BusinessActivityVersion, BusinessRecord, ContactPermission, DoNotContact, EmailSuppression, FsbImportRow,
                                Operator, OperatorDataScope, PhoneScreening, PlatformOptOut, SuppressedCompany, TerritoryFact,
                                TerritorySnapshot)
 from app.services import contact_rules as CR
@@ -62,6 +63,46 @@ NO_TERRITORY = "No territory is set for you yet. Ask your administrator to add y
 PICK_PERSON = "Choose an advisor to see their territory."
 NOT_IN_TERRITORY = "This business is not in this territory."
 TOO_BIG = "This territory has more businesses than one page can work through. The first {n:,} are shown. Ask your administrator to split it."
+
+# -- what came of a contact (plan 17, C1; the owner's list, D2) ------------------------------------------------------------
+KINDS = ("visit", "call", "letter", "note")
+OUTCOMES: Dict[str, Tuple[str, Tuple[str, ...]]] = {  # code: (the words shown, the kinds it may follow). A letter or a note has none.
+    "no_answer": ("No answer or not in", ("visit", "call")),
+    "voicemail": ("Left voicemail", ("call",)),
+    "interested": ("Spoke: interested", ("visit", "call")),
+    "not_now": ("Spoke: not now", ("visit", "call")),
+    "wrong_number": ("Wrong number", ("call",)),
+    "ceased_trading": ("Ceased trading", ("visit", "call")),
+    "joined": ("Joined FSB", ("visit", "call")),
+    "do_not_contact": ("Asked not to be contacted", ("visit", "call")),
+}
+SPOKE_TO = {"owner": "The owner", "manager": "A manager", "staff": "Staff", "no_one": "No one"}
+# The lead status, worked out from the newest activity whose outcome says one; any other logged contact is "Contacted"; none is "New".
+STATUS_OF = {"interested": "Interested", "not_now": "Not now", "joined": "Joined FSB", "do_not_contact": "Do not contact", "ceased_trading": "Ended"}
+STATUS_CODE = {"interested": "interested", "not_now": "not_now", "joined": "joined", "do_not_contact": "do_not_contact", "ceased_trading": "ended"}
+NEW_STATUS = {"code": "new", "label": "New"}
+CONTACTED = {"code": "contacted", "label": "Contacted"}
+TILES = CR.TILES + ("follow_up", "flagged")  # plan 17: "Follow-ups due" (C3); "Calls to check" (C6, administrators only)
+RECENT_DAYS = 30  # plan 17, C4: "Another advisor called 3 days ago" shows for this long
+FOLLOW_UPS = {"3d": 3, "1w": 7, "2w": 14}
+BACKDATE_DAYS = 30
+NOTE_MAX = 1000
+CLOCK_SLACK = timedelta(minutes=5)  # a phone's clock a little ahead is not "in the future"
+WRONG_NUMBER = "Wrong number"
+CEASED = "Ceased trading"
+
+ASK_KIND = "Log a visit, a call, a letter or a note."
+ASK_OUTCOME = "Choose what happened."
+BAD_OUTCOME = "That outcome doesn't fit a {kind}."
+NO_OUTCOME = "A {kind} has no outcome."
+BAD_SPOKE = "Choose who they spoke to."
+LONG_NOTE = "Keep the note under 1,000 characters."
+BAD_WHEN = "Give the date and time it happened."
+FUTURE = "That time is in the future."
+TOO_OLD = "You can log something up to 30 days back."
+BAD_FOLLOW_UP = "Choose a follow-up: none, 3 days, 1 week, 2 weeks or a date."
+PAST_FOLLOW_UP = "Choose a follow-up date from today on."
+BAD_CLIENT_ID = "The entry's id isn't valid."
 
 
 class TerritoryProblem(Exception):
@@ -469,13 +510,15 @@ async def overlays(db, facts: List[Dict[str, Any]]) -> Dict[str, Any]:
         for r in rows:
             perms.setdefault(r.business_id, []).append(permission_dict(r))
 
-    last: Dict[str, Dict[str, Any]] = {}
+    acts: List[BusinessActivity] = []
     for i in range(0, len(ids), CHUNK):
-        rows = (await db.execute(select(BusinessActivity).where(BusinessActivity.business_id.in_(ids[i:i + CHUNK]))
-                                 .order_by(BusinessActivity.at.desc()))).scalars().all()
-        for r in rows:
-            if r.business_id in id_set and r.business_id not in last:
-                last[r.business_id] = activity_dict(r)
+        acts += [r for r in (await db.execute(select(BusinessActivity).where(BusinessActivity.business_id.in_(ids[i:i + CHUNK]),
+                                                                             BusinessActivity.deleted_at.is_(None)))).scalars().all()
+                 if r.business_id in id_set]
+    folded = fold_activities(acts)
+    given = {i: permission_email(CR.latest_permissions(p)) for i, p in perms.items()}
+    given = {i: e for i, e in given.items() if e}
+    given_blocked = await blocked_emails(db, org, given.values())
 
     out: Dict[str, Dict[str, Any]] = {}
     for f in facts:
@@ -493,24 +536,116 @@ async def overlays(db, facts: List[Dict[str, Any]]) -> Dict[str, Any]:
             dom = em.split("@")[-1] if "@" in em else ""
             dnc |= (by_email.get(em, set()) | by_domain.get(dom, set())) & {"email"}
             email_blocked = em in suppressed or em in opt_emails
-        out[f["id"]] = {"dnc": dnc, "tps": tps_row, "email_blocked": email_blocked,
+        pe = given.get(f["id"], "")
+        if pe:  # C5: the address the business gave with its permission is its email in this organisation
+            dnc |= (by_email.get(pe, set()) | by_domain.get(pe.split("@")[-1], set())) & {"email"}
+            email_blocked = pe in given_blocked
+        out[f["id"]] = {"dnc": dnc, "tps": tps_row, "email_blocked": email_blocked, "given_email": pe,
                         "permissions": CR.latest_permissions(perms.get(f["id"], [])), "history": perms.get(f["id"], []),
-                        "last": last.get(f["id"])}
+                        **folded.get(f["id"], no_activity())}
     return out
 
 
+def permission_email(latest: Dict[str, Dict[str, Any]]) -> str:
+    """The address the newest email permission covers, when it is a grant (plan 17, C5); "" otherwise."""
+    from app.services.optouts import clean_email
+
+    p = (latest or {}).get("email")
+    return clean_email(p.get("email") or "") if p and p.get("granted") else ""
+
+
+async def blocked_emails(db, org: str, emails) -> set:
+    """Which of these addresses unsubscribed, are on this organisation's (or the platform's) suppression list, or opted out everywhere."""
+    from app.services.optouts import blocked as optout_blocked
+
+    es = sorted({e for e in emails if e})
+    if not es:
+        return set()
+    out: set = set()
+    for i in range(0, len(es), CHUNK):
+        rows = (await db.execute(select(EmailSuppression.email).where(func.lower(EmailSuppression.email).in_(es[i:i + CHUNK]),
+                                                                      or_(EmailSuppression.org_id == org, EmailSuppression.org_id.is_(None))))).scalars().all()
+        out.update(str(e).lower() for e in rows)
+    opted, _ = await optout_blocked(db, es, [])
+    return out | set(opted)
+
+
+def with_given_email(f: Dict[str, Any], o: Dict[str, Any]) -> Dict[str, Any]:
+    """The facts with the address the business gave in place of the one on the record, marked "From the business itself"."""
+    if not o.get("given_email"):
+        return f
+    return {**f, "email": o["given_email"], "email_source": "business"}
+
+
 def permission_dict(r: ContactPermission) -> Dict[str, Any]:
-    return {"id": r.id, "channel": r.channel, "granted": bool(r.granted), "method": r.method or "", "wording": r.wording or "",
+    return {"id": r.id, "channel": r.channel, "granted": bool(r.granted), "method": r.method or "", "wording": r.wording or "", "email": r.email or "",
+            "basis": r.basis or "", "basis_on": r.basis_on.isoformat() if r.basis_on else "",
             "wording_version": r.wording_version or "", "person_name": r.person_name or "", "by_name": r.by_name or "",
             "at": r.at.isoformat() + "Z" if r.at else ""}
 
 
+def _iso(d: Any) -> str:
+    return d.isoformat() + "Z" if d else ""
+
+
+def when_of(r: BusinessActivity) -> datetime:
+    """When it happened: the time the advisor gave, or (older rows) when it was saved."""
+    return r.occurred_at or r.at or datetime.min
+
+
 def activity_dict(r: BusinessActivity) -> Dict[str, Any]:
-    return {"id": r.id, "kind": r.kind, "note": r.note or "", "by_name": r.by_name or "", "at": r.at.isoformat() + "Z" if r.at else ""}
+    outcome = r.outcome or ""
+    return {"id": r.id, "kind": r.kind, "note": r.note or "", "by_id": r.by_id or "", "by_name": r.by_name or "", "at": _iso(when_of(r)),
+            "saved_at": _iso(r.at), "outcome": outcome, "outcome_label": OUTCOMES[outcome][0] if outcome in OUTCOMES else "",
+            "spoke_to": r.spoke_to or "", "follow_up_due": r.follow_up_due.isoformat() if r.follow_up_due else "",
+            "follow_up_done": bool(r.follow_up_done_at), "flag": r.flag or "", "edited": bool(r.edited_at)}
+
+
+def lead_status(acts: Sequence[BusinessActivity]) -> Dict[str, str]:
+    """The business's lead status from its activities (newest first, none deleted): the newest outcome that says one (interested, not now,
+    joined, do not contact, ceased trading); otherwise Contacted when a visit, call or letter was logged (a note isn't a contact); else New.
+    A later "No answer" doesn't undo an earlier "Interested"."""
+    contacted = False
+    for a in acts:
+        if a.kind == "note":
+            continue
+        if (a.outcome or "") in STATUS_OF:
+            return {"code": STATUS_CODE[a.outcome], "label": STATUS_OF[a.outcome]}
+        contacted = True
+    return dict(CONTACTED) if contacted else dict(NEW_STATUS)
+
+
+def no_activity() -> Dict[str, Any]:
+    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}, "recent": {}, "flagged_by": set()}
+
+
+def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any]]:
+    """{business_id: {last, status, follow_ups}} from one organisation's activities (deleted ones already left out). `last` is the newest visit,
+    call or letter, for "Visited 3 days ago by Sam"; follow_ups is {advisor id: the day their newest open follow-up is due}; recent is
+    {advisor id: their newest visit, call or letter in the last 30 days}, so another advisor sees it (recent_other)."""
+    since = datetime.utcnow() - timedelta(days=RECENT_DAYS)
+    by_biz: Dict[str, List[BusinessActivity]] = {}
+    for r in sorted(rows, key=when_of, reverse=True):
+        by_biz.setdefault(r.business_id, []).append(r)
+    out: Dict[str, Dict[str, Any]] = {}
+    for biz_id, acts in by_biz.items():
+        last = next((a for a in acts if a.kind != "note"), None)
+        follow_ups: Dict[str, date] = {}
+        for a in acts:
+            if a.follow_up_due and not a.follow_up_done_at and (a.by_id or "") not in follow_ups:
+                follow_ups[a.by_id or ""] = a.follow_up_due
+        recent: Dict[str, Dict[str, Any]] = {}
+        for a in acts:
+            if a.kind != "note" and when_of(a) >= since and (a.by_id or "") not in recent:
+                recent[a.by_id or ""] = {"by_name": a.by_name or "", "kind": a.kind, "at": _iso(when_of(a))}
+        flagged_by = {a.by_id or "" for a in acts if a.kind == "call" and a.flag}
+        out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts), "follow_ups": follow_ups, "recent": recent,
+                       "flagged_by": flagged_by}
+    return out
 
 
 def decide_one(f: Dict[str, Any], o: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    return CR.decide({**f, "dnc": o["dnc"], "tps": o["tps"], "email_blocked": o["email_blocked"], "permissions": o["permissions"]})
+    return CR.decide({**with_given_email(f, o), "dnc": o["dnc"], "tps": o["tps"], "email_blocked": o["email_blocked"], "permissions": o["permissions"]})
 
 
 # -- the list ------------------------------------------------------------------------------------------------------------
@@ -538,11 +673,13 @@ async def _org_state(db) -> Dict[str, Any]:
     perms: Dict[str, List[Dict[str, Any]]] = {}
     for r in (await db.execute(select(ContactPermission))).scalars().all():
         perms.setdefault(r.business_id, []).append(permission_dict(r))
-    last: Dict[str, Dict[str, Any]] = {}
-    for r in (await db.execute(select(BusinessActivity).order_by(BusinessActivity.at.desc()))).scalars().all():
-        if r.business_id not in last:
-            last[r.business_id] = activity_dict(r)
-    return {"biz": by_biz, "phone": by_phone, "email": by_email, "domain": by_domain, "perms": perms, "last": last}
+    folded = fold_activities((await db.execute(select(BusinessActivity).where(BusinessActivity.deleted_at.is_(None)))).scalars().all())
+    given = {i: permission_email(CR.latest_permissions(p)) for i, p in perms.items()}
+    given = {i: e for i, e in given.items() if e}
+    from app.core.tenancy import current_org
+
+    return {"biz": by_biz, "phone": by_phone, "email": by_email, "domain": by_domain, "perms": perms, "acts": folded, "given": given,
+            "given_blocked": await blocked_emails(db, current_org(), given.values())}
 
 
 async def google_offered(db, org: str, person: bool = False) -> bool:
@@ -603,30 +740,46 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
         if r.email_norm:
             dnc |= (state["email"].get(r.email_norm, set()) | state["domain"].get(r.email_domain or "", set())) & {"email"}
         history = state["perms"].get(r.business_id, [])
-        out.append((f, {"dnc": dnc, "tps": tps, "email_blocked": bool(r.suppressed or r.opt_email), "permissions": CR.latest_permissions(history),
-                        "history": history, "last": state["last"].get(r.business_id)}))
+        email_blocked = bool(r.suppressed or r.opt_email)
+        pe = state["given"].get(r.business_id, "")
+        if pe:  # C5: the address the business gave with its permission
+            dnc |= (state["email"].get(pe, set()) | state["domain"].get(pe.split("@")[-1], set())) & {"email"}
+            email_blocked = pe in state["given_blocked"]
+        out.append((f, {"dnc": dnc, "tps": tps, "email_blocked": email_blocked, "given_email": pe, "permissions": CR.latest_permissions(history),
+                        "history": history, **state["acts"].get(r.business_id, no_activity())}))
     return out
 
 
-async def _worked_out(db, org: str, snap_id: str, q: str = "") -> Dict[str, Any]:
+async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", today: Optional[date] = None, checks: bool = False) -> Dict[str, Any]:
     """Every business of the snapshot decided once: its order (those you can act on first, best fit first, do-not-contact last), the tiles it
-    counts in, and the tile counts. Kept for LIST_TTL seconds per snapshot when there is no search; cleared by forget() after any action."""
-    key = (org, snap_id)
+    counts in, and the tile counts. "Follow-ups due" holds the businesses where the territory's owner has an open follow-up due today or
+    earlier, oldest first. Kept for LIST_TTL seconds per snapshot and owner when there is no search; cleared by forget() after any action."""
+    today = today or datetime.utcnow().date()
+    key = (org, f"{snap_id}:{owner}:{today.isoformat()}:{int(checks)}")
     hit = _LISTS.get(key) if not q else None
     if hit and time.monotonic() - hit[0] < LIST_TTL:
         return hit[1]
     decided = []
-    counts = {t: 0 for t in CR.TILES}
+    counts = {t: 0 for t in TILES if checks or t != "flagged"}
     tiles: Dict[str, set] = {}
+    due: Dict[str, date] = {}
     for f, o in await snapshot_rows(db, org, snap_id, q):
         ch = decide_one(f, o)
         ts = set(CR.tile_of(ch))
+        when = (o.get("follow_ups") or {}).get(owner) if owner else None
+        if when and when <= today:
+            ts.add("follow_up")
+            due[f["id"]] = when
+        if checks and owner and owner in (o.get("flagged_by") or ()):
+            ts.add("flagged")
         for t in ts:
             counts[t] += 1
         tiles[f["id"]] = ts
         decided.append((CR.is_dnc(ch), -f["fit_raw"], f["name"].lower(), f["id"]))
     decided.sort()
-    out = {"order": [d[3] for d in decided], "tiles": tiles, "counts": counts}
+    order = [d[3] for d in decided]
+    rank = {i: n for n, i in enumerate(order)}
+    out = {"order": order, "tiles": tiles, "counts": counts, "due_order": sorted(due, key=lambda i: (due[i], rank[i]))}
     if not q:
         if len(_LISTS) >= LIST_MAX:
             _LISTS.pop(min(_LISTS, key=lambda k: _LISTS[k][0]), None)
@@ -681,21 +834,23 @@ async def new_page(db, org: str, districts: Sequence[str], page: int = 1, size: 
     return await new_in_area(db, snap.id, page=page, size=size)
 
 
-async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", q: str = "", page: int = 1, size: int = PAGE) -> Dict[str, Any]:
+async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", q: str = "", page: int = 1, size: int = PAGE,
+                  owner: str = "", viewer: str = "", checks: bool = False) -> Dict[str, Any]:
     """The territory page: tile counts (they always match the list behind them), one page of rows, and whether the territory was cut. While a
     territory's first snapshot is built, `building` is true and there are no rows yet; the page asks again."""
     from app.services import icp as ICP
 
-    tile = tile if tile in CR.TILES else "all"
+    tile = tile if tile in TILES and (checks or tile != "flagged") else "all"
     size = max(1, min(int(size or PAGE), 200))
     page = max(1, int(page or 1))
     s = await snapshot_for(db, org, districts)
     snap = s["snapshot"]
-    base = {"districts": list(districts), "tile": tile, "q": q, "page": page, "size": size, "building": s["building"], "stale": s["stale"]}
+    base = {"districts": list(districts), "tile": tile, "q": q, "page": page, "size": size, "building": s["building"], "stale": s["stale"],
+            **choices()}
     if snap is None:
         return {**base, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [], "built_at": None, "new_in_area": None}
-    worked = await _worked_out(db, org, snap.id, q)
-    order = [i for i in worked["order"] if tile in worked["tiles"][i]]
+    worked = await _worked_out(db, org, snap.id, q, owner=owner, checks=checks)
+    order = worked["due_order"] if tile == "follow_up" else [i for i in worked["order"] if tile in worked["tiles"][i]]
     page_ids = order[(page - 1) * size: page * size]
     # The page itself is read fresh, so what is shown is always exact even inside the reuse window.
     fresh = {f["id"]: (f, o) for f, o in await snapshot_rows(db, org, snap.id, ids=page_ids)} if page_ids else {}
@@ -714,13 +869,26 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
     return {**base, "counts": counts, "total": len(rows), "capped": bool(snap.capped), "notice": TOO_BIG.format(n=CAP) if snap.capped else "",
             "fit_on": bool(ctx), "built_at": snap.built_at.isoformat() + "Z" if snap.built_at else None,
             "new_in_area": await new_in_area(db, snap.id) if page == 1 else None,
-            "rows": [row_view(f, ch, o, fits.get(f["id"])) for f, ch, o in chunk]}
+            "rows": [row_view(f, ch, o, fits.get(f["id"]), owner=owner, viewer=viewer) for f, ch, o in chunk]}
 
 
-def row_view(f: Dict[str, Any], ch: Dict[str, Dict[str, Any]], o: Dict[str, Any], fit: Optional[float] = None) -> Dict[str, Any]:
+def row_view(f: Dict[str, Any], ch: Dict[str, Dict[str, Any]], o: Dict[str, Any], fit: Optional[float] = None, owner: str = "",
+             viewer: str = "") -> Dict[str, Any]:
     """One row of the list. No phone or email here: the side panel shows them, and only for a channel that is allowed."""
     return {"id": f["id"], "name": f["name"], "kind": f["kind"], "type": f["label"], "postcode": f["postcode"], "district": f["district"],
-            "area": f["region"], "fit": fit, "channels": ch, "reason": CR.blocked_line(ch), "dnc": CR.is_dnc(ch), "last": o.get("last")}
+            "area": f["region"], "fit": fit, "channels": ch, "reason": CR.blocked_line(ch), "dnc": CR.is_dnc(ch), "last": o.get("last"),
+            "status": o.get("status") or NEW_STATUS, "follow_up_due": _due_of(o, owner), "recent_other": recent_other(o, viewer)}
+
+
+def recent_other(o: Dict[str, Any], viewer: str) -> Optional[Dict[str, Any]]:
+    """The newest visit, call or letter in the last 30 days by someone other than the person looking, as {by_name, kind, at}, or None."""
+    others = [v for k, v in (o.get("recent") or {}).items() if k != viewer]
+    return max(others, key=lambda v: v["at"]) if others else None
+
+
+def _due_of(o: Dict[str, Any], owner: str) -> str:
+    due = (o.get("follow_ups") or {}).get(owner) if owner else None
+    return due.isoformat() if due else ""
 
 
 # -- one business -------------------------------------------------------------------------------------------------------
@@ -736,10 +904,12 @@ async def guard_business(db, org: str, districts: Sequence[str], business_id: st
 def _label(source: str) -> str:
     from app.services import source_catalog as SC
 
-    return SC.provenance_label(source) or ("From the business itself" if source == "business" else "")
+    if source == "business":  # given by the business itself (a form, or with its permission at the door): the catalogue doesn't know it
+        return "From the business itself"
+    return SC.provenance_label(source) or ""
 
 
-async def detail(db, org: str, districts: Sequence[str], business_id: str) -> Dict[str, Any]:
+async def detail(db, org: str, districts: Sequence[str], business_id: str, viewer: str = "") -> Dict[str, Any]:
     """The side panel: the four channels with their reasons, the phone or email only when that channel is allowed, the permissions and
     activities on record, and where each value came from."""
     from app.services import icp as ICP
@@ -750,13 +920,14 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str) -> Di
     if f["google_phone"] and not await google_offered(db, org, person=True):
         f["google_phone"] = False  # Google is off for this organisation or person: no "Google lists a number", no button that would be refused
     o = (await overlays(db, [f]))[f["id"]]
+    f = with_given_email(f, o)
     ch = decide_one(f, o)
     ctx = await ICP.context(db)
     fit = None
     if ctx:
         fit = ((await ICP.attach_to_cards(db, [{"id": f["id"]}], ctx))[0].get("fit"))
-    acts = (await db.execute(select(BusinessActivity).where(BusinessActivity.business_id == f["id"]).order_by(BusinessActivity.at.desc())
-                             .limit(30))).scalars().all()
+    acts = (await db.execute(select(BusinessActivity).where(BusinessActivity.business_id == f["id"], BusinessActivity.deleted_at.is_(None))
+                             .order_by(func.coalesce(BusinessActivity.occurred_at, BusinessActivity.at).desc()).limit(30))).scalars().all()
     dnc_row = (await db.execute(select(DoNotContact).where(DoNotContact.business_id == f["id"]).order_by(DoNotContact.at.desc()).limit(1))).scalars().first()
     register = [s.get("source_id") for s in (biz.sources or []) if isinstance(s, dict)]
     where_from = []
@@ -771,7 +942,7 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str) -> Di
     return {
         "id": f["id"], "name": f["name"], "type": f["label"], "kind": f["kind"], "registration_number": f["registration_number"],
         "postcode": f["postcode"], "address": biz.address or "", "area": f["region"], "fit": fit,
-        "channels": ch, "dnc": CR.is_dnc(ch),
+        "channels": ch, "dnc": CR.is_dnc(ch), "status": o.get("status") or NEW_STATUS, "recent_other": recent_other(o, viewer),
         "dnc_entry": {"reason": dnc_row.reason or "", "by": dnc_row.name or "", "at": dnc_row.at.isoformat() + "Z" if dnc_row.at else ""} if dnc_row else None,
         # Only for a channel that is allowed now (the build note): no number to dial, no address to write to, otherwise.
         "phone": f["phone"] if ch["call"]["state"] == CR.YES else "",
@@ -781,17 +952,30 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str) -> Di
         "google": {"available": bool(f["google_phone"]) and ch["call"]["state"] == CR.GOOGLE},
         "tps": {k: o["tps"].get(k) for k in ("status", "ctps", "fresh", "checked_at")} if f["phone"] else None,
         "permissions": sorted(o["history"], key=lambda p: p["at"], reverse=True),
-        "activities": [activity_dict(a) for a in acts],
+        "activities": [{**activity_dict(a), "can_edit": can_edit(a, viewer)} for a in acts],
         "where_from": where_from,
         "wording": {c: CR.default_wording(c) for c in ("email", "call")}, "wording_version": CR.WORDING_VERSION,
+        **choices(),
     }
 
 
 # -- actions ------------------------------------------------------------------------------------------------------------
+NEED_EMAIL = "Give the email address they said yes for."
+
+
+def clean_given_email(value: Any) -> str:
+    from app.services.optouts import clean_email
+
+    em = clean_email(str(value or "").strip())
+    return em if re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", em) else ""
+
+
 async def record_permission(db, biz: BusinessRecord, *, channel: str, granted: bool, method: str, wording: str, person_name: str,
-                            by_id: str, by_name: str) -> ContactPermission:
-    """A new permission row (a withdrawal is a new row too). It is mirrored where email campaigns already look: a saved company for this
-    business gets the consent basis, and a withdrawn email address goes on the suppression list."""
+                            by_id: str, by_name: str, email: str = "", basis: str = "", basis_on: Any = None) -> ContactPermission:
+    """A new permission row (a withdrawal is a new row too). An email permission that is granted names the address it covers (plan 17, C5):
+    that address becomes the business's email in this organisation, "From the business itself", and may be exported or sent to Salesforce
+    (it is the business's own data). It is mirrored where email campaigns already look: a saved company for this business gets the consent
+    basis and the address, and a withdrawn email address goes on the suppression list."""
     import uuid
 
     from app.models.models import LeadAccount
@@ -801,50 +985,365 @@ async def record_permission(db, biz: BusinessRecord, *, channel: str, granted: b
         raise TerritoryProblem(400, "Permission is for email or phone.")
     if method not in CR.METHODS:
         raise TerritoryProblem(400, "Say how they gave it: on a visit, on a call or on a form.")
+    soft_on = None
+    if method == "soft_opt_in":  # C8: email only, with its basis and date; the basis is the words kept
+        if channel != "email" or not granted:
+            raise TerritoryProblem(400, "The soft opt-in is for email only.")
+        if basis not in CR.SOFT_BASES:
+            raise TerritoryProblem(400, "Say why the soft opt-in applies: an existing or past customer, or an enquiry about a similar service.")
+        soft_on = _iso_day(basis_on)
+        if soft_on is None or soft_on > datetime.utcnow().date():
+            raise TerritoryProblem(400, "Give the date they became a customer, lapsed or enquired.")
+        wording = wording or f"{CR.SOFT_BASES[basis]} since {soft_on.isoformat()}. Every email offers an opt-out."
     words = CR.clean_wording(wording)
     if granted and not words:
         raise TerritoryProblem(400, "Write down the words they agreed to.")
+    address = clean_given_email(email) if channel == "email" else ""
+    if channel == "email" and granted and not address:
+        raise TerritoryProblem(400, NEED_EMAIL)
+    earlier = ""
+    if channel == "email" and not granted:  # the address the last grant covered stops being emailed too
+        last = (await db.execute(select(ContactPermission.email).where(ContactPermission.business_id == biz.id, ContactPermission.channel == "email",
+                                                                       ContactPermission.granted.is_(True), ContactPermission.email != "")
+                                 .order_by(ContactPermission.at.desc()).limit(1))).scalar()
+        earlier = last or ""
     row = ContactPermission(id=f"perm_{uuid.uuid4().hex[:16]}", business_id=biz.id, channel=channel, granted=bool(granted), method=method,
                             wording=words, wording_version=CR.WORDING_VERSION if granted else "", person_name=CR.clean_wording(person_name, 200),
-                            by_id=by_id, by_name=by_name, at=datetime.utcnow())
+                            by_id=by_id, by_name=by_name, at=datetime.utcnow(), email=address if granted else "",
+                            basis=basis if soft_on else "", basis_on=soft_on)
     db.add(row)
     if channel == "email":
         accounts = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id))).scalars().all()
         for acc in accounts:
             if granted:
                 acc.consent_basis = "opted_in"
+                acc.email = address
+                acc.field_sources = {**(acc.field_sources if isinstance(acc.field_sources, dict) else {}), "email": "business"}
             elif acc.consent_basis == "opted_in":
                 acc.consent_basis = ""
         if not granted:
-            f = facts_of(biz)
-            if f["email"]:
+            for addr in dict.fromkeys(a for a in (facts_of(biz)["email"], earlier) if a):
                 try:
                     from app.core.tenancy import current_org
                     from app.services.email_dispatcher import suppress
 
-                    await suppress(db, current_org(), f["email"], "unsubscribe", "territory_withdrawal")
+                    await suppress(db, current_org(), addr, "unsubscribe", "territory_withdrawal")
                 except Exception as err:  # the withdrawal itself is saved; the mirror is a convenience
                     logger.warning(f"[territory] suppression mirror failed: {type(err).__name__}")
     await audit.record(db, "permission.recorded" if granted else "permission.withdrawn", target=biz.id,
-                       detail={"channel": channel, "method": method, "business": biz.name, "version": row.wording_version},
+                       detail={"channel": channel, "method": method, "business": biz.name, "version": row.wording_version, "basis": row.basis or ""},
                        actor_id=by_id, actor_name=by_name)
     await db.flush()
     return row
 
 
-async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: str, by_name: str) -> BusinessActivity:
+def outcome_options() -> Dict[str, List[Dict[str, str]]]:
+    """The outcomes the sheet offers for each kind, in the owner's order: the screen never keeps its own copy."""
+    return {k: [{"code": c, "label": lab} for c, (lab, kinds) in OUTCOMES.items() if k in kinds] for k in KINDS}
+
+
+def choices() -> Dict[str, Any]:
+    """What the outcome sheet offers, sent with the list and the panel."""
+    return {"outcomes": outcome_options(), "spoke_to_options": [{"code": k, "label": v} for k, v in SPOKE_TO.items()]}
+
+
+def _naive_utc(d: datetime) -> datetime:
+    return d.astimezone(timezone.utc).replace(tzinfo=None) if d.tzinfo else d
+
+
+def parse_when(value: Any, now: datetime) -> datetime:
+    """When it happened: now when not given; otherwise an ISO time, not in the future, at most 30 days back."""
+    if value in (None, ""):
+        return now
+    if isinstance(value, datetime):
+        when = value
+    else:
+        try:
+            when = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        except ValueError:
+            raise TerritoryProblem(400, BAD_WHEN)
+    when = _naive_utc(when)
+    if when > now + CLOCK_SLACK:
+        raise TerritoryProblem(400, FUTURE)
+    if when < now - timedelta(days=BACKDATE_DAYS):
+        raise TerritoryProblem(400, TOO_OLD)
+    return min(when, now)
+
+
+def follow_up_date(value: Any, today: date) -> Optional[date]:
+    """none | 3d | 1w | 2w | YYYY-MM-DD -> the day it is due (None for none). A date must be today or later, within a year."""
+    v = str(value or "").strip().lower()
+    if v in ("", "none"):
+        return None
+    if v in FOLLOW_UPS:
+        return today + timedelta(days=FOLLOW_UPS[v])
+    try:
+        due = datetime.strptime(v, "%Y-%m-%d").date()
+    except ValueError:
+        raise TerritoryProblem(400, BAD_FOLLOW_UP)
+    if due < today or due > today + timedelta(days=366):
+        raise TerritoryProblem(400, PAST_FOLLOW_UP)
+    return due
+
+
+def check_entry(kind: str, outcome: str, spoke_to: str, note: str) -> None:
+    """The sheet's rules, on the server: a visit or a call needs an outcome that fits it; a letter or a note has none."""
+    if kind not in KINDS:
+        raise TerritoryProblem(400, ASK_KIND)
+    if kind in ("visit", "call"):
+        if not outcome:
+            raise TerritoryProblem(400, ASK_OUTCOME)
+        if outcome not in OUTCOMES or kind not in OUTCOMES[outcome][1]:
+            raise TerritoryProblem(400, BAD_OUTCOME.format(kind=kind))
+        if spoke_to and spoke_to not in SPOKE_TO:
+            raise TerritoryProblem(400, BAD_SPOKE)
+    elif outcome:
+        raise TerritoryProblem(400, NO_OUTCOME.format(kind=kind))
+    if len(str(note or "").strip()) > NOTE_MAX:
+        raise TerritoryProblem(400, LONG_NOTE)
+
+
+_CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: str, by_name: str, outcome: str = "", spoke_to: str = "",
+                       occurred_at: Any = None, follow_up: Any = "", client_id: str = "", created_offline: bool = False,
+                       now: Optional[datetime] = None, email_permission: Optional[Dict[str, Any]] = None,
+                       default_wording: str = "") -> BusinessActivity:
+    """Log a visit, call, letter or note with what came of it. A replay of an entry already saved (same client_id in this organisation)
+    returns the saved row and changes nothing. "Asked not to be contacted" and "Ceased trading" put the business on do-not-contact on every
+    channel; "Wrong number" blocks that number for calls only."""
     import uuid
 
     from app.services import audit
 
-    if kind not in ("visit", "call", "letter"):
-        raise TerritoryProblem(400, "Log a visit, a call or a letter.")
-    row = BusinessActivity(id=f"act_{uuid.uuid4().hex[:16]}", business_id=biz.id, kind=kind, note=CR.clean_wording(note, 2000),
-                           by_id=by_id, by_name=by_name, at=datetime.utcnow())
+    outcome, spoke_to, client_id = str(outcome or "").strip(), str(spoke_to or "").strip(), str(client_id or "").strip()
+    check_entry(kind, outcome, spoke_to, note)
+    said_yes = bool(email_permission and email_permission.get("granted", True))
+    if said_yes and not clean_given_email(email_permission.get("email")):
+        raise TerritoryProblem(400, NEED_EMAIL)
+    if client_id:
+        if not _CLIENT_ID.match(client_id):
+            raise TerritoryProblem(400, BAD_CLIENT_ID)
+        same = (await db.execute(select(BusinessActivity).where(BusinessActivity.client_id == client_id))).scalars().first()
+        if same is not None:
+            return same
+    now = now or datetime.utcnow()
+    when = parse_when(occurred_at, now)
+    flag = await call_flag(db, biz) if kind == "call" else ""
+    # C3: anything new this advisor logs on the business closes their open follow-ups on it (the new entry's own follow-up stays open).
+    await db.execute(update(BusinessActivity).where(BusinessActivity.business_id == biz.id, BusinessActivity.by_id == by_id,
+                                                    BusinessActivity.follow_up_due.isnot(None), BusinessActivity.follow_up_done_at.is_(None))
+                     .values(follow_up_done_at=now))
+    row = BusinessActivity(id=f"act_{uuid.uuid4().hex[:16]}", business_id=biz.id, kind=kind, note=CR.clean_wording(note, NOTE_MAX),
+                           by_id=by_id, by_name=by_name, at=now, occurred_at=when, outcome=outcome,
+                           spoke_to=spoke_to if kind in ("visit", "call") else "", follow_up_due=follow_up_date(follow_up, now.date()),
+                           client_id=client_id or None, created_offline=bool(created_offline), flag=flag)
     db.add(row)
-    await audit.record(db, "activity.logged", target=biz.id, detail={"kind": kind, "business": biz.name}, actor_id=by_id, actor_name=by_name)
+    if flag:  # D3: a call that happened is never refused; it is kept and the administrators see it
+        await audit.record(db, "activity.flagged", target=biz.id, detail={"kind": kind, "why": flag, "business": biz.name}, actor_id=by_id,
+                           actor_name=by_name)
+    await audit.record(db, "activity.logged", target=biz.id, detail={"kind": kind, "outcome": outcome, "business": biz.name},
+                       actor_id=by_id, actor_name=by_name)
+    if outcome == "do_not_contact":
+        await mark_dnc(db, biz, reason=CR.DNC, by_id=by_id, by_name=by_name)
+    elif outcome == "ceased_trading":
+        await mark_dnc(db, biz, reason=CEASED, by_id=by_id, by_name=by_name)
+    elif outcome == "wrong_number":
+        await block_wrong_number(db, biz, by_id=by_id, by_name=by_name)
+    if said_yes and outcome not in ("do_not_contact", "ceased_trading"):  # C5: "They said yes to email", with the address they gave
+        await record_permission(db, biz, channel="email", granted=True, method=kind if kind in CR.METHODS else "form",
+                                wording=email_permission.get("wording") or default_wording, person_name=email_permission.get("person_name") or "",
+                                email=email_permission.get("email") or "", by_id=by_id, by_name=by_name)
     await db.flush()
     return row
+
+
+EDIT_HOURS = 24
+NOT_YOURS = "You can only change your own entries, within 24 hours of saving them."
+NO_ENTRY = "That entry isn't there."
+
+
+async def own_entry(db, activity_id: str, me: str, now: Optional[datetime] = None) -> BusinessActivity:
+    """The entry, when the person asking logged it less than 24 hours ago and it isn't deleted. Anyone else, administrators included, is
+    refused: the note says nobody else may change what an advisor recorded (D1 covers creating only)."""
+    row = (await db.execute(select(BusinessActivity).where(BusinessActivity.id == activity_id))).scalars().first()
+    if row is None or row.deleted_at is not None:
+        raise TerritoryProblem(404, NO_ENTRY)
+    now = now or datetime.utcnow()
+    if not me or (row.by_id or "") != me or not row.at or row.at <= now - timedelta(hours=EDIT_HOURS):
+        raise TerritoryProblem(403, NOT_YOURS)
+    return row
+
+
+def can_edit(r: BusinessActivity, me: str, now: Optional[datetime] = None) -> bool:
+    now = now or datetime.utcnow()
+    return bool(me) and (r.by_id or "") == me and r.deleted_at is None and bool(r.at) and r.at > now - timedelta(hours=EDIT_HOURS)
+
+
+def _snapshot_of(r: BusinessActivity) -> Dict[str, Any]:
+    return {"occurred_at": _iso(r.occurred_at), "spoke_to": r.spoke_to or "", "outcome": r.outcome or "", "note": r.note or "",
+            "follow_up_due": r.follow_up_due.isoformat() if r.follow_up_due else "", "edited_at": _iso(r.edited_at)}
+
+
+_UNSET = object()
+
+
+async def edit_activity(db, activity_id: str, *, me: str, by_name: str, outcome: Any = _UNSET, spoke_to: Any = _UNSET, occurred_at: Any = _UNSET,
+                        note: Any = _UNSET, follow_up: Any = _UNSET, now: Optional[datetime] = None) -> BusinessActivity:
+    """Change your own entry within 24 hours. The old version is copied to business_activity_versions first. A changed outcome that blocks
+    contact ("Asked not to be contacted", "Ceased trading", "Wrong number") takes effect as it would on a new entry; a flag stays (the call
+    happened when it happened)."""
+    from app.services import audit
+
+    now = now or datetime.utcnow()
+    row = await own_entry(db, activity_id, me, now)
+    new_outcome = row.outcome or "" if outcome is _UNSET else str(outcome or "").strip()
+    new_spoke = row.spoke_to or "" if spoke_to is _UNSET else str(spoke_to or "").strip()
+    new_note = row.note or "" if note is _UNSET else str(note or "")
+    check_entry(row.kind, new_outcome, new_spoke, new_note)
+    new_when = when_of(row) if occurred_at is _UNSET or occurred_at in (None, "") else parse_when(occurred_at, now)
+    if new_when < now - timedelta(days=BACKDATE_DAYS):
+        raise TerritoryProblem(400, TOO_OLD)
+    if follow_up is _UNSET or (row.follow_up_due and str(follow_up or "") == row.follow_up_due.isoformat()):
+        new_due = row.follow_up_due
+    else:
+        new_due = follow_up_date(follow_up, now.date())
+    db.add(BusinessActivityVersion(activity_id=row.id, old=_snapshot_of(row), replaced_at=now, by_id=me))
+    changed_outcome = new_outcome != (row.outcome or "")
+    row.outcome, row.spoke_to, row.note = new_outcome, new_spoke if row.kind in ("visit", "call") else "", CR.clean_wording(new_note, NOTE_MAX)
+    row.occurred_at, row.edited_at = new_when, now
+    if new_due != row.follow_up_due:
+        row.follow_up_due, row.follow_up_done_at = new_due, None
+    await audit.record(db, "activity.edited", target=row.business_id, detail={"activity": row.id, "outcome": new_outcome}, actor_id=me,
+                       actor_name=by_name)
+    if changed_outcome and new_outcome in ("do_not_contact", "ceased_trading", "wrong_number"):
+        biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == row.business_id))).scalars().first()
+        if biz is not None:
+            if new_outcome == "wrong_number":
+                await block_wrong_number(db, biz, by_id=me, by_name=by_name)
+            else:
+                await mark_dnc(db, biz, reason=CR.DNC if new_outcome == "do_not_contact" else CEASED, by_id=me, by_name=by_name)
+    await db.flush()
+    return row
+
+
+async def delete_activity(db, activity_id: str, *, me: str, by_name: str, now: Optional[datetime] = None) -> BusinessActivity:
+    """Your own entry, within 24 hours: hidden from lists and counts (deleted_at), never removed. A do-not-contact it caused stays: only an
+    administrator lifts one."""
+    from app.services import audit
+
+    now = now or datetime.utcnow()
+    row = await own_entry(db, activity_id, me, now)
+    row.deleted_at = now
+    await audit.record(db, "activity.deleted", target=row.business_id, detail={"activity": row.id, "kind": row.kind, "outcome": row.outcome or ""},
+                       actor_id=me, actor_name=by_name)
+    await db.flush()
+    return row
+
+
+# -- the advisor's own export (plan 17, C9) ------------------------------------------------------------------------------
+CSV_COLUMNS = ["Date", "Business", "Company number", "Type", "Outcome", "Who they spoke to", "Note", "Follow-up", "Email permission"]
+KIND_NAMES = {"visit": "Visit", "call": "Call", "letter": "Letter", "note": "Note", "email": "Email"}
+EXPORT_DAYS = 90  # the period when none is given
+
+
+def export_period(start: Any, end: Any, today: Optional[date] = None) -> Tuple[date, date]:
+    today = today or datetime.utcnow().date()
+    to = _iso_day(end) or today
+    frm = _iso_day(start) or (to - timedelta(days=EXPORT_DAYS))
+    if frm > to:
+        raise TerritoryProblem(400, "The start date is after the end date.")
+    return frm, to
+
+
+async def activities_csv(db, me: str, start: Any = "", end: Any = "") -> str:
+    """The person's own logged visits, calls, letters and notes in the period (deleted ones left out), oldest first. Only the register's name and
+    company number, and what the advisor recorded: no Google value and no licence-restricted field. The email permission column says whether
+    the business's newest email permission here is a grant (its address is the business's own data)."""
+    import csv
+    import io
+
+    from app.services.fsb_import import csv_safe
+
+    frm, to = export_period(start, end)
+    when = func.coalesce(BusinessActivity.occurred_at, BusinessActivity.at)
+    acts = (await db.execute(select(BusinessActivity).where(BusinessActivity.by_id == me, BusinessActivity.deleted_at.is_(None),
+                                                            when >= datetime.combine(frm, datetime.min.time()),
+                                                            when < datetime.combine(to + timedelta(days=1), datetime.min.time()))
+                             .order_by(when))).scalars().all()
+    ids = sorted({a.business_id for a in acts})
+    names: Dict[str, Tuple[str, str]] = {}
+    perms: Dict[str, List[Dict[str, Any]]] = {}
+    for i in range(0, len(ids), CHUNK):
+        part = ids[i:i + CHUNK]
+        for bid, name, number in (await db.execute(select(BusinessRecord.id, BusinessRecord.name, BusinessRecord.registration_number)
+                                                   .where(BusinessRecord.id.in_(part)))).all():
+            names[bid] = (name or "", number or "")
+        for r in (await db.execute(select(ContactPermission).where(ContactPermission.business_id.in_(part)))).scalars().all():
+            perms.setdefault(r.business_id, []).append(permission_dict(r))
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(CSV_COLUMNS)
+    for a in acts:
+        name, number = names.get(a.business_id, ("", ""))
+        email_ok = bool((CR.latest_permissions(perms.get(a.business_id, [])).get("email") or {}).get("granted"))
+        w.writerow([csv_safe(v) for v in (when_of(a).strftime("%Y-%m-%d %H:%M"), name, number, KIND_NAMES.get(a.kind, a.kind),
+                                          OUTCOMES[a.outcome][0] if a.outcome in OUTCOMES else "", SPOKE_TO.get(a.spoke_to or "", ""), a.note or "",
+                                          a.follow_up_due.isoformat() if a.follow_up_due else "", "yes" if email_ok else "no")])
+    return buf.getvalue()
+
+
+async def saved_by_client_id(db, client_id: str) -> Optional[Dict[str, Any]]:
+    if not client_id:
+        return None
+    row = (await db.execute(select(BusinessActivity).where(BusinessActivity.client_id == client_id))).scalars().first()
+    return activity_dict(row) if row else None
+
+
+FLAG_WORDS = {CR.ON_TPS: "This number is on TPS", CR.ON_CTPS: "This number is on CTPS", CR.DNC: "This business asked not to be contacted",
+              CR.CHECK_TPS: "This number hasn't been checked against TPS/CTPS in the last 28 days",
+              CR.NO_PHONE: "We hold no number for this business"}
+
+
+def saved_message(saved: Optional[Dict[str, Any]]) -> str:
+    """The plain line the advisor reads after saving: for a flagged call, why the administrator will see it (plan 17, C6)."""
+    if not saved:
+        return ""
+    if saved.get("flag"):
+        return f"Logged. {FLAG_WORDS.get(saved['flag'], 'This call was against the contact rules')}, so your administrator will see this call."
+    return "Logged."
+
+
+async def call_flag(db, biz: BusinessRecord) -> str:
+    """"" when a call to this business is allowed now; otherwise the reason (TPS, CTPS, do not contact, no fresh check). Worked out before the
+    entry's own outcome is applied. A business whose only number is Google's is not flagged: Google's number is only handed over to dial when
+    the call is allowed, and it is never stored to check again."""
+    f, o = await facts_for(db, biz)
+    call = decide_one(f, o)["call"]
+    if call["state"] in (CR.YES, CR.GOOGLE):
+        return ""
+    return call["reason"][:200]
+
+
+async def block_wrong_number(db, biz: BusinessRecord, *, by_id: str, by_name: str) -> DoNotContact:
+    """The number we hold goes on do-not-contact for calls only. When we hold none (the advisor dialled Google's live number, which is never
+    stored), the business's calls are blocked instead, so the same wrong number isn't offered again."""
+    from app.services import audit
+    from app.services import connections as CONN
+
+    f = facts_of(biz)
+    if f["phone"]:
+        entry = await CONN.add_block(db, phone=f["phone"], name=biz.name, reason=WRONG_NUMBER, source="territory", channels=["call"])
+    else:
+        import uuid
+
+        entry = DoNotContact(id=f"dnc_{uuid.uuid4().hex[:12]}", name=biz.name, reason=WRONG_NUMBER, source="territory", channels=["call"],
+                             business_id=biz.id)
+        db.add(entry)
+    await audit.record(db, "dnc.wrong_number", target=biz.id, detail={"business": biz.name}, actor_id=by_id, actor_name=by_name)
+    await db.flush()
+    return entry
 
 
 async def mark_dnc(db, biz: BusinessRecord, *, reason: str, by_id: str, by_name: str) -> DoNotContact:

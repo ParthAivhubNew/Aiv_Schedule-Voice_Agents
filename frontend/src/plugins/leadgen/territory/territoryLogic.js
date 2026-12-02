@@ -15,12 +15,16 @@ export const TILES = [
   { id: "call", label: "Can call now", tip: "A number that passed TPS/CTPS and nothing blocks a call" },
   { id: "email", label: "Can email now", tip: "A company, or a sole trader or partnership who gave permission" },
   { id: "visit", label: "Visit or post first", tip: "No call or email allowed yet, but a visit or a letter is" },
+  { id: "follow_up", label: "Follow-ups due", tip: "Your follow-ups due today or earlier, oldest first. Logging anything on the business closes it." },
+  { id: "flagged", label: "Calls to check", tip: "Calls logged when the rules said not to call (TPS, CTPS, do not contact, or no recent check). Kept, never refused.", only: true },
 ];
 
-const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber };
+const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber, follow_up: C.amber, flagged: C.dangerInk };
 
+// "Calls to check" only comes in the counts for administrators (plan 17, C6), so it only shows for them.
 export function tileCards(counts) {
-  return TILES.map((t) => ({ ...t, tone: TILE_TONES[t.id], count: Number((counts || {})[t.id] || 0) }));
+  const c = counts || {};
+  return TILES.filter((t) => !t.only || t.id in c).map(({ only: _only, ...t }) => ({ ...t, tone: TILE_TONES[t.id], count: Number(c[t.id] || 0) }));
 }
 
 // The pill for one channel: ✓ green allowed, ? amber ask first, struck-through grey not allowed. Google: read live when opened.
@@ -34,7 +38,7 @@ export function pillOf(channel, answer) {
   return { label, mark: "", state: "no", tone: C.slateLight, bg: "transparent", struck: true, title: `${label}: not allowed. ${reason}` };
 }
 
-export const KIND_WORDS = { visit: "Visited", call: "Called", letter: "Wrote", email: "Emailed" };
+export const KIND_WORDS = { visit: "Visited", call: "Called", letter: "Wrote", email: "Emailed", note: "Note" };
 
 export function ago(iso, now = Date.now()) {
   if (!iso) return "";
@@ -72,7 +76,16 @@ export const METHODS = [
   { id: "visit", label: "On a visit" },
   { id: "call", label: "On a call" },
   { id: "form", label: "On a form" },
+  { id: "soft_opt_in", label: "Soft opt-in", email: true },
 ];
+
+// Plan 17, C8: the soft opt-in, for email only. Recorded with why it applies and since when; every email offers an opt-out.
+export const SOFT_BASES = [
+  { id: "existing_customer", label: "Existing customer" },
+  { id: "lapsed_customer", label: "Past (lapsed) customer" },
+  { id: "similar_enquiry", label: "Asked about a similar service" },
+];
+export const methodsFor = (channel, granted) => METHODS.filter((m) => !m.email || (channel === "email" && granted));
 
 export const PERMISSION_WORDS = { email: "email", call: "phone calls" };
 
@@ -82,6 +95,10 @@ export function permissionLine(p) {
   const who = p.person_name ? ` (${p.person_name})` : "";
   const by = p.by_name ? `, recorded by ${p.by_name}` : "";
   const when = p.at ? ` on ${new Date(p.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
+  if (p.method === "soft_opt_in") {
+    const basis = (SOFT_BASES.find((b) => b.id === p.basis) || {}).label || "";
+    return `Soft opt-in for ${what}${basis ? ` (${basis.toLowerCase()}${p.basis_on ? ` since ${p.basis_on}` : ""})` : ""}${by}${when}`;
+  }
   return `${p.granted ? "Said yes to" : "Withdrew"} ${what}${who}${how ? `, ${how.toLowerCase()}` : ""}${by}${when}`;
 }
 
@@ -134,3 +151,175 @@ export function newPaging(info) {
   const to = Math.min(total, page * size);
   return { from, to, total, page, pages: Math.max(1, Math.ceil(total / size)), prev: page > 1, next: to < total };
 }
+
+// -- Logging what happened (plan 17, C2) -------------------------------------------------------------------------------------------------
+// The outcomes and who-they-spoke-to choices come from the server (the panel's `outcomes`); these helpers hold only the sheet's own rules,
+// which the server checks again.
+export const KIND_WORDS_LOG = { visit: "visit", call: "call", letter: "letter", note: "note" };
+export const NEEDS_OUTCOME = ["visit", "call"];
+export const NOTE_MAX = 1000;
+export const BACKDATE_DAYS = 30;
+export const FOLLOW_UPS = [
+  { id: "none", label: "None" },
+  { id: "3d", label: "3 days" },
+  { id: "1w", label: "1 week" },
+  { id: "2w", label: "2 weeks" },
+  { id: "date", label: "A date" },
+];
+export function outcomeChoices(kind, fromServer) {
+  const list = fromServer && fromServer[kind];
+  return Array.isArray(list) ? list.map((o) => ({ code: o.code, label: o.label })) : [];
+}
+
+// One line of a business's history: "Called 3 days ago by Sam · Spoke: interested · follow up 9 Dec".
+export function historyLine(a, now = Date.now()) {
+  if (!a) return "";
+  const head = a.kind === "note" ? `Note ${ago(a.at, now)}${a.by_name ? ` by ${a.by_name}` : ""}` : lastLine(a, now);
+  const due = a.follow_up_due && !a.follow_up_done ? `follow up ${new Date(`${a.follow_up_due}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : "";
+  return [head, a.outcome_label, due, a.flag ? `To check: ${a.flag}` : ""].filter(Boolean).join(" · ");
+}
+
+// Which of the four buttons a business gets. Call only when the server says a call is allowed now (it then holds a number we may dial, or
+// Google's live number was read in the panel); Visit and Letter unless the business is do-not-contact; Note always. None when read-only.
+export function actionsFor(row, { canEdit = true, liveNumber = "" } = {}) {
+  if (!canEdit || !row) return [];
+  const out = [];
+  const call = row.channels && row.channels.call;
+  if (call && call.state === "yes") out.push("call");
+  else if (liveNumber) out.push("call");
+  if (!row.dnc) out.push("visit", "letter");
+  out.push("note");
+  return out;
+}
+
+// A datetime-local value ("2026-12-02T14:05") for a time, in this browser's own time zone.
+export function localInput(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// The sheet's own check before saving: "" when it may be saved, else the sentence to show.
+export function sheetProblem({ kind, outcome, note, when, now = Date.now(), followUp, followDate, emailYes, email }) {
+  if (NEEDS_OUTCOME.includes(kind) && !outcome) return "Choose what happened.";
+  if (String(note || "").trim().length > NOTE_MAX) return "Keep the note under 1,000 characters.";
+  const t = when ? Date.parse(when) : now;
+  if (Number.isNaN(t)) return "Give the date and time it happened.";
+  if (t > now + 5 * 60000) return "That time is in the future.";
+  if (t < now - BACKDATE_DAYS * 86400000) return "You can log something up to 30 days back.";
+  if (followUp === "date" && !followDate) return "Choose the follow-up date.";
+  if (emailYes && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim())) return "Give the email address they said yes for.";
+  return "";
+}
+
+// The body the server takes (api/territory.py ActivityBody).
+export function activityBody({ kind, outcome, spokeTo, note, when, followUp, followDate, clientId, emailYes, email, wording }) {
+  const body = { kind, note: String(note || "").trim(), follow_up: followUp === "date" ? followDate : followUp || "none" };
+  if (NEEDS_OUTCOME.includes(kind)) { body.outcome = outcome; if (spokeTo) body.spoke_to = spokeTo; }
+  if (emailYes && NEEDS_OUTCOME.includes(kind)) body.email_permission = { granted: true, email: String(email || "").trim(), wording: wording || "" };
+  if (when) body.occurred_at = new Date(when).toISOString();
+  if (clientId) body.client_id = clientId;
+  return body;
+}
+
+// The sheet's starting values when changing an entry already saved (plan 17, C7).
+export function sheetStart(editing, now = Date.now()) {
+  if (!editing) return { when: localInput(now), spokeTo: "", outcome: "", note: "", followUp: "none", followDate: "" };
+  const t = Date.parse(editing.at);
+  return { when: localInput(Number.isNaN(t) ? now : t), spokeTo: editing.spoke_to || "", outcome: editing.outcome || "", note: editing.note || "",
+    followUp: editing.follow_up_due && !editing.follow_up_done ? "date" : "none", followDate: editing.follow_up_done ? "" : editing.follow_up_due || "" };
+}
+
+// What a change sends: the same fields as a new entry, without its id.
+export function editBody(args) {
+  const { kind: _k, client_id: _c, email_permission: _e, ...rest } = activityBody(args);
+  return rest;
+}
+
+// The advisor's export (plan 17, C9): the query for a period, both ends optional (the server takes the last 90 days when none is given).
+export function exportRange(from, to) {
+  const p = new URLSearchParams();
+  if (from) p.set("from", from);
+  if (to) p.set("to", to);
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+export function newClientId() {
+  const c = globalThis.crypto;
+  const hex = c && c.randomUUID ? c.randomUUID().replace(/-/g, "") : `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  return `act_${hex.slice(0, 32)}`;
+}
+
+// The Call button keeps {business_id, name, started_at} in this tab while the dialler is open; on coming back within two hours the outcome
+// sheet opens with the time filled in. Nothing about the call itself is recorded.
+export const PENDING_CALL_KEY = "aivhub_territory_call";
+export const PENDING_CALL_MS = 2 * 3600 * 1000;
+
+export function savePendingCall(store, entry) {
+  try { store.setItem(PENDING_CALL_KEY, JSON.stringify(entry)); } catch { /* the sheet just won't open by itself */ }
+}
+
+export function readPendingCall(store, now = Date.now()) {
+  try {
+    const raw = store.getItem(PENDING_CALL_KEY);
+    if (!raw) return null;
+    const e = JSON.parse(raw);
+    if (!e || !e.business_id || !(now - Number(e.started_at) < PENDING_CALL_MS)) { store.removeItem(PENDING_CALL_KEY); return null; }
+    return e;
+  } catch { return null; }
+}
+
+export function clearPendingCall(store) {
+  try { store.removeItem(PENDING_CALL_KEY); } catch { /* nothing kept */ }
+}
+
+export const telHref = (number) => `tel:${String(number || "").replace(/[^\d+]/g, "")}`;
+
+// "Follow up due 9 Dec" (or "Follow up overdue since 2 Dec") on a row.
+export function dueLine(due, now = Date.now()) {
+  if (!due) return "";
+  const t = Date.parse(`${due}T00:00:00`);
+  if (Number.isNaN(t)) return "";
+  const day = new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const today = new Date(now); today.setHours(0, 0, 0, 0);
+  if (t < today.getTime()) return `Follow-up overdue since ${day}`;
+  if (t === today.getTime()) return "Follow-up due today";
+  return `Follow-up due ${day}`;
+}
+
+// Plan 17, C4: "Another advisor (Sam) called 3 days ago", in amber, so two advisors don't contact the same business twice in a month.
+const RECENT_VERBS = { visit: "visited", call: "called", letter: "wrote", email: "emailed" };
+export function recentLine(r, now = Date.now()) {
+  if (!r) return "";
+  return `Another advisor${r.by_name ? ` (${r.by_name})` : ""} ${RECENT_VERBS[r.kind] || "contacted them"} ${ago(r.at, now)}`;
+}
+
+// Plan 17, C5: the sheet offers "They said yes to email" for a sole trader or partnership whose email is "ask first", or who has no address
+// yet (they give it with their permission). The server's channel answer carries action "record_permission" in exactly those cases.
+export function canTakeEmailYes(business) {
+  if (!business || business.dnc) return false;
+  if (business.kind === "company" || business.kind === "llp") return false;
+  const e = business.channels && business.channels.email;
+  return Boolean(e && e.action === "record_permission");
+}
+
+// The status chip on a row and in the panel.
+const STATUS_TONES = { new: "slate", contacted: "info", interested: "success", not_now: "amber", joined: "success", do_not_contact: "slate", ended: "slate" };
+export function statusChip(status) {
+  const s = status || { code: "new", label: "New" };
+  return { label: s.label || "New", tone: STATUS_TONES[s.code] || "slate" };
+}
+
+// Plan 17, C10: what an advisor is told about what's recorded. FSB approves this wording before go-live (D6): change it here, and only here.
+export const PRIVACY_NOTE = {
+  link: "What's recorded and who sees it",
+  title: "What's recorded and who sees it",
+  lines: [
+    "When you log a visit, call, letter or note, we keep what you entered, your name and the time.",
+    "Your regional manager and your organisation's administrators can see the activity you log.",
+    "We don't track where you are, and calls are never recorded.",
+    "You can see your own figures, and download your own activity.",
+    "You can change or delete an entry of your own for 24 hours after saving it.",
+  ],
+};

@@ -1,20 +1,23 @@
 """My territory: the businesses in an advisor's postcode districts, and what they may do about each one.
 
-GET  /territory                                   tile counts and one page of businesses (?tile=all|call|email|visit &q= &page= &for=)
+GET  /territory                                   tile counts and one page of businesses (?tile=all|call|email|visit|follow_up|flagged &q= &page= &for=)
 GET  /territory/people                            admins: the advisors who have a territory
 GET  /territory/business/{id}                     the side panel: channels with reasons, contact details only for allowed channels
 POST /territory/business/{id}/google              read Google's number live (never stored) and decide the call on it
 POST /territory/business/{id}/check-tps           screen the business's number against TPS/CTPS (paid, like every TPS check)
 POST /territory/business/{id}/permissions         "They said yes: record it" (or a withdrawal, as a new record)
-POST /territory/business/{id}/activities          log a visit, call or letter
+POST /territory/business/{id}/activities          log a visit, call, letter or note with its outcome, who they spoke to and a follow-up
 POST /territory/business/{id}/do-not-contact      mark the whole business do not contact
+GET    /territory/activities.csv                  your own logged activity for a period (?from=&to=), when your export switch is on
+PATCH  /territory/activities/{id}                 change your own entry within 24 hours (the old version is kept)
+DELETE /territory/activities/{id}                 delete your own entry within 24 hours (hidden, never removed)
 
 The path follows the Leads section (core/permissions.py): reading needs View, every POST needs Full. `for` lets an admin work in one advisor's
 territory; everyone else always gets their own. Every decision comes from services/contact_rules.py on the server.
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -59,7 +62,7 @@ async def _business(db, ctx, for_id: str, business_id: str):
 
 
 async def _detail(db, ctx, terr, business_id: str) -> Dict[str, Any]:
-    out = await T.detail(db, ctx["org_id"], terr["districts"], business_id)
+    out = await T.detail(db, ctx["org_id"], terr["districts"], business_id, viewer=str(ctx.get("operator_id") or ""))
     out["wording"] = {c: CR.default_wording(c, await _org_name(db, ctx["org_id"])) for c in ("email", "call")}
     return out
 
@@ -98,7 +101,9 @@ async def new_in_area_page(request: Request, page: int = 1, size: int = T.NEW_PA
 async def listing(request: Request, tile: str = "all", q: str = "", page: int = 1, size: int = T.PAGE, db: AsyncSession = Depends(get_db)):
     ctx = _ctx(request)
     terr = await _territory(db, ctx, request.query_params.get("for", ""))
-    out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size)
+    out = await T.listing(db, ctx["org_id"], terr["districts"], tile=tile, q=q[:100], page=page, size=size, owner=terr["operator_id"],
+                          viewer=str(ctx.get("operator_id") or ""), checks=bool(ctx.get("is_admin")))
+    out["wording"] = {"email": CR.default_wording("email", await _org_name(db, ctx["org_id"]))}  # the sheet's "They said yes to email"
     return {**out, "person": {"id": terr["operator_id"], "name": terr["name"], "own": terr["own"]}}
 
 
@@ -183,6 +188,9 @@ class PermissionBody(BaseModel):
     method: str = "visit"  # visit | call | form
     wording: str = ""
     person_name: str = ""
+    email: str = ""  # the address an email permission covers; required when granted
+    basis: str = ""  # method soft_opt_in only: existing_customer | lapsed_customer | similar_enquiry
+    basis_on: str = ""  # method soft_opt_in only: YYYY-MM-DD
 
 
 @router.post("/business/{business_id}/permissions")
@@ -191,7 +199,7 @@ async def permissions(business_id: str, body: PermissionBody, request: Request, 
     terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
     try:
         await T.record_permission(db, biz, channel=body.channel, granted=body.granted, method=body.method, wording=body.wording,
-                                  person_name=body.person_name, **_who(ctx))
+                                  person_name=body.person_name, email=body.email, basis=body.basis, basis_on=body.basis_on, **_who(ctx))
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
     await db.commit()
@@ -200,21 +208,39 @@ async def permissions(business_id: str, body: PermissionBody, request: Request, 
 
 
 class ActivityBody(BaseModel):
-    kind: str  # visit | call | letter
+    kind: str  # visit | call | letter | note
+    outcome: str = ""  # territory.OUTCOMES; required for a visit or a call, none for a letter or a note
+    spoke_to: str = ""  # owner | manager | staff | no_one
+    occurred_at: str = ""  # ISO time it happened; now when empty; not in the future, at most 30 days back
     note: str = ""
+    follow_up: str = "none"  # none | 3d | 1w | 2w | YYYY-MM-DD
+    client_id: str = ""  # made on the phone: a replay of the same entry is saved once
+    created_offline: bool = False
+    email_permission: Optional[Dict[str, Any]] = None  # {granted: true, wording, email}: "They said yes to email" on the sheet
 
 
 @router.post("/business/{business_id}/activities")
 async def activities(business_id: str, body: ActivityBody, request: Request, db: AsyncSession = Depends(get_db)):
+    from sqlalchemy.exc import IntegrityError
+
     ctx = _ctx(request)
     terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
     try:
-        await T.log_activity(db, biz, kind=body.kind, note=body.note, **_who(ctx))
+        row = await T.log_activity(db, biz, kind=body.kind, outcome=body.outcome, spoke_to=body.spoke_to, occurred_at=body.occurred_at,
+                                   note=body.note, follow_up=body.follow_up, client_id=body.client_id, created_offline=body.created_offline,
+                                   email_permission=body.email_permission,
+                                   default_wording=CR.default_wording("email", await _org_name(db, ctx["org_id"])), **_who(ctx))
+        saved = T.activity_dict(row)
+        await db.commit()
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
-    await db.commit()
+    except IntegrityError:  # the same entry, replayed at the same moment, landed first: that one stands
+        await db.rollback()
+        saved = None
+        saved = await T.saved_by_client_id(db, body.client_id)
     T.forget(ctx["org_id"])  # the list and tile counts follow at once
-    return await _detail(db, ctx, terr, business_id)
+    out = await _detail(db, ctx, terr, business_id)
+    return {**out, "saved": saved, "message": T.saved_message(saved)}
 
 
 class DncBody(BaseModel):
@@ -229,3 +255,69 @@ async def do_not_contact(business_id: str, body: DncBody, request: Request, db: 
     await db.commit()
     T.forget(ctx["org_id"])  # the list and tile counts follow at once
     return await _detail(db, ctx, terr, business_id)
+
+
+@router.get("/activities.csv")
+async def activities_csv(request: Request, db: AsyncSession = Depends(get_db)):
+    """Plan 17, C9: the advisor's own activity only (never anyone else's, whoever asks), and only when their export switch is on."""
+    from app.services import audit
+    from app.services import data_access as DA
+
+    ctx = _ctx(request)
+    await DA.require_export(db)
+    who = _who(ctx)
+    try:
+        body = await T.activities_csv(db, who["by_id"], request.query_params.get("from", ""), request.query_params.get("to", ""))
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+    await audit.record(db, "activity.exported", detail={"from": request.query_params.get("from", ""), "to": request.query_params.get("to", "")},
+                       actor_id=who["by_id"], actor_name=who["by_name"])
+    await db.commit()
+    return Response(body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="my-activity.csv"'})
+
+
+class ActivityEdit(BaseModel):
+    outcome: Optional[str] = None
+    spoke_to: Optional[str] = None
+    occurred_at: Optional[str] = None
+    note: Optional[str] = None
+    follow_up: Optional[str] = None
+
+
+async def _after_change(db, ctx, business_id: str) -> Dict[str, Any]:
+    """The business as it now stands, when it is in the person's own territory; else only the business id."""
+    try:
+        terr = await T.resolve(db, ctx, "")
+        return await _detail(db, ctx, terr, business_id)
+    except (T.TerritoryProblem, ValueError):
+        return {"id": business_id}
+
+
+@router.patch("/activities/{activity_id}")
+async def edit_activity(activity_id: str, body: ActivityEdit, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    who = _who(ctx)
+    given = {k: v for k, v in body.model_dump().items() if v is not None}
+    try:
+        row = await T.edit_activity(db, activity_id, me=who["by_id"], by_name=who["by_name"], **given)
+        saved = T.activity_dict(row)
+        business_id = row.business_id
+        await db.commit()
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+    T.forget(ctx["org_id"])
+    return {**await _after_change(db, ctx, business_id), "saved": saved, "message": "Changed."}
+
+
+@router.delete("/activities/{activity_id}")
+async def delete_activity(activity_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = _ctx(request)
+    who = _who(ctx)
+    try:
+        row = await T.delete_activity(db, activity_id, me=who["by_id"], by_name=who["by_name"])
+        business_id = row.business_id
+        await db.commit()
+    except T.TerritoryProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+    T.forget(ctx["org_id"])
+    return {**await _after_change(db, ctx, business_id), "message": "Deleted."}

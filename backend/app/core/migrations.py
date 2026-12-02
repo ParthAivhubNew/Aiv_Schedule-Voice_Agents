@@ -1539,6 +1539,42 @@ STEPS: List[Tuple[str, Step]] = [
 ]
 
 
+# -- Workstream C (plan 17): advisors recording what they did on My territory ------------------------------------------------------------
+async def _advisor_activity_outcomes(conn: AsyncConnection) -> None:
+    """C1: what came of each logged visit, call, letter or note: when it happened, who they spoke to, the outcome, a follow-up, the phone's own id
+    for offline replays, a flag for a call made against the rules, edits and deletes (the row is never removed), and Salesforce fields for later.
+    Added empty and instant; older rows read occurred_at as `at`."""
+    for col, kind in (("occurred_at", "TIMESTAMP"), ("spoke_to", "VARCHAR DEFAULT ''"), ("outcome", "VARCHAR DEFAULT ''"),
+                      ("follow_up_due", "DATE"), ("follow_up_done_at", "TIMESTAMP"), ("client_id", "VARCHAR"),
+                      ("created_offline", "BOOLEAN DEFAULT FALSE"), ("flag", "VARCHAR DEFAULT ''"), ("edited_at", "TIMESTAMP"),
+                      ("deleted_at", "TIMESTAMP"), ("salesforce_task_id", "VARCHAR DEFAULT ''"), ("sync_status", "VARCHAR DEFAULT ''")):
+        await conn.execute(text(f"ALTER TABLE business_activities ADD COLUMN IF NOT EXISTS {col} {kind}"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_business_activities_occurred_at ON business_activities (occurred_at)"))
+    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_business_activities_org_client ON business_activities (org_id, client_id)"))
+
+
+async def _advisor_soft_opt_in(conn: AsyncConnection) -> None:
+    """C8: a soft opt-in is an email permission recorded with its basis (an existing or lapsed customer, or an enquiry about a similar service)
+    and the date of it."""
+    await conn.execute(text("ALTER TABLE contact_permissions ADD COLUMN IF NOT EXISTS basis VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE contact_permissions ADD COLUMN IF NOT EXISTS basis_on DATE"))
+
+
+# C7's business_activity_versions is a new table: create_all makes it on start and ensure_tenancy secures it (core/tenancy.TENANT_TABLES).
+
+
+async def _advisor_permission_email(conn: AsyncConnection) -> None:
+    """C5: the email address a sole trader gives with their permission, kept on the permission it covers."""
+    await conn.execute(text("ALTER TABLE contact_permissions ADD COLUMN IF NOT EXISTS email VARCHAR DEFAULT ''"))
+
+
+STEPS += [
+    ("2026_12_22_advisor_activity_outcomes", _advisor_activity_outcomes),
+    ("2026_12_23_advisor_permission_email", _advisor_permission_email),
+    ("2026_12_24_advisor_soft_opt_in", _advisor_soft_opt_in),
+]
+
+
 async def run_migrations(conn: AsyncConnection) -> None:
     await conn.execute(text(
         "CREATE TABLE IF NOT EXISTS schema_migrations (id VARCHAR PRIMARY KEY, applied_at TIMESTAMP NOT NULL)"
