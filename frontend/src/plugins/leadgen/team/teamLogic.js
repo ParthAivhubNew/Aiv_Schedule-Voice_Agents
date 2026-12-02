@@ -29,3 +29,62 @@ export function managerChange(fromId, toId, managers) {
   if (!to) return [`Remove ${managerName(from, managers)} as regional manager`];
   return [`Set regional manager to ${managerName(to, managers)}`];
 }
+
+// -- Team activity (D3) ---------------------------------------------------------------------------------------------------------------
+
+export const PERIODS = [
+  { id: "this_week", label: "This week" },
+  { id: "last_week", label: "Last week" },
+  { id: "this_month", label: "This month" },
+  { id: "custom", label: "Your dates" },
+];
+
+// One figure per column, in the order of the table, the tiles and the CSV.
+export const COLUMNS = [
+  { id: "contacted", label: "Businesses contacted", short: "Contacted" },
+  { id: "visits", label: "Visits", short: "Visits" },
+  { id: "calls", label: "Calls", short: "Calls" },
+  { id: "letters", label: "Letters", short: "Letters" },
+  { id: "email_permissions", label: "Email permissions", short: "Email OK" },
+  { id: "interested", label: "Interested", short: "Interested" },
+  { id: "joined", label: "Joined", short: "Joined" },
+  { id: "follow_ups_overdue", label: "Follow-ups overdue", short: "Overdue" },
+  { id: "flagged_calls", label: "Calls to check", short: "To check", title: "Calls logged to a number the rules didn't allow. Kept, and shown here to check." },
+];
+
+export const EMPTY_DATES = "Choose a start and an end date.";
+export const LOAD_ERROR = "Couldn't load team activity. Try again.";
+
+// The query for the API, or null while custom dates are incomplete.
+export function periodQuery(period, from = "", to = "") {
+  if (period !== "custom") return { period };
+  if (!from || !to) return null;
+  return { period, from, to };
+}
+
+export const queryString = (q) => new URLSearchParams(q || {}).toString();
+
+export function headline(data) {
+  if (!data) return "";
+  const who = data.scope === "manager" ? "Your team" : "Everyone with a territory";
+  const n = data.advisors || 0;
+  return `${who} · ${n} ${n === 1 ? "advisor" : "advisors"} · ${data.period?.words || ""}`;
+}
+
+const DAY = 86400000;
+
+// "Today", "Yesterday", "3 days ago" or "Never", counted in whole calendar days.
+export function lastActiveText(iso, now = new Date()) {
+  if (!iso) return "Never";
+  const at = new Date(/[Z+]/.test(iso.slice(19)) ? iso : `${iso}Z`);
+  if (Number.isNaN(at.getTime())) return "Never";
+  const start = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.max(0, Math.round((start(now) - start(at)) / DAY));
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return `${days} days ago`;
+}
+
+export const BADGE_TONES = { champion: "green", support: "amber", on_track: "slate" };
+
+export const csvName = (data) => (data?.period ? `team-activity-${data.period.from}-to-${data.period.to}.csv` : "team-activity.csv");

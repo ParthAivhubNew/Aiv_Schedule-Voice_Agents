@@ -31,6 +31,7 @@ import { CommonAiConfigModal } from "./settings/CommonAiConfigModal";
 import { InstallPrompt } from "./components/InstallPrompt";
 import { navigateHash, onRouteChange, replaceHash, routeHash } from "./utils/route";
 import { isDomMoveError } from "./utils/domGuard";
+import { isRegionalManagerOnly } from "./plugins/leadgen/team/teamLogic";
 
 // Each app's code loads the first time it is opened, so sign-in and Home come up fast on a phone.
 // A release made while this page was open replaces those files: reload once to fetch the new ones.
@@ -358,6 +359,15 @@ function MainApp({ onSignedOut }) {
   // Voice opens on its list the first time only; coming back to it later leaves it where the user was.
   const visitedRef = useRef(visitedPlugins);
   visitedRef.current = visitedPlugins;
+
+  // Someone who is only a regional manager lands on Team activity in Leads, not on Home (plan 17, D1).
+  const managerOnly = isRegionalManagerOnly(operator);
+  useEffect(() => {
+    if (managerOnly && !plugin) {
+      replaceHash("#/leadgen/team");
+      setPlugin("leadgen");
+    }
+  }, [managerOnly, plugin]);
 
   // Track visited plugins so DOM and state are preserved across switches
   useEffect(() => {
