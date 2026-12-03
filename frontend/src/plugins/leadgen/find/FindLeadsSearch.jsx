@@ -88,7 +88,7 @@ const CHAT_CSS = `
 }
 `;
 
-function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, onOpenCompany, onSetIcp, onImport, isAdmin = false }) {
+function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, onOpenCompany, onSetIcp, onImport, isAdmin = false, shown = true }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [applied, setApplied] = useState({});
   const [chips, setChips] = useState([]);
@@ -710,7 +710,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   // On a wide screen the search, Filters and Saved searches sit in the top bar beside the page's name (hub/headSlot), not in a band of their own.
   const headSlot = useHeadSlot();
   const wideHead = useWideHead();
-  const portalTo = (node) => (headSlot && wideHead ? createPortal(node, headSlot) : node);
+  const portalTo = (node) => (headSlot && wideHead ? (shown ? createPortal(node, headSlot) : null) : node); // the page stays mounted when another view is open: then its tools must not stay in the bar
   const more = [
     onImport ? { id: "import", label: "Import a spreadsheet", icon: Upload, title: "Import a spreadsheet of customer records", onClick: onImport } : null,
     { id: "reset", label: "Clear and start again", icon: RotateCcw, title: "Clear every filter, the drawn area and the results", onClick: resetSearch },
@@ -841,7 +841,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   );
 }
 
-export function FindLeadsView({ access, store, listsStore, onGo, incoming, onAskAssistant, importAsk, onOpenCompany, isAdmin = false }) {
+export function FindLeadsView({ access, store, listsStore, onGo, incoming, onAskAssistant, importAsk, onOpenCompany, isAdmin = false, shown = true }) {
   const [sub, setSub] = useState("search");
   useEffect(() => { if (importAsk) setSub("import"); }, [importAsk]);
   return (
@@ -851,7 +851,7 @@ export function FindLeadsView({ access, store, listsStore, onGo, incoming, onAsk
           <ArrowLeft size={14} /> Back to Find Leads
         </button>
       ) : null}
-      <div style={sub === "search" ? { display: "contents" } : { display: "none" }}><FindLeadsSearch access={access} isAdmin={isAdmin} store={store} listsStore={listsStore} incoming={incoming} onAskAssistant={onAskAssistant} onOpenCompany={onOpenCompany} onSetIcp={onGo ? () => onGo("business") : undefined} onImport={() => setSub("import")} /></div>
+      <div style={sub === "search" ? { display: "contents" } : { display: "none" }}><FindLeadsSearch shown={shown} access={access} isAdmin={isAdmin} store={store} listsStore={listsStore} incoming={incoming} onAskAssistant={onAskAssistant} onOpenCompany={onOpenCompany} onSetIcp={onGo ? () => onGo("business") : undefined} onImport={() => setSub("import")} /></div>
       {sub === "import" && <ImportView store={store} onGo={onGo} onAskAi={() => setSub("search")} />}
     </div>
   );

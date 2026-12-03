@@ -27,10 +27,13 @@ export const CSS = `
 .ui-table tr[data-picked="true"] td{background:${C.cobaltSoft}}
 /* The lists table is set like the Find Leads table: small capital headings, compact rows, headings that stay put. */
 .ls-tbl th{padding:7px 12px;height:auto;font-size:11.5px;font-weight:600;color:${C.slate};text-transform:uppercase;letter-spacing:.04em;background:${C.neutralBg};border-bottom:1px solid ${C.border}}
-.ls-tbl td{padding:5px 12px;height:42px;font-size:13px;color:${C.textInk};border-bottom:1px solid ${C.borderLight}}
+.ls-tbl td{padding:3px 12px;height:36px;font-size:13px;color:${C.textInk};border-bottom:1px solid ${C.borderLight}}
 .ls-tbl .lad-th{border-color:transparent;background:transparent;box-shadow:none}
 .ls-tbl .lad-th:hover{background:${C.paperSoft};border-color:var(--ui-line-strong,#BAC3D6)}
 .ls-tbl .lad-th[data-on="true"]{border-color:transparent;color:${C.ink}}
+.ls-src section{padding:10px 14px!important;gap:8px!important}
+.ls-src th{height:28px!important;padding:0 12px!important}
+.ls-src td{height:30px!important;padding:0 12px!important}
 .lad-grp td{background:${C.paperSoft};font:600 12.5px ${FONT_BODY};color:${C.textInk}}
 `;
 
@@ -104,6 +107,7 @@ export function AdminBar({ q, onQ, sort, onSort, group, onGroup, lead = null }) 
           {sort.dir === "asc" ? <ArrowUp size={14} /> : <ArrowDown size={14} />}
         </button>
       </label>
+      <div id="saved-actions-slot" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginLeft: "auto" }} />
     </div>
   );
 }

@@ -19,3 +19,12 @@ export const useWideHead = () => useSyncExternalStore((f) => {
   m?.addEventListener?.("change", f);
   return () => m?.removeEventListener?.("change", f);
 }, wideNow, () => false);
+
+// The Lists / Companies / People tabs are wider than Find Leads' tools, so they go in the bar only on a roomier screen.
+const ROOMY = "(min-width: 1500px)";
+const roomyNow = () => typeof window !== "undefined" && Boolean(window.matchMedia?.(ROOMY).matches);
+export const useRoomyHead = () => useSyncExternalStore((f) => {
+  const m = typeof window !== "undefined" && window.matchMedia ? window.matchMedia(ROOMY) : null;
+  m?.addEventListener?.("change", f);
+  return () => m?.removeEventListener?.("change", f);
+}, roomyNow, () => false);

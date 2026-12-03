@@ -35,12 +35,12 @@ const LIST_PAGE_SIZES = [10, 25, 50, 100];
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
 
-// The action buttons sit on the same row as the Lists / Companies / People tabs. The page puts an empty slot beside the tabs and the buttons
-// are drawn into it; with no slot (the lists view used on its own) they stay where they are.
+// The action buttons sit at the right end of the row with the people dropdown, search and Sort (admins). That row holds an empty slot and the
+// buttons are drawn into it; with no such row (non-admins) they stay in a row of their own.
 export const ACTIONS_SLOT = "saved-actions-slot";
 function ActionsRow({ children }) {
   const [slot, setSlot] = useState(null);
-  useEffect(() => { setSlot(document.getElementById(ACTIONS_SLOT)); }, []);
+  useEffect(() => { const el = document.getElementById(ACTIONS_SLOT); if (el !== slot) setSlot(el); }); // every render: the admin row can appear after the viewer loads
   if (slot) return createPortal(children, slot);
   return <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>{children}</div>;
 }
@@ -426,9 +426,9 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         const who = people.find((p) => p.key === person) || (person === "me" ? people.find((p) => p.me) : null);
         const table = (
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 10 }}>
-          <div className="ui-card" style={{ overflow: "hidden", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+          <div className="ui-card" style={{ overflow: "hidden", flex: "0 1 auto", minHeight: 120, display: "flex", flexDirection: "column" }}>
             {admin ? null : <GridTools id="my-lists" />}
-            <div className="ui-scroll" style={{ overflow: "auto", flex: 1, minHeight: 0 }}>
+            <div className="ui-scroll" style={{ overflow: "auto", flex: "0 1 auto", minHeight: 0 }}>
               <table className="ui-table ls-tbl" style={{ minWidth: admin ? 980 : 820 }}>
                 {head}
                 <tbody>
@@ -446,7 +446,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
             </div>
             {paged.length ? <Pager page={at} size={pageSize} total={paged.length} shown={pageRows.length} onPage={setPage} sizes={LIST_PAGE_SIZES} onSize={setPageSize} unit="Lists" /> : null}
           </div>
-          {(store.accounts || []).length ? <div style={{ flex: "0 0 auto", maxHeight: "30%", overflow: "auto" }}><LeadSourcesCard /></div> : null}
+          {(store.accounts || []).length ? <div className="ls-src" style={{ flex: "0 0 auto" }}><LeadSourcesCard /></div> : null}
           </div>
         );
         const bar = pickedRows.length ? (

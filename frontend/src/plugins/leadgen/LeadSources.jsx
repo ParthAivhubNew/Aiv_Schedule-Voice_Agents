@@ -67,7 +67,7 @@ export function LeadSourcesCard({ initialData = null }) {
         </table>
       </div>
       {creditsLine(data.credits) ? <div style={{ fontSize: 12.5, color: C.slate }}>{creditsLine(data.credits)}</div> : null}
-      <div style={{ display: "grid", gap: 6 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 22px" }}>
         {data.coverage.map((f) => (
           <div key={f.field} style={{ fontSize: 13, lineHeight: 1.45 }}>
             <span style={{ fontWeight: 600, color: C.ink }}>{FIELD[f.field]}: </span>

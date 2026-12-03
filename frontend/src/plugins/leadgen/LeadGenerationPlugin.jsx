@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useHeadSlot, useWideHead } from "../../hub/headSlot";
+import { useHeadSlot, useRoomyHead, useWideHead } from "../../hub/headSlot";
 import { cloneElement, useCallback, useState, useEffect, useRef, useMemo } from "react";
 import { NOTICE_EVENT, notice } from "../../utils/notice";
 import { WRITE_EMAIL_EVENT } from "../../utils/writeEmail";
@@ -119,6 +119,7 @@ export default function LeadGenerationPlugin({
 
   const headSlot = useHeadSlot();
   const wideHead = useWideHead();
+  const roomyHead = useRoomyHead(); // the tabs need more room in the bar than Find Leads' tools
   const [view, setView] = useState(() => {
     if (managerOnly) return "team";
     try {
@@ -431,7 +432,7 @@ export default function LeadGenerationPlugin({
           ) : (
             <>
           {(findOpened || view === "find_leads") && (
-            <div className="fl-host" style={view === "find_leads" ? undefined : { display: "none" }}><FindLeadsView access={access} isAdmin={isAdminOperator(operator)} store={store} listsStore={listsStore} onGo={goTo} incoming={incoming} importAsk={importAsk} onAskAssistant={() => setAssistantOpen(true)} onOpenCompany={openCompany} /></div>
+            <div className="fl-host" style={view === "find_leads" ? undefined : { display: "none" }}><FindLeadsView shown={view === "find_leads"} access={access} isAdmin={isAdminOperator(operator)} store={store} listsStore={listsStore} onGo={goTo} incoming={incoming} importAsk={importAsk} onAskAssistant={() => setAssistantOpen(true)} onOpenCompany={openCompany} /></div>
           )}
 
 
@@ -446,11 +447,10 @@ export default function LeadGenerationPlugin({
             const tabs = (
               <>
                 <SavedTabs view={view} onChange={setView} counts={{ lists: listsStore.lists.length, saved_companies: store.accounts.length, saved_people: savedPeopleCount }} />
-                <div id="saved-actions-slot" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginLeft: "auto", minWidth: 0 }} />
               </>
             );
             // On a wide screen the tabs and their buttons sit in the top bar, so the page starts right under it.
-            if (headSlot && wideHead && !isLocked) return createPortal(<div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", marginLeft: 14, minWidth: 0 }}>{tabs}</div>, headSlot);
+            if (headSlot && wideHead && roomyHead && !isLocked) return createPortal(<div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", marginLeft: 14, minWidth: 0 }}>{tabs}</div>, headSlot);
             return <div style={{ marginBottom: 14, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>{tabs}</div>;
           })()}
 
