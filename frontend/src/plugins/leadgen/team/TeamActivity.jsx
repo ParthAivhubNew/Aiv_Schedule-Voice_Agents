@@ -151,7 +151,7 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
                             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ padding: 0, minHeight: 0, fontWeight: 700, color: C.cobalt, textAlign: "left" }}
                               title={`Open ${r.name}'s list, view only`} onClick={() => onOpen({ id: r.id, name: r.name })}>{r.name}</button>
                           ) : r.name}
-                          <div style={{ ...muted, fontWeight: 400 }}>{(r.districts || []).join(", ") || "No territory"}</div>
+                          <div style={{ ...muted, fontWeight: 400, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={(r.districts || []).join(", ") || undefined}>{(r.districts || []).join(", ") || "No territory"}</div>
                         </th>
                         <td style={{ ...td, textAlign: "left", whiteSpace: "nowrap" }}>{lastActiveText(r.last_active, now)}</td>
                         {COLUMNS.map((c) => <td key={c.id} style={{ ...td, color: c.id === "flagged_calls" && r[c.id] ? C.red : C.textInk }}>{r[c.id] ?? 0}</td>)}
