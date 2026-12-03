@@ -163,8 +163,11 @@ def _shrink(data: bytes, kind: str) -> Tuple[bytes, str]:
 
 def host_of(site: str) -> str:
     """The key a company website is kept under: its host without "www.", lower case. "" when it is not a real address."""
-    parsed = urlparse(site if "://" in str(site) else "https://" + str(site))
-    host = (parsed.hostname or "").lower()
+    try:
+        parsed = urlparse(site if "://" in str(site) else "https://" + str(site))
+        host = (parsed.hostname or "").lower()
+    except ValueError:  # a stray bracket ("http://[abc") is "Invalid IPv6 URL": not an address, and never worth stopping for
+        return ""
     host = host[4:] if host.startswith("www.") else host
     return host if "." in host else ""
 

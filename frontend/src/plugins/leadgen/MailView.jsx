@@ -412,6 +412,8 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
   // A new account was saved: show it here straight away, with its mail, instead of sending the person to another screen.
   const mailboxAdded = async () => { setAdding(false); await Promise.all([loadBoxes(), loadCounts(), loadList()]); outreach?.reloadMailboxes?.(); sync(true); };
 
+  // Until the mailboxes are known the whole page waits, with the ring in the middle of it.
+  if (boxes === null) return <Loader fill label="Loading your mail" />;
   if (boxes && !boxes.length) {
     return (
       <div className="ui-card" style={{ padding: "28px", maxWidth: 720, margin: "24px auto", display: "grid", gap: 12 }}>
@@ -545,7 +547,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
           <SelectAllNotice sel={sel} pageIds={pageIds} total={data.total} capped={data.total_capped} reach={Math.min(data.total, MAIL_SELECT_CAP)}
             unit={["conversation", "conversations"]} busy={selecting} onSelectAll={selectAll} />
           <div style={{ overflowY: "auto", flex: 1, minHeight: 0 }}>
-            {loading || !boxes ? <Loader compact label="Loading" /> : !data.threads.length ? (
+            {loading || !boxes ? <Loader fill label="Loading your mail" /> : !data.threads.length ? (
               <div style={{ ...small, padding: 20, fontSize: 13.5 }}>{query || filter.unread || filter.starred || filter.attachments ? "Nothing matches." : inTrash ? "Trash is empty." : folder === "inbox" ? "Your inbox is empty." : "Nothing here yet."}</div>
             ) : data.threads.map((t) => (
               <div key={t.id} style={{ display: "flex", alignItems: "stretch" }}>

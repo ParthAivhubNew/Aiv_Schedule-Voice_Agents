@@ -116,10 +116,10 @@ export function AdminBar({ q, onQ, sort, onSort, group, onGroup, lead = null }) 
 }
 
 // A column heading that sorts when clicked (admins' table).
-export function SortHead({ label, k, sort, onSort, right = false, title, dirFor = defaultDir }) {
+export function SortHead({ label, k, sort, onSort, right = false, title, dirFor = defaultDir, style }) {
   const on = sort.key === k;
   return (
-    <th style={right ? { textAlign: "right" } : undefined} title={title} aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+    <th style={right ? { ...style, textAlign: "right" } : style} title={title} aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
       <button type="button" className="lad-th" data-on={on} onClick={() => onSort(on ? { key: k, dir: sort.dir === "asc" ? "desc" : "asc" } : { key: k, dir: dirFor(k) })}>
         {label}
         <span className="lad-ar" aria-hidden="true">{on ? (sort.dir === "asc" ? <ArrowUp size={13} /> : <ArrowDown size={13} />) : <ArrowUpDown size={13} />}</span>

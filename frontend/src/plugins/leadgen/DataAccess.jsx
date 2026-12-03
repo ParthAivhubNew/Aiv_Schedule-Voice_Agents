@@ -4,6 +4,7 @@ import { CardsSkeleton } from "../../app/Loader";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { AdminCrown } from "../../components/AdminCrown";
+import { Pager } from "../../components/Pager";
 import { AccessEditor, useAccessDraft } from "./admin/AccessEditor";
 import { accessChanges, confirmTwice, roleSetChanges } from "./admin/confirmChange";
 import { MANAGER_HELP, NO_MANAGER, managerChange, managerName } from "./team/teamLogic";
@@ -16,6 +17,8 @@ const card = { border: `1px solid ${C.border}`, borderRadius: 12, background: C.
 const field = { minHeight: 44, padding: "0 10px", border: `1px solid ${C.border}`, borderRadius: 8, fontFamily: FONT_BODY, fontSize: 14, background: C.surface, maxWidth: "100%" };
 
 export const EMPTY_LINE = "No other users yet. Add people in Users and roles.";
+const PERSON_SIZES = [10, 25, 50]; // people to a page, ten at first
+
 export const HEADING_LINE = "Choose what each person in your organisation can see and do. Admins always see everything.";
 
 // One person's settings. The saved copy comes from the server; the draft is what the screen holds until Save.
@@ -143,7 +146,12 @@ export function DataAccessBody({ data, error, loading, onSaved, initialOpen = ""
   const admins = users.filter((u) => u.is_admin);
   const others = users.filter((u) => !u.is_admin);
   const q = find.trim().toLowerCase();
-  const shown = q ? others.filter((u) => `${u.name} ${u.email || ""} ${u.username || ""}`.toLowerCase().includes(q)) : others;
+  const matches = q ? others.filter((u) => `${u.name} ${u.email || ""} ${u.username || ""}`.toLowerCase().includes(q)) : others;
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(PERSON_SIZES[0]);
+  useEffect(() => { setPage(1); }, [q, size]);
+  const at = Math.min(page, Math.max(1, Math.ceil(matches.length / size)));
+  const shown = matches.slice((at - 1) * size, at * size);
   return (
     <div style={{ display: "grid", gap: 14, width: "100%", minWidth: 0 }}>
       <div>
@@ -170,10 +178,11 @@ export function DataAccessBody({ data, error, loading, onSaved, initialOpen = ""
               <div style={{ ...muted, fontSize: 12, padding: "8px 14px" }}>
                 {others.length} {others.length === 1 ? "person" : "people"}. Click a person to change what they can see.
               </div>
-              {shown.length === 0 ? <div style={{ ...muted, padding: "10px 14px", borderTop: `1px solid ${C.borderLight}` }}>Nobody matches that.</div> : null}
+              {matches.length === 0 ? <div style={{ ...muted, padding: "10px 14px", borderTop: `1px solid ${C.borderLight}` }}>Nobody matches that.</div> : null}
               {shown.map((u) => (
                 <UserRow key={u.id} user={u} roles={data.roles || []} managers={data.managers || []} allowed={data.districts_allowed || []} onSaved={onSaved} open={openId === u.id} onToggle={() => setOpenId(openId === u.id ? "" : u.id)} />
               ))}
+              {matches.length > PERSON_SIZES[0] ? <Pager page={at} size={size} total={matches.length} shown={shown.length} onPage={setPage} sizes={PERSON_SIZES} onSize={setSize} unit="People" /> : null}
             </section>
           ) : null}
         </>

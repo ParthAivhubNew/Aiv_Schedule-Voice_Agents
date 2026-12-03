@@ -8,7 +8,7 @@ import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
 import { saveBlob } from "../importMatchLogic";
-import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, clampNewSize, clampListSize, LIST_SIZES, readListSize, writeListSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
+import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, VIEW_DEFAULT, VIEW_SIZES, LIST_DEFAULT, clampNewSize, clampListSize, LIST_SIZES, readListSize, writeListSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
   savePendingCall, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
@@ -180,7 +180,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const [data, setData] = useState(null);
   const [rows, setRows] = useState([]);
   const [page, setPage] = useState(1);
-  const [size, setSize] = useState(readListSize); // businesses to a page; kept for next time
+  const [size, setSize] = useState(() => readListSize(!!viewFor)); // businesses to a page; kept for next time
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [openId, setOpenId] = useState("");
@@ -315,7 +315,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const pages = Math.max(1, Math.ceil(total / size));
   const from = total ? (page - 1) * size + 1 : 0;
   const to = Math.min(total, page * size);
-  const pickSize = (n) => { const v = clampListSize(n); setSize(v); writeListSize(v); }; // a new size starts again at page 1 (load does)
+  const pickSize = (n) => { const v = clampListSize(n, viewFor ? VIEW_DEFAULT : LIST_DEFAULT); setSize(v); writeListSize(v, !!viewFor); }; // a new size starts again at page 1 (load does)
 
   const picker = (
     <select id="tr-person" aria-label="Whose territory" className="ui-input" style={{ width: 240, maxWidth: "100%", height: 36, marginLeft: barSlot ? 14 : 0 }} value={forId} onChange={(e) => { setForId(e.target.value); setTile("all"); }}>
@@ -326,11 +326,6 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   return (
     <div className={viewFor ? undefined : "tr-fit"} style={viewFor ? { display: "grid", gap: 14, fontFamily: FONT_BODY } : { fontFamily: FONT_BODY }}>
       <style>{css}</style>
-      {viewFor ? (
-        <div role="note" style={{ ...muted, color: C.textInk, border: `1px solid ${C.border}`, borderRadius: 10, padding: "10px 12px", background: C.surface }}>
-          {readOnlyLine(viewFor.name)}
-        </div>
-      ) : null}
       {picking ? (barSlot ? createPortal(picker, barSlot) : picker) : null}
       {picking && people && !people.length ? <div style={muted}>Nobody has a territory yet. Give advisors their postcode districts in Administration.</div> : null}
 
@@ -390,7 +385,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       </div>
       {total > 0 ? (
         <div style={{ flex: "0 0 auto" }}>
-          <Pager page={page} size={size} total={total} shown={rows.length} onPage={load} busy={loading} sizes={withSize(LIST_SIZES, size)} onSize={pickSize} />
+          <Pager page={page} size={size} total={total} shown={rows.length} onPage={load} busy={loading} sizes={withSize(viewFor ? VIEW_SIZES : LIST_SIZES, size)} onSize={pickSize} />
         </div>
       ) : null}
 

@@ -53,3 +53,12 @@ def test_it_only_works_while_running_and_inside_the_night_hours_when_asked():
 
 def test_it_starts_stopped():
     assert LJ.DEFAULTS["state"] == "stopped" and LJ.DEFAULTS["seed_done"] is False
+
+
+def test_a_broken_address_has_no_host_and_never_stops_the_walk():
+    # "Invalid IPv6 URL" from one stray bracket used to fail every cycle at the same company, so the job never moved on (3 Dec 2026).
+    assert L.host_of("http://[abc") == ""
+    assert L.host_of("https://[::1") == ""
+    row = ("id1", "Acme Ltd", "http://[acme.co.uk", "", None)
+    assert LJ.sites_of(row) == []
+    assert LJ.sites_of(("id2", "Acme Ltd", "https://acme.co.uk", "", None)) == ["acme.co.uk"]

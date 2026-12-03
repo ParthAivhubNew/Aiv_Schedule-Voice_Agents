@@ -204,9 +204,9 @@ export function PluginHeader({ nav, title, sub, children, accountBar, assistant 
     <div data-wf-anchor="" style={{ minHeight: 56, padding: "8px 16px 8px 24px", boxSizing: "border-box", borderBottom: `1px solid ${C.border}`, ...headerTint(accent), display: "flex", alignItems: "center", gap: 12, position: "relative", zIndex: 60, overflow: "visible", flexShrink: 0 }}>
       <MobileNavButton nav={nav} />
       <h1 style={{ margin: 0, fontWeight: 600, fontSize: 16, letterSpacing: "-0.01em", color: C.textInk, whiteSpace: "nowrap" }}>{title}</h1>
-      {slot && !workflows
-        ? <div ref={setHeadSlot} className="app-head-slot" style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center" }} />
-        : <div className="hide-mobile" style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.slate, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</div>}
+      {/* The slot stays in the page even when this view does not use it (hidden then), so a view that was drawing into it never loses its container. */}
+      <div ref={setHeadSlot} className="app-head-slot" style={{ flex: 1, minWidth: 0, display: slot && !workflows ? "flex" : "none", alignItems: "center" }} />
+      {slot && !workflows ? null : <div className="hide-mobile" style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.slate, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</div>}
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
         {workflows ? null : children}
         {assistant ? <GlobalAssistant plugin={assistantPlugin} /> : null}

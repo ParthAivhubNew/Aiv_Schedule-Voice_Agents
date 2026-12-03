@@ -34,9 +34,10 @@ export function Spinner({ size = 16, label, style }) {
   );
 }
 
-export function Loader({ label = "Loading", detail, compact = false, style }) {
+// fill: for a whole page that has nothing to show yet; the ring sits in the middle of the space the page will fill.
+export function Loader({ label = "Loading", detail, compact = false, fill = false, style }) {
   return (
-    <div className={`ld-block${compact ? " ld-block--compact" : ""}`} role="status" aria-live="polite" style={style}>
+    <div className={`ld-block${compact ? " ld-block--compact" : ""}`} role="status" aria-live="polite" style={fill ? { minHeight: "52vh", ...style } : style}>
       <span className="ld-orb" aria-hidden="true"><Spinner size={compact ? 22 : 34} /></span>
       <div className="ld-label"><Dotted text={label} /></div>
       {detail ? <div className="ld-detail">{detail}</div> : null}

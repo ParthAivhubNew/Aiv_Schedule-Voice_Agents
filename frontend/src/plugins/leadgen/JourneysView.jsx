@@ -685,7 +685,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
     return () => clearInterval(t);
   }, [j && j.status, load]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!j) return err ? <Note error>{err}</Note> : <div style={{ padding: 24 }}><Spinner size={18} /></div>;
+  if (!j) return err ? <Note error>{err}</Note> : <Loader fill label="Opening the campaign" />;
   const red = blockers(j.preflight);
   const live = j.status === "running";
   const edit = (next) => { setSteps(next); setDirty(true); };
@@ -1056,7 +1056,7 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (initialId) { setSelected(initialId); setCreating(false); } }, [initialId]);
   useEffect(() => { if (initialListId) { setPrefill(initialListId); setCreating(true); onConsumed?.(); } }, [initialListId]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (journeys === null) return <Loader compact label="Loading your email campaigns" />;
+  if (journeys === null) return <Loader fill label="Loading your email campaigns" />;
   const open = (id) => { setCreating(false); setSelected(id); load(); };
   const empty = !journeys.length;
 

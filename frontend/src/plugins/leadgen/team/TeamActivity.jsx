@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useHeadSlot, useRoomyHead } from "../../../hub/headSlot";
-import { ArrowLeft, Download, Eye, Users } from "lucide-react";
+import { ArrowLeft, Download, Eye, Search, Users } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { Banner, EmptyState, Pill, StatTile } from "../../../app/ui";
 import { Loader } from "../../../app/Loader";
 import { saveBlob } from "../importMatchLogic";
 import { Pager } from "../../../components/Pager";
+import { GridTools } from "../../../components/GridTools";
+import { CSS as LISTS_CSS, SortHead } from "../ListsAdmin";
 import { teamApi } from "./teamApi";
 import { TerritoryView } from "../territory/TerritoryView";
+import { readOnlyLine } from "../territory/territoryLogic";
 import { BADGE_TONES, COLUMNS, EMPTY_DATES, LOAD_ERROR, PERIODS, csvName, headline, lastActiveText, periodQuery } from "./teamLogic";
 
 const text = { fontFamily: FONT_BODY };
@@ -44,21 +47,44 @@ function Badges({ codes, words }) {
   );
 }
 
+const sortValue = (r, key) => {
+  if (key === "name") return (r.name || "").toLowerCase();
+  if (key === "last_active") return Date.parse(r.last_active || "") || 0;
+  if (key === "badge") return (r.badges || [])[0] || "";
+  return Number(r[key]) || 0;
+};
+const firstDir = (k) => (k === "name" ? "asc" : "desc"); // names A to Z first, numbers and dates biggest first
+
 const ADVISOR_PAGE_SIZES = [7, 10, 25, 50]; // seven advisors to a page, then the rest on the next
 
 // The page's drawing, apart from the loading, so each state can be shown on its own.
 export function TeamActivityBody({ data, error, loading, period, from, to, onPeriod, onFrom, onTo, onDownload, downloading = false, now, onOpen = null }) {
-  const all = data?.rows || [];
+  const everyone = data?.rows || [];
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(ADVISOR_PAGE_SIZES[0]);
-  useEffect(() => { setPage(1); }, [data, size]);
+  const [find, setFind] = useState("");
+  const [badge, setBadge] = useState("all");
+  const [sort, setSort] = useState({ key: "", dir: "desc" }); // no sort chosen: the order the server sent
+  useEffect(() => { setPage(1); }, [data, size, find, badge, sort]);
+  const needle = find.trim().toLowerCase();
+  const all = everyone
+    .filter((r) => (badge === "all" ? true : (r.badges || []).includes(badge)))
+    .filter((r) => !needle || `${r.name} ${(r.districts || []).join(" ")}`.toLowerCase().includes(needle))
+    .map((r, i) => [r, i])
+    .sort(([a, i], [b, j]) => {
+      if (!sort.key) return i - j;
+      const x = sortValue(a, sort.key); const y = sortValue(b, sort.key);
+      return (x < y ? -1 : x > y ? 1 : 0) * (sort.dir === "asc" ? 1 : -1) || i - j;
+    })
+    .map(([r]) => r);
+  const badgeCounts = (code) => (code === "all" ? everyone.length : everyone.filter((r) => (r.badges || []).includes(code)).length);
   const at = Math.min(page, Math.max(1, Math.ceil(all.length / size)));
   const rows = all.slice((at - 1) * size, at * size);
   // On a roomy screen the period buttons and the download sit in the top bar, in the place the page's description used to take.
   const slot = useHeadSlot();
   const roomy = useRoomyHead();
   const inBar = Boolean(slot && roomy);
-  const csv = (h) => (data?.can_export && all.length ? (
+  const csv = (h) => (data?.can_export && everyone.length ? (
     <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: h }} disabled={downloading} onClick={onDownload}>
       <Download size={15} aria-hidden="true" /> {downloading ? "Downloading…" : "Download CSV"}
     </button>
@@ -84,20 +110,36 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
         <>
           <div style={{ ...text, fontSize: 15, fontWeight: 700, color: C.textInk }}>{headline(data)}</div>
           {data.message ? <EmptyState icon={Users} title="No advisors to show" body={data.message} /> : null}
-          {all.length ? (
+          {everyone.length ? (
             <>
               <section aria-label="Team totals" style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
                 {COLUMNS.map((c) => <StatTile key={c.id} label={c.label} value={data.totals?.[c.id] ?? 0} tone={c.id === "flagged_calls" && data.totals?.[c.id] ? "alert" : undefined} />)}
               </section>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <style>{LISTS_CSS}</style>
+                {Object.keys(data.badges || {}).length ? (
+                  <div role="group" aria-label="Show advisors" className="lad-seg">
+                    {[["all", "All"], ...Object.entries(data.badges || {}).map(([k, w]) => [k, w.label])].map(([k, name]) => (
+                      <button key={k} type="button" aria-pressed={badge === k} data-on={badge === k} onClick={() => setBadge(k)}>{name} {badgeCounts(k)}</button>
+                    ))}
+                  </div>
+                ) : null}
+                <label style={{ position: "relative", flex: "1 1 200px", maxWidth: 320 }}>
+                  <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Search advisors</span>
+                  <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
+                  <input className="ui-input" value={find} placeholder="Search advisors or postcodes" onChange={(e) => setFind(e.target.value)} style={{ height: 36, paddingLeft: 30, width: "100%" }} />
+                </label>
+              </div>
+              <GridTools id="team-activity" />
               <div style={{ border: `1px solid ${C.border}`, borderRadius: 12, background: C.surface, overflowX: "auto", maxWidth: "100%" }}>
                 <table style={{ borderCollapse: "collapse", width: "100%", minWidth: 900 }}>
                   <caption style={{ ...muted, textAlign: "left", padding: "8px 10px" }}>One line per advisor, from the activity they logged {data.period?.words}.</caption>
                   <thead>
                     <tr>
-                      <th scope="col" style={{ ...th, textAlign: "left" }}>Advisor</th>
-                      <th scope="col" style={{ ...th, textAlign: "left" }}>Last active</th>
-                      {COLUMNS.map((c) => <th key={c.id} scope="col" style={th} title={c.title || c.label}>{c.short}</th>)}
-                      <th scope="col" style={th}>Badge</th>
+                      <SortHead label="Advisor" k="name" sort={sort} onSort={setSort} dirFor={firstDir} style={{ ...th, textAlign: "left" }} />
+                      <SortHead label="Last active" k="last_active" sort={sort} onSort={setSort} dirFor={firstDir} style={{ ...th, textAlign: "left" }} />
+                      {COLUMNS.map((c) => <SortHead key={c.id} label={c.short} k={c.id} sort={sort} onSort={setSort} right dirFor={firstDir} title={c.title || c.label} style={th} />)}
+                      <SortHead label="Badge" k="badge" sort={sort} onSort={setSort} right dirFor={firstDir} style={th} />
                     </tr>
                   </thead>
                   <tbody>
@@ -115,6 +157,7 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
                         <td style={td}><Badges codes={r.badges} words={data.badges} /></td>
                       </tr>
                     ))}
+                    {!rows.length ? <tr><td colSpan={COLUMNS.length + 3} style={{ ...td, textAlign: "center", color: C.slate }}>Nobody matches. Clear the search or pick All.</td></tr> : null}
                   </tbody>
                 </table>
                 {all.length > ADVISOR_PAGE_SIZES[0] ? <Pager page={at} size={size} total={all.length} shown={rows.length} onPage={setPage} sizes={ADVISOR_PAGE_SIZES} onSize={setSize} unit="Advisors" /> : null}
@@ -156,9 +199,12 @@ export function TeamActivity({ toast }) {
   if (advisor) {
     return (
       <div style={{ display: "grid", gap: 12 }}>
-        <div><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ minHeight: 40 }} onClick={() => setAdvisor(null)}>
-          <ArrowLeft size={15} aria-hidden="true" /> Back to Team activity
-        </button></div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ minHeight: 40, flex: "0 0 auto" }} onClick={() => setAdvisor(null)}>
+            <ArrowLeft size={15} aria-hidden="true" /> Back to Team activity
+          </button>
+          <div role="note" style={{ ...muted, color: C.textInk, flex: "1 1 320px", minWidth: 0 }}>{readOnlyLine(advisor.name)}</div>
+        </div>
         <TerritoryView key={advisor.id} isAdmin={false} canEdit={false} viewFor={advisor} toast={toast} />
       </div>
     );

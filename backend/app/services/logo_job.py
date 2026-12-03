@@ -50,8 +50,12 @@ def sites_of(row) -> List[str]:
 
     biz = _Site(row[1], row[2], row[3], row[4])
     out = []
-    for site in (lead_filters._own_site(biz), lead_filters._web_site(biz)):
-        host = logos.host_of(site) if site else ""
+    for pick in (lead_filters._own_site, lead_filters._web_site):
+        try:  # one odd address must never stop the walk through the register: it just has no logo host
+            site = pick(biz)
+            host = logos.host_of(site) if site else ""
+        except Exception:
+            continue
         if host and host not in out:
             out.append(host)
     return out
