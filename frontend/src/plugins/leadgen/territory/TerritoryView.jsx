@@ -330,7 +330,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       {picking && people && !people.length ? <div style={muted}>Nobody has a territory yet. Give advisors their postcode districts in Administration.</div> : null}
 
       {picking && !forId && people && people.length ? (
-        <div role="status" style={{ ...muted, minHeight: "55vh", display: "grid", placeItems: "center", textAlign: "center", padding: 24 }}>
+        <div role="status" style={{ ...muted, fontSize: 18, fontWeight: 500, color: C.textInk, minHeight: "55vh", display: "grid", placeItems: "center", textAlign: "center", padding: 24 }}>
           <span>Select an advisor in the top dropdown to see their information.</span>
         </div>
       ) : null}
