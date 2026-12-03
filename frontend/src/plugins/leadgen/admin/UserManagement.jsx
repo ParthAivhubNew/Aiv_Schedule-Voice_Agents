@@ -66,7 +66,7 @@ export function UserManagementBody({ users, roles = [], me, error = "", notice =
       </div>
       <div className="adm-chips" role="group" aria-label="Filter by role">
         {chips.map((c) => (
-          <button key={c.id} type="button" className="adm-chip" aria-pressed={roleId === c.id} onClick={() => reset(setRoleId)(c.id)}>{c.name} {c.count}</button>
+          <button key={c.id} type="button" className={`ui-btn ${roleId === c.id ? "ui-btn--primary" : "ui-btn--secondary"}`} style={{ minHeight: 44 }} aria-pressed={roleId === c.id} onClick={() => reset(setRoleId)(c.id)}>{c.name} {c.count}</button>
         ))}
       </div>
       <Live message={notice} error={error} />

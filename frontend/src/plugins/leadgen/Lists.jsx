@@ -290,7 +290,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   const showFit = icp.isSet && rowsAll.some((r) => r.stats.avgFit != null); // a column appears only once it has something to show
   const showOwner = rowsAll.some((r) => r.owner);
   return (
-    <div className="ls-fit" style={{ display: "flex", flexDirection: "column", gap: 14, flex: 1, minHeight: 0 }}>
+    <div className={pageSize > LIST_PAGE_SIZES[0] ? undefined : "ls-fit"} style={{ display: "flex", flexDirection: "column", gap: 14, flex: 1, minHeight: 0 }}>
       <ActionsRow>
         <button
           type="button"
@@ -375,9 +375,9 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         const head = (
           <thead>
             <tr>
-              <th className="lb-c" style={{ width: 36 }}>
-                <input type="checkbox" aria-label="Tick every list shown" title="Tick every list shown" checked={!!selectable.length && tickedHere === selectable.length}
-                  ref={(el) => { if (el) el.indeterminate = tickedHere > 0 && tickedHere < selectable.length; }} disabled={!selectable.length} onChange={toggleAll} />
+              <th className="lb-c" style={{ width: 48, padding: 0 }}>
+                <label className="row-tick" title="Tick every list shown"><input type="checkbox" aria-label="Tick every list shown" checked={!!selectable.length && tickedHere === selectable.length}
+                  ref={(el) => { if (el) el.indeterminate = tickedHere > 0 && tickedHere < selectable.length; }} disabled={!selectable.length} onChange={toggleAll} /></label>
               </th>
               <SortHead label="List name" k="name" sort={headSort} onSort={onHeadSort} />
               <SortHead label="Companies" k="size" sort={headSort} onSort={onHeadSort} right title="Companies in the list" />
@@ -394,8 +394,8 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         );
         const row = (l) => (
           <tr key={l.id} title={`Open ${l.name}`} data-picked={picked.has(l.id) || undefined} style={{ cursor: "pointer" }} onClick={() => { if (renaming !== l.id) setOpenId(l.id); }}>
-            <td className="lb-c" onClick={(e) => e.stopPropagation()}>
-              {l.id === "all" ? null : <input type="checkbox" aria-label={`Tick ${l.name}`} checked={picked.has(l.id)} onChange={() => toggle(l.id)} />}
+            <td className="lb-c" style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}>
+              {l.id === "all" ? null : <label className="row-tick" title="Tick this list"><input type="checkbox" aria-label={`Tick ${l.name}`} checked={picked.has(l.id)} onChange={() => toggle(l.id)} /></label>}
             </td>
             <td>
               <ListName list={l} editing={renaming === l.id} onEdit={() => setRenaming(l.id)} onStop={() => setRenaming("")} onSave={(n) => rename(l.id, n)} size={14} />
@@ -428,7 +428,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="ui-card" style={{ overflow: "hidden", flex: "0 1 auto", minHeight: 120, display: "flex", flexDirection: "column" }}>
             {admin ? null : <GridTools id="my-lists" />}
-            <div className="ui-scroll" style={{ overflow: "auto", flex: "0 1 auto", minHeight: 0 }}>
+            <div className="ui-scroll" style={{ overflowX: "auto", overflowY: pageSize > LIST_PAGE_SIZES[0] ? "visible" : "auto", flex: "0 1 auto", minHeight: 0 }}>
               <table className="ui-table ls-tbl" style={{ minWidth: admin ? 980 : 820 }}>
                 {head}
                 <tbody>

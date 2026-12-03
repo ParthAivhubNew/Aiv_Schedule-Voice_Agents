@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Download, Eye, Users } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { Banner, EmptyState, Pill, StatTile } from "../../../app/ui";
-import { CardsSkeleton } from "../../../app/Loader";
+import { Loader } from "../../../app/Loader";
 import { saveBlob } from "../importMatchLogic";
+import { Pager } from "../../../components/Pager";
 import { teamApi } from "./teamApi";
 import { TerritoryView } from "../territory/TerritoryView";
 import { BADGE_TONES, COLUMNS, EMPTY_DATES, LOAD_ERROR, PERIODS, csvName, headline, lastActiveText, periodQuery } from "./teamLogic";
@@ -40,15 +41,22 @@ function Badges({ codes, words }) {
   );
 }
 
+const ADVISOR_PAGE_SIZES = [7, 10, 25, 50]; // seven advisors to a page, then the rest on the next
+
 // The page's drawing, apart from the loading, so each state can be shown on its own.
 export function TeamActivityBody({ data, error, loading, period, from, to, onPeriod, onFrom, onTo, onDownload, downloading = false, now, onOpen = null }) {
-  const rows = data?.rows || [];
+  const all = data?.rows || [];
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(ADVISOR_PAGE_SIZES[0]);
+  useEffect(() => { setPage(1); }, [data, size]);
+  const at = Math.min(page, Math.max(1, Math.ceil(all.length / size)));
+  const rows = all.slice((at - 1) * size, at * size);
   return (
     <div style={{ display: "grid", gap: 14, minWidth: 0 }}>
       {data?.banner ? <Banner tone="info" icon={Eye}>{data.banner}</Banner> : null}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between" }}>
         <PeriodPicker period={period} from={from} to={to} onPeriod={onPeriod} onFrom={onFrom} onTo={onTo} />
-        {data?.can_export && rows.length ? (
+        {data?.can_export && all.length ? (
           <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={downloading} onClick={onDownload}>
             <Download size={15} aria-hidden="true" /> {downloading ? "Downloading…" : "Download CSV"}
           </button>
@@ -56,12 +64,16 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
       </div>
       {period === "custom" && (!from || !to) ? <div style={muted}>{EMPTY_DATES}</div> : null}
       {error ? <div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>{error}</div> : null}
-      {loading ? <CardsSkeleton count={2} label="Loading team activity" /> : null}
+      {loading ? (
+        <div style={{ minHeight: "52vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Loader label="Loading team activity" />
+        </div>
+      ) : null}
       {data && !loading ? (
         <>
           <div style={{ ...text, fontSize: 15, fontWeight: 700, color: C.textInk }}>{headline(data)}</div>
           {data.message ? <EmptyState icon={Users} title="No advisors to show" body={data.message} /> : null}
-          {rows.length ? (
+          {all.length ? (
             <>
               <section aria-label="Team totals" style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
                 {COLUMNS.map((c) => <StatTile key={c.id} label={c.label} value={data.totals?.[c.id] ?? 0} tone={c.id === "flagged_calls" && data.totals?.[c.id] ? "alert" : undefined} />)}
@@ -94,6 +106,7 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
                     ))}
                   </tbody>
                 </table>
+                {all.length > ADVISOR_PAGE_SIZES[0] ? <Pager page={at} size={size} total={all.length} shown={rows.length} onPage={setPage} sizes={ADVISOR_PAGE_SIZES} onSize={setSize} unit="Advisors" /> : null}
               </div>
             </>
           ) : null}

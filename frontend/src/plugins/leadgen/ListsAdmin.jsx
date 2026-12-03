@@ -7,6 +7,10 @@ import { SORTS, defaultDir } from "./listsAdminLogic";
 // The admin's way round everyone's lists: a People panel (a dropdown on a phone), a search box, a sort and a Group by person switch.
 export const CSS = `
 .lad{display:block}
+.lad-seg{display:inline-flex;height:36px;box-sizing:border-box;background:var(--ui-sunken);border:1px solid var(--ui-line);border-radius:10px;padding:3px;gap:3px}
+.lad-seg button{border:none;cursor:pointer;border-radius:7px;padding:0 12px;font:600 13px Inter,sans-serif;background:transparent;color:var(--ui-muted);white-space:nowrap}
+.lad-seg button[data-on="true"]{background:#fff;color:var(--ui-ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.lad-seg button:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
 .lad-pick{display:inline-flex;align-items:center;gap:6px}
 .lad-p{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border:0;border-radius:8px;background:transparent;cursor:pointer;font:500 13px ${FONT_BODY};color:${C.textInk};min-height:36px}
 .lad-p:hover{background:${C.paperSoft}}
@@ -21,9 +25,8 @@ export const CSS = `
 .lad-ar{display:inline-flex;opacity:0;width:0;margin-left:-5px;overflow:hidden;transition:opacity .12s}
 .lad-th:hover .lad-ar{opacity:.55;width:13px;margin-left:0}
 .lad-th[data-on="true"] .lad-ar{opacity:1;width:13px;margin-left:0;color:var(--ui-accent)}
-.lb-c + th{padding-left:16px!important}
-.lb-c{width:36px;padding-right:0!important}
-.lb-c input{width:16px;height:16px;margin:0;cursor:pointer;accent-color:var(--ui-accent,${C.cobalt});vertical-align:middle}
+.lb-c + th{padding-left:4px!important}
+.ls-tbl td .row-tick{min-height:36px}
 .ui-table tr[data-picked="true"] td{background:${C.cobaltSoft}}
 /* The lists table is set like the Find Leads table: small capital headings, compact rows, headings that stay put. */
 .ls-tbl th{padding:7px 12px;height:auto;font-size:11.5px;font-weight:600;color:${C.slate};text-transform:uppercase;letter-spacing:.04em;background:${C.neutralBg};border-bottom:1px solid ${C.border}}
@@ -93,9 +96,9 @@ export function AdminBar({ q, onQ, sort, onSort, group, onGroup, lead = null }) 
         <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
         <input className="ui-input" value={q} placeholder="Search lists or people" onChange={(e) => onQ(e.target.value)} style={{ height: 36, paddingLeft: 30, width: "100%" }} />
       </label>
-      <div role="group" aria-label="Group" style={{ display: "inline-flex", gap: 4 }}>
+      <div role="group" aria-label="Group" className="lad-seg">
         {[[false, "No grouping"], [true, "Group by person"]].map(([v, label]) => (
-          <button key={label} type="button" aria-pressed={group === v} className={`ui-btn ui-btn--sm ${group === v ? "ui-btn--secondary" : "ui-btn--ghost"}`} style={{ minHeight: 36, fontWeight: group === v ? 700 : 500 }} onClick={() => onGroup(v)}>{label}</button>
+          <button key={label} type="button" aria-pressed={group === v} data-on={group === v} onClick={() => onGroup(v)}>{label}</button>
         ))}
       </div>
       <label style={{ ...box, fontSize: 12.5, color: C.slate, display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -113,11 +116,11 @@ export function AdminBar({ q, onQ, sort, onSort, group, onGroup, lead = null }) 
 }
 
 // A column heading that sorts when clicked (admins' table).
-export function SortHead({ label, k, sort, onSort, right = false, title }) {
+export function SortHead({ label, k, sort, onSort, right = false, title, dirFor = defaultDir }) {
   const on = sort.key === k;
   return (
     <th style={right ? { textAlign: "right" } : undefined} title={title} aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
-      <button type="button" className="lad-th" data-on={on} onClick={() => onSort(on ? { key: k, dir: sort.dir === "asc" ? "desc" : "asc" } : { key: k, dir: defaultDir(k) })}>
+      <button type="button" className="lad-th" data-on={on} onClick={() => onSort(on ? { key: k, dir: sort.dir === "asc" ? "desc" : "asc" } : { key: k, dir: dirFor(k) })}>
         {label}
         <span className="lad-ar" aria-hidden="true">{on ? (sort.dir === "asc" ? <ArrowUp size={13} /> : <ArrowDown size={13} />) : <ArrowUpDown size={13} />}</span>
       </button>

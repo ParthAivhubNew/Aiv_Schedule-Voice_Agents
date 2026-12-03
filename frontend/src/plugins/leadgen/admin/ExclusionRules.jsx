@@ -17,8 +17,6 @@ export const EXCLUSION_CSS = `
 .exc-row--off .exc-main { opacity: 0.6; }
 .exc-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .exc-code { display: inline-block; font: 600 12px/1.3 'Inter', sans-serif; padding: 1px 7px; border-radius: 6px; background: ${C.paperSoft}; color: ${C.textInk}; overflow-wrap: anywhere; }
-.exc-quick { min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid ${C.border}; background: ${C.surface}; font: 500 12.5px 'Inter', sans-serif; color: ${C.textInk}; cursor: pointer; }
-.exc-quick:disabled { opacity: 0.5; cursor: not-allowed; }
 `;
 
 function RuleRow({ rule, busy, onToggle, onRemove }) {
@@ -73,7 +71,7 @@ export function ExclusionRulesBody({ data, error, loading, draft = "", onDraft =
             <span id="exc-help" style={{ ...muted, fontSize: 12.5 }}>{INPUT_HELP} {KEEP_HELP}</span>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} role="group" aria-label="Common rules">
               {QUICK_ADDS.map((q) => (
-                <button key={q.label} type="button" className="exc-quick" disabled={busy} onClick={() => onQuick(q.text)}>{q.label}</button>
+                <button key={q.label} type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => onQuick(q.text)}>{q.label}</button>
               ))}
             </div>
           </section>

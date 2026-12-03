@@ -33,12 +33,24 @@ const CSS = `
 @media (max-width:640px){.lb-bar{bottom:0;border-radius:12px 12px 0 0}.lb-btn span.lb-t{display:none}.lb-btn{padding:0 10px}}
 `;
 
-function Btn({ icon: Icon, label, title, onClick, disabled, kind = "", short = false }) {
+export function Btn({ icon: Icon, label, title, onClick, disabled, kind = "", short = false }) {
   return (
     <button type="button" className={`lb-btn ${kind ? `lb-btn--${kind}` : ""}`} aria-disabled={disabled || undefined} title={title || label} aria-label={label}
       onClick={() => { if (!disabled) onClick(); }}>
       <Icon size={15} aria-hidden="true" />{short ? null : <span className="lb-t">{label}</span>}
     </button>
+  );
+}
+
+// The light bar itself, for any screen that ticks rows: a summary on the left, its buttons, and a clear button.
+export function BulkFrame({ title, sub, label, onClear, children }) {
+  return (
+    <div className="lb-bar" role="region" aria-label={label}>
+      <style>{CSS}</style>
+      <div className="lb-sum" aria-live="polite"><b>{title}</b>{sub ? <span>{sub}</span> : null}</div>
+      {children}
+      <button type="button" className="lb-x" aria-label="Clear the ticks" title="Clear the ticks" onClick={onClear}><X size={16} /></button>
+    </div>
   );
 }
 

@@ -1,4 +1,5 @@
 import { Pager } from "../../../components/Pager";
+import { Loader } from "../../../app/Loader";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Download, MapPin, Search, Sparkles } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
@@ -32,12 +33,9 @@ const css = `
 .tr-newhead { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 6px; width: calc(100% + 24px); margin: -8px -12px; padding: 10px 12px; font-size: 13.5px; font-weight: 700; color: var(--ui-ink, #111); border-radius: 10px; transition: background .15s; }
 .tr-newhead:hover { background: rgba(0,0,0,.04); }
 .tr-newhead:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-.tr-newhead .tr-arrow { margin-left: auto; opacity: 0; transition: opacity .15s, transform .2s; color: var(--ui-muted, #5a6270); }
+.tr-newhead .tr-arrow { margin-left: auto; opacity: .7; transition: opacity .15s, transform .2s; color: var(--ui-muted, #5a6270); }
 .tr-newhead:hover .tr-arrow, .tr-newhead:focus-visible .tr-arrow { opacity: 1; }
 .tr-newhead[aria-expanded="true"] .tr-arrow { transform: rotate(90deg); }
-@keyframes tr-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
-.tr-skel { height: 64px; border-radius: var(--ui-r); border: 1px solid var(--ui-line); background: linear-gradient(90deg, var(--ui-sunken) 25%, var(--ui-surface) 50%, var(--ui-sunken) 75%); background-size: 200% 100%; animation: tr-shimmer 1.3s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .tr-skel { animation: none; } }
 .tr-list { display: grid; gap: 8px; align-content: start; }
 .tr-fit { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .tr-fit > * { flex-shrink: 0; }
@@ -342,11 +340,11 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       ) : null}
 
       {data?.counts || q ? (
-        <div className="ui-field" style={{ display: "flex", alignItems: "center", gap: 8, maxWidth: 420 }}>
-          <Search size={15} aria-hidden="true" style={{ color: C.slate }} />
-          <label htmlFor="tr-q" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Find a business by name or postcode</label>
-          <input id="tr-q" className="ui-input" style={{ border: 0, boxShadow: "none", flex: 1 }} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Name or postcode" />
-        </div>
+        <label style={{ position: "relative", display: "block", width: "100%", maxWidth: 320 }}>
+          <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Find a business by name or postcode</span>
+          <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
+          <input id="tr-q" className="ui-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search by name or postcode" style={{ height: 36, paddingLeft: 30, width: "100%" }} />
+        </label>
       ) : null}
 
       {pending && !sheet ? (
@@ -360,24 +358,23 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
         </div>
       ) : null}
 
-      {waiting ? (
-        <div role="status" style={{ ...muted, color: C.textInk, border: `1px solid ${C.border}`, borderRadius: 10, padding: 14, background: C.surface }}>
-          {readyLine(data.districts)}
-        </div>
-      ) : null}
       {data?.stale ? <div role="status" style={muted}>{STALE_LINE}</div> : null}
       {data?.notice ? <div role="status" style={{ ...muted, color: C.textInk }}>{data.notice}</div> : null}
       {err ? <div role="alert" style={{ ...muted, color: C.dangerInk }}>{err}</div> : null}
-      {loading && !rows.length ? <div role="status" style={muted}>Working out who you can contact…</div> : null}
       {picking && !forId && !err ? <div style={muted}>Choose an advisor to see their territory, the businesses in it and who they may contact.</div> : null}
 
       {data?.counts && !rows.length && !loading ? <div style={muted}>{q ? "No business matches that." : "No business in this view."}</div> : null}
       <div className="tr-scroll" aria-busy={loading ? "true" : "false"}>
+        {waiting || (loading && !(picking && !forId)) ? (
+          // The app's one loading look, centred in the space the list will fill (when a person is picked, a filter changes, or the territory is being built).
+          <div style={{ minHeight: "52vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Loader label={waiting ? "Getting the territory ready" : "Working out who you can contact"} detail={waiting ? readyLine(data.districts) : undefined} />
+          </div>
+        ) : (
         <div className="tr-list">
-          {loading && data?.counts && !data.building
-            ? Array.from({ length: Math.min(size, 7) }, (_, i) => <div key={i} className="tr-skel" aria-hidden="true" style={{ animationDelay: `${i * 90}ms` }} />)
-            : rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} />)}
+          {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} />)}
         </div>
+        )}
       </div>
       {total > 0 ? (
         <div style={{ flex: "0 0 auto" }}>
