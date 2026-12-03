@@ -3,6 +3,7 @@ import { Ban, ClipboardCheck, Mail, Phone, ShieldCheck } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { Drawer } from "../FindLeadsParts";
+import { GoogleG } from "../SourceMark";
 import { announceCreditsChanged } from "../CreditsChip";
 import { CHANNELS, PERMISSION_WORDS, SOFT_BASES, methodsFor, errorText, forParam, historyLine, permissionLine, pillOf, recentLine } from "./territoryLogic";
 import { ActionButtons, StatusChip } from "./OutcomeSheet";
@@ -22,7 +23,7 @@ export function Pill({ channel, answer, big = false }) {
       style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: big ? "3px 10px" : "1px 8px", borderRadius: 999, fontFamily: FONT_BODY,
         fontSize: big ? 13 : 12, fontWeight: 600, color: p.tone, background: p.bg, border: `1px solid ${p.struck ? C.border : p.tone}`,
         textDecoration: p.struck ? "line-through" : "none", whiteSpace: "nowrap" }}>
-      {p.mark ? <span aria-hidden="true">{p.mark}</span> : null}{p.label}
+      {p.state === "google" ? <GoogleG size={big ? 14 : 12} title="From Google" /> : p.mark ? <span aria-hidden="true">{p.mark}</span> : null}{p.label}
     </span>
   );
 }

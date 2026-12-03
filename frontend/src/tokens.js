@@ -324,8 +324,15 @@ export function resolveNotificationTarget(n) {
   return { targetView, targetExtra, targetAction: (n && n.targetAction) || null };
 }
 
+// Where a notification that names its own place goes: a saved company in Leads. Anything else is guessed from its words (the Voice notices).
+export function notificationLinkHash(n) {
+  const l = n && n.link;
+  return l && l.app === "leads" && l.id ? `#/leadgen/lead/${encodeURIComponent(l.id)}` : "";
+}
+
 export function notificationActionLabel(n) {
   if (n && n.targetAction) return n.targetAction;
+  if (notificationLinkHash(n)) return "Open company →";
   const { targetView } = resolveNotificationTarget(n);
   if (targetView === "meetings") return "Open List view →";
   if (targetView === "live") return "Open Live →";

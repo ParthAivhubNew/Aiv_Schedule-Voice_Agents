@@ -514,6 +514,7 @@ class Notification(Base):
     time = Column(String, default="Just now")
     unread = Column(Boolean, default=True)
     type = Column(String, default="info")  # success, alert, info
+    link = Column(JSON, nullable=True)  # where Open goes: {"app": "leads", "id": <saved company id>}; none = the screen guesses from the words (Voice notices)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 # Post Scheduler Models

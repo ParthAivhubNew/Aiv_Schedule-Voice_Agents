@@ -362,7 +362,8 @@ async def run_action(db: AsyncSession, org_id: str, lead: Optional[LeadAccount],
         return f"{would}add a note"
     if action == "notify":
         if not dry:
-            db.add(Notification(id=f"n_{uuid.uuid4().hex[:8]}", text=_fill(value, lead)[:300], type="info", time="Just now"))
+            db.add(Notification(id=f"n_{uuid.uuid4().hex[:8]}", text=_fill(value, lead)[:300], type="info", time="Just now",
+                                link={"app": "leads", "id": lead.id} if lead is not None else None))  # Open goes to this company in Leads
         return f"{would}send you a notification"
     if action == "follow_up":
         days = int(step.get("days") or 0)

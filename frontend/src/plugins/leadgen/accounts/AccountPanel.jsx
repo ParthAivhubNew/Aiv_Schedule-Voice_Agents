@@ -15,6 +15,7 @@ import { FindContactButton, SummaryTab, useCompanyProfile } from "../SummaryPart
 import { Completeness, FoundSummary, SiteLink, TipsCard, muted, text } from "./accountParts";
 import { completenessOf } from "../listLogic";
 import { contactFor, emailFor, hasFindings, phoneFor, sourceWords, tipsFor } from "./accountsLogic";
+import { chosenList, listChoices } from "./addTarget";
 
 // A past research run, shown collapsed to its date -- expand to see what that run found, so
 // re-researching never quietly throws away an earlier result the user might still want.
@@ -384,14 +385,16 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
 
 // ---------------------------------------------------------------- add by hand
 const BLANK_ACCOUNT = { name: "", website: "", phone: "", email: "", contact_name: "", contact_title: "" };
-export function AddAccountForm({ store, onClose, list = null }) {
+export function AddAccountForm({ store, onClose, list = null, lists = [] }) {
   const [form, setForm] = useState(BLANK_ACCOUNT);
   const [busy, setBusy] = useState(false);
+  const [target, setTarget] = useState(list ? list.id : ""); // the list it is saved into: the open one, else the person's choice, else Unsorted
+  const picked = chosenList(lists, target) || (list && list.id === target ? list : null);
   const submit = async (e) => {
     e.preventDefault();
     if (!form.name.trim() || busy) return;
     setBusy(true);
-    const r = await store.save([{ ...form, source: "manual" }], list ? list.name : "Unsorted", list ? { listId: list.id } : {});
+    const r = await store.save([{ ...form, source: "manual" }], picked ? picked.name : "Unsorted", picked ? { listId: picked.id } : {});
     setBusy(false);
     if (r) onClose();
   };
@@ -400,9 +403,15 @@ export function AddAccountForm({ store, onClose, list = null }) {
       <form role="dialog" aria-label="Add an account" onClick={(e) => e.stopPropagation()} onSubmit={submit} className="ui-card"
         style={{ width: "min(100%, 480px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center" }}>
-          <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>{list ? `Add an account to ${list.name}` : "Add an account"}</div>
+          <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>{picked ? `Add an account to ${picked.name}` : "Add an account"}</div>
           <button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
+        <label style={{ ...text, fontSize: 12.5, fontWeight: 600, color: C.textInk, display: "grid", gap: 4 }}>Save into list
+          <select className="ui-input" aria-label="Save into list" value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value="">Unsorted (no list yet)</option>
+            {listChoices(lists).map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+          </select>
+        </label>
         <AccountFieldGrid fields={ACCOUNT_FIELDS.slice(0, 6)} form={form} setForm={setForm} autoFocusFirst />
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
           <button type="button" className="ui-btn ui-btn--ghost" onClick={() => setForm(BLANK_ACCOUNT)} title="Clear every field">Reset</button>

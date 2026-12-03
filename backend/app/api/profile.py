@@ -361,6 +361,7 @@ async def list_notifications(db: AsyncSession = Depends(get_db)):
         "time": n.time,
         "unread": n.unread,
         "type": n.type,
+        "link": n.link if isinstance(n.link, dict) else None,
         "at": n.created_at.isoformat() + "Z" if n.created_at else None,
     } for n in notifs]
 

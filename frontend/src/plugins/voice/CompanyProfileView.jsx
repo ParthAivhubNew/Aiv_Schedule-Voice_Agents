@@ -30,13 +30,13 @@ import {
   FONT_BODY,
   FONT_DISPLAY,
   PECR,
-  PROFILE_TABS,
   SOURCE_TYPES,
   TIMEZONES,
 } from "../../app/constants";
 import { Field, SectionIntro, TopBar } from "../../app/ui";
 import { KnowledgeChat } from "./KnowledgeChat";
 import { announceOrgUpdated } from "../../org/orgSettings";
+import { ProfileTabs } from "../../components/ProfileTabs";
 import { notice } from "../../utils/notice";
 
 const FAQ_PAGE_SIZE = 4;
@@ -352,65 +352,21 @@ export function CompanyProfileView({ profile, setProfile, notifications, setNoti
     });
   };
 
-  const renderProfileTabs = (mode) => (
-    <div style={mode === "pills"
-      ? { display: "flex", gap: 8, flexWrap: "wrap" }
-      : { display: "flex", flexDirection: "column", gap: 2 }
-    }>
-      {PROFILE_TABS.map((t) => {
-        const Icon = t.icon;
-        const active = tab === t.id;
-        const pill = mode === "pills";
-        return (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => requestTab(t.id)}
-            style={pill ? {
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "8px 16px",
-              borderRadius: 8,
-              border: `1px solid ${active ? C.ink : C.border}`,
-              background: active ? C.ink : C.surface,
-              color: active ? C.onAccent : C.slate,
-              fontFamily: FONT_BODY,
-              fontSize: 13,
-              fontWeight: 600,
-              cursor: "pointer",
-            } : {
-              display: "flex",
-              alignItems: "center",
-              gap: 9,
-              padding: "9px 11px",
-              borderRadius: 8,
-              border: "none",
-              cursor: "pointer",
-              textAlign: "left",
-              background: active ? C.cobaltSoft : "transparent",
-              color: active ? C.cobaltDeep : C.slate,
-              fontFamily: FONT_BODY,
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            <Icon size={15} /> {t.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+  // The same section tabs as the Leads and Social company profile (components/ProfileTabs), with a status where one can be told from what is saved.
+  const count = (list, one, many) => (Array.isArray(list) && list.length ? { done: true, label: `${list.length} ${list.length === 1 ? one : many}` } : { done: false, label: "To do" });
+  const profileSections = [
+    { id: "identity", title: "Basics", purpose: "Name, pitch and tone the AI introduces itself with", state: profile && profile.name && profile.pitch ? { done: true, label: "Done" } : { done: false, label: "To do" } },
+    { id: "knowledge", title: "What the AI knows", purpose: "Websites and files it answers from", state: count(sources, "source", "sources") },
+    { id: "services", title: "What you sell", purpose: "Your services and who they suit", state: count(services, "service", "services") },
+    { id: "compliance", title: "Legal details", purpose: "What UK outbound-calling rules need" },
+  ];
 
   return (
     <>
       {!embedded && <TopBar title="Company Profile" subtitle="Everything the AI knows about your company when it's on a call" notifications={notifications} setNotifications={setNotifications} />}
-      <div style={embedded
-        ? { padding: 0, display: "flex", flexDirection: "column", gap: 14 }
-        : { padding: "20px 32px", display: "grid", gridTemplateColumns: "200px 1fr", gap: 24 }
-      }>
-        {renderProfileTabs(embedded ? "pills" : "rail")}
-
+      <div style={{ padding: embedded ? 0 : "20px 32px" }}>
+        <ProfileTabs intro="What the AI says about your company on calls. Set it up once; Leads and Social use the same company details."
+          sections={profileSections} active={tab} onChange={requestTab} label="Voice company profile sections">
         <div style={{ width: "100%", maxWidth: embedded ? "100%" : ((tab === "services" || tab === "knowledge" || tab === "identity") ? 1040 : 760), transition: "max-width 0.25s ease" }}>
           {tab === "identity" && (
             <div style={{ background: C.paperCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: 22 }}>
@@ -998,6 +954,7 @@ export function CompanyProfileView({ profile, setProfile, notifications, setNoti
             </div>
           )}
         </div>
+        </ProfileTabs>
       </div>
 
       {saved && (

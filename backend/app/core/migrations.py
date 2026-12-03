@@ -1472,6 +1472,11 @@ async def _business_live_state(conn: AsyncConnection) -> None:
     await conn.execute(text("ALTER TABLE business_records ADD COLUMN IF NOT EXISTS live_state VARCHAR"))
 
 
+async def _notification_link(conn: AsyncConnection) -> None:
+    """A notification can carry where Open goes (a saved company in Leads), so the bell no longer guesses a Voice page from its words."""
+    await conn.execute(text("ALTER TABLE notifications ADD COLUMN IF NOT EXISTS link JSON"))
+
+
 STEPS: List[Tuple[str, Step]] = [
     ("2026_10_01_operators_auth_columns", _operators_auth_columns),
     ("2026_10_01_hash_plain_passwords", _hash_plain_passwords),
@@ -1608,6 +1613,7 @@ STEPS += [
     ("2026_12_23_advisor_permission_email", _advisor_permission_email),
     ("2026_12_24_advisor_soft_opt_in", _advisor_soft_opt_in),
     ("2026_12_22_business_live_state", _business_live_state),
+    ("2026_12_25_notification_link", _notification_link),
 ]
 
 

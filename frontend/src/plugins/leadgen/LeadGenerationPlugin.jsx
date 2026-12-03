@@ -68,7 +68,8 @@ import { ImportMatchView } from "./ImportMatch";
 import { MonthlyChangesView } from "./MonthlyChanges";
 import { ConnectorsView } from "./ConnectorsView";
 import { canUseRecords, isAdminOperator } from "./importMatchLogic";
-import { pendingList, returnToList } from "./openList";
+import { lastList, pendingList, returnToList } from "./openList";
+import { addTarget } from "./accounts/addTarget";
 import { CompanyPage } from "./CompanyPage";
 import { CompanyProfilePage } from "./CompanyProfilePage";
 import { SavedPeople, SavedTabs, peopleOf } from "./SavedPeople";
@@ -120,6 +121,7 @@ export default function LeadGenerationPlugin({
       const hash = routeHash().replace(/^#\/?/, "");
       const parts = hash.split("/");
       if (parts[0] === "leadgen" && parts[1] === "company" && parts[2]) return "company";
+      if (parts[0] === "leadgen" && parts[1] === "lead" && parts[2]) return "saved_companies"; // a link to one saved company: the page opens over this
       if (parts[0] === "leadgen" && parts[1]) return normalizeLeadgenView(parts[1] === "company" ? "find_leads" : parts[1]);
       if (parts[0] === "emailoutreach") return "outreach";
       const saved = localStorage.getItem("aivhub_leadgen_view") || "find_leads";
@@ -185,6 +187,8 @@ export default function LeadGenerationPlugin({
         if (parts[0] === "leadgen" && parts[1] === "company" && parts[2]) {
           if (parts[2] !== companyId) setCompanyId(parts[2]);
           if (view !== "company") setView("company");
+        } else if (parts[0] === "leadgen" && parts[1] === "lead" && parts[2]) {
+          openAccountPage(decodeURIComponent(parts[2])); // a bell notification for a saved company
         } else if (parts[0] === "leadgen" && parts[1]) {
           const norm = normalizeLeadgenView(parts[1]);
           if (norm === "lists" && (view === "company" || view === "account")) returnToList(); // back out of a company: into the list it was opened from
@@ -198,6 +202,9 @@ export default function LeadGenerationPlugin({
   }, [view, companyId]);
   const [openAccount, setOpenAccount] = useState(null); // the saved account shown in the side panel
   useEffect(() => { if (view === "account" && !accountPageId) setView("saved_companies"); }, [view, accountPageId]); // a reload has no company to show
+  useEffect(() => { // opened from a link (#/leadgen/lead/<id>), for instance from the bell: show that company
+    try { const p = routeHash().replace(/^#\/?/, "").split("/"); if (p[0] === "leadgen" && p[1] === "lead" && p[2]) openAccountPage(decodeURIComponent(p[2])); } catch (_) {}
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (managerOnly && view !== "team") setView("team"); }, [managerOnly, view]); // a regional manager stays on Team activity (D1)
   const [toastMessage, setToastMessage] = useState(null);
   const [reviewWaiting, setReviewWaiting] = useState(0); // records waiting for a person to confirm; shown beside Import & match
@@ -399,7 +406,7 @@ export default function LeadGenerationPlugin({
           accountBar={accountBar ? cloneElement(accountBar, { wallet: !isLocked || view === "subscription" ? "leadgen" : null, app: "Leads", onOpenPlan: () => setView("subscription") }) : null}>
           {!isLocked && !embedViews && !managerOnly && view !== "assistant" ? <AssistantButton open={assistantOpen} onClick={() => setAssistantOpen((v) => !v)} /> : null}
           {(view === "lists" || view === "saved_companies" || view === "saved_people") && (
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm phone-gone" title="Type in one company yourself" onClick={() => setShowAddModal(true)}>
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm phone-gone" title="Type in one company yourself" onClick={() => openAddForm(addTarget(listsStore.lists, lastList.id, view))}>
               <Plus size={14} /> Add one company
             </button>
           )}
@@ -411,7 +418,7 @@ export default function LeadGenerationPlugin({
         </PluginHeader>
 
         {/* Main Content Area */}
-        <div className={view === "find_leads" ? "app-page fl-fit" : "app-page"} style={view === "assistant" ? { flex: 1, minHeight: 0, overflow: "hidden", padding: 0, display: "flex" } : view === "outreach" && !wizard && !embedViews ? { flex: 1, minHeight: 0, overflow: "hidden", padding: "16px 24px 8px", display: "flex", flexDirection: "column" } : { flex: 1, overflowY: "auto", padding: "20px 24px 24px" }}>
+        <div className={view === "find_leads" ? "app-page fl-fit" : "app-page"} style={view === "assistant" ? { flex: 1, minHeight: 0, overflow: "hidden", padding: 0, display: "flex" } : (view === "outreach" && !wizard && !embedViews) || (view === "territory" && !managerOnly) ? { flex: 1, minHeight: 0, overflow: "hidden", padding: "16px 24px 8px", display: "flex", flexDirection: "column" } : { flex: 1, overflowY: "auto", padding: "20px 24px 24px" }}>
           {isLocked && embedViews ? <EmbedPlanNotice app="Leads" /> : isLocked && view !== "subscription" ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               <Banner tone="info" icon={Lock} title="Subscription required">Choose a plan or buy a top-up below to unlock Leads.</Banner>
@@ -504,7 +511,7 @@ export default function LeadGenerationPlugin({
 
       {openAccount && <AccountPanel key={openAccount.id} account={openAccount} store={store} onClose={() => setOpenAccount(null)} onOpenPage={openAccountPage} />}
 
-      {showAddModal && <AddAccountForm store={store} list={addToList} onClose={() => setShowAddModal(false)} />}
+      {showAddModal && <AddAccountForm store={store} list={addToList} lists={listsStore.lists} onClose={() => setShowAddModal(false)} />}
 
       {/* Toast */}
       <DialogHost />

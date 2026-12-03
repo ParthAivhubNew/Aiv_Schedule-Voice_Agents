@@ -1,4 +1,5 @@
 import React, { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ProfileTabs } from "../../components/ProfileTabs";
 import { Loader } from "../../app/Loader";
 import { useBrand } from "../../brand/BrandContext";
 import { aiImagesOff, allowedChannels, networksLimited, RULE_NOTES } from "./socialRulesUi";
@@ -2459,6 +2460,7 @@ function SimpleCompanyKnowledge({ profile, setProfile, knowledgeSources, setKnow
     social: (profile && profile.social) || "",
     tone: (profile && profile.tone) || "",
   });
+  const [tab, setTab] = useState("about");
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newSrc, setNewSrc] = useState({ name: "", value: "" });
@@ -2565,15 +2567,18 @@ function SimpleCompanyKnowledge({ profile, setProfile, knowledgeSources, setKnow
     </div>
   );
 
+  const aboutDone = Boolean((profile && profile.name) && (profile && profile.pitch));
+  const sections = [
+    { id: "about", title: "Basics", purpose: "Name, pitch and tone your posts are written from", state: { done: aboutDone, label: aboutDone ? "Done" : "To do" } },
+    { id: "sources", title: "What the AI knows", purpose: "Websites it reads so posts match your business", state: sources.length ? { done: true, label: `${sources.length} ${sources.length === 1 ? "source" : "sources"}` } : { done: false, label: "To do" } },
+  ];
   return (
-    <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 16, padding: 20, marginBottom: 22 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-        <BookOpen size={16} color={C.teal} />
-        <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16 }}>Company knowledge</div>
-      </div>
-      <div style={{ fontSize: 12.5, color: C.slate, lineHeight: 1.45, marginBottom: 14 }}>
-        Same identity and RAG sources as Voice. Plan AI writes from this, not a stock angle.
-      </div>
+    <div style={{ marginBottom: 22 }}>
+      <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16, marginBottom: 10 }}>Company profile</div>
+      <ProfileTabs intro="The company details your posts are written from. Leads and Voice use the same details." sections={sections} active={tab} onChange={setTab} label="Social company profile sections">
+      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 16, padding: 20 }}>
+      {tab === "about" ? (
+        <>
       {field("Company name", "name", { placeholder: "Your company name" })}
       {field("Pitch", "pitch", { textarea: true, placeholder: "What you actually sell, in one short paragraph." })}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
@@ -2585,7 +2590,9 @@ function SimpleCompanyKnowledge({ profile, setProfile, knowledgeSources, setKnow
       <button type="button" onClick={saveProfile} disabled={saving} style={{ ...priBtn, background: C.teal, height: 38, marginBottom: 18 }}>
         {saving ? "Saving…" : "Save company knowledge"}
       </button>
-
+        </>
+      ) : (
+        <>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
         <div style={{ fontWeight: 700, fontSize: 14 }}>Knowledge sources ({sources.length})</div>
         {!adding ? (
@@ -2628,6 +2635,10 @@ function SimpleCompanyKnowledge({ profile, setProfile, knowledgeSources, setKnow
       )) : (
         <div style={{ fontSize: 12.5, color: C.slate }}>No sources yet. Add the company site so posts ground in real pages.</div>
       )}
+        </>
+      )}
+      </div>
+      </ProfileTabs>
     </div>
   );
 }

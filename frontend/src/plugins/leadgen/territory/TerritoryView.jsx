@@ -12,6 +12,8 @@ import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeShe
 // My territory: one row per business in the advisor's postcode districts, four tiles that filter the list, and a side panel per business.
 // Built for a phone in the field first: the rows stack, the panel fills the screen.
 
+const PAGE_SIZE = 10; // businesses on a page
+
 const muted = { fontFamily: FONT_BODY, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
 
 const css = `
@@ -25,6 +27,11 @@ const css = `
 .tr-card > .tr-row { border: 0; }
 .tr-card > .tr-actions { padding: 0 14px; }
 .tr-card.is-dnc { background: var(--ui-sunken); }
+.tr-list { display: grid; gap: 8px; align-content: start; }
+.tr-fit { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.tr-fit > * { flex-shrink: 0; }
+.tr-fit > .tr-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
+@media (min-width: 900px) { .tr-card { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 0 14px 0 0; gap: 0 10px; } .tr-card > .tr-actions { padding: 0; flex-wrap: nowrap; } .tr-card.is-dnc > .tr-row { opacity: 0.55; } }
 @media (max-width: 640px) { .tr-row { grid-template-columns: minmax(0, 1fr); } .tr-pills { justify-content: flex-start; } }
 `;
 
@@ -63,6 +70,7 @@ function NewInArea({ info, forQ, onOpen }) {
   const [failed, setFailed] = useState(false);
   const [size, setSize] = useState(readNewSize); // 5, 10, 25, 50 or their own number; kept for next time
   const [custom, setCustom] = useState(false);
+  const [open, setOpen] = useState(false); // collapsed to one line so the page does not need to scroll
   const pg = newPaging(shown);
   const go = async (page, n = size) => {
     setBusy(true); setFailed(false);
@@ -73,11 +81,12 @@ function NewInArea({ info, forQ, onOpen }) {
   // The list arrives with its first page (NEW_DEFAULT rows); when a different size was chosen earlier, ask for it once.
   useEffect(() => { if (size !== ((info && info.size) || NEW_DEFAULT)) go(1, size); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, background: C.surface, display: "grid", gap: 8 }}>
+    <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", background: C.surface, display: "grid", gap: 8, flex: "0 0 auto", maxHeight: "40vh", overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13.5, fontWeight: 700, color: C.textInk }}>
-        <Sparkles size={15} aria-hidden="true" style={{ color: C.cobalt }} /> {newHeading(info)}
+        <Sparkles size={15} aria-hidden="true" style={{ color: C.cobalt }} /> <span>{newHeading(info)}</span>
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ marginLeft: "auto" }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Hide" : "Show"}</button>
       </div>
-      {(shown.rows || []).map((r) => (
+      {open ? (shown.rows || []).map((r) => (
         <button key={r.id} type="button" className="tr-row" onClick={() => onOpen(r.id)} aria-label={`${r.name}. ${r.why}`}>
           <span style={{ minWidth: 0 }}>
             <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{r.name}</span>
@@ -85,8 +94,8 @@ function NewInArea({ info, forQ, onOpen }) {
           </span>
           <span style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{r.why}</span>
         </button>
-      ))}
-      {pg.total > NEW_DEFAULT || size !== NEW_DEFAULT ? (
+      )) : null}
+      {open && (pg.total > NEW_DEFAULT || size !== NEW_DEFAULT) ? (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || !pg.prev} onClick={() => go(pg.page - 1)}>Previous</button>
           <span style={muted}>{pg.from.toLocaleString()} to {pg.to.toLocaleString()} of {pg.total.toLocaleString()}</span>
@@ -190,21 +199,21 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
 
   useEffect(() => { const t = setTimeout(() => setQ(typed), 300); return () => clearTimeout(t); }, [typed]);
 
-  const load = useCallback(async (nextPage = 1, keep = false) => {
+  const load = useCallback(async (nextPage = 1) => {
     if (picking && !forId) { setData(null); setRows([]); return; }
     const mine = ++asked.current;
     setLoading(true); setErr("");
     try {
-      const r = await api.getTerritory(territoryQuery({ tile, q, page: nextPage, forId: who }));
+      const r = await api.getTerritory(territoryQuery({ tile, q, page: nextPage, size: PAGE_SIZE, forId: who }));
       if (mine !== asked.current) return;
       // Only the first page carries "New in your areas"; a later page keeps the one already shown.
-      setData((prev) => (keep && prev && r.new_in_area == null ? { ...r, new_in_area: prev.new_in_area } : r));
+      setData((prev) => (nextPage > 1 && prev && r.new_in_area == null ? { ...r, new_in_area: prev.new_in_area } : r));
       setPage(nextPage);
-      setRows((prev) => (keep ? [...prev, ...(r.rows || [])] : r.rows || []));
+      setRows(r.rows || []);
     } catch (e) {
       if (mine !== asked.current) return;
       setErr(errorText(e, "Couldn't load your territory. Try again."));
-      if (!keep) { setData(null); setRows([]); }
+      if (nextPage === 1) { setData(null); setRows([]); }
     } finally {
       if (mine === asked.current) setLoading(false);
     }
@@ -226,8 +235,8 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const refresh = useCallback(async () => {
     if (picking && !forId) return;
     try {
-      const r = await api.getTerritory(territoryQuery({ tile, q, page: 1, size: page > 1 ? Math.min(200, page * 50) : 0, forId: who }));
-      setData(r); setRows(r.rows || []);
+      const r = await api.getTerritory(territoryQuery({ tile, q, page, size: PAGE_SIZE, forId: who }));
+      setData((prev) => (r.new_in_area == null && prev ? { ...r, new_in_area: prev.new_in_area } : r)); setRows(r.rows || []);
     } catch (_) { /* the panel already showed what happened */ }
   }, [picking, forId, who, tile, q, page]);
 
@@ -293,10 +302,13 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   };
 
   const person = viewFor || (isAdmin && people ? people.find((p) => p.id === forId) : null);
-  const more = data ? showMoreText(rows.length, data.total) : "";
+  const total = data ? Number(data.total || 0) : 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const from = total ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const to = Math.min(total, page * PAGE_SIZE);
 
   return (
-    <div style={{ display: "grid", gap: 14, fontFamily: FONT_BODY }}>
+    <div className={viewFor ? undefined : "tr-fit"} style={viewFor ? { display: "grid", gap: 14, fontFamily: FONT_BODY } : { fontFamily: FONT_BODY }}>
       <style>{css}</style>
       {viewFor ? (
         <div role="note" style={{ ...muted, color: C.textInk, border: `1px solid ${C.border}`, borderRadius: 10, padding: "10px 12px", background: C.surface }}>
@@ -363,11 +375,17 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       {picking && !forId && !err ? <div style={muted}>Choose an advisor to see their territory, the businesses in it and who they may contact.</div> : null}
 
       {data?.counts && !rows.length && !loading ? <div style={muted}>{q ? "No business matches that." : "No business in this view."}</div> : null}
-      <div style={{ display: "grid", gap: 8 }}>
-        {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} />)}
+      <div className="tr-scroll">
+        <div className="tr-list">
+          {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} />)}
+        </div>
       </div>
-      {more ? (
-        <div><button type="button" className="ui-btn ui-btn--secondary" disabled={loading} onClick={() => load(page + 1, true)}>{loading ? "Loading…" : more}</button></div>
+      {total > PAGE_SIZE ? (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flex: "0 0 auto" }}>
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={loading || page <= 1} onClick={() => load(page - 1)}>Previous</button>
+          <span style={muted}>{from.toLocaleString("en-GB")} to {to.toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} · page {page} of {pages.toLocaleString("en-GB")}</span>
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={loading || page >= pages} onClick={() => load(page + 1)}>Next</button>
+        </div>
       ) : null}
 
       <TerritoryPanel businessId={openId} forId={who} canEdit={editable} onClose={() => setOpenId("")} onChanged={refresh} toast={toast}

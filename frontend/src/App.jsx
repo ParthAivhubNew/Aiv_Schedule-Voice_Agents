@@ -8,7 +8,7 @@ import { api } from "./api/apiClient";
 import { AUTH_LOST_EVENT, authStorage, hasSession, PASSWORD_CHANGE_EVENT, restoreSession } from "./api/authStore";
 import { WebSocketClient } from "./api/wsClient";
 import { INITIAL_COMMON_AI_CONFIG, INITIAL_COMPANY_PROFILE, INITIAL_FAQ, INITIAL_KNOWLEDGE_SOURCES, INITIAL_SERVICES, syncCommonAiWithBackend } from "./app/constants";
-import { callingPageFromTarget, dedupeNotifications, resolveNotificationTarget } from "./tokens";
+import { callingPageFromTarget, dedupeNotifications, notificationLinkHash, resolveNotificationTarget } from "./tokens";
 import { AppChrome } from "./app/ui";
 import { AgentWidget } from "./agent/AgentWidget";
 import { WorkflowsPage } from "./workflows/WorkflowsPage";
@@ -867,6 +867,8 @@ function MainApp({ onSignedOut }) {
     return () => window.clearInterval(t);
   }, [operator && operator.id]);
   const openNotification = (note, meta) => {
+    const own = notificationLinkHash(note); // a notification that says where it goes (a company in Leads) goes there, not to a Voice page
+    if (own) { navigateHash(own); return; }
     const page = (meta && meta.page) || callingPageFromTarget(resolveNotificationTarget(note).targetView);
     navigateHash(`#/voice/${page}`);
   };
