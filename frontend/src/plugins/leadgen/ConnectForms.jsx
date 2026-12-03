@@ -28,9 +28,6 @@ export const DATA_PROVIDER_FORMS = {
   },
 };
 
-// The Bring Your Own AI cards. The key is tested, then saved sealed.
-export const BYO_AI_IDS = new Set(["custom_rest_llm", "azure_ai_gateway", "aws_bedrock_gateway", "google_vertex_ai", "private_vllm", "custom_reasoner"]);
-
 const field = { display: "grid", gap: 4, fontSize: 12, fontWeight: 600, color: C.slate };
 const btn = (primary, busy) => ({ ...text, minHeight: 36, padding: "0 14px", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: busy ? "wait" : "pointer", border: `1px solid ${primary ? C.teal : C.border}`, background: primary ? C.teal : C.onAccent, color: primary ? C.onAccent : C.textInk, opacity: busy ? 0.7 : 1 });
 const box = { ...text, display: "grid", gap: 10, padding: 14, border: `1px solid ${C.border}`, borderRadius: 10, background: C.surface };
@@ -114,22 +111,25 @@ export function DataProviderForm({ id, status, onChanged }) {
   );
 }
 
-// Bring Your Own AI: address, key and model. Tested, then saved sealed.
-export function ByoAiForm({ connector, onSaved, onRemoved }) {
-  const [vals, setVals] = useState({ base_url: "", api_key: "", model: "" });
+// Your own AI model: any OpenAI-style endpoint. Address and tokens per request are needed; the model name and the key are optional. The server checks
+// the address is public, sends one small test request, and only then saves it (the key sealed, never shown again).
+const STAR = <span aria-hidden="true" style={{ color: C.red }}> *</span>;
+export function OwnAiForm({ status, onChanged }) {
+  const connected = !!status?.connected;
+  const [vals, setVals] = useState(() => ({ base_url: status?.base_url || "", model: status?.model || "", context_tokens: status?.context_tokens ? String(status.context_tokens) : "", api_key: "" }));
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState(null);
-  const connected = connector.status === "connected";
   const set = (k, v) => setVals((x) => ({ ...x, [k]: v }));
+  const ready = vals.base_url.trim() && Number(vals.context_tokens) > 0;
 
   const save = async () => {
     setBusy("save");
     setNote(null);
     try {
-      const res = await api.saveOwnByo(connector.id, { api_key: vals.api_key.trim(), base_url: vals.base_url.trim(), model: vals.model.trim() });
+      const res = await api.saveOwnAi({ base_url: vals.base_url.trim(), model: vals.model.trim(), context_tokens: Number(vals.context_tokens), api_key: vals.api_key.trim(), keep_key: connected && !!status?.has_key && !vals.api_key.trim() });
       setNote({ ok: true, text: res?.details || "Checked and saved." });
       setVals((x) => ({ ...x, api_key: "" }));
-      onSaved?.();
+      onChanged?.();
     } catch (e) {
       setNote({ ok: false, text: e?.message || "That did not work. Try again." });
     } finally {
@@ -140,9 +140,10 @@ export function ByoAiForm({ connector, onSaved, onRemoved }) {
     setBusy("remove");
     setNote(null);
     try {
-      await api.removeOwnByo(connector.id);
-      setNote({ ok: true, text: "Your key is removed." });
-      onRemoved?.();
+      await api.removeOwnAi();
+      setVals({ base_url: "", model: "", context_tokens: "", api_key: "" });
+      setNote({ ok: true, text: "Disconnected. Your AI calls use Outreach's models again." });
+      onChanged?.();
     } catch (e) {
       setNote({ ok: false, text: e?.message || "That did not work." });
     } finally {
@@ -152,24 +153,29 @@ export function ByoAiForm({ connector, onSaved, onRemoved }) {
 
   return (
     <div style={box}>
-      <div style={{ fontSize: 13, fontWeight: 700, color: C.ink }}>{connected ? "Your connection" : "Connect your own AI"}</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
-        <label style={field}>Endpoint address
-          <input className="ui-input" value={vals.base_url} onChange={(e) => set("base_url", e.target.value)} placeholder="https://…" style={{ height: 38, fontSize: 13 }} />
+      <div style={{ fontSize: 13, fontWeight: 700, color: C.ink }}>{connected ? "Your model is connected" : "Connect your own AI model"}</div>
+      <div style={{ fontSize: 12.5, color: C.slate }}>It must be an OpenAI-style endpoint: one that answers requests sent to <b>your address</b>/chat/completions. The address must be a public https address; one on a private network is refused.</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 10 }}>
+        <label style={field}><span>Address{STAR}</span>
+          <input className="ui-input" value={vals.base_url} onChange={(e) => set("base_url", e.target.value)} placeholder="https://your-host/v1" spellCheck={false} style={{ height: 38, fontSize: 13 }} />
         </label>
-        <label style={field}>Model or deployment name
-          <input className="ui-input" value={vals.model} onChange={(e) => set("model", e.target.value)} style={{ height: 38, fontSize: 13 }} />
+        <label style={field}><span>Tokens per request{STAR}</span>
+          <input className="ui-input" type="number" min={1024} value={vals.context_tokens} onChange={(e) => set("context_tokens", e.target.value)} placeholder="For example 32000" style={{ height: 38, fontSize: 13 }} />
         </label>
-        <label style={field}>API key
-          <input type="password" className="ui-input" autoComplete="off" spellCheck={false} value={vals.api_key} onChange={(e) => set("api_key", e.target.value)} placeholder={connected ? "•••••••• saved" : ""} style={{ height: 38, fontSize: 13 }} />
+        <label style={field}><span>Model name <span style={{ fontWeight: 400 }}>(optional)</span></span>
+          <input className="ui-input" value={vals.model} onChange={(e) => set("model", e.target.value)} placeholder="Exactly as your provider names it" spellCheck={false} style={{ height: 38, fontSize: 13 }} />
+        </label>
+        <label style={field}><span>API key <span style={{ fontWeight: 400 }}>(optional)</span></span>
+          <input type="password" className="ui-input" autoComplete="off" spellCheck={false} value={vals.api_key} onChange={(e) => set("api_key", e.target.value)}
+            placeholder={connected && status?.has_key ? "•••••••• saved. Leave blank to keep it" : "Leave empty if your model has none"} style={{ height: 38, fontSize: 13 }} />
         </label>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button type="button" style={btn(true, !!busy)} disabled={!!busy || !vals.base_url.trim() || (!connected && !vals.api_key.trim())} onClick={save}>{busy === "save" ? "Checking…" : "Test and save"}</button>
-        {connected ? <button type="button" style={{ ...btn(false, !!busy), color: C.red }} disabled={!!busy} onClick={remove}>{busy === "remove" ? "Removing…" : "Remove"}</button> : null}
+        <button type="button" style={btn(true, !!busy)} disabled={!!busy || !ready} onClick={save}>{busy === "save" ? "Checking…" : "Test and save"}</button>
+        {connected ? <button type="button" style={{ ...btn(false, !!busy), color: C.red }} disabled={!!busy} onClick={remove}>{busy === "remove" ? "Removing…" : "Disconnect"}</button> : null}
       </div>
       <Note note={note} />
-      <div style={{ fontSize: 12, color: C.slate }}>The key is tested first, kept sealed and never shown again.</div>
+      <div style={{ fontSize: 12, color: C.slate }}>One small test message is sent first. The key is kept sealed and never shown again.</div>
     </div>
   );
 }

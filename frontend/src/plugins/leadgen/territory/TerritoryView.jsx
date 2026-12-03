@@ -1,18 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Download, MapPin, Search, Sparkles } from "lucide-react";
+import { ChevronRight, Download, MapPin, Search, Sparkles } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
 import { saveBlob } from "../importMatchLogic";
-import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, clampNewSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
+import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, clampNewSize, clampListSize, LIST_SIZES, readListSize, writeListSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
   savePendingCall, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
 
 // My territory: one row per business in the advisor's postcode districts, four tiles that filter the list, and a side panel per business.
 // Built for a phone in the field first: the rows stack, the panel fills the screen.
-
-const PAGE_SIZE = 10; // businesses on a page
 
 const muted = { fontFamily: FONT_BODY, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
 
@@ -27,6 +25,14 @@ const css = `
 .tr-card > .tr-row { border: 0; }
 .tr-card > .tr-actions { padding: 0 14px; }
 .tr-card.is-dnc { background: var(--ui-sunken); }
+.tr-newhead { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 6px; width: 100%; font-size: 13.5px; font-weight: 700; color: var(--ui-ink, #111); border-radius: 8px; }
+.tr-newhead:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.tr-newhead .tr-arrow { margin-left: auto; opacity: 0; transition: opacity .15s, transform .2s; color: var(--ui-muted, #5a6270); }
+.tr-newhead:hover .tr-arrow, .tr-newhead:focus-visible .tr-arrow { opacity: 1; }
+.tr-newhead[aria-expanded="true"] .tr-arrow { transform: rotate(90deg); }
+@keyframes tr-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.tr-skel { height: 64px; border-radius: var(--ui-r); border: 1px solid var(--ui-line); background: linear-gradient(90deg, var(--ui-sunken) 25%, var(--ui-surface) 50%, var(--ui-sunken) 75%); background-size: 200% 100%; animation: tr-shimmer 1.3s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .tr-skel { animation: none; } }
 .tr-list { display: grid; gap: 8px; align-content: start; }
 .tr-fit { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .tr-fit > * { flex-shrink: 0; }
@@ -82,10 +88,10 @@ function NewInArea({ info, forQ, onOpen }) {
   useEffect(() => { if (size !== ((info && info.size) || NEW_DEFAULT)) go(1, size); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", background: C.surface, display: "grid", gap: 8, flex: "0 0 auto", ...(size > NEW_DEFAULT ? { maxHeight: "40vh", overflowY: "auto" } : null) }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13.5, fontWeight: 700, color: C.textInk }}>
+      <button type="button" className="tr-newhead" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Sparkles size={15} aria-hidden="true" style={{ color: C.cobalt }} /> <span>{newHeading(info)}</span>
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ marginLeft: "auto" }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Hide" : "Show"}</button>
-      </div>
+        <ChevronRight className="tr-arrow" size={16} aria-hidden="true" />
+      </button>
       {open ? (shown.rows || []).map((r) => (
         <button key={r.id} type="button" className="tr-row" onClick={() => onOpen(r.id)} aria-label={`${r.name}. ${r.why}`}>
           <span style={{ minWidth: 0 }}>
@@ -177,6 +183,8 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const [data, setData] = useState(null);
   const [rows, setRows] = useState([]);
   const [page, setPage] = useState(1);
+  const [size, setSize] = useState(readListSize); // businesses to a page; kept for next time
+  const [customSize, setCustomSize] = useState(false);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [openId, setOpenId] = useState("");
@@ -204,7 +212,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
     const mine = ++asked.current;
     setLoading(true); setErr("");
     try {
-      const r = await api.getTerritory(territoryQuery({ tile, q, page: nextPage, size: PAGE_SIZE, forId: who }));
+      const r = await api.getTerritory(territoryQuery({ tile, q, page: nextPage, size, forId: who }));
       if (mine !== asked.current) return;
       // Only the first page carries "New in your areas"; a later page keeps the one already shown.
       setData((prev) => (nextPage > 1 && prev && r.new_in_area == null ? { ...r, new_in_area: prev.new_in_area } : r));
@@ -217,7 +225,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
     } finally {
       if (mine === asked.current) setLoading(false);
     }
-  }, [picking, forId, who, tile, q]);
+  }, [picking, forId, who, tile, q, size]);
 
   useEffect(() => { load(1); }, [load]);
 
@@ -235,10 +243,10 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const refresh = useCallback(async () => {
     if (picking && !forId) return;
     try {
-      const r = await api.getTerritory(territoryQuery({ tile, q, page, size: PAGE_SIZE, forId: who }));
+      const r = await api.getTerritory(territoryQuery({ tile, q, page, size, forId: who }));
       setData((prev) => (r.new_in_area == null && prev ? { ...r, new_in_area: prev.new_in_area } : r)); setRows(r.rows || []);
     } catch (_) { /* the panel already showed what happened */ }
-  }, [picking, forId, who, tile, q, page]);
+  }, [picking, forId, who, tile, q, page, size]);
 
   // Plan 17, C2: back from the dialler (the tab shows again, or the window gets focus) within two hours, the outcome sheet opens with the
   // time the call started. A banner keeps the way back for a desktop with no dialler.
@@ -303,9 +311,10 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
 
   const person = viewFor || (isAdmin && people ? people.find((p) => p.id === forId) : null);
   const total = data ? Number(data.total || 0) : 0;
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const from = total ? (page - 1) * PAGE_SIZE + 1 : 0;
-  const to = Math.min(total, page * PAGE_SIZE);
+  const pages = Math.max(1, Math.ceil(total / size));
+  const from = total ? (page - 1) * size + 1 : 0;
+  const to = Math.min(total, page * size);
+  const pickSize = (n) => { const v = clampListSize(n); setSize(v); writeListSize(v); }; // a new size starts again at page 1 (load does)
 
   return (
     <div className={viewFor ? undefined : "tr-fit"} style={viewFor ? { display: "grid", gap: 14, fontFamily: FONT_BODY } : { fontFamily: FONT_BODY }}>
@@ -375,16 +384,31 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       {picking && !forId && !err ? <div style={muted}>Choose an advisor to see their territory, the businesses in it and who they may contact.</div> : null}
 
       {data?.counts && !rows.length && !loading ? <div style={muted}>{q ? "No business matches that." : "No business in this view."}</div> : null}
-      <div className="tr-scroll">
+      <div className="tr-scroll" aria-busy={loading ? "true" : "false"}>
         <div className="tr-list">
-          {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} />)}
+          {loading && data?.counts && !data.building
+            ? Array.from({ length: Math.min(size, 7) }, (_, i) => <div key={i} className="tr-skel" aria-hidden="true" style={{ animationDelay: `${i * 90}ms` }} />)
+            : rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} />)}
         </div>
       </div>
-      {total > PAGE_SIZE ? (
-        <div style={{ display: "flex", gap: 10, alignItems: "center", flex: "0 0 auto" }}>
+      {total > 0 ? (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flex: "0 0 auto", flexWrap: "wrap" }}>
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={loading || page <= 1} onClick={() => load(page - 1)}>Previous</button>
           <span style={muted}>{from.toLocaleString("en-GB")} to {to.toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} · page {page} of {pages.toLocaleString("en-GB")}</span>
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={loading || page >= pages} onClick={() => load(page + 1)}>Next</button>
+          <label style={{ ...muted, display: "inline-flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
+            Show
+            <select className="ui-input" style={{ height: 30, width: "auto" }} value={customSize || !LIST_SIZES.includes(size) ? "custom" : String(size)}
+              onChange={(e) => { if (e.target.value === "custom") setCustomSize(true); else { setCustomSize(false); pickSize(e.target.value); } }}>
+              {LIST_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+              <option value="custom">Other…</option>
+            </select>
+            {customSize || !LIST_SIZES.includes(size) ? (
+              <input className="ui-input" type="number" min={1} max={50} aria-label="How many to show, up to 50" defaultValue={size} style={{ height: 30, width: 70 }}
+                onChange={(e) => { const v = Number(e.target.value); if (v >= 1 && v <= 50) pickSize(v); }} />
+            ) : null}
+            a page
+          </label>
         </div>
       ) : null}
 

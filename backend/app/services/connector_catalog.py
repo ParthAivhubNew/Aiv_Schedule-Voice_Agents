@@ -94,8 +94,6 @@ COMING_SOON: List[Dict[str, Any]] = [
     {"id": "snowflake", "name": "Snowflake", "group": "yours", "logo": "snowflake", "pricing": "snowflake", "desc": "Read your own company lists from Snowflake.", "provides": ["yours"]},
     {"id": "s3_lake", "name": "Amazon S3", "group": "yours", "logo": "s3_lake", "pricing": "s3_lake", "desc": "Read company files from an S3 bucket.", "provides": ["yours"]},
     {"id": "airtable", "name": "Airtable", "group": "yours", "logo": "airtable", "pricing": "airtable", "desc": "Read company lists from an Airtable base.", "provides": ["yours"]},
-    {"id": "own_ai", "name": "Your own AI model", "group": "keys", "logo": "custom_ai",
-     "desc": "Use an AI model your company runs or pays for (Azure, Bedrock, Vertex or self-hosted).", "provides": []},
 ]
 
 # The provider keys a company can see. word: what connections.platform_provided() calls it; provider: its app/providers id, when it has
@@ -331,7 +329,8 @@ async def _services(org_id: str, records: Dict[str, int], stats: Dict[str, Any],
         status, why = "not_connected", "No e-mail finder is set up yet."
     e = _entry("email_finders", "E-mail finder (verified)", "services", status,
                "Finds a named person's work e-mail and checks it can receive mail. You pay only when it finds one.",
-               statusText=why, provides=["email"], logo="email", uses30d=uses.get("email_finder", 0), testable=bool(live))
+               statusText=why, provides=["email"], logo="email", uses30d=uses.get("email_finder", 0), testable=bool(live),
+               via=[{"id": x["id"], "name": x["name"]} for x in live])  # the finders we run for them, named (owner request 2026-12-01); logos are drawn by the screen
     if staff:
         e["parts"] = parts
     out.append(e)
@@ -397,6 +396,19 @@ async def _keys(org_id: str, uses: Dict[str, int], staff: bool, empty: Optional[
         out.append(_entry(k["id"], k["name"], "keys", status, k["desc"], statusText=why, provides=list(k["provides"]), logo=k["logo"],
                           pricing=k["id"], keySource=source, uses30d=uses.get(k["provider"]) if k.get("provider") else None,
                           testable=status in ("connected", "no_credit") and (bool(k.get("provider")) or k["word"] in AI_CHECKS)))
+    from app.core.tenancy import org_scope
+    from app.services import own_ai as OA
+
+    try:
+        with org_scope(org_id):
+            mine = await OA.load()
+    except Exception as err:
+        logger.warning(f"[connectors] own AI model unread for {org_id}: {err}")
+        mine = None
+    out.append(_entry("own_ai", "Your own AI model", "keys", "connected" if mine else "not_connected",
+                      "Use an AI model your company runs or pays for. Any OpenAI-style endpoint works: give its address, its context size, and a model name and key if it needs them.",
+                      statusText="Your model answers your AI calls." if mine else "Not connected. Your AI calls use Outreach's models.", provides=[], logo="custom_ai",
+                      askable=False))
     return out
 
 

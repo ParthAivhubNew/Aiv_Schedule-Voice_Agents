@@ -54,3 +54,17 @@ describe("admin lists: filter, sort, group", () => {
     expect(g[1].companies).toBe(128);
   });
 });
+
+describe("sorting by the count columns", () => {
+  const rows = [
+    { id: "a", name: "A", ids: [], withEmail: [1], stats: { ready: 5, avgFit: 40, source: "Your file" } },
+    { id: "b", name: "B", ids: [], withEmail: [1, 2, 3], stats: { ready: 1, avgFit: null, source: "Find Leads" } },
+    { id: "c", name: "C", ids: [], withEmail: [], stats: { ready: 9, avgFit: 70, source: "Added by hand" } },
+  ];
+  it("orders by ready, email, fit and source", () => {
+    expect(sortLists(rows, { key: "ready" }).map((l) => l.id)).toEqual(["c", "a", "b"]);
+    expect(sortLists(rows, { key: "email" }).map((l) => l.id)).toEqual(["b", "a", "c"]);
+    expect(sortLists(rows, { key: "fit" }).map((l) => l.id)).toEqual(["c", "a", "b"]);
+    expect(sortLists(rows, { key: "source" }).map((l) => l.id)).toEqual(["c", "b", "a"]);
+  });
+});

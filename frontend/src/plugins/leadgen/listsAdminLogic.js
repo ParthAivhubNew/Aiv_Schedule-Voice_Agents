@@ -59,6 +59,10 @@ export const SORTS = [
   { key: "name", label: "Name", dir: "asc" },
   { key: "owner", label: "Owner", dir: "asc" },
   { key: "size", label: "Companies", dir: "desc" },
+  { key: "ready", label: "Ready to email", dir: "desc" },
+  { key: "email", label: "With an email", dir: "desc" },
+  { key: "fit", label: "Avg fit", dir: "desc" },
+  { key: "source", label: "Source", dir: "asc" },
 ];
 export const defaultDir = (key) => (SORTS.find((s) => s.key === key) || SORTS[0]).dir;
 
@@ -69,6 +73,10 @@ const VALUE = {
   name: (l) => lower(l.name),
   owner: (l) => lower(ownerLabel(l)),
   size: (l) => (l.ids || []).length,
+  ready: (l) => (l.stats && l.stats.ready) || 0,
+  email: (l) => (l.withEmail || []).length,
+  fit: (l) => (l.stats && l.stats.avgFit != null ? l.stats.avgFit : -1),
+  source: (l) => lower(l.stats && l.stats.source),
 };
 
 // Stable: lists that tie keep the order they came in. A list with no date (older ones) goes last when newest-first.

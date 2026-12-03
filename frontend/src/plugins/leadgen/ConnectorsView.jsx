@@ -5,7 +5,7 @@ import { openSupport } from "../../hub/openSupport";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { ConnectorPricing } from "./ConnectorPricing";
 import { OWN_KEY_TARGET, OwnKeyForm } from "./OwnKeyForm";
-import { DATA_PROVIDER_FORMS, DataProviderForm } from "./ConnectForms";
+import { DATA_PROVIDER_FORMS, DataProviderForm, OwnAiForm } from "./ConnectForms";
 import { Pill } from "../../app/ui";
 import { GoogleG } from "./SourceMark";
 import {
@@ -29,6 +29,16 @@ const LOGOS = {
   dynamics365: DynamicsLogo, zoho_crm: ZohoLogo, pipedrive: PipedriveLogo, bigquery: BigQueryLogo, postgres: PostgresLogo, snowflake: SnowflakeLogo,
   s3_lake: AwsS3Logo, airtable: AirtableLogo, apollo: ApolloLogo, tavily: TavilyLogo, openai: OpenAiLogo, deepseek: DeepSeekLogo,
 };
+// The e-mail finders we run for the client. A coloured tile with the service's initial, until its official mark is added.
+const mark = (letters, bg, fg = "#fff") => function MarkLogo({ size = 24 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label={letters} xmlns="http://www.w3.org/2000/svg">
+      <rect width="32" height="32" rx="7" fill={bg} />
+      <text x="16" y="21.5" textAnchor="middle" fontSize="15" fontWeight="700" fill={fg} fontFamily="Arial, sans-serif">{letters}</text>
+    </svg>
+  );
+};
+const FINDER_LOGOS = { hunter: mark("H", "#FA5320"), findymail: mark("F", "#1F7A5A"), icypeas: mark("I", "#2F6FE4"), leadmagic: mark("L", "#6D3FD1"), bettercontact: mark("B", "#0F172A") };
 const BLANK_LOGO = letterLogo("·");
 export const Logo = ({ name, size = 32 }) => {
   const L = LOGOS[name] || BLANK_LOGO;
@@ -55,6 +65,11 @@ function Card({ c, onOpen }) {
             <StatusPill c={c} />
             {counts ? <span style={{ fontSize: 11, color: C.slate, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={counts}>{counts}</span> : null}
           </span>
+          {Array.isArray(c.via) && c.via.length ? (
+            <span style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 2 }} aria-label={`Running through ${c.via.map((v) => v.name).join(", ")}`}>
+              {c.via.map((v) => { const L = FINDER_LOGOS[v.id] || BLANK_LOGO; return <span key={v.id} title={v.name} style={{ display: "inline-flex" }}><L size={20} /></span>; })}
+            </span>
+          ) : null}
         </span>
       </span>
       <ArrowRight size={14} aria-hidden="true" style={{ color: C.slateLight, flexShrink: 0 }} />
@@ -90,8 +105,9 @@ function OwnDetails({ c, onChanged }) {
   const [own, setOwn] = useState(null);
   const loadOwn = useCallback(() => api.getOwnKeys().then((r) => setOwn(r || {})).catch(() => setOwn({})), []);
   useEffect(() => {
-    if (DATA_PROVIDER_FORMS[c.id]) loadOwn();
+    if (DATA_PROVIDER_FORMS[c.id] || c.id === "own_ai") loadOwn();
   }, [c.id, loadOwn]);
+  if (c.id === "own_ai" && own) return <OwnAiForm key={c.id} status={own.ai} onChanged={() => { loadOwn(); onChanged?.(); }} />;
   if (OWN_KEY_TARGET[c.id] && c.keySource && c.keySource !== "checking") {
     return <OwnKeyForm connector={c} source={c.keySource} onChanged={onChanged} />;
   }
@@ -139,6 +155,16 @@ export function ConnectorDetail({ c, kinds, canTest, onClose, onChanged, initial
           <button type="button" onClick={onClose} aria-label="Close" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 36 }}><X size={16} /></button>
         </div>
         <p style={{ margin: 0, fontSize: 13.5, color: C.textInk, lineHeight: 1.5 }}>{c.desc}</p>
+        {Array.isArray(c.via) && c.via.length ? (
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: C.slate, marginBottom: 6 }}>Services we run it through</div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {c.via.map((v) => { const L = FINDER_LOGOS[v.id] || BLANK_LOGO; return (
+                <span key={v.id} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 10px 4px 4px", borderRadius: 999, border: `1px solid ${C.border}`, fontSize: 12.5, fontWeight: 600, color: C.textInk }}><L size={22} />{v.name}</span>
+              ); })}
+            </div>
+          </div>
+        ) : null}
         {c.statusText ? <div style={{ fontSize: 13, color: C.textInk, background: C.neutralBg, border: `1px solid ${C.border}`, borderRadius: 8, padding: "10px 12px", lineHeight: 1.5 }}>{c.statusText}</div> : null}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 12 }}>
           <Fact label="Records" value={num(c.records)} />

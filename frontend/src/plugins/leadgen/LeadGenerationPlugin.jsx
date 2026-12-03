@@ -322,7 +322,7 @@ export default function LeadGenerationPlugin({
     { id: "territory", label: "My territory", short: "Territory", icon: MapPin, group: "Leads", title: "Who you may contact in your postcode districts, and how" },
     ...(showTeam && !embedViews ? [{ id: "team", label: "Team activity", short: "Team", icon: UsersRound, group: "Leads", title: "What each advisor logged, for their regional manager" }] : []),
     { id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engagement" },
-    { id: "mail", label: "Mail", icon: Mail, group: "Engagement", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
+    { id: "mail", label: "Email Center", icon: Mail, group: "Engagement", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
     { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
     { id: "mailboxes", label: "Email accounts", icon: Mail, group: "Settings", title: "Connect the email accounts you send from, warm them up and check their health" },
     { id: "business", label: "Company profile", icon: Building2, group: "Settings", title: "What the AI may say about you, and who your ideal customer is" },
@@ -377,7 +377,7 @@ export default function LeadGenerationPlugin({
     territory: { title: "My territory", desc: "Every business in your postcode districts, and whether you may visit, write, call or email it. The rules are checked on the server." },
     team: { title: "Team activity", desc: "What each advisor logged: visits, calls, letters, email permissions and follow-ups." },
     outreach: { title: "Email campaigns", desc: "A path through emails, calls and tasks for each person: set it up once, and it stops when they reply, book or opt out." },
-    mail: { title: "Mail", desc: "Everything your email campaigns sent and got back: replies, sent emails and the do-not-email list." },
+    mail: { title: "Email Center", desc: "Everything your email campaigns sent and got back: replies, sent emails and the do-not-email list." },
     inbound_forms: { title: "Forms", desc: "Build a web form, share its link, and every answer with a working email becomes a lead in the list you choose." },
     import_match: { title: "Import & match", desc: "Upload your customer records, match them to the Companies House register, and confirm the ones we are not sure about." },
     changes: { title: "Monthly changes", desc: "What changed each month at the companies you follow: status, name, address, directors and insolvency notices." },

@@ -1,11 +1,11 @@
 import React, { useState } from "react";
-import { ArrowDown, ArrowUp, Search, Users } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Search, Users } from "lucide-react";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { SORTS, defaultDir } from "./listsAdminLogic";
 
 // The admin's way round everyone's lists: a People panel (a dropdown on a phone), a search box, a sort and a Group by person switch.
-const CSS = `
+export const CSS = `
 .lad{display:block}
 .lad-pick{display:inline-flex;align-items:center;gap:6px}
 .lad-p{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border:0;border-radius:8px;background:transparent;cursor:pointer;font:500 13px ${FONT_BODY};color:${C.textInk};min-height:36px}
@@ -13,7 +13,18 @@ const CSS = `
 .lad-p[aria-pressed="true"]{background:${C.cobaltSoft};color:${C.cobaltDeep};font-weight:700}
 .lad-p span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lad-n{font-variant-numeric:tabular-nums;color:${C.slate};font-weight:500}
-.lad-th{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer;text-transform:inherit;letter-spacing:inherit}
+.lad-th{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:4px 9px;margin:-5px -10px;border-radius:8px;border:1px solid var(--ui-line-strong,#BAC3D6);background:#fff;box-shadow:0 1px 2px rgba(20,28,50,.08);font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;white-space:nowrap}
+.lad-th:hover{background:${C.paperSoft};border-color:var(--ui-accent,${C.cobalt});color:${C.ink}}
+.lad-th:active{box-shadow:none}
+.lad-th:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
+.lad-th[data-on="true"]{color:${C.ink};font-weight:700;border-color:var(--ui-accent,${C.cobalt})}
+.lad-ar{display:inline-flex;opacity:0;width:0;margin-left:-5px;overflow:hidden;transition:opacity .12s}
+.lad-th:hover .lad-ar{opacity:.55;width:13px;margin-left:0}
+.lad-th[data-on="true"] .lad-ar{opacity:1;width:13px;margin-left:0;color:var(--ui-accent)}
+.lb-c + th{padding-left:16px!important}
+.lb-c{width:36px;padding-right:0!important}
+.lb-c input{width:16px;height:16px;margin:0;cursor:pointer;accent-color:var(--ui-accent,${C.cobalt});vertical-align:middle}
+.ui-table tr[data-picked="true"] td{background:${C.cobaltSoft}}
 .lad-grp td{background:${C.paperSoft};font:600 12.5px ${FONT_BODY};color:${C.textInk}}
 `;
 
@@ -97,15 +108,17 @@ export function SortHead({ label, k, sort, onSort, right = false, title }) {
   const on = sort.key === k;
   return (
     <th style={right ? { textAlign: "right" } : undefined} title={title} aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
-      <button type="button" className="lad-th" onClick={() => onSort(on ? { key: k, dir: sort.dir === "asc" ? "desc" : "asc" } : { key: k, dir: defaultDir(k) })}>
-        {label}{on ? (sort.dir === "asc" ? <ArrowUp size={12} aria-hidden="true" /> : <ArrowDown size={12} aria-hidden="true" />) : null}
+      <button type="button" className="lad-th" data-on={on} onClick={() => onSort(on ? { key: k, dir: sort.dir === "asc" ? "desc" : "asc" } : { key: k, dir: defaultDir(k) })}>
+        {label}
+        <span className="lad-ar" aria-hidden="true">{on ? (sort.dir === "asc" ? <ArrowUp size={13} /> : <ArrowDown size={13} />) : <ArrowUpDown size={13} />}</span>
       </button>
     </th>
   );
 }
 
 // Admins only: hand a list to a person of the organisation. Older lists have no recorded maker and are held by admins until given to someone.
-export function GiveListDialog({ list, onClose, onDone }) {
+export function GiveListDialog({ list, lists, onClose, onDone }) {
+  const many = lists || (list ? [list] : []);
   const [people, setPeople] = useState(null);
   const [pick, setPick] = useState("");
   const [busy, setBusy] = useState(false);
@@ -117,13 +130,17 @@ export function GiveListDialog({ list, onClose, onDone }) {
   }, []);
   const go = async () => {
     setBusy(true); setError("");
-    try { const r = await api.assignLeadListOwner(list.id, pick); onDone(r?.list, people.find((u) => u.id === pick)); } catch (e) { setError(e.message || "Couldn't give the list."); setBusy(false); }
+    let last = null;
+    try {
+      for (const l of many) last = await api.assignLeadListOwner(l.id, pick);
+      onDone(last?.list, people.find((u) => u.id === pick), many.length);
+    } catch (e) { setError(e.message || "Couldn't give the list."); setBusy(false); }
   };
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(15,18,28,0.45)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div role="dialog" aria-label="Give this list to someone" onClick={(e) => e.stopPropagation()} className="ui-card" style={{ width: "min(100%, 420px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ ...box, fontSize: 16, fontWeight: 600, color: C.ink }}>Give "{list.name}" to someone</div>
-        <div style={{ ...box, fontSize: 13, color: C.slate }}>It becomes theirs: they see it and you still see it as an admin.</div>
+        <div style={{ ...box, fontSize: 16, fontWeight: 600, color: C.ink }}>{many.length > 1 ? `Give ${many.length} lists to someone` : `Give "${many[0]?.name}" to someone`}</div>
+        <div style={{ ...box, fontSize: 13, color: C.slate }}>{many.length > 1 ? "They become theirs: they see them and you still see them as an admin." : "It becomes theirs: they see it and you still see it as an admin."}</div>
         <select className="ui-input" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Person" disabled={!people}>
           <option value="">{people ? "Choose a person" : "Loading…"}</option>
           {(people || []).map((u) => <option key={u.id} value={u.id}>{u.name} ({u.username})</option>)}
@@ -131,7 +148,7 @@ export function GiveListDialog({ list, onClose, onDone }) {
         {error ? <div role="alert" style={{ ...box, fontSize: 13, color: C.red }}>{error}</div> : null}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button type="button" className="ui-btn ui-btn--ghost" onClick={onClose}>Cancel</button>
-          <button type="button" className="ui-btn ui-btn--primary" disabled={!pick || busy} onClick={go}>{busy ? "Giving…" : "Give list"}</button>
+          <button type="button" className="ui-btn ui-btn--primary" disabled={!pick || busy} onClick={go}>{busy ? "Giving…" : many.length > 1 ? "Give lists" : "Give list"}</button>
         </div>
       </div>
     </div>

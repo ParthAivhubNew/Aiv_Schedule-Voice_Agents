@@ -16,10 +16,12 @@ import { useConnection } from "../../hooks/useConnections";
 import { buildCallList, LISTS_CHANGED, setOpenList, stageCallList } from "../../utils/leadToVoice";
 import { navigateHash } from "../../utils/route";
 import { useCallDialog } from "./CallFlow";
-import { LOCK_TIP, useLocked } from "./CheckCompanies";
+import { CheckDialog, CheckRun, LOCK_TIP, useCompanyCheck, useLocked } from "./CheckCompanies";
 import { askConfirm, askText } from "./Dialogs";
 import { offerLists } from "./listOffer";
-import { AdminBar, GiveListDialog, PersonSelect, SortHead } from "./ListsAdmin";
+import { AdminBar, CSS as LISTS_CSS, GiveListDialog, PersonSelect, SortHead } from "./ListsAdmin";
+import { BulkBar, MergeDialog } from "./ListsBulk";
+import { bulkSummary, listsWord, mergedName, splitLocked } from "./listsBulkLogic";
 import { filterLists, groupByPerson, peopleOf, personLine, sortLists } from "./listsAdminLogic";
 import { ConsentDeclaration } from "./ConsentDeclaration";
 
@@ -134,7 +136,8 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   const [find, setFind] = useState("");
   const [sort, setSort] = useState({ key: "edited", dir: "desc" });
   const [grouped, setGrouped] = useState(false);
-  const [giving, setGiving] = useState(null); // the list an admin is handing to someone
+  const [userSorted, setUserSorted] = useState(false); // everyone else keeps the usual order until they click a heading
+  const [giving, setGiving] = useState(null); // the list (or lists) an admin is handing to someone
   const open = lists.find((l) => l.id === openId);
   useEffect(() => { lastList.id = openId; }, [openId]); // so Back from a company opened in this list comes back here, not to all lists
   const rename = async (id, name) => {
@@ -170,6 +173,11 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   }, [openId, open, canCall, store.accounts]);
 
   const locked = useLocked();
+  const [picked, setPicked] = useState(() => new Set()); // ids of the lists ticked in the overview table
+  const [merging, setMerging] = useState(false);
+  const [checking, setChecking] = useState(null); // { ids } of the companies a check is being set up for
+  const [runShown, setRunShown] = useState(0);
+  const check = useCompanyCheck({ onToast: store.toast, reload: store.reload });
   if (loading || store.loading) return <CardsSkeleton count={4} label="Loading your lists" />;
   if (openId === "all" || open) {
     const scope = open ? new Set(open.ids) : null;
@@ -302,29 +310,75 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
       ) : (() => {
         const mine = rowsAll.filter((r) => r.id !== "all");
         const people = admin ? peopleOf(mine, viewer) : [];
-        const shown = admin ? sortLists(filterLists(mine, { person, q: find, viewer }), sort) : mine;
+        const shown = admin ? sortLists(filterLists(mine, { person, q: find, viewer }), sort) : userSorted ? sortLists(mine, sort) : mine;
+        const headSort = admin || userSorted ? sort : { key: "", dir: "asc" };
+        const onHeadSort = (v) => { setUserSorted(true); setSort(v); };
         const pinned = rowsAll[0]; // "All companies" stays on top when nothing is filtered
-        const flat = admin ? (person === "all" && !find.trim() && !grouped ? [pinned, ...shown] : shown) : rowsAll;
+        const flat = admin ? (person === "all" && !find.trim() && !grouped ? [pinned, ...shown] : shown) : userSorted ? [pinned, ...shown] : rowsAll;
         const ownerCol = admin || showOwner;
-        const cols = 6 + (showFit ? 1 : 0) + (ownerCol ? 1 : 0) + (admin ? 1 : 0);
+        const cols = 7 + (showFit ? 1 : 0) + (ownerCol ? 1 : 0) + (admin ? 1 : 0);
+        const selectable = (admin ? shown : mine).filter((r) => r.id !== "all");
+        const pickedRows = mine.filter((r) => picked.has(r.id));
+        const summary = bulkSummary(pickedRows);
+        const tickedHere = selectable.filter((r) => picked.has(r.id)).length;
+        const toggle = (id) => setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+        const toggleAll = () => setPicked((cur) => {
+          const n = new Set(cur);
+          if (tickedHere === selectable.length) selectable.forEach((r) => n.delete(r.id)); else selectable.forEach((r) => n.add(r.id));
+          return n;
+        });
+        const clear = () => setPicked(new Set());
+        const bulk = async (fn, done) => {
+          setBusy(true);
+          try { await fn(); await reload(); if (done) store.toast(done); } catch (e) { store.toast(e.message || "That didn't work."); } finally { setBusy(false); }
+        };
+        const bulkCampaign = async () => {
+          if (pickedRows.length === 1) { onCampaign(pickedRows[0].id); return; }
+          const name = mergedName(pickedRows.map((r) => r.name));
+          setBusy(true);
+          try {
+            const r = await api.createLeadList(name, summary.ids);
+            await reload();
+            store.toast(`Made the list ${name} so one campaign can run on all ${listsWord(pickedRows.length)}. Your originals are unchanged.`);
+            clear();
+            onCampaign(r.list.id);
+          } catch (e) { store.toast(e.message || "Couldn't set up the campaign."); } finally { setBusy(false); }
+        };
+        const bulkDelete = async () => {
+          const { free, held } = splitLocked(pickedRows, locked);
+          if (!free.length) return;
+          const ok = await askConfirm({ title: `Delete ${listsWord(free.length)}?`, body: `${free.map((r) => r.name).slice(0, 6).join(", ")}${free.length > 6 ? ` and ${free.length - 6} more` : ""}. The companies stay in your account and in your other lists.${held.length ? ` ${listsWord(held.length)} with a company being checked will be kept.` : ""}`, confirm: `Delete ${listsWord(free.length)}`, danger: true });
+          if (!ok) return;
+          let gone = 0;
+          await bulk(async () => { for (const r of free) { try { await api.deleteLeadList(r.id); gone += 1; } catch (_) { /* counted below */ } } }, "");
+          store.toast(gone === free.length ? `Deleted ${listsWord(gone)}.` : `Deleted ${listsWord(gone)}. ${listsWord(free.length - gone)} could not be deleted.`);
+          clear();
+        };
         const head = (
           <thead>
             <tr>
-              {admin ? <SortHead label="List name" k="name" sort={sort} onSort={setSort} /> : <th>List name</th>}
-              {admin ? <SortHead label="Companies" k="size" sort={sort} onSort={setSort} right title="Companies in the list" /> : <th style={{ textAlign: "right" }} title="Companies in the list">Companies</th>}
-              <th style={{ textAlign: "right" }} title="Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, every detail filled in, and not contacted yet">Ready to email</th>
-              <th style={{ textAlign: "right" }} title="How many have an email we can send to">With an email</th>
-              {showFit ? <th style={{ textAlign: "right" }} title="The average fit score of the companies that have one">Avg fit</th> : null}
-              {ownerCol ? (admin ? <SortHead label="Owner" k="owner" sort={sort} onSort={setSort} /> : <th>Owner</th>) : null}
-              <th title="Where most of these companies came from">Source</th>
-              {admin ? <SortHead label="Made" k="made" sort={sort} onSort={setSort} title="When the list was made" /> : null}
-              {admin ? <SortHead label="Last edited" k="edited" sort={sort} onSort={setSort} title="When its name or companies last changed" /> : <th title="When companies were last added or taken out">Last changed</th>}
+              <th className="lb-c" style={{ width: 36 }}>
+                <input type="checkbox" aria-label="Tick every list shown" title="Tick every list shown" checked={!!selectable.length && tickedHere === selectable.length}
+                  ref={(el) => { if (el) el.indeterminate = tickedHere > 0 && tickedHere < selectable.length; }} disabled={!selectable.length} onChange={toggleAll} />
+              </th>
+              <SortHead label="List name" k="name" sort={headSort} onSort={onHeadSort} />
+              <SortHead label="Companies" k="size" sort={headSort} onSort={onHeadSort} right title="Companies in the list" />
+              <SortHead label="Ready to email" k="ready" sort={headSort} onSort={onHeadSort} right title="Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, every detail filled in, and not contacted yet" />
+              <SortHead label="With an email" k="email" sort={headSort} onSort={onHeadSort} right title="How many have an email we can send to" />
+              {showFit ? <SortHead label="Avg fit" k="fit" sort={headSort} onSort={onHeadSort} right title="The average fit score of the companies that have one" /> : null}
+              {ownerCol ? <SortHead label="Owner" k="owner" sort={headSort} onSort={onHeadSort} /> : null}
+              <SortHead label="Source" k="source" sort={headSort} onSort={onHeadSort} title="Where most of these companies came from" />
+              {admin ? <SortHead label="Made" k="made" sort={headSort} onSort={onHeadSort} title="When the list was made" /> : null}
+              <SortHead label={admin ? "Last edited" : "Last changed"} k="edited" sort={headSort} onSort={onHeadSort} title={admin ? "When its name or companies last changed" : "When companies were last added or taken out"} />
               <th style={{ textAlign: "right" }} aria-label="Actions" />
             </tr>
           </thead>
         );
         const row = (l) => (
-          <tr key={l.id} title={`Open ${l.name}`} style={{ cursor: "pointer" }} onClick={() => { if (renaming !== l.id) setOpenId(l.id); }}>
+          <tr key={l.id} title={`Open ${l.name}`} data-picked={picked.has(l.id) || undefined} style={{ cursor: "pointer" }} onClick={() => { if (renaming !== l.id) setOpenId(l.id); }}>
+            <td className="lb-c" onClick={(e) => e.stopPropagation()}>
+              {l.id === "all" ? null : <input type="checkbox" aria-label={`Tick ${l.name}`} checked={picked.has(l.id)} onChange={() => toggle(l.id)} />}
+            </td>
             <td>
               <ListName list={l} editing={renaming === l.id} onEdit={() => setRenaming(l.id)} onStop={() => setRenaming("")} onSave={(n) => rename(l.id, n)} size={14} />
               {l.stats.held ? <div style={{ ...muted, fontSize: 12 }}>{l.stats.held.toLocaleString()} moved to Choose Contact Details after the register check</div> : null}
@@ -373,18 +427,34 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
             </div>
           </div>
         );
-        if (!admin) return table;
+        const bar = pickedRows.length ? (
+          <BulkBar rows={pickedRows} summary={summary} admin={admin} canExport={canExport} locked={locked} busy={busy} onClear={clear}
+            onCampaign={bulkCampaign} onCheck={() => setChecking({ ids: summary.ids })} onMerge={() => setMerging(true)}
+            onGive={() => setGiving(pickedRows)} onDelete={bulkDelete} onExport={() => setExportTarget({ ids: summary.ids })} />
+        ) : null;
+        const dialogs = (
+          <>
+            <style>{LISTS_CSS}</style>
+            <CheckRun check={check} openSignal={runShown} title="Checking" onMore={(job) => setChecking({ ids: summary.ids, alreadyUsed: job.selected || null })} />
+            {merging ? <MergeDialog rows={pickedRows} summary={summary} locked={locked} onClose={() => setMerging(false)}
+              onDone={(made, removed) => { setMerging(false); clear(); reload(); store.toast(`Made the list ${made?.name || ""} with ${summary.companies.toLocaleString()} companies.${removed ? ` Deleted ${listsWord(removed)}.` : ""}`); }} /> : null}
+            {checking ? <CheckDialog ids={checking.ids} alreadyUsed={checking.alreadyUsed} onStart={(b) => { setRunShown((k) => k + 1); return check.start(b); }} onClose={() => setChecking(null)} /> : null}
+          </>
+        );
+        if (!admin) return <>{dialogs}{table}{bar}</>;
         return (
           <div className="lad">
             <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
               {who ? <div style={{ ...text, fontSize: 14, fontWeight: 600, color: C.ink }}>{person === "me" ? "Your lists" : `${who.label}'s lists`} · {who.lists} · {who.companies.toLocaleString("en-GB")} companies <button type="button" className="ui-link" style={{ fontWeight: 500, marginLeft: 6 }} onClick={() => setPerson("all")}>Show everyone</button></div> : null}
               <AdminBar lead={<PersonSelect people={people} total={mine.length} person={person} onPick={setPerson} />} q={find} onQ={setFind} sort={sort} onSort={setSort} group={grouped} onGroup={setGrouped} />
               {table}
+              {bar}
             </div>
+            {dialogs}
           </div>
         );
       })()}
-      {giving ? <GiveListDialog list={giving} onClose={() => setGiving(null)} onDone={(_, who) => { setGiving(null); reload(); store.toast(`Gave the list to ${who ? who.name : "them"}.`); }} /> : null}
+      {giving ? <GiveListDialog lists={Array.isArray(giving) ? giving : [giving]} onClose={() => setGiving(null)} onDone={(_, who, n) => { setGiving(null); setPicked(new Set()); reload(); store.toast(`Gave ${n > 1 ? `${n} lists` : "the list"} to ${who ? who.name : "them"}.`); }} /> : null}
       {exportTarget && canExport ? <ExportDialog kind="companies" scope={exportTarget} onClose={() => setExportTarget(null)} /> : null}
       {(store.accounts || []).length ? <LeadSourcesCard /> : null}
       <EnrichmentSourcesModal open={enrichModalOpen} onClose={() => setEnrichModalOpen(false)} />

@@ -1,7 +1,7 @@
 export const leadsMailDoc = {
   id: "leads-mail",
   path: "/help/leads/mail",
-  title: "Mail",
+  title: "Email Center",
   summary: "Connect the email accounts your email campaigns send from, warm them up safely, keep them healthy, and read replies in one inbox.",
   sections: [
     {
@@ -177,7 +177,7 @@ export const leadsMailDoc = {
     },
     {
       id: "inbox-and-sent",
-      heading: "Mail",
+      heading: "Email Center",
       blocks: [
         {
           type: "paragraph",

@@ -14,6 +14,7 @@ from sqlalchemy.future import select
 
 from app.database import get_db
 from app.models.models import Connection
+from app.services import own_ai as OA
 from app.services.key_validator import validate_api_key
 from app.services.secret_box import config_get_secret, open_config, seal_config
 
@@ -42,6 +43,14 @@ class KeyRequest(BaseModel):
     api_key: str = ""
     base_url: str = ""
     model: str = ""
+
+
+class OwnAiRequest(BaseModel):
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    context_tokens: int = 0
+    keep_key: bool = False  # the key box was left empty because one is already saved
 
 
 class DataProviderRequest(BaseModel):
@@ -78,7 +87,10 @@ async def _remove(db: AsyncSession, name: str) -> None:
 @router.get("")
 async def status(db: AsyncSession = Depends(get_db)):
     """What this organisation has saved itself. Never returns a key."""
-    out: Dict[str, Any] = {"keys": {}, "byo": {}, "data": {}}
+    out: Dict[str, Any] = {"keys": {}, "byo": {}, "data": {}, "ai": {}}
+    mine = await _cfg(db, OA.NAME)
+    out["ai"] = {"connected": bool(mine.get("base_url")), "base_url": mine.get("base_url", ""), "model": mine.get("model", ""),
+                 "context_tokens": mine.get("context_tokens") or 0, "has_key": bool(config_get_secret(mine, "api_key"))}
     for pid, name in KEY_PROVIDERS.items():
         out["keys"][pid] = bool(config_get_secret(await _cfg(db, name), "api_key"))
     for bid, name in BYO_AI.items():
@@ -127,6 +139,34 @@ async def remove_key(provider: str, db: AsyncSession = Depends(get_db)):
     if not name:
         raise HTTPException(status_code=404, detail="Unknown provider.")
     await _remove(db, name)
+    return {"success": True}
+
+
+@router.post("/ai", dependencies=[Depends(_admin_only)])
+async def save_own_ai(req: OwnAiRequest, db: AsyncSession = Depends(get_db)):
+    """The organisation's own AI model, any OpenAI-style endpoint. The address is checked for safety, then one small real request is sent with the
+    model name and key, and only then is it saved (the key sealed, never returned). The model name and the key may be left empty."""
+    base = OA.base_of(req.base_url)
+    why = await OA.address_problem(base) or OA.context_problem(req.context_tokens)
+    if why:
+        raise HTTPException(status_code=400, detail=why)
+    prev = await _cfg(db, OA.NAME)
+    key = (req.api_key or "").strip()
+    if not key and req.keep_key and prev.get("base_url") == base:  # a saved key is only ever sent to the address it was saved for
+        key = config_get_secret(prev, "api_key")
+    model = (req.model or "").strip()[:200]
+    res = await OA.probe(base, key, model)
+    if not res["ok"]:
+        raise HTTPException(status_code=400, detail=res["detail"])
+    await _save(db, OA.NAME, {"provider": OA.NAME, "api_key": key, "base_url": base, "model": model, "context_tokens": int(req.context_tokens)}, key)
+    OA.forget()
+    return {"success": True, "details": "Checked and saved. Your AI calls use this model from now on."}
+
+
+@router.delete("/ai", dependencies=[Depends(_admin_only)])
+async def remove_own_ai(db: AsyncSession = Depends(get_db)):
+    await _remove(db, OA.NAME)
+    OA.forget()
     return {"success": True}
 
 

@@ -8,6 +8,8 @@ from sqlalchemy.future import select
 from app.services.endpoints import is_self_hosted
 from app.models.models import Connection, CompanyProfile
 
+from app.services import own_ai as _own_ai
+
 logger = logging.getLogger("llm_gateway")
 
 _llm_http_client: Optional[httpx.AsyncClient] = None
@@ -106,6 +108,15 @@ async def resolve_llm_credentials(
             "base_url": burl,
             "model": mod
         }
+
+    # The organisation's own AI model (any OpenAI-style endpoint it gave on the Data sources screen) answers its calls. A model named for another
+    # provider is not sent to it, so its own model name (or "default") is used.
+    from app.services import own_ai as OA
+
+    mine = await OA.load()
+    if mine:
+        return {"provider": "openai", "api_key": mine["api_key"], "base_url": mine["base_url"], "model": mine["model"] or "default",
+                "context_tokens": mine["context_tokens"]}
 
     # A key the organisation saved itself for the provider it asked for is used first. Credit charges are unchanged.
     if prov in ("openai", "deepseek"):
@@ -253,6 +264,7 @@ async def call_open_chat_llm(
     resolved_key = creds.get("api_key") or ""
     resolved_base_url = creds.get("base_url")
     resolved_model = creds.get("model")
+    max_tokens = _own_ai.cap(max_tokens, creds)  # the company's own model: its stated context size limits the answer
 
     # Default system prompt for open conversational partner
     effective_system = system_prompt or (
@@ -568,6 +580,7 @@ async def call_open_chat_llm_with_tools(
     resolved_key = creds.get("api_key") or ""
     resolved_base_url = creds.get("base_url")
     resolved_model = creds.get("model")
+    max_tokens = _own_ai.cap(max_tokens, creds)  # the company's own model: its stated context size limits the answer
 
     if not resolved_key:
         return {"success": False, "error": "Missing API key", "tool_calls": [], "reply": ""}
@@ -761,6 +774,7 @@ async def stream_open_chat_llm(
     resolved_key = creds.get("api_key") or ""
     resolved_base_url = creds.get("base_url")
     resolved_model = creds.get("model")
+    max_tokens = _own_ai.cap(max_tokens, creds)  # the company's own model: its stated context size limits the answer
 
     effective_system = system_prompt or (
         "You are an expert autonomous AI partner in the Outreach by Aivhub workspace."

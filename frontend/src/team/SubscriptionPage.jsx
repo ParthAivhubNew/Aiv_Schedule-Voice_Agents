@@ -28,7 +28,8 @@ export function SubscriptionPage({ wallet, back }) {
   const [ask, setAsk] = useState(null); // { text, yes, run } waiting for a yes
   const [leaving, setLeaving] = useState(null); // { reason, note } while the cancel questions are open
   const [qty, setQty] = useState({}); // top-up id -> how many to buy
-  // A branded account (FSB) does not sell its members monthly plans: the section is hidden, one-off top-ups and the card link stay.
+  // A branded account (FSB) does not sell its members monthly plans: the section is hidden, one-off top-ups stay. The Card & invoices button is
+  // hidden the same way for now (the code is kept; the one switch below brings both back).
   const hidePlans = Boolean(useBrand()?.active);
   const [returned] = useState(takeBillingParam);
   const [notice, setNotice] = useState(returned === "success" ? "Payment received. Your plan and credits appear here within a minute." : returned ? "Checkout cancelled. Nothing was charged." : "");
@@ -141,7 +142,7 @@ export function SubscriptionPage({ wallet, back }) {
           <CheckCircle2 size={15} /> {notice}
         </div>
       )}
-      {mine?.status === "past_due" && (
+      {mine?.status === "past_due" && !hidePlans && ( // the card button it points to is hidden for a branded account
         <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: C.red, background: C.redSoft, padding: "8px 12px", borderRadius: 10, marginBottom: 10 }}>
           <AlertTriangle size={15} /> Your last payment failed. Update your card in Card & invoices.
         </div>
@@ -286,7 +287,7 @@ export function SubscriptionPage({ wallet, back }) {
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
             {hidePlans ? <div /> : <div style={{ fontSize: 12, color: C.slate }}>Paid securely by card. Cards from other countries see and pay in their own currency.</div>}
-            {data.subscription.hasCustomer && (
+            {data.subscription.hasCustomer && !hidePlans && (
               <button type="button" style={btn(false, busy === "portal")} disabled={busy === "portal"} onClick={() => toStripe("portal", () => api.openBillingPortal(back))}>
                 <CreditCard size={13} /> Card & invoices <ExternalLink size={11} />
               </button>

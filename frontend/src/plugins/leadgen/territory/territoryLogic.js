@@ -163,6 +163,18 @@ export function writeNewSize(n) {
   try { localStorage.setItem(NEW_SIZE_KEY, String(clampNewSize(n))); } catch { /* the choice just isn't remembered */ }
 }
 
+// How many businesses the main list shows to a page: 7 to start, then 10, 25, 50 or their own number up to 50. Remembered in this browser.
+export const LIST_DEFAULT = 7;
+export const LIST_SIZES = [7, 10, 25, 50];
+const LIST_SIZE_KEY = "aivhub_territory_list_size";
+export const clampListSize = (n) => { const v = Math.floor(Number(n)); return v >= 1 && v <= NEW_MAX ? v : LIST_DEFAULT; };
+export function readListSize() {
+  try { return clampListSize(localStorage.getItem(LIST_SIZE_KEY)); } catch { return LIST_DEFAULT; }
+}
+export function writeListSize(n) {
+  try { localStorage.setItem(LIST_SIZE_KEY, String(clampListSize(n))); } catch { /* the choice just isn't remembered */ }
+}
+
 // The page range under the list: "11 to 20 of 99", with whether there is a page before and after.
 export function newPaging(info) {
   const total = Number((info && info.total) || 0);
