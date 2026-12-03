@@ -24,5 +24,5 @@ export const subscribeWorkflowsOpen = (fn) => { listeners.add(fn); return () => 
 export const workflowsOpenNow = () => isOpen;
 
 // For an app's top bar: while the page is open the bar says "Workflows", the same as it names every other page.
-export const WORKFLOWS_HEADER = ["Workflows", "When something happens in Leads, Voice or Social, do something automatically."];
+export const WORKFLOWS_HEADER = ["Your workflows", "When something happens in Leads, Voice or Social, do something automatically."];
 export const useWorkflowsOpen = () => useSyncExternalStore(subscribeWorkflowsOpen, workflowsOpenNow, () => false);

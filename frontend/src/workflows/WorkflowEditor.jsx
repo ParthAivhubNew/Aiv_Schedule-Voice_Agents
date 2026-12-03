@@ -10,8 +10,8 @@ import { PLUGIN_NAME, blankAction, blockText, conditionText, opLabel, problem } 
 // offered, and the panel on the right says in plain words what the workflow will do and what is still missing.
 
 export const editorCss = `
-.wb{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px 32px;align-items:start;width:100%;max-width:1180px;margin:0 auto;font-family:${FONT_BODY};color:var(--ui-ink,#111827)}
-.wb-main{min-width:0;max-width:700px;width:100%}
+.wb{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px 32px;align-items:start;width:100%;margin:0;font-family:${FONT_BODY};color:var(--ui-ink,#111827)}
+.wb-main{min-width:0;width:100%}
 .wb-side{position:sticky;top:76px;display:grid;gap:14px;min-width:0}
 .wb-name{width:100%;border:0;border-bottom:1px solid transparent;background:none;font:700 24px/1.3 ${FONT_BODY};letter-spacing:-.02em;color:var(--ui-ink,#111827);padding:4px 0;margin-bottom:6px;border-radius:0}
 .wb-name:hover{border-bottom-color:var(--ui-line,#E3E6EB)}.wb-name:focus{outline:none;border-bottom-color:var(--ui-accent,#3457D5)}

@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, Check, Plus, RotateCcw, Search, Square, Workflow, X } from "lucide-react";
 import { api } from "../api/apiClient";
@@ -5,6 +6,7 @@ import { Loader } from "../app/Loader";
 import { C, FONT_BODY } from "../tokens";
 import { PLUGIN_NAME, STATUS_LABEL, blankWorkflow, chipText, conditionText, when } from "./workflowModel";
 import { setWorkflowsOpen } from "./openWorkflows";
+import { useHeadSlot, useWideHead } from "../hub/headSlot";
 import { GlobalAssistant } from "../hub/GlobalAssistant";
 import { useConnections } from "../hooks/useConnections";
 import { useFlash } from "../components/useFlash";
@@ -22,7 +24,7 @@ const css = `
 .wf{position:fixed;inset:0;right:var(--as-w,0px);z-index:120;background:var(--ui-bg,#F5F6F8);overflow-y:auto;font-family:${FONT_BODY};color:var(--ui-ink,#111827)}
 .wf-top{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px clamp(12px,4vw,32px);background:var(--ui-surface,#fff);border-bottom:1px solid var(--ui-line,#E3E6EB)}
 .wf-top h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wf-main{width:100%;margin:0 auto;box-sizing:border-box;padding:24px clamp(12px,4vw,32px) 72px;display:grid;gap:16px;align-content:start;max-width:1240px}
+.wf-main{width:100%;margin:0 auto;box-sizing:border-box;padding:16px clamp(12px,3vw,28px) 72px;display:grid;gap:16px;align-content:start}
 .wf-link{all:unset;cursor:pointer;color:var(--ui-accent,#3457D5);font-size:13px;font-weight:600;border-radius:4px}
 .wf-link:hover{text-decoration:underline;text-underline-offset:3px}
 .wf-link:focus-visible,.wf-seg button:focus-visible,.wf-r:focus-visible,.wf-opt:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
@@ -30,7 +32,7 @@ const css = `
 .wf-split{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;align-items:start}
 .wf-split--open{grid-template-columns:minmax(0,1fr) 400px}
 .wf-h1{margin:0;font-size:28px;letter-spacing:-.025em;font-weight:700}
-.wf-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0 4px}
+.wf-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 4px}
 .wf-search{position:relative;flex:1 1 220px;max-width:380px}
 .wf-search svg{position:absolute;left:11px;top:11px;color:var(--ui-muted,#6B7280)}
 .wf-search input{width:100%;padding-left:34px}
@@ -347,6 +349,16 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
   const fromTemplate = (t) => ({ ...blankWorkflow(t.event), name: t.name, when: t.when || {}, do: JSON.parse(JSON.stringify(t.do)) });
   const editNew = (workflow) => { setEditing({ id: "", workflow }); setMode("edit"); };
   const edit = (w) => { setEditing({ id: w.id, workflow: JSON.parse(JSON.stringify(strip(w))) }); setMode("edit"); };
+  const tabsNode = (
+    <div className="wf-seg" role="tablist" aria-label="Workflows or activity">
+      {[["workflows", `Workflows${meta?.workflows.length ? ` (${meta.workflows.length})` : ""}`], ["activity", "Activity"]].map(([k, label]) => (
+        <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "activity") setSel(""); }}>{label}</button>
+      ))}
+    </div>
+  );
+  const headSlot = useHeadSlot();
+  const wideHead = useWideHead();
+  const inBar = Boolean(top && headSlot && wideHead && !inFlow); // the tabs sit in the app's top bar beside the page name; elsewhere they stay on the page
   const newButton = <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" aria-label="New workflow" onClick={() => setMode("start")}><Plus size={14} aria-hidden="true" /> New<span className="hide-mobile"> workflow</span></button>;
   const title = mode === "start" ? "New workflow" : mode === "edit" ? (editing?.id ? "Edit workflow" : "New workflow") : "Workflows";
 
@@ -380,16 +392,8 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
         ) : (
           <div className={`wf-split${chosen && tab === "workflows" ? " wf-split--open" : ""}`}>
             <div style={{ minWidth: 0 }}>
-              <div className="wf-row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-                <h2 className="wf-h1">{tab === "workflows" ? "Your workflows" : "Activity"}</h2>
-                {top && canEdit && meta.workflows.length ? newButton : null}
-              </div>
               <div className="wf-tools">
-                <div className="wf-seg" role="tablist" aria-label="Workflows or activity">
-                  {[["workflows", `Workflows${meta.workflows.length ? ` (${meta.workflows.length})` : ""}`], ["activity", "Activity"]].map(([k, label]) => (
-                    <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "activity") setSel(""); }}>{label}</button>
-                  ))}
-                </div>
+                {inBar ? createPortal(<div style={{ marginLeft: 14 }}>{tabsNode}</div>, headSlot) : tabsNode}
                 {tab === "workflows" && meta.workflows.length ? (
                   <>
                     <label className="wf-search">
@@ -402,6 +406,7 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
                     </div>
                   </>
                 ) : null}
+                {top && canEdit && meta.workflows.length ? <span style={{ marginLeft: "auto" }}>{newButton}</span> : null}
               </div>
 
               {tab === "workflows" ? (

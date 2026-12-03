@@ -14,10 +14,10 @@ const css = `
 .cp-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .cp-tile { background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: 14px; padding: 14px 16px; display: grid; gap: 4px; }
 .cp-tile b { font-size: 26px; font-weight: 700; color: ${C.ink}; line-height: 1.1; }
-.cp-pill { height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid ${C.border}; background: ${C.surface}; color: ${C.ink}; font: 400 13px ${FONT_BODY}; cursor: pointer; white-space: nowrap; transition: background .15s; }
-.cp-pill:hover { background: ${C.paperSoft}; }
-.cp-pill:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-.cp-pill[aria-pressed="true"] { background: ${C.paperSoft}; border-color: ${C.ink}; font-weight: 600; }
+.cp-tabs { display: inline-flex; height: 36px; box-sizing: border-box; background: var(--ui-sunken); border: 1px solid var(--ui-line); border-radius: 10px; padding: 3px; gap: 3px; max-width: 100%; overflow-x: auto; align-self: flex-start; justify-self: start; width: fit-content; }
+.cp-tab { border: none; cursor: pointer; border-radius: 7px; padding: 0 12px; font: 600 13px ${FONT_BODY}; display: inline-flex; align-items: center; gap: 6px; background: transparent; color: var(--ui-muted); white-space: nowrap; }
+.cp-tab[aria-pressed="true"] { background: ${C.surface}; color: var(--ui-ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.cp-tab:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 .cp-bar { height: 6px; border-radius: 3px; background: ${C.paperSoft}; overflow: hidden; }
 .cp-bar > span { display: block; height: 100%; background: var(--ui-accent); }
 @media (max-width: 900px) { .cp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -80,9 +80,9 @@ export function CampaignsPage({ journeys, filter, setFilter, onOpen, onNew, onCh
           </div>
         ))}
       </div>
-      <div role="group" aria-label="Show campaigns" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <div role="group" aria-label="Show campaigns" className="cp-tabs">
         {LIST_FILTERS.filter(([k]) => k !== "archived" || journeys.some((j) => j.archived)).map(([k, w]) => (
-          <button key={k} type="button" className="cp-pill" aria-pressed={filter === k} onClick={() => setFilter(k)}>{w}</button>
+          <button key={k} type="button" className="cp-tab" aria-pressed={filter === k} onClick={() => setFilter(k)}>{w}</button>
         ))}
       </div>
       <style>{TABLE_CSS}</style>

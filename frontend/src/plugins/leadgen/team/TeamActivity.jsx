@@ -16,8 +16,8 @@ import { BADGE_TONES, COLUMNS, EMPTY_DATES, LOAD_ERROR, PERIODS, csvName, headli
 
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
-const th = { ...text, padding: "8px 10px", fontSize: 11.5, color: C.slate, fontWeight: 700, textAlign: "right", whiteSpace: "nowrap", position: "sticky", top: 0, background: C.surface };
-const td = { ...text, padding: "10px", fontSize: 13.5, color: C.textInk, borderTop: `1px solid ${C.borderLight}`, textAlign: "right", fontVariantNumeric: "tabular-nums", verticalAlign: "top" };
+const th = { ...text, textAlign: "right", whiteSpace: "nowrap", position: "sticky", top: 0 }; // look comes from .ls-tbl, the same as the Lists table
+const td = { ...text, textAlign: "right", fontVariantNumeric: "tabular-nums", verticalAlign: "middle" };
 
 function PeriodButtons({ period, onPeriod, height = 44 }) {
   return (
@@ -133,7 +133,7 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
               </div>
               <GridTools id="team-activity" into="team-grid-slot" />
               <div style={{ border: `1px solid ${C.border}`, borderRadius: 12, background: C.surface, overflowX: "auto", maxWidth: "100%" }}>
-                <table style={{ borderCollapse: "collapse", width: "100%", minWidth: 900 }}>
+                <table className="ui-table ls-tbl" style={{ borderCollapse: "collapse", width: "100%", minWidth: 900 }}>
                   <caption style={{ ...muted, textAlign: "left", padding: "8px 10px" }}>One line per advisor, from the activity they logged {data.period?.words}.</caption>
                   <thead>
                     <tr>
@@ -146,7 +146,7 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.id}>
-                        <th scope="row" style={{ ...td, textAlign: "left", fontWeight: 700 }}>
+                        <th scope="row" style={{ ...td, textAlign: "left", fontWeight: 700, textTransform: "none", letterSpacing: 0, fontSize: 13, color: C.textInk, background: "transparent", borderBottom: `1px solid ${C.borderLight}`, padding: "6px 12px" }}>
                           {onOpen && (r.districts || []).length ? (
                             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ padding: 0, minHeight: 0, fontWeight: 700, color: C.cobalt, textAlign: "left" }}
                               title={`Open ${r.name}'s list, view only`} onClick={() => onOpen({ id: r.id, name: r.name })}>{r.name}</button>
