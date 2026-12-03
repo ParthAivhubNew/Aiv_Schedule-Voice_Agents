@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, RotateCcw, Square, Trash2, Workflow, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Check, Plus, RotateCcw, Search, Square, Workflow, X } from "lucide-react";
 import { api } from "../api/apiClient";
 import { Loader } from "../app/Loader";
 import { C, FONT_BODY } from "../tokens";
@@ -14,86 +14,89 @@ import { Select, WorkflowEditor, editorCss } from "./WorkflowEditor";
 // Workflows: "when this happens, do that", for the whole company. Opened from the hub or from a plugin's sidebar; it is one page, so a workflow can
 // use Leads, Voice and Social together and nothing is kept per plugin.
 //
-// Three screens: the list of workflows, the activity (every run, step by step), and the editor. Starting a new workflow begins by choosing what
-// triggers it; the ready-made examples for that trigger sit under it there, not on the main screen.
+// The list groups workflows by app, one line each (a switch, its name, what it does in a sentence and how its last runs went). Choosing a line opens
+// its story, its recent runs and Edit / Delete beside the list. Activity shows every run. Starting a new one begins with a search for what triggers it,
+// or an example; the builder (WorkflowEditor) lets anyone build a whole workflow from nothing.
 
 const css = `
 .wf{position:fixed;inset:0;right:var(--as-w,0px);z-index:120;background:var(--ui-bg,#F5F6F8);overflow-y:auto;font-family:${FONT_BODY};color:var(--ui-ink,#111827)}
 .wf-top{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px clamp(12px,4vw,32px);background:var(--ui-surface,#fff);border-bottom:1px solid var(--ui-line,#E3E6EB)}
 .wf-top h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wf-main{width:100%;margin:0;box-sizing:border-box;padding:20px clamp(12px,4vw,32px) 72px;display:grid;gap:16px;align-content:start}
-.wf-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
-.wf-tabs{display:flex;gap:2px;border-bottom:1px solid var(--ui-line,#E3E6EB);flex:1 1 auto;min-width:0}
-.wf-tab{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;min-height:32px;margin:6px 0;padding:0 12px;border-radius:8px;font-size:14px;font-weight:500;color:var(--ui-muted,#6B7280);white-space:nowrap}
-.wf-tab:hover{background:var(--ui-sunken)}
-.wf-tab[aria-selected="true"]{color:var(--ui-ink,#111827);font-weight:600;background:var(--ui-hover)}
-.wf-tab:focus-visible,.wf-link:focus-visible,.wf-pick:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
-.wf-card{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;padding:16px 18px;box-shadow:var(--ui-shadow)}
+.wf-main{width:100%;margin:0 auto;box-sizing:border-box;padding:24px clamp(12px,4vw,32px) 72px;display:grid;gap:16px;align-content:start;max-width:1240px}
 .wf-link{all:unset;cursor:pointer;color:var(--ui-accent,#3457D5);font-size:13px;font-weight:600;border-radius:4px}
 .wf-link:hover{text-decoration:underline;text-underline-offset:3px}
+.wf-link:focus-visible,.wf-seg button:focus-visible,.wf-r:focus-visible,.wf-opt:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
 .wf-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.wf-item{display:grid;gap:12px}
-.wf-head{display:flex;align-items:flex-start;gap:12px}
-.wf-title{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding-top:1px}
-.wf-title h3{margin:0;font-size:15px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
-.wf-plug{font-size:12.5px;font-weight:600}
-.wf-plug--voice{color:#26409E}.wf-plug--leads{color:#6B3FC9}.wf-plug--social{color:#0A6F63}
-.wf-off{font-size:12.5px;font-weight:600;color:var(--ui-muted,#6B7280)}
-.wf-flow{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 0}
-.wf-flow li{display:flex;align-items:center;min-width:0;max-width:100%}
-.wf-flow li+li::before{content:"\\203A";color:var(--ui-faint,#9CA3AF);margin:0 7px;font-size:15px;line-height:1}
-.wf-step{font-size:13px;line-height:1.35;padding:5px 10px;border-radius:6px;background:var(--ui-hover,#F0F2F5);color:var(--ui-ink,#111827);overflow-wrap:anywhere}
-.wf-step--trigger{background:var(--ui-accent-soft,#EEF2FE);color:var(--ui-accent-ink,#26409E);font-weight:600}
-.wf-step--cond{background:transparent;border:1px dashed var(--ui-line-strong,#CBD1D9)}
-.wf-item[data-off="true"] .wf-flow{opacity:.65}
-.wf-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding-top:12px;border-top:1px solid var(--ui-line-soft,#EDEFF2)}
-.wf-stats{flex:1 1 220px;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;font-size:13px;color:var(--ui-muted,#6B7280)}
-.wf-stat--bad{color:var(--ui-bad,#B4390A);font-weight:600}
-.wf-stat--wait{color:#8A5A06;font-weight:600}
-.wf-actions{display:flex;align-items:center;gap:6px;flex:none}
-.wf-switch{appearance:none;-webkit-appearance:none;flex:none;width:40px;height:24px;border-radius:999px;background:#9CA3AF;position:relative;cursor:pointer;margin:0;transition:background .15s}
+.wf-split{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;align-items:start}
+.wf-split--open{grid-template-columns:minmax(0,1fr) 400px}
+.wf-h1{margin:0;font-size:28px;letter-spacing:-.025em;font-weight:700}
+.wf-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0 4px}
+.wf-search{position:relative;flex:1 1 220px;max-width:380px}
+.wf-search svg{position:absolute;left:11px;top:11px;color:var(--ui-muted,#6B7280)}
+.wf-search input{width:100%;padding-left:34px}
+.wf-seg{display:flex;background:var(--ui-hover,#F0F2F5);border-radius:9px;padding:3px}
+.wf-seg button{all:unset;box-sizing:border-box;cursor:pointer;padding:5px 12px;border-radius:7px;color:var(--ui-muted,#6B7280);font-size:13.5px;font-weight:500;min-height:30px;display:flex;align-items:center}
+.wf-seg button[aria-pressed="true"],.wf-seg button[aria-selected="true"]{background:var(--ui-surface,#fff);color:var(--ui-ink,#111827);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.wf-lane{margin-top:18px}
+.wf-lane h2{font-size:12px;color:var(--ui-muted,#6B7280);font-weight:600;margin:0 0 8px}
+.wf-rows{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:12px;overflow:hidden}
+.wf-r{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 16px;border-top:1px solid var(--ui-line,#E3E6EB);cursor:pointer}
+.wf-r:first-child{border-top:0}
+.wf-r:hover,.wf-r[aria-current="true"]{background:var(--ui-sunken,#F8F9FB)}
+.wf-r b{display:block;font-size:14.5px;overflow-wrap:anywhere}
+.wf-sum{display:block;color:var(--ui-muted,#6B7280);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wf-r[data-off="true"] .wf-sum,.wf-r[data-off="true"] b{opacity:.6}
+.wf-last{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--ui-muted,#6B7280);white-space:nowrap}
+.wf-dot{width:10px;height:10px;border-radius:50%;background:var(--ui-good,#0F7B55)}
+.wf-dot--w{background:#E8A317}.wf-dot--f{background:var(--ui-bad,#B4390A)}.wf-dot--o{background:var(--ui-line-strong,#CBD1D9)}
+.wf-switch{appearance:none;-webkit-appearance:none;flex:none;width:38px;height:22px;border-radius:999px;background:#9CA3AF;position:relative;cursor:pointer;margin:0;transition:background .15s}
 .wf-switch::before{content:"";position:absolute;inset:-10px -4px}
-.wf-switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s}
+.wf-switch::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s}
 .wf-switch:checked{background:var(--ui-accent,#3457D5)}
 .wf-switch:checked::after{transform:translateX(16px)}
 .wf-switch:disabled{opacity:.5;cursor:default}
 .wf-switch:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
-.wf-group{display:grid;gap:8px}
-.wf-group h2{margin:10px 0 0;font-size:13px;font-weight:700;color:var(--ui-ink-2,#374151)}
-.wf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:12px}
-.wf-event{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;display:grid;align-content:start;gap:6px;padding-bottom:12px}
-.wf-event:hover,.wf-event:focus-within{border-color:var(--ui-accent,#3457D5)}
-.wf-pick{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:10px;padding:14px 16px 4px;min-height:44px}
-.wf-pick:disabled{cursor:default}
-.wf-ex{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:4px 16px 0;font-size:13px;color:var(--ui-muted,#6B7280)}
-.wf-ex .wf-link{display:inline-flex;align-items:center;min-height:32px;padding:0 10px;border:1px solid var(--ui-line,#E3E6EB);border-radius:6px;background:var(--ui-sunken,#F8F9FB)}
-.wf-run{display:grid;gap:10px}
-.wf-run:has(.wf-run-toggle:focus-visible){outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}.wf-run-head{cursor:pointer;display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 12px;margin:-16px -18px;padding:16px 18px;border-radius:10px;transition:background .15s}.wf-run-head:hover{background:rgba(0,0,0,.03)}.wf-run-toggle,.wf-run-toggle:hover,.wf-run-toggle:focus,.wf-run-toggle:focus-visible,.wf-run-toggle:active{box-shadow:none!important;background:transparent!important;outline:none!important}
-.wf-run:hover{border-color:var(--ui-line-strong,#C9CED8)}.wf-run-toggle{all:unset;box-sizing:border-box;cursor:pointer;flex:1 1 220px;min-width:0;display:flex;gap:8px;align-items:flex-start;border-radius:6px}
-.wf-run-side{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.wf-run-toggle svg{flex:none;margin-top:3px}
-.wf-status{flex:none;font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--ui-hover,#F0F2F5);color:var(--ui-ink-2,#374151)}
-.wf-status--done{background:#E7F5EB;color:#14602F}.wf-status--failed{background:var(--ui-bad-soft,#FBE9E6);color:var(--ui-bad,#B4390A)}
-.wf-status--waiting{background:#FCEFDA;color:#7A4E05}.wf-status--running{background:var(--ui-accent-soft,#EEF2FE);color:var(--ui-accent-ink,#26409E)}
-.wf-log{margin:0;padding:10px 0 0 0;list-style:none;display:grid;gap:6px;border-top:1px solid var(--ui-line-soft,#EDEFF2)}
-.wf-empty{display:grid;gap:8px;justify-items:start;padding:22px}
-@media (max-width:820px){
-  .wf-main{padding:14px 12px 88px}
-  .wf-card{padding:14px}.wf-run-head{margin:-14px;padding:14px}
-  .wf-tabs{flex-basis:100%}
-  .wf-bar .ui-input{flex:1 1 160px}
-  .wf .ui-btn--sm{min-height:44px;padding:0 14px}
-  .wf-actions{width:100%}
-  .wf-actions .wf-edit{flex:1}
-  .wf-actions .ui-btn--ghost{width:44px;padding:0}
-  .wf-stats{flex-basis:100%}
-  .wf-flow{flex-direction:column;align-items:stretch;gap:0}
-  .wf-flow li{flex-direction:column;align-items:flex-start}
-  .wf-flow li+li::before{content:"";width:1px;height:10px;margin:0 0 0 16px;background:var(--ui-line-strong,#CBD1D9)}
-  .wf-run-toggle{flex-basis:100%}
-  .wf-run-side{padding-left:24px}
-  .wf-ex .wf-link{min-height:40px}
-  .wf-pick{padding-top:12px}
+.wf-empty{text-align:center;padding:56px 20px;background:var(--ui-surface,#fff);border:1px dashed var(--ui-line-strong,#CBD1D9);border-radius:14px;margin-top:14px;display:grid;gap:10px;justify-items:center}
+.wf-empty h2{font-size:20px;margin:0}
+.wf-chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center}
+.wf-chips button{all:unset;box-sizing:border-box;cursor:pointer;border:1px solid var(--ui-line,#E3E6EB);background:var(--ui-surface,#fff);border-radius:99px;padding:5px 12px;font-size:13.5px;min-height:32px;display:inline-flex;align-items:center}
+.wf-chips button:hover{background:var(--ui-hover,#F0F2F5)}.wf-chips button:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
+.wf-drawer{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:14px;padding:20px;position:sticky;top:76px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 100px);overflow:auto}
+.wf-drawer h2{margin:0;font-size:18px;overflow-wrap:anywhere}
+.wf-story{display:flex;flex-direction:column;border-left:2px solid var(--ui-line,#E3E6EB);margin-left:6px;padding-left:14px}
+.wf-story>div{position:relative;padding:5px 0;font-size:14px}
+.wf-story>div::before{content:"";position:absolute;left:-20px;top:13px;width:8px;height:8px;border-radius:50%;background:var(--ui-line-strong,#CBD1D9)}
+.wf-story>.t::before{background:var(--ui-accent,#3457D5)}
+.wf-confirm{background:#FDE4E1;color:#B42318;border-radius:10px;padding:10px 12px;display:grid;gap:8px;font-size:13.5px}
+.wf-pill{font-size:12px;font-weight:600;border-radius:99px;padding:1px 9px;white-space:nowrap}
+.wf-pill--done{background:#DDF5EA;color:#0F7B55}.wf-pill--waiting{background:#FDEFD0;color:#9A5B05}.wf-pill--failed{background:#FDE4E1;color:#B42318}
+.wf-pill--skipped,.wf-pill--stopped,.wf-pill--running{background:var(--ui-hover,#F0F2F5);color:var(--ui-muted,#6B7280)}
+.wf-runs{display:grid;gap:0}
+.wf-run{border-top:1px solid var(--ui-line,#E3E6EB);padding:10px 0}
+.wf-run:first-child{border-top:0}
+.wf-run-head{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.wf-run-head button.t{all:unset;cursor:pointer;min-width:0;flex:1}
+.wf-run-head button.t:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px;border-radius:6px}
+.wf-log{background:var(--ui-hover,#F0F2F5);border-radius:8px;padding:8px 10px;display:grid;gap:3px;font-size:13px;margin:8px 0 0;list-style:none}
+.wf-log li{display:flex;gap:8px}
+.wf-card{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:12px;padding:16px 18px}
+.wf-start{max-width:660px;margin:32px auto;width:100%;display:grid;gap:4px}
+.wf-start h1{font-size:32px;letter-spacing:-.025em;margin:0}
+.wf-start input.wf-find{width:100%;border:2px solid var(--ui-ink,#111827);border-radius:12px;padding:13px 16px;font-size:16px;background:var(--ui-surface,#fff);margin:16px 0 6px;color:var(--ui-ink,#111827)}
+.wf-start input.wf-find:focus{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
+.wf-grp{font-size:12px;font-weight:600;color:var(--ui-muted,#6B7280);padding:12px 12px 4px}
+.wf-opt{all:unset;box-sizing:border-box;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:10px 12px;border-radius:8px}
+.wf-opt:hover{background:var(--ui-hover,#F0F2F5)}
+.wf-opt small{color:var(--ui-muted,#6B7280);font-size:13px;text-align:right}
+@media (max-width:900px){
+  .wf-split--open{grid-template-columns:minmax(0,1fr)}
+  .wf-drawer{position:static;max-height:none}
+  .wf-h1{font-size:24px}
+}
+@media (max-width:640px){
+  .wf-sum{white-space:normal}
+  .wf-last{display:none}
+  .wf-opt small{display:none}
 }
 @media (prefers-reduced-motion:reduce){.wf *{transition:none!important;animation:none!important}}
 ${editorCss}
@@ -102,20 +105,64 @@ ${editorCss}
 const text = { fontFamily: FONT_BODY, fontSize: 14, color: C.ink };
 const muted = { fontFamily: FONT_BODY, fontSize: 13, color: C.slate };
 
-// The steps of a workflow as small chips, trigger first, so a row reads left to right the way it runs.
-function FlowChips({ w, meta }) {
+// "When a call ends (no answer) → Plan a follow-up → Send me a notification": the whole workflow on one line.
+function lineOf(w, meta) {
   const info = meta.event_info[w.event];
-  const trigger = `${info ? info.hint : w.event}${w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}`;
+  const trigger = `When ${info ? info.hint.replace(/^when /i, "") : w.event}${w.when?.outcome ? ` (${w.when.outcome.replace(/_/g, " ")})` : ""}`;
+  const only = (w.conditions || []).map((c) => `only if ${conditionText(c, meta).toLowerCase()}`);
+  return [trigger, ...only, ...(w.do || []).map((b) => chipText(b, meta))].join(" → ");
+}
+
+// How its latest runs went: red when something failed, amber when runs are waiting, grey when it has not run yet.
+function healthOf(st = {}) {
+  if (st.failed) return "f";
+  if (st.waiting) return "w";
+  return st.runs ? "" : "o";
+}
+
+function RunTitle({ r, meta, showFlow }) {
   return (
-    <ol className="wf-flow" aria-label="What this workflow does">
-      <li><span className="wf-step wf-step--trigger">{trigger}</span></li>
-      {(w.conditions || []).map((c, i) => <li key={`c${i}`}><span className="wf-step wf-step--cond">Only if {conditionText(c, meta).toLowerCase()}</span></li>)}
-      {(w.do || []).map((b, i) => <li key={i}><span className="wf-step">{chipText(b, meta)}</span></li>)}
-    </ol>
+    <span style={{ display: "block", minWidth: 0 }}>
+      <span style={{ ...text, fontWeight: 600, display: "block", overflowWrap: "anywhere" }}>{showFlow ? `${r.workflow_name}${r.lead_name ? " · " : ""}` : ""}{r.lead_name || (showFlow ? "" : r.workflow_name)}</span>
+      <span style={{ ...muted, display: "block" }}>{showFlow ? `${meta.events[r.event] || r.event} · ` : ""}{when(r.created_at)}{r.status === "waiting" && r.resume_at ? ` · carries on ${new Date(r.resume_at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>
+    </span>
   );
 }
 
-// ── Activity ────────────────────────────────────────────────────────────────
+function RunItem({ r, meta, canEdit, onAct, open = true, onToggle = null, showFlow = false }) {
+  return (
+    <div className="wf-run">
+      <div className="wf-run-head">
+        {onToggle ? (
+          <button type="button" className="t" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} what ${r.workflow_name} did`} onClick={onToggle}>
+            <RunTitle r={r} meta={meta} showFlow={showFlow} />
+          </button>
+        ) : <span style={{ minWidth: 0, flex: 1 }}><RunTitle r={r} meta={meta} showFlow={showFlow} /></span>}
+        <span className={`wf-pill wf-pill--${r.status}`}>{STATUS_LABEL[r.status] || r.status}</span>
+      </div>
+      {open ? (
+        r.log.length ? (
+          <ol className="wf-log">
+            {r.log.map((l, i) => (
+              <li key={i}>
+                {l.ok === false ? <X size={14} color={C.red} aria-label="failed" style={{ marginTop: 2, flex: "none" }} /> : l.label === "Skipped" ? <Square size={11} color={C.slate} aria-label="skipped" style={{ marginTop: 4, flex: "none" }} /> : <Check size={14} color={C.green} aria-label="ok" style={{ marginTop: 2, flex: "none" }} />}
+                <span style={{ minWidth: 0, overflowWrap: "anywhere" }}><strong>{l.label}</strong> <span style={{ color: C.slate }}>{l.result}</span></span>
+              </li>
+            ))}
+          </ol>
+        ) : <div style={{ ...muted, marginTop: 6 }}>No steps have run yet.</div>
+      ) : null}
+      {canEdit && (r.status === "failed" || r.status === "waiting") ? (
+        <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
+          {r.status === "failed" ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => onAct(() => api.retryWorkflowRun(r.id), "Trying it again.")}><RotateCcw size={13} /> Try again</button> : null}
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => onAct(() => api.cancelWorkflowRun(r.id), "Stopped.")}><Square size={12} /> Stop</button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// ── Activity: every run, newest first ───────────────────────────────────────
 function Activity({ meta, workflowId, setWorkflowId, canEdit, flash }) {
   const [runs, setRuns] = useState(null);
   const [status, setStatus] = useState("");
@@ -124,76 +171,101 @@ function Activity({ meta, workflowId, setWorkflowId, canEdit, flash }) {
   const load = useCallback(() => api.workflowRuns(workflowId, status).then((r) => { setRuns(r.runs); setError(""); }).catch((e) => setError(e.message || "Could not load the activity.")), [workflowId, status]);
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
   const act = async (fn, done) => { try { await fn(); await load(); flash(done); } catch (e) { flash(failText(e, "That did not work."), true); } };
-  const tone = { done: C.green, failed: C.red, waiting: C.amber, stopped: C.slate, skipped: C.slate, running: C.cobalt };
   return (
-    <div style={{ display: "grid", gap: 10 }}>
-      <div className="wf-bar">
+    <div style={{ display: "grid", gap: 12 }}>
+      <div className="wf-row">
         <Select label="Workflow" value={workflowId} onChange={setWorkflowId}><option value="">All workflows</option>{meta.workflows.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select>
         <Select label="Status" value={status} onChange={setStatus}><option value="">Any status</option>{Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
       </div>
       {error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null}
       {!runs ? <Loader compact label="Loading" /> : !runs.length ? (
         <div className="wf-card" style={muted}>{meta.workflows.length ? "Nothing has run yet. Each time a workflow starts, it shows up here with what every step did, and why one was skipped." : "Nothing has run yet, and there are no workflows. Create one and its runs will show up here."}</div>
-      ) : runs.map((r) => (
-        <div key={r.id} className="wf-card wf-run">
-          <div className="wf-run-head" onClick={() => setOpen(open === r.id ? "" : r.id)}>
-            <button type="button" className="wf-run-toggle" aria-expanded={open === r.id} aria-label={`${open === r.id ? "Hide" : "Show"} what ${r.workflow_name} did`} onClick={(e) => { e.stopPropagation(); setOpen(open === r.id ? "" : r.id); }}>
-              {open === r.id ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-              <span style={{ minWidth: 0 }}>
-                <span style={{ ...text, fontWeight: 600, display: "block", overflowWrap: "anywhere" }}>{r.workflow_name}{r.lead_name ? <span style={{ ...muted, fontWeight: 400 }}> · {r.lead_name}</span> : null}</span>
-                <span style={{ ...muted, display: "block" }}>{meta.events[r.event] || r.event} · {when(r.created_at)}{r.status === "waiting" && r.resume_at ? ` · carries on ${new Date(r.resume_at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>
-              </span>
-            </button>
-            <div className="wf-run-side" onClick={(e) => e.stopPropagation()} style={{ cursor: "default" }}>
-            <span className={`wf-status wf-status--${r.status}`}>{STATUS_LABEL[r.status] || r.status}</span>
-            {canEdit && r.status === "failed" ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => act(() => api.retryWorkflowRun(r.id), "Trying it again.")}><RotateCcw size={13} /> Try again</button> : null}
-            {canEdit && (r.status === "waiting" || r.status === "failed") ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => act(() => api.cancelWorkflowRun(r.id), "Stopped.")}><Square size={12} /> Stop</button> : null}
-            </div>
+      ) : (
+        <div className="wf-rows" style={{ padding: "4px 16px" }}>
+          <div className="wf-runs">
+            {runs.map((r) => <RunItem key={r.id} r={r} meta={meta} canEdit={canEdit} onAct={act} showFlow open={open === r.id} onToggle={() => setOpen(open === r.id ? "" : r.id)} />)}
           </div>
-          {open === r.id ? (
-            r.log.length ? (
-              <ol className="wf-log">
-                {r.log.map((l, i) => <li key={i} style={{ display: "flex", gap: 8, ...text, fontSize: 13 }}>{l.ok === false ? <X size={14} color={C.red} aria-label="failed" style={{ marginTop: 2, flex: "none" }} /> : l.label === "Skipped" ? <Square size={11} color={C.slate} aria-label="skipped" style={{ marginTop: 4, flex: "none" }} /> : <Check size={14} color={C.green} aria-label="ok" style={{ marginTop: 2, flex: "none" }} />}<span style={{ minWidth: 0, overflowWrap: "anywhere" }}><strong>{l.label}</strong> <span style={{ color: C.slate }}>{l.result}</span></span></li>)}
-              </ol>
-            ) : <div className="wf-log" style={muted}>No steps have run yet.</div>
-          ) : null}
         </div>
-      ))}
+      )}
     </div>
   );
 }
 
-// ── Starting a new one: choose what triggers it ─────────────────────────────
+// ── Starting a new one: search for what triggers it ─────────────────────────
 function Start({ meta, first, canEdit, onPick, onTemplate }) {
-  const order = [first, ...["voice", "leads", "social"].filter((p) => p !== first)].filter(Boolean); // the plugin the person came from first, all of them listed
+  const [q, setQ] = useState("");
+  const order = [first, ...["voice", "leads", "social"].filter((p) => p !== first)].filter(Boolean); // the app the person came from first, all of them listed
+  const hit = (v, p) => !q.trim() || `${v.label} ${v.hint} ${PLUGIN_NAME[p]}`.toLowerCase().includes(q.trim().toLowerCase());
+  const any = order.some((p) => Object.values(meta.event_info).some((v) => v.plugin === p && hit(v, p)));
   return (
-    <div style={{ display: "grid", gap: 14 }}>
-      <div>
-        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>What should start it?</h2>
-        <div style={muted}>Pick the event. You choose the steps next, or start from an example under it.</div>
-      </div>
-      {order.map((p) => (
-        <div key={p} className="wf-group">
-          <h2>{PLUGIN_NAME[p]}</h2>
-          <div className="wf-grid">
-          {Object.entries(meta.event_info).filter(([, v]) => v.plugin === p).map(([k, v]) => {
-            const examples = meta.templates.filter((t) => t.event === k);
-            return (
-              <div key={k} className="wf-event">
-                <button type="button" className="wf-pick" disabled={!canEdit} onClick={() => onPick(k)}>
-                  <span style={{ flex: 1 }}><span style={{ ...text, fontWeight: 600, display: "block" }}>{v.label}</span><span style={muted}>{v.hint}</span></span>
-                  <ChevronRight size={14} aria-hidden="true" color="#9AA1AD" />
-                </button>
-                {examples.length ? (
-                  <div className="wf-ex"><span>Examples:</span>{examples.map((t) => <button key={t.id} type="button" className="wf-link" disabled={!canEdit} title={t.about} onClick={() => onTemplate(t)}>{t.name}</button>)}</div>
-                ) : null}
-              </div>
-            );
-          })}
+    <div className="wf-start">
+      <h1>What should start it?</h1>
+      <div style={muted}>Search for the event that sets it off, or start from an example. You choose every step next, or build it from nothing.</div>
+      <input className="wf-find" type="search" autoFocus aria-label="Search events" placeholder="Search events, for example “reply” or “call”" value={q} onChange={(e) => setQ(e.target.value)} />
+      {order.map((p) => {
+        const list = Object.entries(meta.event_info).filter(([, v]) => v.plugin === p && hit(v, p));
+        return list.length ? (
+          <div key={p}>
+            <div className="wf-grp">{PLUGIN_NAME[p]}</div>
+            {list.map(([k, v]) => <button key={k} type="button" className="wf-opt" disabled={!canEdit} onClick={() => onPick(k)}><span style={{ fontWeight: 500 }}>{v.label}</span><small>{v.hint}</small></button>)}
           </div>
+        ) : null;
+      })}
+      {!any ? <div style={{ ...muted, padding: "12px" }}>No event matches that. Try another word.</div> : null}
+      {meta.templates.length ? (
+        <div className="wf-chips" style={{ justifyContent: "flex-start", marginTop: 18 }}>
+          <span style={muted}>Examples:</span>
+          {meta.templates.map((t) => <button key={t.id} type="button" disabled={!canEdit} title={t.about} onClick={() => onTemplate(t)}>{t.name}</button>)}
         </div>
-      ))}
+      ) : null}
     </div>
+  );
+}
+
+// The side panel for the workflow chosen in the list.
+function Drawer({ w, meta, canEdit, busy, askDelete, setAskDelete, onClose, onEdit, onDelete, onSeeAll, flash }) {
+  const [runs, setRuns] = useState(null);
+  const info = meta.event_info[w.event];
+  const load = useCallback(() => api.workflowRuns(w.id, "").then((r) => setRuns(r.runs.slice(0, 6))).catch(() => setRuns([])), [w.id]);
+  useEffect(() => { setRuns(null); load(); }, [load, w.stats?.runs]);
+  const act = async (fn, done) => { try { await fn(); await load(); flash(done); } catch (e) { flash(failText(e, "That did not work."), true); } };
+  const st = w.stats || {};
+  return (
+    <aside className="wf-drawer" aria-label={w.name}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+        <h2>{w.name}</h2>
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label="Close" onClick={onClose}><X size={14} /></button>
+      </div>
+      <div className="wf-story">
+        <div className="t"><b>When</b> {info ? info.hint.replace(/^when /i, "") : w.event}{w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}</div>
+        {(w.conditions || []).map((c, i) => <div key={i} style={{ color: C.slate }}>Only if {conditionText(c, meta).toLowerCase()}</div>)}
+        {(w.do || []).map((b, i) => <div key={i}>{chipText(b, meta)}</div>)}
+      </div>
+      {canEdit ? (
+        <div className="wf-row">
+          <button type="button" className="ui-btn ui-btn--primary" onClick={onEdit}>Edit</button>
+          <button type="button" className="ui-btn ui-btn--secondary" style={{ color: C.red }} onClick={() => setAskDelete(w.id)}>Delete</button>
+        </div>
+      ) : null}
+      {canEdit && askDelete === w.id ? (
+        <div className="wf-confirm" role="group" aria-label={`Delete ${w.name}?`}>
+          <span>Delete this workflow{st.waiting ? ` and stop ${st.waiting} waiting` : ""}? Past runs stay.</span>
+          <span className="wf-row">
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => setAskDelete("")}>Keep it</button>
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ color: C.red }} disabled={busy} onClick={onDelete}>Delete workflow</button>
+          </span>
+        </div>
+      ) : null}
+      <div>
+        <div className="wf-row" style={{ justifyContent: "space-between" }}>
+          <b>Recent runs</b>
+          {st.runs || st.skipped ? <button type="button" className="wf-link" onClick={onSeeAll}>See all activity</button> : null}
+        </div>
+        {!runs ? <Loader compact label="Loading" /> : runs.length ? (
+          <div className="wf-runs">{runs.map((r) => <RunItem key={r.id} r={r} meta={meta} canEdit={canEdit} onAct={act} />)}</div>
+        ) : <p style={muted}>No runs yet. Runs show here once it starts for a company.</p>}
+      </div>
+    </aside>
   );
 }
 
@@ -202,6 +274,8 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
   const [meta, setMeta] = useState(null);
   const [tab, setTab] = useState("workflows");
   const [plugin, setPlugin] = useState("");
+  const [find, setFind] = useState("");
+  const [sel, setSel] = useState("");
   const [mode, setMode] = useState("list"); // list | start | edit
   const [editing, setEditing] = useState(null);
   const [runsFor, setRunsFor] = useState("");
@@ -264,10 +338,16 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
     try { await persist(change); flash(done); } catch (e) { flash(failText(e, "That did not save."), true); }
     setBusyId(""); setAskDelete("");
   };
-  const shown = useMemo(() => (meta ? meta.workflows.filter((w) => !plugin || meta.event_info[w.event]?.plugin === plugin) : []), [meta, plugin]);
+  const shown = useMemo(() => {
+    if (!meta) return [];
+    const needle = find.trim().toLowerCase();
+    return meta.workflows.filter((w) => (!plugin || meta.event_info[w.event]?.plugin === plugin) && (!needle || `${w.name} ${lineOf(w, meta)}`.toLowerCase().includes(needle)));
+  }, [meta, plugin, find]);
+  const chosen = meta && sel ? meta.workflows.find((w) => w.id === sel) : null;
   const fromTemplate = (t) => ({ ...blankWorkflow(t.event), name: t.name, when: t.when || {}, do: JSON.parse(JSON.stringify(t.do)) });
   const editNew = (workflow) => { setEditing({ id: "", workflow }); setMode("edit"); };
-  const newButton = <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" aria-label="New workflow" onClick={() => setMode("start")}><Plus size={14} aria-hidden="true" /> New<span className="hide-mobile">workflow</span></button>;
+  const edit = (w) => { setEditing({ id: w.id, workflow: JSON.parse(JSON.stringify(strip(w))) }); setMode("edit"); };
+  const newButton = <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" aria-label="New workflow" onClick={() => setMode("start")}><Plus size={14} aria-hidden="true" /> New<span className="hide-mobile"> workflow</span></button>;
   const title = mode === "start" ? "New workflow" : mode === "edit" ? (editing?.id ? "Edit workflow" : "New workflow") : "Workflows";
 
   return (
@@ -279,7 +359,7 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
           <Workflow size={18} aria-hidden="true" />
           <h1 ref={heading} tabIndex={-1} style={{ margin: 0, fontSize: 17, fontWeight: 600, outline: "none" }}>{title}</h1>
           <span style={{ ...muted, flex: 1 }} className="hide-mobile">{inFlow ? "" : "When something happens in Leads, Voice or Social, do something automatically."}</span>
-          {!inFlow && canEdit && meta && shown.length ? newButton : null /* an empty page has one create button, in its card */}
+          {!inFlow && canEdit && meta && meta.workflows.length ? newButton : null /* an empty page has one create button, in its card */}
           {/* No app is open behind this page (the home screen), so it carries its own chat: the first app the company has. */}
           {chatPlugin ? <GlobalAssistant plugin={chatPlugin} /> : null}
         </div>
@@ -298,68 +378,85 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
           <WorkflowEditor meta={meta} initial={editing.workflow} canEdit={canEdit} onCancel={back}
             onSave={async (w) => { await persist((list) => (editing.id ? list.map((x) => (x.id === editing.id ? w : x)) : [...list, w])); back(); setTab("workflows"); flash(`${w.name || "Workflow"} saved.`); }} />
         ) : (
-          <>
-            <div className="wf-bar">
-              <div className="wf-tabs" role="tablist">
-                {[["workflows", `Workflows${meta.workflows.length ? ` (${meta.workflows.length})` : ""}`], ["activity", "Activity"]].map(([k, label]) => <button key={k} type="button" role="tab" className="wf-tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>)}
+          <div className={`wf-split${chosen && tab === "workflows" ? " wf-split--open" : ""}`}>
+            <div style={{ minWidth: 0 }}>
+              <div className="wf-row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+                <h2 className="wf-h1">{tab === "workflows" ? "Your workflows" : "Activity"}</h2>
+                {top && canEdit && meta.workflows.length ? newButton : null}
               </div>
-              {top && canEdit && meta.workflows.length ? newButton : null}
-              {tab === "workflows" && meta.workflows.length ? (
-                <Select label="Show workflows from" value={plugin} onChange={setPlugin}>
-                  <option value="">All apps</option>{["voice", "leads", "social"].map((p) => <option key={p} value={p}>{PLUGIN_NAME[p]}</option>)}
-                </Select>
-              ) : null}
-            </div>
-
-            {tab === "workflows" ? (
-              shown.length ? shown.map((w) => {
-                const st = w.stats || {};
-                const flip = (patch) => act(w.id, (list) => list.map((x) => (x.id === w.id ? { ...x, ...patch } : x)), `${w.name} is ${patch.enabled ? "on" : "off"}.`);
-                const plug = meta.event_info[w.event]?.plugin;
-                return (
-                  <article key={w.id} className="wf-card wf-item" data-off={!w.enabled}>
-                    <div className="wf-head">
-                      <input type="checkbox" role="switch" className="wf-switch" checked={w.enabled} disabled={!canEdit || busyId === w.id} aria-label={`Turn ${w.name} ${w.enabled ? "off" : "on"}`} onChange={(e) => flip({ enabled: e.target.checked })} />
-                      <div className="wf-title">
-                        <h3>{w.name}</h3>
-                        <span className={`wf-plug wf-plug--${plug}`}>{PLUGIN_NAME[plug]}</span>
-                        {w.enabled ? null : <span className="wf-off">Off</span>}
-                      </div>
-                    </div>
-                    <FlowChips w={w} meta={meta} />
-                    <div className="wf-foot">
-                      <div className="wf-stats">
-                        {st.runs ? <span>Ran {st.runs} time{st.runs === 1 ? "" : "s"}, last {when(st.last)}</span> : <span>Has not run yet</span>}
-                        {st.waiting ? <span className="wf-stat--wait">{st.waiting} waiting</span> : null}
-                        {st.failed ? <span className="wf-stat--bad">{st.failed} failed</span> : null}
-                        {st.skipped ? <span>{st.skipped} skipped</span> : null}
-                        {st.runs || st.skipped ? <button type="button" className="wf-link" onClick={() => { setRunsFor(w.id); setTab("activity"); }}>See activity</button> : null}
-                      </div>
-                      {canEdit && askDelete !== w.id ? (
-                        <div className="wf-actions">
-                          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm wf-edit" aria-label={`Edit ${w.name}`} onClick={() => { setEditing({ id: w.id, workflow: JSON.parse(JSON.stringify(strip(w))) }); setMode("edit"); }}>Edit</button>
-                          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={`Delete ${w.name}`} onClick={() => setAskDelete(w.id)}><Trash2 size={15} /></button>
-                        </div>
-                      ) : null}
-                      {canEdit && askDelete === w.id ? (
-                        <div className="wf-actions wf-row" role="group" aria-label={`Delete ${w.name}?`}>
-                          <span style={muted}>Delete{st.waiting ? ` and stop ${st.waiting} waiting` : ""}?</span>
-                          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busyId === w.id} onClick={() => act(w.id, (list) => list.filter((x) => x.id !== w.id), `${w.name} deleted.`)}>Delete</button>
-                          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setAskDelete("")}>Keep</button>
-                        </div>
-                      ) : null}
-                    </div>
-                  </article>
-                );
-              }) : (
-                <div className="wf-card wf-empty">
-                  <div style={{ ...text, fontWeight: 600, fontSize: 15 }}>{meta.workflows.length ? `No ${PLUGIN_NAME[plugin] || ""} workflows yet.` : "No workflows yet."}</div>
-                  <div style={muted}>A workflow watches for one event, such as a call ending or a reply arriving, and then does the steps you set: move the lead, add a note, plan a follow-up, send an email. It does nothing until it is saved and switched on.</div>
-                  {canEdit ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={() => setMode("start")}><Plus size={14} /> Create a workflow</button> : <div style={muted}>Only people who can edit company settings can create one.</div>}
+              <div className="wf-tools">
+                <div className="wf-seg" role="tablist" aria-label="Workflows or activity">
+                  {[["workflows", `Workflows${meta.workflows.length ? ` (${meta.workflows.length})` : ""}`], ["activity", "Activity"]].map(([k, label]) => (
+                    <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "activity") setSel(""); }}>{label}</button>
+                  ))}
                 </div>
-              )
-            ) : <Activity meta={meta} workflowId={runsFor} setWorkflowId={setRunsFor} canEdit={canEdit} flash={flash} />}
-          </>
+                {tab === "workflows" && meta.workflows.length ? (
+                  <>
+                    <label className="wf-search">
+                      <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Search workflows</span>
+                      <Search size={15} aria-hidden="true" />
+                      <input className="ui-input" type="search" placeholder="Search workflows" value={find} onChange={(e) => setFind(e.target.value)} />
+                    </label>
+                    <div className="wf-seg" role="group" aria-label="Show workflows from">
+                      {[["", "All"], ["leads", "Leads"], ["voice", "Voice"], ["social", "Social"]].map(([k, label]) => <button key={k || "all"} type="button" aria-pressed={plugin === k} onClick={() => setPlugin(k)}>{label}</button>)}
+                    </div>
+                  </>
+                ) : null}
+              </div>
+
+              {tab === "workflows" ? (
+                !meta.workflows.length ? (
+                  <div className="wf-empty">
+                    <h2>No workflows yet</h2>
+                    <div style={{ ...muted, maxWidth: 520 }}>A workflow waits for one event, like a call ending or a reply arriving, then does the steps you set: move the lead, add a note, plan a follow-up, send an email. You can build one from nothing, or start from an example. It does nothing until you save it and switch it on.</div>
+                    {canEdit ? <button type="button" className="ui-btn ui-btn--primary" onClick={() => setMode("start")}><Plus size={14} /> Create a workflow</button> : <div style={muted}>Only people who can edit company settings can create one.</div>}
+                    {canEdit && meta.templates.length ? (
+                      <div className="wf-chips"><span style={muted}>Or start from an example:</span>{meta.templates.slice(0, 4).map((t) => <button key={t.id} type="button" title={t.about} onClick={() => editNew(fromTemplate(t))}>{t.name}</button>)}</div>
+                    ) : null}
+                  </div>
+                ) : !shown.length ? (
+                  <div className="wf-empty"><h2>No match</h2><div style={muted}>Try another word or app.</div></div>
+                ) : ["leads", "voice", "social"].map((p) => {
+                  const group = shown.filter((w) => meta.event_info[w.event]?.plugin === p);
+                  if (!group.length) return null;
+                  return (
+                    <div key={p} className="wf-lane">
+                      <h2>{PLUGIN_NAME[p]} · {group.length}</h2>
+                      <div className="wf-rows">
+                        {group.map((w) => {
+                          const st = w.stats || {};
+                          const dot = healthOf(st);
+                          const flip = (patch) => act(w.id, (list) => list.map((x) => (x.id === w.id ? { ...x, ...patch } : x)), `${w.name} is ${patch.enabled ? "on" : "off"}.`);
+                          const pick = () => { setSel(sel === w.id ? "" : w.id); setAskDelete(""); };
+                          return (
+                            <div key={w.id} className="wf-r" role="button" tabIndex={0} aria-current={sel === w.id ? "true" : undefined} data-off={!w.enabled}
+                              onClick={pick} onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); pick(); } }}>
+                              <input type="checkbox" role="switch" className="wf-switch" checked={w.enabled} disabled={!canEdit || busyId === w.id} aria-label={`Turn ${w.name} ${w.enabled ? "off" : "on"}`}
+                                onClick={(e) => e.stopPropagation()} onChange={(e) => flip({ enabled: e.target.checked })} />
+                              <span style={{ minWidth: 0 }}>
+                                <b>{w.name}{w.enabled ? null : <span style={{ ...muted, fontWeight: 600, marginLeft: 8 }}>Off</span>}</b>
+                                <span className="wf-sum" title={lineOf(w, meta)}>{lineOf(w, meta)}</span>
+                              </span>
+                              <span className="wf-last">
+                                {st.failed ? <span style={{ color: C.red, fontWeight: 600 }}>{st.failed} failed</span> : st.waiting ? <span style={{ color: "#8A5A06", fontWeight: 600 }}>{st.waiting} waiting</span> : null}
+                                <span className={`wf-dot${dot ? ` wf-dot--${dot}` : ""}`} aria-hidden="true" />{st.last ? when(st.last) : "Never"}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              ) : <Activity meta={meta} workflowId={runsFor} setWorkflowId={setRunsFor} canEdit={canEdit} flash={flash} />}
+            </div>
+            {chosen && tab === "workflows" ? (
+              <Drawer w={chosen} meta={meta} canEdit={canEdit} busy={busyId === chosen.id} askDelete={askDelete} setAskDelete={setAskDelete} flash={flash}
+                onClose={() => { setSel(""); setAskDelete(""); }} onEdit={() => edit(chosen)}
+                onDelete={() => act(chosen.id, (list) => list.filter((x) => x.id !== chosen.id), `${chosen.name} deleted.`).then(() => setSel(""))}
+                onSeeAll={() => { setRunsFor(chosen.id); setTab("activity"); setSel(""); }} />
+            ) : null}
+          </div>
         )}
       </div>
       {toast}

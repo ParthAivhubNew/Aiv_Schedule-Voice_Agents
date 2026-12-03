@@ -129,8 +129,9 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
                   <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
                   <input className="ui-input" value={find} placeholder="Search advisors or postcodes" onChange={(e) => setFind(e.target.value)} style={{ height: 36, paddingLeft: 30, width: "100%" }} />
                 </label>
+                <span id="team-grid-slot" style={{ marginLeft: "auto", display: "inline-flex", gap: 8, alignItems: "center" }} />
               </div>
-              <GridTools id="team-activity" />
+              <GridTools id="team-activity" into="team-grid-slot" />
               <div style={{ border: `1px solid ${C.border}`, borderRadius: 12, background: C.surface, overflowX: "auto", maxWidth: "100%" }}>
                 <table style={{ borderCollapse: "collapse", width: "100%", minWidth: 900 }}>
                   <caption style={{ ...muted, textAlign: "left", padding: "8px 10px" }}>One line per advisor, from the activity they logged {data.period?.words}.</caption>

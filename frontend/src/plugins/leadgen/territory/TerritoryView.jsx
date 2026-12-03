@@ -329,6 +329,12 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       {picking ? (barSlot ? createPortal(picker, barSlot) : picker) : null}
       {picking && people && !people.length ? <div style={muted}>Nobody has a territory yet. Give advisors their postcode districts in Administration.</div> : null}
 
+      {picking && !forId && people && people.length ? (
+        <div role="status" style={{ ...muted, minHeight: "55vh", display: "grid", placeItems: "center", textAlign: "center", padding: 24 }}>
+          <span>Select an advisor in the top dropdown to see their information.</span>
+        </div>
+      ) : null}
+
       {data ? (
         <div style={{ ...muted, display: "flex", gap: 6, alignItems: "center" }}>
           <MapPin size={14} aria-hidden="true" />
