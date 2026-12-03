@@ -354,26 +354,47 @@ async def run_people(run_id: str) -> None:
                     continue
                 if not rows:
                     break  # nothing left to read
-                for biz in rows:
-                    started = time.monotonic()
-                    try:
-                        got = await connector.fetch_people(source, biz.registration_number, owners=owners)
-                    except connector.RateLimited as err:
-                        wait = err.wait
+                # Calls start on an even schedule (one every `pace` seconds, the same rate as before) but run side by side, so a slow reply
+                # no longer holds up the next call. `halt` stops calls not yet started once the registry says slow down or rejects the key.
+                halt = asyncio.Event()
+                batch_started = time.monotonic()
+
+                async def _read(i: int, biz):
+                    await asyncio.sleep(max(0.0, batch_started + i * pace - time.monotonic()))
+                    if halt.is_set():
+                        return biz, None, None
+                    for attempt in (0, 1):
+                        try:
+                            return biz, await connector.fetch_people(source, biz.registration_number, owners=owners), None
+                        except (connector.RateLimited, connector.KeyRejected) as err:
+                            halt.set()
+                            return biz, None, err
+                        except connector.ConnectorError as err:
+                            if attempt == 0 and not halt.is_set():
+                                await asyncio.sleep(2.0)  # a dropped connection or name lookup often works a moment later
+                                continue
+                            return biz, None, err
+                    return biz, None, None
+
+                results = await asyncio.gather(*[_read(i, biz) for i, biz in enumerate(rows)])
+                for biz, got, err in results:
+                    if err is None and got is None:
+                        continue  # not started: the run was halted first, it is read next time
+                    if isinstance(err, connector.RateLimited):
+                        wait = max(wait, err.wait)
                         note = f"{datetime.utcnow():%H:%M} UTC: the registry said slow down (429), waiting {int(err.wait)}s"
-                        break
-                    except connector.KeyRejected as err:
+                        continue
+                    if isinstance(err, connector.KeyRejected):
                         fatal = str(err)
-                        break
-                    except connector.ConnectorError as err:
+                        continue
+                    if err is not None:
                         failed += 1
                         in_a_row += 1
                         skip.add(biz.id)
                         note = f"{datetime.utcnow():%H:%M} UTC: {biz.registration_number} failed: {str(err)[:120]}"
                         logger.warning(f"[data_sources] people run {run_id}: {biz.registration_number} failed: {err}")
-                        if in_a_row >= 10:
+                        if in_a_row >= 10 and not fatal:
                             fatal = f"Ten calls in a row failed, so the job stopped. Last error: {err}"
-                            break
                         continue
                     in_a_row = 0
                     people = got.get("officers") or []
@@ -387,9 +408,9 @@ async def run_people(run_id: str) -> None:
                     done += 1
                     with_people, none_found = with_people + (1 if people else 0), none_found + (0 if people else 1)
                     last = biz.name
-                    spare = pace - (time.monotonic() - started)
-                    if spare > 0:
-                        await asyncio.sleep(spare)
+                spare = len(rows) * pace - (time.monotonic() - batch_started)  # never faster than the chosen share of the limit
+                if spare > 0 and not halt.is_set():
+                    await asyncio.sleep(spare)
                 live.records_found, live.records_new, live.records_updated = done, with_people, none_found
                 live.cursor = {**cursor, "failed": failed, "current": last or (cursor.get("current") or ""), "waiting": "the registry's limit" if wait else "", "note": note}
                 live.updated_at = datetime.utcnow()

@@ -101,11 +101,11 @@ COMING_SOON: List[Dict[str, Any]] = [
 # The provider keys a company can see. word: what connections.platform_provided() calls it; provider: its app/providers id, when it has
 # one; rule: the company-rules source that can switch it off.
 KEYS: List[Dict[str, Any]] = [
-    {"id": "key_openai", "word": "openai", "name": "ChatGPT (OpenAI key)", "logo": "custom_ai", "desc": "The AI that writes, scores and researches.", "provides": []},
-    {"id": "key_deepseek", "word": "deepseek", "name": "DeepSeek (API key)", "logo": "custom_ai", "desc": "A second AI model, used for some research steps.", "provides": []},
-    {"id": "key_tavily", "word": "tavily", "provider": "tavily", "rule": "search_engines", "name": "Tavily (search key)", "logo": "web",
+    {"id": "key_openai", "word": "openai", "name": "ChatGPT (OpenAI key)", "logo": "openai", "desc": "The AI that writes, scores and researches.", "provides": []},
+    {"id": "key_deepseek", "word": "deepseek", "name": "DeepSeek (API key)", "logo": "deepseek", "desc": "A second AI model, used for some research steps.", "provides": []},
+    {"id": "key_tavily", "word": "tavily", "provider": "tavily", "rule": "search_engines", "name": "Tavily (search key)", "logo": "tavily",
      "desc": "Searches the web for a company's site, phone and e-mail.", "provides": ["website", "phone", "email"]},
-    {"id": "key_apollo", "word": "apollo", "provider": "apollo", "rule": "apollo", "name": "Apollo (key)", "logo": "people",
+    {"id": "key_apollo", "word": "apollo", "provider": "apollo", "rule": "apollo", "name": "Apollo (key)", "logo": "apollo",
      "desc": "Enrichment data: people and company details. You can use it in Outreach and download it.", "provides": ["people", "company", "email"]},
     {"id": "key_google_places", "word": "google_places", "provider": "google_places", "rule": "google", "name": "Google Places (key)",
      "logo": "google", "desc": "Google's business listings: phone, website and opening status. You can use them in Outreach, but they can't be downloaded.",

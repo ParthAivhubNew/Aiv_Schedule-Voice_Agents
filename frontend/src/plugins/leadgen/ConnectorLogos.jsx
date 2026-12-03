@@ -1,4 +1,15 @@
 import React from "react";
+import apolloPng from "./registerLogos/apollo.png";
+import deepSeekPng from "./registerLogos/deepseek.png";
+import experianPng from "./registerLogos/experian.png";
+import marketLocationPng from "./registerLogos/marketlocation.png";
+import openAiPng from "./registerLogos/openai.png";
+import tavilyPng from "./registerLogos/tavily.png";
+import charityCommissionPng from "./registerLogos/charity-commission.png";
+import genderPayGapSvg from "./registerLogos/gender-pay-gap.svg";
+import icoWhiteSvg from "./registerLogos/ico-white.svg";
+import nhsPng from "./registerLogos/nhs.png";
+import oscrPng from "./registerLogos/oscr.png";
 
 // Official vector logos for Data & AI Connectors
 export function CompaniesHouseLogo({ size = 24 }) {
@@ -390,33 +401,25 @@ export const letterLogo = (letters) =>
       </svg>
     );
   };
-export function ExperianLogo({ size = 24 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label="Experian" xmlns="http://www.w3.org/2000/svg">
-      <rect width="32" height="32" rx="7" fill="#26478D" />
-      <path d="M16 6.5c-5.2 0-9.5 4.2-9.5 9.5s4.3 9.5 9.5 9.5c3.3 0 6.1-1.6 7.8-4.1l-3.2-1.9c-1 1.4-2.7 2.3-4.6 2.3-2.6 0-4.8-1.7-5.5-4.1h13.7c.1-.6.2-1.2.2-1.7 0-5.300-4.200-9.500-8.400-9.500zm-5.400 7.600c.7-2.400 2.800-4.100 5.400-4.100s4.700 1.700 5.400 4.100h-10.800z" fill="#fff" />
-      <circle cx="25.5" cy="8" r="2.2" fill="#C2185B" />
-    </svg>
-  );
-}
-export function MarketLocationLogo({ size = 24 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label="Market Location" xmlns="http://www.w3.org/2000/svg">
-      <rect width="32" height="32" rx="7" fill="#0F766E" />
-      <path d="M16 5.500c-4.700 0-8.500 3.700-8.500 8.300 0 6 8.500 13.200 8.500 13.200s8.500-7.200 8.500-13.200c0-4.600-3.800-8.300-8.500-8.300z" fill="#fff" />
-      <rect x="11.800" y="15" width="2.400" height="4.500" rx=".6" fill="#0F766E" />
-      <rect x="15" y="11.500" width="2.400" height="8" rx=".6" fill="#0F766E" />
-      <rect x="18.200" y="13.500" width="2.400" height="6" rx=".6" fill="#0F766E" />
-    </svg>
-  );
-}
-
-// A simple mark for Apollo, shown beside data that came from it.
-export function ApolloLogo({ size = 24 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label="Apollo" xmlns="http://www.w3.org/2000/svg" style={{ display: "block", flexShrink: 0 }}>
-      <rect width="32" height="32" rx="7" fill="#1F2937" />
-      <path d="M16 6.5 25 25.5h-4.6l-1.5-3.4h-5.8l-1.5 3.4H7L16 6.5zm0 7.6-1.9 4.3h3.8L16 14.1z" fill="#FACC15" fillRule="evenodd" />
-    </svg>
-  );
-}
+// The register's own mark, taken from its website (its icon or header logo), for the registers that had only letters. A tile with rounded
+// corners; `bg` and `pad` are for a white logo that needs its own colour behind it (the ICO's).
+const imageLogo = (src, label, { bg = "transparent", pad = 0 } = {}) =>
+  function ImageLogo({ size = 24 }) {
+    return (
+      <span role="img" aria-label={label} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: size, height: size, borderRadius: Math.round(size * 0.2), background: bg, overflow: "hidden", boxSizing: "border-box", padding: pad }}>
+        <img src={src} alt="" width={size} height={size} style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />
+      </span>
+    );
+  };
+export const CharityCommissionLogo = imageLogo(charityCommissionPng, "Charity Commission");
+export const GenderPayGapLogo = imageLogo(genderPayGapSvg, "Gender Pay Gap Service");
+export const IcoLogo = imageLogo(icoWhiteSvg, "Information Commissioner's Office", { bg: "#003768", pad: 4 });
+export const NhsLogo = imageLogo(nhsPng, "NHS");
+export const OscrLogo = imageLogo(oscrPng, "OSCR, the Scottish Charity Regulator");
+export const ExperianLogo = imageLogo(experianPng, "Experian");
+export const MarketLocationLogo = imageLogo(marketLocationPng, "Market Location");
+// Apollo's own mark, shown beside data that came from it.
+export const ApolloLogo = imageLogo(apolloPng, "Apollo");
+export const TavilyLogo = imageLogo(tavilyPng, "Tavily");
+export const OpenAiLogo = imageLogo(openAiPng, "OpenAI");
+export const DeepSeekLogo = imageLogo(deepSeekPng, "DeepSeek");

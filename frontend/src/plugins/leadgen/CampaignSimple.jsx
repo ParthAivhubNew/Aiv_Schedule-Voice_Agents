@@ -62,6 +62,7 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
   const [personalise, setPersonalise] = useState(true);
   const [lines, setLines] = useState({});
   const [active, setActive] = useState(0);
+  const [step, setStep] = useState(0); // 0 Audience, 1 Emails, 2 Schedule, 3 Check and launch
   const [templates, setTemplates] = useState([]);
   const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -188,6 +189,10 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
     { ok: sched.days.length > 0, label: sched.days.length ? `${days}, ${sched.start} to ${sched.end}` : "Pick sending days" },
   ];
 
+  const emailsOk = emails.length > 0 && !isEmpty(emails) && !emails.some((x) => unknownFields(x.subject, x.body).length) && !emails.some((x) => x.ai && (x.warnings || []).length);
+  const stepOk = [Boolean(list) && leads.length > 0, emailsOk, Boolean(sender) && sched.days.length > 0, true];
+  const STEP_CARDS = [["Audience", "Who gets it"], ["Emails", "Write or generate"], ["Schedule", "When it sends"], ["Check and launch", "Last look"]];
+
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -198,8 +203,24 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onCancel}>Cancel</button>
       </div>
 
+      <div role="tablist" aria-label="Steps" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10 }}>
+        {STEP_CARDS.map(([t, d], i) => (
+          <button key={t} type="button" role="tab" aria-selected={i === step} aria-label={`Step ${i + 1}: ${t}. ${d}`} disabled={i > step && !stepOk.slice(0, i).every(Boolean)} onClick={() => setStep(i)}
+            style={{ all: "unset", boxSizing: "border-box", cursor: i > step && !stepOk.slice(0, i).every(Boolean) ? "not-allowed" : "pointer", display: "flex", gap: 10, alignItems: "center", padding: "10px 14px", borderRadius: 14, background: C.surface,
+              border: `${i === step ? 2 : 1}px solid ${i === step ? "var(--ui-accent)" : C.border}`, opacity: i > step && !stepOk.slice(0, i).every(Boolean) ? 0.55 : 1 }}>
+            <span aria-hidden="true" style={{ width: 26, height: 26, borderRadius: 13, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, fontSize: 12.5, fontWeight: 700,
+              background: i === step ? "var(--ui-accent)" : i < step && stepOk[i] ? C.greenSoft : C.paperSoft, color: i === step ? "#fff" : i < step && stepOk[i] ? C.green : C.slate }}>
+              {i < step && stepOk[i] ? <Check size={13} /> : i + 1}
+            </span>
+            <span style={{ display: "grid" }}><span style={{ ...text, fontSize: 13.5, fontWeight: 700, color: C.ink }}>{t}</span><span style={{ ...muted, fontSize: 12 }}>{d}</span></span>
+          </button>
+        ))}
+      </div>
+
       <div style={{ display: "flex", gap: 16, alignItems: "flex-start", flexWrap: "wrap" }}>
+        {step < 3 ? (
         <div style={{ flex: "3 1 480px", minWidth: 0, display: "grid", gap: 16 }}>
+          {step === 0 ? (
           <div className="ui-card" style={{ padding: 16, display: "grid", gap: 12 }}>
             <h3 style={h2}>Who</h3>
             {listsStore.lists.length ? (
@@ -220,7 +241,9 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
               <Row ok={false} title="You need a list of companies first" detail="Find companies, tick the ones you want and add them to a list." action={<button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={onOpenLists}>Go to Lists</button>} />
             )}
           </div>
+          ) : null}
 
+          {step === 1 ? (
           <div className="ui-card" style={{ padding: 16, display: "grid", gap: 12 }}>
             <h3 style={h2}>Emails</h3>
             <ProfileBox compact onReady={setProfileReady} onManage={onOpenBusiness} />
@@ -290,7 +313,9 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
               </>
             )}
           </div>
+          ) : null}
 
+          {step === 2 ? (
           <div className="ui-card" style={{ padding: 16, display: "grid", gap: 12 }}>
             <h3 style={h2}>When</h3>
             {sender ? (
@@ -325,9 +350,13 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
               </div>
             ) : null}
           </div>
+          ) : null}
         </div>
+        ) : null}
 
-        <div style={{ flex: "2 1 360px", minWidth: 0, display: "grid", gap: 16, position: "sticky", top: 8 }}>
+        {step === 1 || step === 3 ? (
+        <div style={{ flex: step === 1 ? "2 1 360px" : "1 1 520px", maxWidth: step === 3 ? 760 : undefined, minWidth: 0, display: "grid", gap: 16, position: "sticky", top: 8 }}>
+          {step === 1 ? (<>
           <DesignBox design={emailDesign.design} designed={designed} setDesigned={setDesigned} onSetup={() => setBrandOpen(true)} />
           {designed && emailDesign.design ? (
             <div className="ui-card" style={{ padding: 16 }}>
@@ -336,6 +365,8 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
           ) : <MailPreview email={e} opener={emails[0]} leads={leads} lines={lines} sender={sender} />}
           {brandOpen ? <BrandDialog design={emailDesign.design} mailboxes={mailboxes} subject={e ? e.subject : ""} body={e ? e.body : ""} toast={store.toast}
             onClose={() => setBrandOpen(false)} onSaved={(r) => emailDesign.setDesign(r)} /> : null}
+          </>) : null}
+          {step === 3 ? (
           <div className="ui-card" style={{ padding: 16, display: "grid", gap: 10 }}>
             <h3 style={h2}>Before you launch</h3>
             <div style={{ display: "grid", gap: 6 }}>
@@ -356,7 +387,15 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
             <button type="button" className="ui-btn ui-btn--primary" disabled={busy || blockers.length > 0} onClick={() => launch(true)}>{busy ? "Working…" : "Start email campaign"}</button>
             <button type="button" className="ui-btn ui-btn--ghost" disabled={busy || blockers.length > 0} onClick={() => launch(false)} title="Keep it without sending anything yet">Save as draft</button>
           </div>
+          ) : null}
         </div>
+        ) : null}
+      </div>
+
+      <div style={{ display: "flex", gap: 8 }}>
+        {step > 0 ? <button type="button" className="ui-btn ui-btn--ghost" disabled={busy} onClick={() => setStep(step - 1)}>Back</button> : null}
+        <span style={{ flex: 1 }} />
+        {step < 3 ? <button type="button" className="ui-btn ui-btn--primary" disabled={!stepOk[step]} onClick={() => setStep(step + 1)}>Next: {["write the emails", "when to send", "check and launch"][step]}</button> : null}
       </div>
     </div>
   );

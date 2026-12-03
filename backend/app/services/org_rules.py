@@ -35,7 +35,8 @@ SWITCHES = ("charity_register", "status_only", "ch_number_only", "register_liste
 KEEP_KINDS = ("name_word", "register_listed")
 # The registers (DataSource ids) that list businesses which are not companies. Charity registers are not here: the charity rule decides those.
 LISTING_REGISTERS = ("ds_ico", "ds_food_hygiene", "ds_cqc", "ds_nhs_ods")
-COMPANY_ENDING = r"\m(ltd|limited|plc|llp)\.?\s*$"
+COMPANY_ENDING = r"\m(ltd|limited|plc|llp)\.?\s*$"  # Postgres word: \m starts a word there
+COMPANY_ENDING_PY = r"\b(ltd|limited|plc|llp)\.?\s*$"  # the same words for Python, which has no \m
 MAX_RULES = 500
 MAX_VALUE = 80
 STATUS = "Active"
@@ -296,12 +297,13 @@ def record_reasons(rec: Any, rules: List[Dict[str, Any]]) -> List[Tuple[str, str
     status = (getattr(rec, "status", "") or "").strip()
     number = (getattr(rec, "registration_number", "") or "").strip()
     name = getattr(rec, "name", "") or ""
-    sources = str(getattr(rec, "sources", "") or "")
+    raw = getattr(rec, "sources", "") or ""
+    sources = raw if isinstance(raw, str) else json.dumps(raw)  # the SQL side reads the JSON text, so this reads the same text
     if any(r["kind"] == "status_only" for r in ex) and status != STATUS and not live:
         out.append(("status_only", "its register record has no Active status" if not status else f"its register status is {status}, not Active"))
     if any(r["kind"] == "ch_number_only" for r in ex) and not live and not re.match(CH_NUMBER, number):
         listed = any(r["kind"] == "register_listed" and r["mode"] == "keep" for r in rules)
-        kept = listed and not re.search(COMPANY_ENDING, name, re.I) and any(f'"{sid}"' in sources for sid in LISTING_REGISTERS)
+        kept = listed and not re.search(COMPANY_ENDING_PY, name, re.I) and any(f'"{sid}"' in sources for sid in LISTING_REGISTERS)
         if not kept:
             out.append(("ch_number_only", "it has no Companies House number"))
     types = {str(r["value"]).lower() for r in ex if r["kind"] == "company_type"}

@@ -7,10 +7,11 @@ import { ConnectorPricing } from "./ConnectorPricing";
 import { OWN_KEY_TARGET, OwnKeyForm } from "./OwnKeyForm";
 import { DATA_PROVIDER_FORMS, DataProviderForm } from "./ConnectForms";
 import { Pill } from "../../app/ui";
+import { GoogleG } from "./SourceMark";
 import {
-  AirtableLogo, AwsS3Logo, BigQueryLogo, CompaniesHouseLogo, CqcLogo, CsvLogo, CustomLlmLogo, DirectorMatchLogo, DossierAiLogo, DynamicsLogo,
-  ExperianLogo, FsaLogo, GoogleCloudLogo, HubspotLogo, InboundIntentLogo, MarketLocationLogo, OrdnanceSurveyLogo, PipedriveLogo, PostgresLogo,
-  SalesforceLogo, SnowflakeLogo, TpsLogo, WebCrawlerLogo, ZohoLogo, letterLogo,
+  AirtableLogo, ApolloLogo, AwsS3Logo, BigQueryLogo, CharityCommissionLogo, CompaniesHouseLogo, CqcLogo, CsvLogo, CustomLlmLogo, DeepSeekLogo, DirectorMatchLogo, DossierAiLogo, DynamicsLogo,
+  ExperianLogo, FsaLogo, GenderPayGapLogo, HubspotLogo, IcoLogo, InboundIntentLogo, MarketLocationLogo, NhsLogo, OpenAiLogo, OrdnanceSurveyLogo, OscrLogo, PipedriveLogo, PostgresLogo,
+  SalesforceLogo, SnowflakeLogo, TavilyLogo, TpsLogo, WebCrawlerLogo, ZohoLogo, letterLogo,
 } from "./ConnectorLogos";
 import { byGroup, countLine, filterConnectors, kindLabels, shortDate, summary, TONE_COLOURS, toneOf } from "./connectorsLogic";
 
@@ -21,12 +22,12 @@ const text = { fontFamily: FONT_BODY };
 const head = { fontFamily: FONT_DISPLAY };
 
 const LOGOS = {
-  companies_house: CompaniesHouseLogo, fsa: FsaLogo, cqc: CqcLogo, tps: TpsLogo, postcode: OrdnanceSurveyLogo, charity: letterLogo("CC"),
-  gpg: letterLogo("GP"), ico: letterLogo("ICO"), oscr: letterLogo("SC"), nhs: letterLogo("NHS"), register: letterLogo("R"), experian: ExperianLogo, market_location: MarketLocationLogo, licensed: letterLogo("BD"),
+  companies_house: CompaniesHouseLogo, fsa: FsaLogo, cqc: CqcLogo, tps: TpsLogo, postcode: OrdnanceSurveyLogo, charity: CharityCommissionLogo,
+  gpg: GenderPayGapLogo, ico: IcoLogo, oscr: OscrLogo, nhs: NhsLogo, register: letterLogo("R"), experian: ExperianLogo, market_location: MarketLocationLogo, licensed: letterLogo("BD"),
   scrape: WebCrawlerLogo, research: DossierAiLogo, email: letterLogo("@"), phone: letterLogo("#"), web: WebCrawlerLogo, custom_ai: CustomLlmLogo,
-  people: DirectorMatchLogo, google: GoogleCloudLogo, csv: CsvLogo, form: InboundIntentLogo, salesforce: SalesforceLogo, hubspot: HubspotLogo,
+  people: DirectorMatchLogo, google: ({ size }) => <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: size, height: size }}><GoogleG size={Math.round(size * 0.7)} title="Google" /></span>, csv: CsvLogo, form: InboundIntentLogo, salesforce: SalesforceLogo, hubspot: HubspotLogo,
   dynamics365: DynamicsLogo, zoho_crm: ZohoLogo, pipedrive: PipedriveLogo, bigquery: BigQueryLogo, postgres: PostgresLogo, snowflake: SnowflakeLogo,
-  s3_lake: AwsS3Logo, airtable: AirtableLogo,
+  s3_lake: AwsS3Logo, airtable: AirtableLogo, apollo: ApolloLogo, tavily: TavilyLogo, openai: OpenAiLogo, deepseek: DeepSeekLogo,
 };
 const BLANK_LOGO = letterLogo("·");
 export const Logo = ({ name, size = 32 }) => {

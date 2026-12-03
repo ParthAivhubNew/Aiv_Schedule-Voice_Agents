@@ -81,7 +81,7 @@ function NewInArea({ info, forQ, onOpen }) {
   // The list arrives with its first page (NEW_DEFAULT rows); when a different size was chosen earlier, ask for it once.
   useEffect(() => { if (size !== ((info && info.size) || NEW_DEFAULT)) go(1, size); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", background: C.surface, display: "grid", gap: 8, flex: "0 0 auto", maxHeight: "40vh", overflowY: "auto" }}>
+    <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", background: C.surface, display: "grid", gap: 8, flex: "0 0 auto", ...(size > NEW_DEFAULT ? { maxHeight: "40vh", overflowY: "auto" } : null) }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13.5, fontWeight: 700, color: C.textInk }}>
         <Sparkles size={15} aria-hidden="true" style={{ color: C.cobalt }} /> <span>{newHeading(info)}</span>
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ marginLeft: "auto" }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Hide" : "Show"}</button>

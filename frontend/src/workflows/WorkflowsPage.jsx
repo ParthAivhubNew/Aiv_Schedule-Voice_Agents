@@ -27,7 +27,7 @@ const css = `
 .wf-tab{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;min-height:32px;margin:6px 0;padding:0 12px;border-radius:8px;font-size:14px;font-weight:500;color:var(--ui-muted,#6B7280);white-space:nowrap}
 .wf-tab:hover{background:var(--ui-sunken)}
 .wf-tab[aria-selected="true"]{color:var(--ui-ink,#111827);font-weight:600;background:var(--ui-hover)}
-.wf-tab:focus-visible,.wf-link:focus-visible,.wf-pick:focus-visible,.wf-run-toggle:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
+.wf-tab:focus-visible,.wf-link:focus-visible,.wf-pick:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
 .wf-card{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;padding:16px 18px;box-shadow:var(--ui-shadow)}
 .wf-link{all:unset;cursor:pointer;color:var(--ui-accent,#3457D5);font-size:13px;font-weight:600;border-radius:4px}
 .wf-link:hover{text-decoration:underline;text-underline-offset:3px}
@@ -68,8 +68,8 @@ const css = `
 .wf-ex{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:4px 16px 0;font-size:13px;color:var(--ui-muted,#6B7280)}
 .wf-ex .wf-link{display:inline-flex;align-items:center;min-height:32px;padding:0 10px;border:1px solid var(--ui-line,#E3E6EB);border-radius:6px;background:var(--ui-sunken,#F8F9FB)}
 .wf-run{display:grid;gap:10px}
-.wf-run-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 12px}
-.wf-run-toggle{all:unset;box-sizing:border-box;cursor:pointer;flex:1 1 220px;min-width:0;display:flex;gap:8px;align-items:flex-start;border-radius:6px}
+.wf-run:has(.wf-run-toggle:focus-visible){outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}.wf-run-head{cursor:pointer;display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 12px}
+.wf-run:hover{border-color:var(--ui-line-strong,#C9CED8)}.wf-run-toggle{all:unset;box-sizing:border-box;cursor:pointer;flex:1 1 220px;min-width:0;display:flex;gap:8px;align-items:flex-start;border-radius:6px}
 .wf-run-side{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .wf-run-toggle svg{flex:none;margin-top:3px}
 .wf-status{flex:none;font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--ui-hover,#F0F2F5);color:var(--ui-ink-2,#374151)}
@@ -136,15 +136,15 @@ function Activity({ meta, workflowId, setWorkflowId, canEdit, flash }) {
         <div className="wf-card" style={muted}>{meta.workflows.length ? "Nothing has run yet. Each time a workflow starts, it shows up here with what every step did, and why one was skipped." : "Nothing has run yet, and there are no workflows. Create one and its runs will show up here."}</div>
       ) : runs.map((r) => (
         <div key={r.id} className="wf-card wf-run">
-          <div className="wf-run-head">
-            <button type="button" className="wf-run-toggle" aria-expanded={open === r.id} aria-label={`${open === r.id ? "Hide" : "Show"} what ${r.workflow_name} did`} onClick={() => setOpen(open === r.id ? "" : r.id)}>
+          <div className="wf-run-head" onClick={() => setOpen(open === r.id ? "" : r.id)}>
+            <button type="button" className="wf-run-toggle" aria-expanded={open === r.id} aria-label={`${open === r.id ? "Hide" : "Show"} what ${r.workflow_name} did`} onClick={(e) => { e.stopPropagation(); setOpen(open === r.id ? "" : r.id); }}>
               {open === r.id ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
               <span style={{ minWidth: 0 }}>
                 <span style={{ ...text, fontWeight: 600, display: "block", overflowWrap: "anywhere" }}>{r.workflow_name}{r.lead_name ? <span style={{ ...muted, fontWeight: 400 }}> · {r.lead_name}</span> : null}</span>
                 <span style={{ ...muted, display: "block" }}>{meta.events[r.event] || r.event} · {when(r.created_at)}{r.status === "waiting" && r.resume_at ? ` · carries on ${new Date(r.resume_at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>
               </span>
             </button>
-            <div className="wf-run-side">
+            <div className="wf-run-side" onClick={(e) => e.stopPropagation()} style={{ cursor: "default" }}>
             <span className={`wf-status wf-status--${r.status}`}>{STATUS_LABEL[r.status] || r.status}</span>
             {canEdit && r.status === "failed" ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => act(() => api.retryWorkflowRun(r.id), "Trying it again.")}><RotateCcw size={13} /> Try again</button> : null}
             {canEdit && (r.status === "waiting" || r.status === "failed") ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => act(() => api.cancelWorkflowRun(r.id), "Stopped.")}><Square size={12} /> Stop</button> : null}

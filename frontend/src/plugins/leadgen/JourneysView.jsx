@@ -14,6 +14,7 @@ import { parseLeads } from "./OutreachViews";
 import { ConsentDeclaration } from "./ConsentDeclaration";
 import { niceName } from "./companyLogic";
 import { openPhone } from "../../utils/humanCall";
+import { CampaignsPage } from "./CampaignsPage";
 import { ArrowDown, ArrowUp, Bot, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileText, Info, Lock, Mail, MoreHorizontal, Pause, PenLine, Phone, Play, Plus, Share2, SlidersHorizontal, Sparkles, Trash2, Users, X } from "lucide-react";
 import {
   CALL_OUTCOMES, FINISH_WORDS, PERSON_WORDS, STAGES, STATUS_TONES, STATUS_WORDS, STEP_TYPES, WEEKDAYS, addedText, blankStep, blockers, headline, moveStep, opensNote, rateText, resultsBar, sortTasks, stepLine, taskGroups,
@@ -1038,10 +1039,6 @@ function useNarrow() {
   return [small || cramped, setBox];
 }
 
-const FILTERS = [["running", "Running"], ["draft", "Drafts"], ["completed", "Finished"], ["archived", "Archived"]];
-const inFilter = (j, k) => (k === "archived" ? Boolean(j.archived)
-  : !j.archived && (k === "running" ? j.status === "running" || j.status === "paused" : j.status === k));
-
 // ── The page ────────────────────────────────────────────────────────────────
 export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGuided, onConsumed, initialId = "", initialListId = "" }) {
   const [prefill, setPrefill] = useState(initialListId); // a list chosen on another page: used once, here
@@ -1049,7 +1046,7 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(initialId);
   const [creating, setCreating] = useState(false);
-  const [filter, setFilter] = useState("running"); // running (with paused) | draft | completed | archived
+  const [filter, setFilter] = useState("all"); // running (with paused) | draft | completed | archived
   const lists = (listsStore && listsStore.lists) || [];
   const [narrow, measure] = useNarrow();
 
@@ -1059,69 +1056,27 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (initialId) { setSelected(initialId); setCreating(false); } }, [initialId]);
   useEffect(() => { if (initialListId) { setPrefill(initialListId); setCreating(true); onConsumed?.(); } }, [initialListId]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Opening the tab lands on the newest running journey (else the newest one still being set up, else any); the new-journey form
-  // shows only when someone presses New journey, or when there is nothing yet.
-  const landed = useRef(false);
-  useEffect(() => {
-    if (!journeys || landed.current) return;
-    landed.current = true;
-    if (selected || creating) return;
-    const live = (s) => journeys.find((j) => j.status === s && !j.archived);
-    const pick = live("running") || live("paused") || live("draft") || journeys.find((j) => !j.archived);
-    if (pick) { setSelected(pick.id); setFilter(pick.status === "completed" ? "completed" : pick.status === "draft" ? "draft" : "running"); } else setCreating(true);
-  }, [journeys, selected, creating]);
-
   if (journeys === null) return <Loader compact label="Loading your email campaigns" />;
-  const open = (id) => { setCreating(false); setSelected(id); const j = journeys.find((x) => x.id === id); if (j) setFilter(FILTERS.map(([k]) => k).find((k) => inFilter(j, k)) || "running"); load(); };
-  const shownJourneys = journeys.filter((j) => inFilter(j, filter));
+  const open = (id) => { setCreating(false); setSelected(id); load(); };
   const empty = !journeys.length;
 
+  const page = creating || empty ? (
+    <NewJourney lists={lists} initialListId={prefill} onGuided={onGuided} onCancel={() => { setCreating(false); }} onCreated={(id) => { open(id); }} />
+  ) : selected ? (
+    <JourneyPage key={selected} id={selected} outreach={outreach} lists={lists} onGo={onGo} onAskAssistant={onAskAssistant}
+      onChanged={(newId) => { load(); if (typeof newId === "string") open(newId); }} onGone={() => { setSelected(""); load(); }} />
+  ) : null;
+
   return (
-    <div ref={measure} style={narrow ? { display: "flex", flexDirection: "column", gap: 12, height: "100%", minHeight: 0, overflowY: "auto" } : { display: "flex", gap: 16, alignItems: "stretch", height: "100%", minHeight: 0 }} className={narrow ? "jw-quiet" : undefined}>
+    <div ref={measure} className="jw-quiet" style={{ display: "flex", flexDirection: "column", gap: 12, height: "100%", minHeight: 0, overflowY: "auto", paddingBottom: 12 }}>
       <style>{WHEEL_CSS}</style>
       <Note error>{error}</Note>
-      {narrow ? (
-        <div style={{ ...row, flex: "0 0 auto", flexWrap: "nowrap" }}>
-          <select aria-label="Choose an email campaign" style={{ ...input, flex: 1, minWidth: 0 }} value={creating ? "" : selected} onChange={(e) => open(e.target.value)}>
-            {creating || !selected ? <option value="">New email campaign</option> : null}
-            {journeys.map((j) => <option key={j.id} value={j.id}>{j.name} · {STATUS_WORDS[j.status] || j.status}</option>)}
-          </select>
-          <button type="button" style={btn(true)} onClick={() => setCreating(true)}><Plus size={14} /> New</button>
-        </div>
-      ) : (
-      <aside aria-label="Your email campaigns" style={{ flex: "0 0 270px", minWidth: 0, display: "flex", flexDirection: "column", gap: 8, minHeight: 0 }}>
-        <button type="button" style={{ ...btn(true), width: "100%", justifyContent: "center", textAlign: "center" }} onClick={() => { setCreating(true); }}><Plus size={14} /> New email campaign</button>
-        {/* Plan 13, step 6: the same count tabs as Find Leads and Lists; their counts say how many are running, paused and so on. */}
-        {journeys.length ? (
-          <CountTabs label="Show email campaigns" wrap value={filter} onChange={setFilter}
-            tabs={FILTERS.map(([k, w]) => ({ id: k, label: w, count: journeys.filter((j) => inFilter(j, k)).length })).filter((t) => t.id !== "archived" || t.count)} />
-        ) : null}
-        <Wheel label="Your email campaigns: scroll for more">
-        {shownJourneys.map((j) => {
-          const on = !creating && j.id === selected;
-          return (
-            <button key={j.id} type="button" aria-current={on ? "true" : undefined} onClick={() => open(j.id)}
-              style={{ all: "unset", boxSizing: "border-box", cursor: "pointer", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 3, padding: "10px 12px", borderRadius: 12, scrollSnapAlign: "start", border: `1px solid ${on ? C.border : C.borderLight}`, background: on ? "var(--ui-hover)" : C.surface }}>
-              <span style={{ display: "flex", gap: 8, alignItems: "flex-start", justifyContent: "space-between" }}>
-                <strong title={j.name} style={{ fontSize: 13.5, flex: "1 1 0", minWidth: 0, overflowWrap: "anywhere", lineHeight: 1.35 }}>{j.name}</strong>
-                <span style={{ flex: "none" }}><Pill tone={STATUS_TONES[j.status]}>{STATUS_WORDS[j.status] || j.status}</Pill></span>
-              </span>
-              <span style={small}>{headline(j.results, j.tasks_open, j.status)}</span>
-            </button>
-          );
-        })}
-        {empty ? <div style={small}>No email campaigns yet.</div> : !shownJourneys.length ? <div style={small}>Nothing {filter === "running" ? "running" : filter === "draft" ? "in draft" : filter === "archived" ? "archived" : "finished"} right now.</div> : null}
-        </Wheel>
-      </aside>
-      )}
-      <main className="jw-quiet" style={{ flex: "1 1 0", minWidth: 0, minHeight: 0, overflowY: narrow ? "visible" : "auto", paddingBottom: 12 }}>
-        {creating || empty ? (
-          <NewJourney lists={lists} initialListId={prefill} onGuided={onGuided} onCancel={() => { setCreating(false); if (!selected && journeys.length) setSelected(journeys[0].id); }} onCreated={(id) => { open(id); }} />
-        ) : selected ? (
-          <JourneyPage key={selected} id={selected} outreach={outreach} lists={lists} onGo={onGo} onAskAssistant={onAskAssistant}
-            onChanged={(newId) => { load(); if (typeof newId === "string") open(newId); }} onGone={() => { setSelected(""); load(); }} />
-        ) : null}
-      </main>
+      {page ? (
+        <>
+          {!empty ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ justifySelf: "start", alignSelf: "flex-start" }} onClick={() => { setCreating(false); setSelected(""); load(); }}><ChevronLeft size={14} /> Campaigns</button> : null}
+          {page}
+        </>
+      ) : <CampaignsPage journeys={journeys} filter={filter} setFilter={setFilter} onOpen={open} onNew={() => setCreating(true)} />}
     </div>
   );
 }
