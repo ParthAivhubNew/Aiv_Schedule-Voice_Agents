@@ -7,6 +7,7 @@ import { ConnectorPricing } from "./ConnectorPricing";
 import { OWN_KEY_TARGET, OwnKeyForm } from "./OwnKeyForm";
 import { DATA_PROVIDER_FORMS, DataProviderForm, OwnAiForm } from "./ConnectForms";
 import { Pill } from "../../app/ui";
+import { Loader } from "../../app/Loader";
 import { GoogleG } from "./SourceMark";
 import {
   AirtableLogo, ApolloLogo, AwsS3Logo, BigQueryLogo, CharityCommissionLogo, CompaniesHouseLogo, CqcLogo, CsvLogo, CustomLlmLogo, DeepSeekLogo, DirectorMatchLogo, DossierAiLogo, DynamicsLogo,
@@ -261,7 +262,11 @@ export function ConnectorsView({ initialData = null }) {
         ) : null}
       </div>
 
-      {loading && !data ? <div role="status" style={{ fontSize: 13, color: C.slate, padding: 12 }}>Loading connectors…</div> : null}
+      {loading && !data ? (
+        <div style={{ minHeight: "52vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Loader label="Loading your data sources" />
+        </div>
+      ) : null}
       {error ? (
         <div role="alert" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 13, padding: "12px 14px", borderRadius: 8,
           background: TONE_COLOURS.bad.bg, color: TONE_COLOURS.bad.ink }}>

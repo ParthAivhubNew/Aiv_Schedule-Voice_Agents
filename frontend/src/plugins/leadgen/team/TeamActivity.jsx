@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { useHeadSlot, useRoomyHead } from "../../../hub/headSlot";
 import { ArrowLeft, Download, Eye, Users } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { Banner, EmptyState, Pill, StatTile } from "../../../app/ui";
@@ -14,21 +16,22 @@ const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
 const th = { ...text, padding: "8px 10px", fontSize: 11.5, color: C.slate, fontWeight: 700, textAlign: "right", whiteSpace: "nowrap", position: "sticky", top: 0, background: C.surface };
 const td = { ...text, padding: "10px", fontSize: 13.5, color: C.textInk, borderTop: `1px solid ${C.borderLight}`, textAlign: "right", fontVariantNumeric: "tabular-nums", verticalAlign: "top" };
 
-function PeriodPicker({ period, from, to, onPeriod, onFrom, onTo }) {
+function PeriodButtons({ period, onPeriod, height = 44 }) {
   return (
-    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-      <div role="radiogroup" aria-label="Period" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {PERIODS.map((p) => (
-          <button key={p.id} type="button" role="radio" aria-checked={period === p.id} onClick={() => onPeriod(p.id)}
-            className={`ui-btn ${period === p.id ? "ui-btn--primary" : "ui-btn--secondary"}`} style={{ minHeight: 44 }}>{p.label}</button>
-        ))}
-      </div>
-      {period === "custom" ? (
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <label style={{ ...muted, display: "grid", gap: 2 }}>From<input type="date" className="ui-input" value={from} max={to || undefined} onChange={(e) => onFrom(e.target.value)} style={{ minHeight: 44 }} /></label>
-          <label style={{ ...muted, display: "grid", gap: 2 }}>To<input type="date" className="ui-input" value={to} min={from || undefined} onChange={(e) => onTo(e.target.value)} style={{ minHeight: 44 }} /></label>
-        </div>
-      ) : null}
+    <div role="radiogroup" aria-label="Period" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+      {PERIODS.map((p) => (
+        <button key={p.id} type="button" role="radio" aria-checked={period === p.id} onClick={() => onPeriod(p.id)}
+          className={`ui-btn ${period === p.id ? "ui-btn--primary" : "ui-btn--secondary"}`} style={{ minHeight: height }}>{p.label}</button>
+      ))}
+    </div>
+  );
+}
+
+function DateFields({ from, to, onFrom, onTo }) {
+  return (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <label style={{ ...muted, display: "grid", gap: 2 }}>From<input type="date" className="ui-input" value={from} max={to || undefined} onChange={(e) => onFrom(e.target.value)} style={{ minHeight: 44 }} /></label>
+      <label style={{ ...muted, display: "grid", gap: 2 }}>To<input type="date" className="ui-input" value={to} min={from || undefined} onChange={(e) => onTo(e.target.value)} style={{ minHeight: 44 }} /></label>
     </div>
   );
 }
@@ -51,17 +54,25 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
   useEffect(() => { setPage(1); }, [data, size]);
   const at = Math.min(page, Math.max(1, Math.ceil(all.length / size)));
   const rows = all.slice((at - 1) * size, at * size);
+  // On a roomy screen the period buttons and the download sit in the top bar, in the place the page's description used to take.
+  const slot = useHeadSlot();
+  const roomy = useRoomyHead();
+  const inBar = Boolean(slot && roomy);
+  const csv = (h) => (data?.can_export && all.length ? (
+    <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: h }} disabled={downloading} onClick={onDownload}>
+      <Download size={15} aria-hidden="true" /> {downloading ? "Downloading…" : "Download CSV"}
+    </button>
+  ) : null);
   return (
     <div style={{ display: "grid", gap: 14, minWidth: 0 }}>
       {data?.banner ? <Banner tone="info" icon={Eye}>{data.banner}</Banner> : null}
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between" }}>
-        <PeriodPicker period={period} from={from} to={to} onPeriod={onPeriod} onFrom={onFrom} onTo={onTo} />
-        {data?.can_export && all.length ? (
-          <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={downloading} onClick={onDownload}>
-            <Download size={15} aria-hidden="true" /> {downloading ? "Downloading…" : "Download CSV"}
-          </button>
-        ) : null}
-      </div>
+      {inBar ? createPortal(<div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", marginLeft: 14, minWidth: 0 }}><PeriodButtons period={period} onPeriod={onPeriod} height={40} /><span style={{ flex: 1 }} />{csv(40)}</div>, slot) : (
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between" }}>
+          <PeriodButtons period={period} onPeriod={onPeriod} />
+          {csv(44)}
+        </div>
+      )}
+      {period === "custom" ? <DateFields from={from} to={to} onFrom={onFrom} onTo={onTo} /> : null}
       {period === "custom" && (!from || !to) ? <div style={muted}>{EMPTY_DATES}</div> : null}
       {error ? <div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>{error}</div> : null}
       {loading ? (

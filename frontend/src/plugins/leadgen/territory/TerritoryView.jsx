@@ -1,5 +1,7 @@
 import { Pager } from "../../../components/Pager";
 import { Loader } from "../../../app/Loader";
+import { createPortal } from "react-dom";
+import { useHeadSlot, useWideHead } from "../../../hub/headSlot";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Download, MapPin, Search, Sparkles } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
@@ -159,14 +161,22 @@ export function PrivacyNote() {
   );
 }
 
+// State that survives leaving the tab and coming back (until the browser tab is closed): whose territory, which card, what was typed.
+function useSessionState(key, initial) {
+  const [value, setValue] = useState(() => { try { return sessionStorage.getItem(key) ?? initial; } catch (_) { return initial; } });
+  const set = useCallback((v) => { setValue(v); try { sessionStorage.setItem(key, v); } catch (_) { /* private mode: it just will not be kept */ } }, [key]);
+  return [value, set];
+}
+
 // viewFor ({id, name}): one advisor's list opened from Team activity by their regional manager (plan 17, D4): read only, no buttons, with the
 // activity filters. The server refuses any write from there too.
 export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }) {
   const [people, setPeople] = useState(null);
-  const [forId, setForId] = useState("");
-  const [tile, setTile] = useState("all");
-  const [q, setQ] = useState("");
-  const [typed, setTyped] = useState("");
+  const keep = `territory.${viewFor ? viewFor.id : "own"}`;
+  const [forId, setForId] = useSessionState(`${keep}.person`, "");
+  const [tile, setTile] = useSessionState(`${keep}.tile`, "all");
+  const [typed, setTyped] = useSessionState(`${keep}.q`, "");
+  const [q, setQ] = useState(typed);
   const [data, setData] = useState(null);
   const [rows, setRows] = useState([]);
   const [page, setPage] = useState(1);
@@ -182,14 +192,19 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const picking = isAdmin && !viewFor; // an administrator chooses whose territory
   const who = viewFor ? viewFor.id : (isAdmin ? forId : "");
   const editable = canEdit && !viewFor;
+  // The advisor picker sits in the top bar beside the page name on a wide screen; narrower ones keep it on the page.
+  const barSlotEl = useHeadSlot();
+  const wideBar = useWideHead();
+  const barSlot = barSlotEl && wideBar ? barSlotEl : null;
 
   useEffect(() => {
     if (!picking) return;
     api.getTerritoryPeople().then((r) => {
       setPeople(r.people || []);
       if ((r.people || []).length === 1) setForId(r.people[0].id);
+      else if (forId && !(r.people || []).some((p) => p.id === forId)) setForId(""); // the remembered person is no longer in the list
     }).catch((e) => setErr(errorText(e)));
-  }, [picking]);
+  }, [picking]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per mode; the remembered person is checked against the list it returns
 
   useEffect(() => { const t = setTimeout(() => setQ(typed), 300); return () => clearTimeout(t); }, [typed]);
 
@@ -302,6 +317,12 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const to = Math.min(total, page * size);
   const pickSize = (n) => { const v = clampListSize(n); setSize(v); writeListSize(v); }; // a new size starts again at page 1 (load does)
 
+  const picker = (
+    <select id="tr-person" aria-label="Whose territory" className="ui-input" style={{ width: 240, maxWidth: "100%", height: 36, marginLeft: barSlot ? 14 : 0 }} value={forId} onChange={(e) => { setForId(e.target.value); setTile("all"); }}>
+      <option value="">Choose an advisor</option>
+      {(people || []).map((p) => <option key={p.id} value={p.id}>{p.name} · {p.districts.length} {p.districts.length === 1 ? "district" : "districts"}</option>)}
+    </select>
+  );
   return (
     <div className={viewFor ? undefined : "tr-fit"} style={viewFor ? { display: "grid", gap: 14, fontFamily: FONT_BODY } : { fontFamily: FONT_BODY }}>
       <style>{css}</style>
@@ -310,16 +331,8 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
           {readOnlyLine(viewFor.name)}
         </div>
       ) : null}
-      {picking ? (
-        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-          <label htmlFor="tr-person" style={{ ...muted, color: C.textInk, fontWeight: 600 }}>Whose territory</label>
-          <select id="tr-person" className="ui-input" style={{ width: 220, maxWidth: "100%" }} value={forId} onChange={(e) => { setForId(e.target.value); setTile("all"); }}>
-            <option value="">Choose an advisor</option>
-            {(people || []).map((p) => <option key={p.id} value={p.id}>{p.name} · {p.districts.length} {p.districts.length === 1 ? "district" : "districts"}</option>)}
-          </select>
-          {people && !people.length ? <span style={muted}>Nobody has a territory yet. Give advisors their postcode districts in Administration.</span> : null}
-        </div>
-      ) : null}
+      {picking ? (barSlot ? createPortal(picker, barSlot) : picker) : null}
+      {picking && people && !people.length ? <div style={muted}>Nobody has a territory yet. Give advisors their postcode districts in Administration.</div> : null}
 
       {data ? (
         <div style={{ ...muted, display: "flex", gap: 6, alignItems: "center" }}>
@@ -361,7 +374,6 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       {data?.stale ? <div role="status" style={muted}>{STALE_LINE}</div> : null}
       {data?.notice ? <div role="status" style={{ ...muted, color: C.textInk }}>{data.notice}</div> : null}
       {err ? <div role="alert" style={{ ...muted, color: C.dangerInk }}>{err}</div> : null}
-      {picking && !forId && !err ? <div style={muted}>Choose an advisor to see their territory, the businesses in it and who they may contact.</div> : null}
 
       {data?.counts && !rows.length && !loading ? <div style={muted}>{q ? "No business matches that." : "No business in this view."}</div> : null}
       <div className="tr-scroll" aria-busy={loading ? "true" : "false"}>

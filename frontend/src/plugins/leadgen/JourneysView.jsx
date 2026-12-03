@@ -1076,7 +1076,7 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
           {!empty ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ justifySelf: "start", alignSelf: "flex-start" }} onClick={() => { setCreating(false); setSelected(""); load(); }}><ChevronLeft size={14} /> Campaigns</button> : null}
           {page}
         </>
-      ) : <CampaignsPage journeys={journeys} filter={filter} setFilter={setFilter} onOpen={open} onNew={() => setCreating(true)} />}
+      ) : <CampaignsPage journeys={journeys} filter={filter} setFilter={setFilter} onOpen={open} onNew={() => setCreating(true)} onChanged={load} />}
     </div>
   );
 }

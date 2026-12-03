@@ -1,7 +1,11 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { C, FONT_BODY } from "../../tokens";
 import { Pill } from "../../app/ui";
+import { api } from "../../api/apiClient";
+import { Pager } from "../../components/Pager";
+import { askConfirm } from "./Dialogs";
+import { CSS as TABLE_CSS } from "./ListsAdmin";
 import { LIST_FILTERS, inListFilter, lastColumn, listTotals, progressOf, statusOf } from "./campaignListLogic";
 
 // The Campaigns page: four totals, the filter tabs and one row per campaign. A row opens the campaign.
@@ -14,18 +18,44 @@ const css = `
 .cp-pill:hover { background: ${C.paperSoft}; }
 .cp-pill:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .cp-pill[aria-pressed="true"] { background: ${C.paperSoft}; border-color: ${C.ink}; font-weight: 600; }
-.cp-table { background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: 14px; overflow: hidden; }
-.cp-row { display: grid; grid-template-columns: minmax(0, 2.4fr) 1.1fr 1.3fr .7fr .7fr .8fr 1.3fr; gap: 12px; align-items: center; padding: 12px 18px; border-top: 1px solid var(--ui-line); width: 100%; text-align: left; background: none; border-left: 0; border-right: 0; border-bottom: 0; font-family: ${FONT_BODY}; cursor: pointer; }
-.cp-head { cursor: default; border-top: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: ${C.slate}; }
-button.cp-row:hover { background: var(--ui-hover); }
 .cp-bar { height: 6px; border-radius: 3px; background: ${C.paperSoft}; overflow: hidden; }
 .cp-bar > span { display: block; height: 100%; background: var(--ui-accent); }
-@media (max-width: 900px) { .cp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cp-row { grid-template-columns: minmax(0, 1fr) auto; } .cp-row > :nth-child(n+3) { display: none; } .cp-head { display: none; } }
+@media (max-width: 900px) { .cp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.cp-tr { cursor: pointer; }
+.cp-tr:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 `;
 
-export function CampaignsPage({ journeys, filter, setFilter, onOpen, onNew }) {
+const PAGE_SIZES = [7, 10, 25, 50]; // seven campaigns to a page
+
+export function CampaignsPage({ journeys, filter, setFilter, onOpen, onNew, onChanged = () => {} }) {
   const t = listTotals(journeys);
   const shown = journeys.filter((j) => inListFilter(j, filter));
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(PAGE_SIZES[0]);
+  const [picked, setPicked] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  useEffect(() => { setPage(1); setPicked(new Set()); }, [filter, size]);
+  const at = Math.min(page, Math.max(1, Math.ceil(shown.length / size)));
+  const rows = shown.slice((at - 1) * size, at * size);
+  const tickedHere = rows.filter((j) => picked.has(j.id)).length;
+  const toggle = (id) => setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggleAll = () => setPicked((cur) => { const n = new Set(cur); if (tickedHere === rows.length) rows.forEach((j) => n.delete(j.id)); else rows.forEach((j) => n.add(j.id)); return n; });
+  const chosen = journeys.filter((j) => picked.has(j.id));
+  const noun = (k) => `${k} campaign${k === 1 ? "" : "s"}`;
+  const bulk = async (fn, done) => {
+    setBusy(true); setSaid("");
+    const out = await Promise.allSettled(chosen.map(fn));
+    const ok = out.filter((r) => r.status === "fulfilled").length;
+    setSaid(ok === chosen.length ? done(ok) : `${done(ok)} ${noun(chosen.length - ok)} could not be changed.`);
+    setPicked(new Set()); setBusy(false); onChanged();
+  };
+  const archiving = filter !== "archived";
+  const doArchive = () => bulk((j) => api.journeyStatus(j.id, archiving ? "archived" : "unarchived"), (k) => (archiving ? `Archived ${noun(k)}. Find them under Archived.` : `Brought back ${noun(k)}.`));
+  const doDelete = async () => {
+    if (!(await askConfirm({ title: `Delete ${noun(chosen.length)}?`, body: `${chosen.map((j) => j.name).slice(0, 5).join(", ")}${chosen.length > 5 ? ` and ${chosen.length - 5} more` : ""}. This removes each email campaign, its tasks and everyone's place in it. Your saved companies and contacts are not deleted.`, confirm: `Delete ${noun(chosen.length)}`, danger: true }))) return;
+    bulk((j) => api.journeyDelete(j.id), (k) => `Deleted ${noun(k)}.`);
+  };
   const tiles = [
     ["Emails sent", t.sent.toLocaleString("en-GB"), ""],
     ["Replies", t.replied.toLocaleString("en-GB"), t.sent ? `${t.replyRate}%` : ""],
@@ -55,26 +85,56 @@ export function CampaignsPage({ journeys, filter, setFilter, onOpen, onNew }) {
           <button key={k} type="button" className="cp-pill" aria-pressed={filter === k} onClick={() => setFilter(k)}>{w}</button>
         ))}
       </div>
-      <div className="cp-table">
-        <div className="cp-row cp-head" aria-hidden="true"><span>Campaign</span><span>Status</span><span>Progress</span><span>Sent</span><span>Replied</span><span>Meetings</span><span>Next</span></div>
-        {shown.map((j) => {
-          const s = statusOf(j); const p = progressOf(j); const r = j.results || {};
-          return (
-            <button key={j.id} type="button" className="cp-row" onClick={() => onOpen(j.id)}>
-              <span style={{ minWidth: 0 }}>
-                <strong style={{ display: "block", fontSize: 14, color: C.ink, overflowWrap: "anywhere" }}>{j.name}</strong>
-                <span style={{ fontSize: 12, color: C.slate }}>{Number(r.people) ? `${Number(r.people).toLocaleString("en-GB")} ${Number(r.people) === 1 ? "person" : "people"}` : "Nobody in it yet"}</span>
-              </span>
-              <span><Pill tone={s.tone}>{s.word}</Pill></span>
-              <span><span className="cp-bar" style={{ display: "block", width: 120 }}><span style={{ width: `${p.pct}%` }} /></span><span style={{ fontSize: 12, color: C.slate }}>{p.text}</span></span>
-              <span style={{ fontSize: 14 }}>{Number(r.sent || 0).toLocaleString("en-GB")}</span>
-              <span style={{ fontSize: 14 }}>{Number(r.replied || 0).toLocaleString("en-GB")}</span>
-              <span style={{ fontSize: 14 }}>{Number((r.by_status || {}).booked || 0).toLocaleString("en-GB")}</span>
-              <span style={{ fontSize: 13, color: C.textInk }}>{lastColumn(j)}</span>
-            </button>
-          );
-        })}
-        {!shown.length ? <div style={{ padding: 18, fontSize: 13, color: C.slate, borderTop: "1px solid var(--ui-line)" }}>{journeys.length ? "Nothing in this view." : "No campaigns yet. Press New campaign to start one."}</div> : null}
+      <style>{TABLE_CSS}</style>
+      {picked.size ? (
+        <div role="toolbar" aria-label="Selected campaigns" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "6px 12px", background: C.cobaltSoft, border: `1px solid ${C.border}`, borderRadius: 10 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: C.cobaltDeep }}>{picked.size} selected</span>
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={doArchive}>{archiving ? "Archive" : "Unarchive"}</button>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ color: C.red }} disabled={busy} onClick={doDelete}>Delete</button>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ marginLeft: "auto" }} onClick={() => setPicked(new Set())}>Clear</button>
+        </div>
+      ) : null}
+      {said ? <div role="status" style={{ fontSize: 13, color: C.textInk }}>{said}</div> : null}
+      <div className="ui-card" style={{ overflow: "hidden" }}>
+        <div className="ui-scroll" style={{ overflowX: "auto" }}>
+          <table className="ui-table ls-tbl" style={{ minWidth: 900 }}>
+            <thead>
+              <tr>
+                <th className="lb-c" style={{ width: 36 }}>
+                  <input type="checkbox" aria-label="Tick every campaign shown" title="Tick every campaign shown" checked={!!rows.length && tickedHere === rows.length}
+                    ref={(el) => { if (el) el.indeterminate = tickedHere > 0 && tickedHere < rows.length; }} disabled={!rows.length} onChange={toggleAll} />
+                </th>
+                <th style={{ textAlign: "left" }}>Campaign</th><th style={{ textAlign: "left" }}>Status</th><th style={{ textAlign: "left" }}>Progress</th>
+                <th style={{ textAlign: "right" }}>Sent</th><th style={{ textAlign: "right" }}>Replied</th><th style={{ textAlign: "right" }}>Meetings</th><th style={{ textAlign: "left" }}>Next</th>
+                <th style={{ textAlign: "right" }} aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((j) => {
+                const s = statusOf(j); const p = progressOf(j); const r = j.results || {};
+                return (
+                  <tr key={j.id} className="cp-tr" tabIndex={0} title={`Open ${j.name}`} data-picked={picked.has(j.id) || undefined} onClick={() => onOpen(j.id)}
+                    onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen(j.id); }}>
+                    <td className="lb-c" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Tick ${j.name}`} checked={picked.has(j.id)} onChange={() => toggle(j.id)} /></td>
+                    <td>
+                      <strong style={{ display: "block", fontSize: 13.5, color: C.ink }}>{j.name}</strong>
+                      <span style={{ fontSize: 12, color: C.slate }}>{Number(r.people) ? `${Number(r.people).toLocaleString("en-GB")} ${Number(r.people) === 1 ? "person" : "people"}` : "Nobody in it yet"}</span>
+                    </td>
+                    <td><Pill tone={s.tone}>{s.word}</Pill></td>
+                    <td><span className="cp-bar" style={{ display: "block", width: 110 }}><span style={{ width: `${p.pct}%` }} /></span><span style={{ fontSize: 12, color: C.slate }}>{p.text}</span></td>
+                    <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Number(r.sent || 0).toLocaleString("en-GB")}</td>
+                    <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Number(r.replied || 0).toLocaleString("en-GB")}</td>
+                    <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Number((r.by_status || {}).booked || 0).toLocaleString("en-GB")}</td>
+                    <td style={{ color: C.textInk }}>{lastColumn(j)}</td>
+                    <td style={{ textAlign: "right" }} onClick={(e) => e.stopPropagation()}><button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => onOpen(j.id)}>Open</button></td>
+                  </tr>
+                );
+              })}
+              {!shown.length ? <tr><td colSpan={9} style={{ color: C.slate, padding: 16 }}>{journeys.length ? "Nothing in this view." : "No campaigns yet. Press New campaign to start one."}</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+        {shown.length > PAGE_SIZES[0] ? <Pager page={at} size={size} total={shown.length} shown={rows.length} onPage={setPage} sizes={PAGE_SIZES} onSize={setSize} unit="Campaigns" /> : null}
       </div>
     </div>
   );
