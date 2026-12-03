@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { useHeadSlot, useWideHead } from "../../hub/headSlot";
 import { cloneElement, useCallback, useState, useEffect, useRef, useMemo } from "react";
 import { NOTICE_EVENT, notice } from "../../utils/notice";
 import { WRITE_EMAIL_EVENT } from "../../utils/writeEmail";
@@ -115,6 +117,8 @@ export default function LeadGenerationPlugin({
   const showTeam = isAdminOperator(operator) || (operator?.roles || []).some(isRegionalManagerRole);
   const isLocked = !planLoading && !hasPlan;
 
+  const headSlot = useHeadSlot();
+  const wideHead = useWideHead();
   const [view, setView] = useState(() => {
     if (managerOnly) return "team";
     try {
@@ -402,7 +406,7 @@ export default function LeadGenerationPlugin({
       {/* ----------------- RIGHT WORKSPACE AREA ----------------- */}
       <div className="app-main" style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, height: "100vh" }}>
         
-        <PluginHeader assistant={false} nav={nav} slot={view === "find_leads" && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
+        <PluginHeader assistant={false} nav={nav} slot={(view === "find_leads" || SAVED_VIEWS.includes(view)) && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
           accountBar={accountBar ? cloneElement(accountBar, { wallet: !isLocked || view === "subscription" ? "leadgen" : null, app: "Leads", onOpenPlan: () => setView("subscription") }) : null}>
           {!isLocked && !embedViews && !managerOnly && view !== "assistant" ? <AssistantButton open={assistantOpen} onClick={() => setAssistantOpen((v) => !v)} /> : null}
           {(view === "lists" || view === "saved_companies" || view === "saved_people") && (
@@ -438,11 +442,17 @@ export default function LeadGenerationPlugin({
               onShowResults={(filters, meta) => { setIncoming({ id: Date.now(), filters, meta }); setFindOpened(true); setView("find_leads"); }} />
           )}
 
-          {SAVED_VIEWS.includes(view) && (
-            <div style={{ marginBottom: 14 }}>
-              <SavedTabs view={view} onChange={setView} counts={{ lists: listsStore.lists.length, saved_companies: store.accounts.length, saved_people: savedPeopleCount }} />
-            </div>
-          )}
+          {SAVED_VIEWS.includes(view) && (() => {
+            const tabs = (
+              <>
+                <SavedTabs view={view} onChange={setView} counts={{ lists: listsStore.lists.length, saved_companies: store.accounts.length, saved_people: savedPeopleCount }} />
+                <div id="saved-actions-slot" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginLeft: "auto", minWidth: 0 }} />
+              </>
+            );
+            // On a wide screen the tabs and their buttons sit in the top bar, so the page starts right under it.
+            if (headSlot && wideHead && !isLocked) return createPortal(<div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", marginLeft: 14, minWidth: 0 }}>{tabs}</div>, headSlot);
+            return <div style={{ marginBottom: 14, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>{tabs}</div>;
+          })()}
 
           {view === "saved_people" && <SavedPeople store={store} onOpen={setOpenAccount} onGo={goTo} />}
 

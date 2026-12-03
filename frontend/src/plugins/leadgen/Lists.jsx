@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { lastList, takePendingList } from "./openList";
 import { GridTools } from "../../components/GridTools";
 import { CardsSkeleton } from "../../app/Loader";
@@ -24,12 +25,25 @@ import { BulkBar, MergeDialog } from "./ListsBulk";
 import { bulkSummary, listsWord, mergedName, splitLocked } from "./listsBulkLogic";
 import { filterLists, groupByPerson, peopleOf, personLine, sortLists } from "./listsAdminLogic";
 import { ConsentDeclaration } from "./ConsentDeclaration";
+import { Pager } from "./FindLeadsParts";
+
+const LIST_PAGE_SIZES = [10, 25, 50, 100];
 
 // Lists: a named group of saved companies. Build one in Saved Accounts, enrich it here, then run a
 // campaign on it. A list only remembers which companies are in it; the companies stay in Saved Accounts.
 
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
+
+// The action buttons sit on the same row as the Lists / Companies / People tabs. The page puts an empty slot beside the tabs and the buttons
+// are drawn into it; with no slot (the lists view used on its own) they stay where they are.
+export const ACTIONS_SLOT = "saved-actions-slot";
+function ActionsRow({ children }) {
+  const [slot, setSlot] = useState(null);
+  useEffect(() => { setSlot(document.getElementById(ACTIONS_SLOT)); }, []);
+  if (slot) return createPortal(children, slot);
+  return <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>{children}</div>;
+}
 
 // "Today", "Yesterday" or the date: enough to tell which list was worked on lately.
 function whenShort(iso) {
@@ -136,6 +150,9 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   const [find, setFind] = useState("");
   const [sort, setSort] = useState({ key: "edited", dir: "desc" });
   const [grouped, setGrouped] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10); // the table shows ten lists at a time, so the page itself never scrolls
+  useEffect(() => { setPage(1); }, [find, person, grouped, sort, pageSize]);
   const [userSorted, setUserSorted] = useState(false); // everyone else keeps the usual order until they click a heading
   const [giving, setGiving] = useState(null); // the list (or lists) an admin is handing to someone
   const open = lists.find((l) => l.id === openId);
@@ -273,9 +290,8 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   const showFit = icp.isSet && rowsAll.some((r) => r.stats.avgFit != null); // a column appears only once it has something to show
   const showOwner = rowsAll.some((r) => r.owner);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <div style={{ ...muted, flex: "1 1 280px" }}>Every search you save and every file you import becomes a list. Open a list to check and improve it, fix what is wrong, then start an email campaign on it.</div>
+    <div className="ls-fit" style={{ display: "flex", flexDirection: "column", gap: 14, flex: 1, minHeight: 0 }}>
+      <ActionsRow>
         <button
           type="button"
           className="ui-btn ui-btn--secondary ui-btn--sm"
@@ -285,7 +301,6 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         >
           <ShieldCheck size={15} color={C.teal} aria-hidden="true" /> Where this data comes from
         </button>
-        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Search for companies, or bring in your own spreadsheet" onClick={() => onGo("find_leads")}>Find companies or import a file</button>
         <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Create an empty list, then add companies to it" onClick={async () => {
           const name = await askText({ title: "Name your new list", label: "For example Leeds dentists", confirm: "Create list", maxLength: 80 });
           if (!name) return;
@@ -298,8 +313,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
             store.toast(e.message || "Couldn't create the list.");
           }
         }}><Plus size={14} /> New list</button>
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Type in one company yourself" onClick={() => onAdd(null)}>Add one by hand</button>
-      </div>
+      </ActionsRow>
       {!lists.length && !store.accounts.length ? (
         <div className="ui-card" style={{ padding: "40px 24px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
           <ListChecks size={28} color="var(--ui-accent, #3457D5)" />
@@ -317,7 +331,11 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         const flat = admin ? (person === "all" && !find.trim() && !grouped ? [pinned, ...shown] : shown) : userSorted ? [pinned, ...shown] : rowsAll;
         const ownerCol = admin || showOwner;
         const cols = 7 + (showFit ? 1 : 0) + (ownerCol ? 1 : 0) + (admin ? 1 : 0);
-        const selectable = (admin ? shown : mine).filter((r) => r.id !== "all");
+        const paged = admin && grouped ? shown : flat;
+        const pages = Math.max(1, Math.ceil(paged.length / pageSize));
+        const at = Math.min(page, pages);
+        const pageRows = paged.slice((at - 1) * pageSize, at * pageSize);
+        const selectable = pageRows.filter((r) => r.id !== "all");
         const pickedRows = mine.filter((r) => picked.has(r.id));
         const summary = bulkSummary(pickedRows);
         const tickedHere = selectable.filter((r) => picked.has(r.id)).length;
@@ -407,24 +425,28 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         );
         const who = people.find((p) => p.key === person) || (person === "me" ? people.find((p) => p.me) : null);
         const table = (
-          <div className="ui-card" style={{ overflow: "hidden" }}>
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="ui-card" style={{ overflow: "hidden", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
             {admin ? null : <GridTools id="my-lists" />}
-            <div className="ui-scroll" style={{ overflowX: "auto" }}>
-              <table className="ui-table" style={{ minWidth: admin ? 980 : 820 }}>
+            <div className="ui-scroll" style={{ overflow: "auto", flex: 1, minHeight: 0 }}>
+              <table className="ui-table ls-tbl" style={{ minWidth: admin ? 980 : 820 }}>
                 {head}
                 <tbody>
                   {admin && grouped
-                    ? groupByPerson(shown, viewer).map((g) => (
+                    ? groupByPerson(pageRows, viewer).map((g) => (
                       <React.Fragment key={g.key}>
                         <tr className="lad-grp"><td colSpan={cols}>{personLine(g)}</td></tr>
                         {g.rows.map(row)}
                       </React.Fragment>
                     ))
-                    : flat.map(row)}
+                    : pageRows.map(row)}
                   {admin && !flat.length && !(grouped && shown.length) ? <tr><td colSpan={cols} style={{ color: C.slate, padding: 16 }}>{find.trim() ? "No list or person matches that search." : "No lists to show here."}</td></tr> : null}
                 </tbody>
               </table>
             </div>
+            {paged.length ? <Pager page={at} size={pageSize} total={paged.length} shown={pageRows.length} onPage={setPage} sizes={LIST_PAGE_SIZES} onSize={setPageSize} unit="Lists" /> : null}
+          </div>
+          {(store.accounts || []).length ? <div style={{ flex: "0 0 auto", maxHeight: "30%", overflow: "auto" }}><LeadSourcesCard /></div> : null}
           </div>
         );
         const bar = pickedRows.length ? (
@@ -443,8 +465,8 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         );
         if (!admin) return <>{dialogs}{table}{bar}</>;
         return (
-          <div className="lad">
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
+          <div className="lad" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0, flex: 1, minHeight: 0 }}>
               {who ? <div style={{ ...text, fontSize: 14, fontWeight: 600, color: C.ink }}>{person === "me" ? "Your lists" : `${who.label}'s lists`} · {who.lists} · {who.companies.toLocaleString("en-GB")} companies <button type="button" className="ui-link" style={{ fontWeight: 500, marginLeft: 6 }} onClick={() => setPerson("all")}>Show everyone</button></div> : null}
               <AdminBar lead={<PersonSelect people={people} total={mine.length} person={person} onPick={setPerson} />} q={find} onQ={setFind} sort={sort} onSort={setSort} group={grouped} onGroup={setGrouped} />
               {table}
@@ -456,7 +478,6 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
       })()}
       {giving ? <GiveListDialog lists={Array.isArray(giving) ? giving : [giving]} onClose={() => setGiving(null)} onDone={(_, who, n) => { setGiving(null); setPicked(new Set()); reload(); store.toast(`Gave ${n > 1 ? `${n} lists` : "the list"} to ${who ? who.name : "them"}.`); }} /> : null}
       {exportTarget && canExport ? <ExportDialog kind="companies" scope={exportTarget} onClose={() => setExportTarget(null)} /> : null}
-      {(store.accounts || []).length ? <LeadSourcesCard /> : null}
       <EnrichmentSourcesModal open={enrichModalOpen} onClose={() => setEnrichModalOpen(false)} />
     </div>
   );

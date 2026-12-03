@@ -68,7 +68,7 @@ const css = `
 .wf-ex{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:4px 16px 0;font-size:13px;color:var(--ui-muted,#6B7280)}
 .wf-ex .wf-link{display:inline-flex;align-items:center;min-height:32px;padding:0 10px;border:1px solid var(--ui-line,#E3E6EB);border-radius:6px;background:var(--ui-sunken,#F8F9FB)}
 .wf-run{display:grid;gap:10px}
-.wf-run:has(.wf-run-toggle:focus-visible){outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}.wf-run-head{cursor:pointer;display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 12px}
+.wf-run:has(.wf-run-toggle:focus-visible){outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}.wf-run-head{cursor:pointer;display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 12px;margin:-16px -18px;padding:16px 18px;border-radius:10px;transition:background .15s}.wf-run-head:hover{background:rgba(0,0,0,.03)}.wf-run-toggle,.wf-run-toggle:hover,.wf-run-toggle:focus,.wf-run-toggle:focus-visible,.wf-run-toggle:active{box-shadow:none!important;background:transparent!important;outline:none!important}
 .wf-run:hover{border-color:var(--ui-line-strong,#C9CED8)}.wf-run-toggle{all:unset;box-sizing:border-box;cursor:pointer;flex:1 1 220px;min-width:0;display:flex;gap:8px;align-items:flex-start;border-radius:6px}
 .wf-run-side{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .wf-run-toggle svg{flex:none;margin-top:3px}
@@ -79,7 +79,7 @@ const css = `
 .wf-empty{display:grid;gap:8px;justify-items:start;padding:22px}
 @media (max-width:820px){
   .wf-main{padding:14px 12px 88px}
-  .wf-card{padding:14px}
+  .wf-card{padding:14px}.wf-run-head{margin:-14px;padding:14px}
   .wf-tabs{flex-basis:100%}
   .wf-bar .ui-input{flex:1 1 160px}
   .wf .ui-btn--sm{min-height:44px;padding:0 14px}

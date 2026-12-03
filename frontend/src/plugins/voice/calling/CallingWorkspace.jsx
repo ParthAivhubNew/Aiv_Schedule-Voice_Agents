@@ -1,3 +1,4 @@
+import { Pager } from "../../../components/Pager";
 import React, { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GridTools } from "../../../components/GridTools";
 import { SelectAllNotice } from "../../../components/SelectAllNotice";
@@ -3785,23 +3786,8 @@ export function CallingWorkspace({
                     </table>
                   </div>
                   {shownRows.length > ROW_PAGE_SIZES[0] ? (
-                    <div className="list-pager" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 16px", borderTop: `1px solid ${C.borderLight}`, flexShrink: 0 }}>
-                      <span style={{ fontSize: 12.5, color: C.slate, fontVariantNumeric: "tabular-nums" }}>
-                        {rowPage * rowPageSize + 1}–{Math.min((rowPage + 1) * rowPageSize, shownRows.length)} of {shownRows.length.toLocaleString()}
-                      </span>
-                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: C.slate }}>
-                        Rows per page
-                        <select className="ui-input" aria-label="Rows per page" value={rowPageSize} style={{ height: 30, padding: "0 6px", width: "auto" }}
-                          onChange={(e) => { const n = Number(e.target.value); setRowPageSize(n); setRowPageNo(0); try { localStorage.setItem("aivhub_voice_list_page_size", String(n)); } catch (_) {} }}>
-                          {ROW_PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-                        </select>
-                      </label>
-                      <div style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 8 }}>
-                        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={rowPage === 0} onClick={() => setRowPageNo(rowPage - 1)} aria-label="Previous page">‹ Previous</button>
-                        <span style={{ fontSize: 12.5, color: C.slate, fontVariantNumeric: "tabular-nums" }}>Page {rowPage + 1} of {rowLastPage + 1}</span>
-                        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={rowPage >= rowLastPage} onClick={() => setRowPageNo(rowPage + 1)} aria-label="Next page">Next ›</button>
-                      </div>
-                    </div>
+                    <Pager page={rowPage + 1} size={rowPageSize} total={shownRows.length} shown={Math.min(rowPageSize, shownRows.length - rowPage * rowPageSize)} onPage={(n) => setRowPageNo(n - 1)} sizes={ROW_PAGE_SIZES}
+                      onSize={(n) => { setRowPageSize(n); setRowPageNo(0); try { localStorage.setItem("aivhub_voice_list_page_size", String(n)); } catch (_) {} }} />
                   ) : null}
                 </>)}
                 </div>

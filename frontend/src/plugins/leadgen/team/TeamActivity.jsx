@@ -34,7 +34,7 @@ function PeriodPicker({ period, from, to, onPeriod, onFrom, onTo }) {
 
 function Badges({ codes, words }) {
   return (
-    <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", justifyContent: "flex-end" }}>
+    <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", justifyContent: "flex-end", whiteSpace: "nowrap" }}>
       {(codes || []).map((b) => <Pill key={b} tone={BADGE_TONES[b] || "slate"} title={words?.[b]?.help}>{words?.[b]?.label || b}</Pill>)}
     </span>
   );

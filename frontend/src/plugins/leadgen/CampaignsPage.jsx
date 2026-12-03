@@ -10,8 +10,10 @@ const css = `
 .cp-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .cp-tile { background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: 14px; padding: 14px 16px; display: grid; gap: 4px; }
 .cp-tile b { font-size: 26px; font-weight: 700; color: ${C.ink}; line-height: 1.1; }
-.cp-pill { height: 34px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--ui-line); background: var(--ui-surface); color: ${C.textInk}; font: 600 13px ${FONT_BODY}; cursor: pointer; }
-.cp-pill[aria-pressed="true"] { background: ${C.ink}; border-color: ${C.ink}; color: #fff; }
+.cp-pill { height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid ${C.border}; background: ${C.surface}; color: ${C.ink}; font: 400 13px ${FONT_BODY}; cursor: pointer; white-space: nowrap; transition: background .15s; }
+.cp-pill:hover { background: ${C.paperSoft}; }
+.cp-pill:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.cp-pill[aria-pressed="true"] { background: ${C.paperSoft}; border-color: ${C.ink}; font-weight: 600; }
 .cp-table { background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: 14px; overflow: hidden; }
 .cp-row { display: grid; grid-template-columns: minmax(0, 2.4fr) 1.1fr 1.3fr .7fr .7fr .8fr 1.3fr; gap: 12px; align-items: center; padding: 12px 18px; border-top: 1px solid var(--ui-line); width: 100%; text-align: left; background: none; border-left: 0; border-right: 0; border-bottom: 0; font-family: ${FONT_BODY}; cursor: pointer; }
 .cp-head { cursor: default; border-top: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: ${C.slate}; }

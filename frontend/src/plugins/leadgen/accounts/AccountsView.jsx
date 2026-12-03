@@ -1,3 +1,4 @@
+import { Pager } from "../../../components/Pager";
 import React, { useEffect, useState } from "react";
 import { GridTools } from "../../../components/GridTools";
 import { writeEmail } from "../../../utils/writeEmail";
@@ -592,23 +593,8 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
           </table>
         </div>
         {shown.length > ACCOUNT_PAGE_SIZES[0] ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 14px", borderTop: `1px solid ${C.borderLight}` }}>
-            <span style={{ ...text, fontSize: 12.5, color: C.slate, fontVariantNumeric: "tabular-nums" }}>
-              {(page * pageSize + 1).toLocaleString()}–{Math.min((page + 1) * pageSize, shown.length).toLocaleString()} of {shown.length.toLocaleString()}
-            </span>
-            <label style={{ ...text, display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: C.slate }}>
-              Rows per page
-              <select className="ui-input" aria-label="Rows per page" value={pageSize} style={{ height: 30, padding: "0 6px", width: "auto" }}
-                onChange={(e) => { const n = Number(e.target.value); setPageSize(n); setPageNo(0); try { localStorage.setItem("aivhub_accounts_page_size", String(n)); } catch (_) { /* just not remembered */ } }}>
-                {ACCOUNT_PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
-            </label>
-            <div style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 8 }}>
-              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={page === 0} onClick={() => setPageNo(page - 1)} aria-label="Previous page">‹ Previous</button>
-              <span style={{ ...text, fontSize: 12.5, color: C.slate, fontVariantNumeric: "tabular-nums" }}>Page {page + 1} of {lastPage + 1}</span>
-              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={page >= lastPage} onClick={() => setPageNo(page + 1)} aria-label="Next page">Next ›</button>
-            </div>
-          </div>
+          <Pager page={page + 1} size={pageSize} total={shown.length} shown={Math.min(pageSize, shown.length - page * pageSize)} onPage={(n) => setPageNo(n - 1)} sizes={ACCOUNT_PAGE_SIZES}
+            onSize={(n) => { setPageSize(n); setPageNo(0); try { localStorage.setItem("aivhub_accounts_page_size", String(n)); } catch (_) { /* just not remembered */ } }} />
         ) : null}
       </div>
       {checking ? (

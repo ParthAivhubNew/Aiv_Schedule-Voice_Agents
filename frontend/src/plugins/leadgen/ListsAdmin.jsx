@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, Search, Users } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { SORTS, defaultDir } from "./listsAdminLogic";
@@ -25,6 +25,12 @@ export const CSS = `
 .lb-c{width:36px;padding-right:0!important}
 .lb-c input{width:16px;height:16px;margin:0;cursor:pointer;accent-color:var(--ui-accent,${C.cobalt});vertical-align:middle}
 .ui-table tr[data-picked="true"] td{background:${C.cobaltSoft}}
+/* The lists table is set like the Find Leads table: small capital headings, compact rows, headings that stay put. */
+.ls-tbl th{padding:7px 12px;height:auto;font-size:11.5px;font-weight:600;color:${C.slate};text-transform:uppercase;letter-spacing:.04em;background:${C.neutralBg};border-bottom:1px solid ${C.border}}
+.ls-tbl td{padding:5px 12px;height:42px;font-size:13px;color:${C.textInk};border-bottom:1px solid ${C.borderLight}}
+.ls-tbl .lad-th{border-color:transparent;background:transparent;box-shadow:none}
+.ls-tbl .lad-th:hover{background:${C.paperSoft};border-color:var(--ui-line-strong,#BAC3D6)}
+.ls-tbl .lad-th[data-on="true"]{border-color:transparent;color:${C.ink}}
 .lad-grp td{background:${C.paperSoft};font:600 12.5px ${FONT_BODY};color:${C.textInk}}
 `;
 
@@ -64,8 +70,7 @@ export function PeoplePanel({ people, total, person, onPick }) {
 export function PersonSelect({ people, total, person, onPick }) {
   return (
     <label className="lad-pick" style={{ ...box, fontSize: 12.5, color: C.slate }}>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Users size={13} aria-hidden="true" /> People</span>
-      <select className="ui-input" value={person} onChange={(e) => onPick(e.target.value)} style={{ height: 36, width: "auto", minWidth: 150 }}>
+      <select className="ui-input" aria-label="Whose lists" value={person} onChange={(e) => onPick(e.target.value)} style={{ height: 36, width: "auto", minWidth: 150 }}>
         <option value="all">Everyone ({total})</option>
         {people.some((p) => p.me) ? <option value="me">Me</option> : null}
         {people.filter((p) => !p.me).map((p) => <option key={p.key} value={p.key}>{p.label} ({p.lists})</option>)}

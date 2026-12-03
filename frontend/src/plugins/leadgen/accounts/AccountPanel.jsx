@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Trash2, X } from "lucide-react";
+import { ChevronDown, Trash2, X } from "lucide-react";
 import { TpsChip } from "../ListFilterBar";
 import { PhoneNumbers } from "../NumbersPanel";
 import { numberCounts } from "../phoneNumbers";
 import { SearchStatus } from "../SearchStatus";
 import { C } from "../../../tokens";
+import { api } from "../../../api/apiClient";
 import { CheckDetails, DetailChecks, EndedBanner, LOCK_TIP, VERDICTS, useLocked } from "../CheckCompanies";
 import { LeadActivity } from "../LeadActivity";
 import { BottomBar, Collapsible, JourneyControl, ProfileTabs, TabPanel, useProfileTab } from "../ProfileLayout";
@@ -384,17 +385,59 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
 }
 
 // ---------------------------------------------------------------- add by hand
+const NEW_LIST = "__new";
+const SHOWN_LISTS = 10; // rows visible before the list scrolls
+const ROW_H = 36;
+
+// A dropdown that shows ten lists and scrolls for the rest (a plain select cannot be limited in height).
+function ListPicker({ choices, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+  const rows = [...choices.map((l) => [l.id, l.label]), [NEW_LIST, "+ Make a new list…"]];
+  const current = rows.find(([id]) => id === value);
+  const pick = (id) => { onChange(id); setOpen(false); };
+  return (
+    <div ref={box} style={{ position: "relative" }} onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); } }}>
+      <button type="button" className="ui-input" aria-label="Save into list" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, textAlign: "left", cursor: "pointer", fontWeight: 400 }}>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: current ? undefined : C.slate }}>{current ? current[1] : "Choose a list…"}</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </button>
+      {open ? (
+        <div role="listbox" aria-label="Lists" style={{ position: "absolute", left: 0, right: 0, top: "calc(100% + 4px)", zIndex: 5, maxHeight: SHOWN_LISTS * ROW_H, overflowY: "auto", background: "#fff", border: "1px solid var(--ui-line-strong, #BAC3D6)", borderRadius: 8, boxShadow: "0 8px 24px rgba(15,18,28,.16)" }}>
+          {rows.map(([id, label]) => (
+            <button key={id} type="button" role="option" aria-selected={id === value} onClick={() => pick(id)}
+              style={{ display: "block", width: "100%", height: ROW_H, padding: "0 12px", border: 0, background: id === value ? "var(--ui-sunken, #F1F3F8)" : "transparent", textAlign: "left", cursor: "pointer", fontSize: 13.5, fontWeight: id === NEW_LIST ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 const BLANK_ACCOUNT = { name: "", website: "", phone: "", email: "", contact_name: "", contact_title: "" };
 export function AddAccountForm({ store, onClose, list = null, lists = [] }) {
   const [form, setForm] = useState(BLANK_ACCOUNT);
   const [busy, setBusy] = useState(false);
-  const [target, setTarget] = useState(list ? list.id : ""); // the list it is saved into: the open one, else the person's choice, else Unsorted
+  const [target, setTarget] = useState(list ? list.id : lists.length ? "" : NEW_LIST); // the list it is saved into: the open one, else the person's choice, else a new one they name
+  const [newName, setNewName] = useState("");
   const picked = chosenList(lists, target) || (list && list.id === target ? list : null);
+  const making = target === NEW_LIST;
+  const ready = form.name.trim() && (making ? newName.trim() : picked);
   const submit = async (e) => {
     e.preventDefault();
-    if (!form.name.trim() || busy) return;
+    if (!ready || busy) return;
     setBusy(true);
-    const r = await store.save([{ ...form, source: "manual" }], picked ? picked.name : "Unsorted", picked ? { listId: picked.id } : {});
+    let into = picked;
+    if (making) {
+      try { into = (await api.createLeadList(newName.trim(), [])).list; } catch (err) { setBusy(false); store.toast?.(err.message || "Couldn't create the list."); return; }
+    }
+    const r = await store.save([{ ...form, source: "manual" }], into.name, { listId: into.id });
     setBusy(false);
     if (r) onClose();
   };
@@ -406,17 +449,19 @@ export function AddAccountForm({ store, onClose, list = null, lists = [] }) {
           <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>{picked ? `Add an account to ${picked.name}` : "Add an account"}</div>
           <button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
-        <label style={{ ...text, fontSize: 12.5, fontWeight: 600, color: C.textInk, display: "grid", gap: 4 }}>Save into list
-          <select className="ui-input" aria-label="Save into list" value={target} onChange={(e) => setTarget(e.target.value)}>
-            <option value="">Unsorted (no list yet)</option>
-            {listChoices(lists).map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-          </select>
-        </label>
+        <div style={{ ...text, fontSize: 12.5, fontWeight: 600, color: C.textInk, display: "grid", gap: 4 }}>Save into list
+          <ListPicker choices={listChoices(lists)} value={target} onChange={setTarget} />
+        </div>
+        {making ? (
+          <label style={{ ...text, fontSize: 12.5, fontWeight: 600, color: C.textInk, display: "grid", gap: 4 }}>Name the new list
+            <input className="ui-input" value={newName} maxLength={80} autoFocus placeholder="For example Leeds dentists" onChange={(e) => setNewName(e.target.value)} />
+          </label>
+        ) : null}
         <AccountFieldGrid fields={ACCOUNT_FIELDS.slice(0, 6)} form={form} setForm={setForm} autoFocusFirst />
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
           <button type="button" className="ui-btn ui-btn--ghost" onClick={() => setForm(BLANK_ACCOUNT)} title="Clear every field">Reset</button>
           <button title="Close without saving" type="button" className="ui-btn ui-btn--ghost" onClick={onClose}>Cancel</button>
-          <button title="Save this company" type="submit" className="ui-btn ui-btn--primary" disabled={!form.name.trim() || busy}>{busy ? "Saving…" : "Add account"}</button>
+          <button title="Save this company" type="submit" className="ui-btn ui-btn--primary" disabled={!ready || busy}>{busy ? "Saving…" : "Add account"}</button>
         </div>
       </form>
     </div>

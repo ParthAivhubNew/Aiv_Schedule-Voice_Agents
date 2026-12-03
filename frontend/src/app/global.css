@@ -1380,6 +1380,7 @@ button, input, select, textarea {
 /* Find Leads: on a wide screen the page itself never scrolls; the filters and the table scroll inside their own boxes. */
 .fl-table { overflow: auto; max-height: 70vh; min-height: 200px; }
 @media (min-width: 821px) {
+  .app-page:has(> .ls-fit) { display: flex; flex-direction: column; overflow: hidden !important; padding-top: 14px !important; padding-bottom: 12px !important; }
   .app-page.fl-fit { display: flex; flex-direction: column; overflow: hidden !important; padding-top: 12px !important; padding-bottom: 12px !important; }
   .fl-fit .fl-host, .fl-fit .fl-view, .fl-fit .fl-root { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   .fl-fit .fl-top { flex-shrink: 0; }

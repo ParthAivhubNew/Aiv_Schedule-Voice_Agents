@@ -1,3 +1,4 @@
+import { Pager } from "../../../components/Pager";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Download, MapPin, Search, Sparkles } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
@@ -12,6 +13,9 @@ import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeShe
 // My territory: one row per business in the advisor's postcode districts, four tiles that filter the list, and a side panel per business.
 // Built for a phone in the field first: the rows stack, the panel fills the screen.
 
+// The sizes in the box, plus a size chosen earlier that is not one of them.
+const withSize = (list, n) => (list.includes(n) ? list : [...list, n].sort((x, y) => x - y));
+
 const muted = { fontFamily: FONT_BODY, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
 
 const css = `
@@ -25,7 +29,8 @@ const css = `
 .tr-card > .tr-row { border: 0; }
 .tr-card > .tr-actions { padding: 0 14px; }
 .tr-card.is-dnc { background: var(--ui-sunken); }
-.tr-newhead { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 6px; width: 100%; font-size: 13.5px; font-weight: 700; color: var(--ui-ink, #111); border-radius: 8px; }
+.tr-newhead { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 6px; width: calc(100% + 24px); margin: -8px -12px; padding: 10px 12px; font-size: 13.5px; font-weight: 700; color: var(--ui-ink, #111); border-radius: 10px; transition: background .15s; }
+.tr-newhead:hover { background: rgba(0,0,0,.04); }
 .tr-newhead:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .tr-newhead .tr-arrow { margin-left: auto; opacity: 0; transition: opacity .15s, transform .2s; color: var(--ui-muted, #5a6270); }
 .tr-newhead:hover .tr-arrow, .tr-newhead:focus-visible .tr-arrow { opacity: 1; }
@@ -75,7 +80,6 @@ function NewInArea({ info, forQ, onOpen }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [size, setSize] = useState(readNewSize); // 5, 10, 25, 50 or their own number; kept for next time
-  const [custom, setCustom] = useState(false);
   const [open, setOpen] = useState(false); // collapsed to one line so the page does not need to scroll
   const pg = newPaging(shown);
   const go = async (page, n = size) => {
@@ -87,7 +91,7 @@ function NewInArea({ info, forQ, onOpen }) {
   // The list arrives with its first page (NEW_DEFAULT rows); when a different size was chosen earlier, ask for it once.
   useEffect(() => { if (size !== ((info && info.size) || NEW_DEFAULT)) go(1, size); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", background: C.surface, display: "grid", gap: 8, flex: "0 0 auto", ...(size > NEW_DEFAULT ? { maxHeight: "40vh", overflowY: "auto" } : null) }}>
+    <section aria-label="New in your areas" style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", background: C.surface, boxShadow: "none", display: "grid", gap: 8, flex: "0 0 auto", ...(size > NEW_DEFAULT ? { maxHeight: "40vh", overflowY: "auto" } : null) }}>
       <button type="button" className="tr-newhead" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Sparkles size={15} aria-hidden="true" style={{ color: C.cobalt }} /> <span>{newHeading(info)}</span>
         <ChevronRight className="tr-arrow" size={16} aria-hidden="true" />
@@ -102,24 +106,9 @@ function NewInArea({ info, forQ, onOpen }) {
         </button>
       )) : null}
       {open && (pg.total > NEW_DEFAULT || size !== NEW_DEFAULT) ? (
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || !pg.prev} onClick={() => go(pg.page - 1)}>Previous</button>
-          <span style={muted}>{pg.from.toLocaleString()} to {pg.to.toLocaleString()} of {pg.total.toLocaleString()}</span>
-          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || !pg.next} onClick={() => go(pg.page + 1)}>Next</button>
-          <label style={{ ...muted, display: "inline-flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
-            Show
-            <select className="ui-input" style={{ height: 30, width: "auto" }} value={custom || !NEW_SIZES.includes(size) ? "custom" : String(size)}
-              onChange={(e) => { if (e.target.value === "custom") setCustom(true); else { setCustom(false); pick(e.target.value); } }}>
-              {NEW_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-              <option value="custom">Other…</option>
-            </select>
-            {custom || !NEW_SIZES.includes(size) ? (
-              <input className="ui-input" type="number" min={1} max={50} aria-label="How many to show, up to 50" defaultValue={size} style={{ height: 30, width: 70 }}
-                onChange={(e) => { const v = Number(e.target.value); if (v >= 1 && v <= 50) pick(v); }} />
-            ) : null}
-            a page
-          </label>
-          {failed ? <span role="alert" style={{ ...muted, color: C.dangerInk }}>Couldn't load that page. Try again.</span> : null}
+        <div>
+          <Pager page={pg.page} size={size} total={pg.total} shown={(shown.rows || []).length} onPage={(n) => go(n)} busy={busy} sizes={withSize(NEW_SIZES, size)} onSize={pick} />
+          {failed ? <span role="alert" style={{ ...muted, color: C.dangerInk, padding: "0 14px 8px", display: "block" }}>Couldn't load that page. Try again.</span> : null}
         </div>
       ) : null}
     </section>
@@ -184,7 +173,6 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const [rows, setRows] = useState([]);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(readListSize); // businesses to a page; kept for next time
-  const [customSize, setCustomSize] = useState(false);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [openId, setOpenId] = useState("");
@@ -327,9 +315,9 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       {picking ? (
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <label htmlFor="tr-person" style={{ ...muted, color: C.textInk, fontWeight: 600 }}>Whose territory</label>
-          <select id="tr-person" className="ui-input" style={{ maxWidth: 360 }} value={forId} onChange={(e) => { setForId(e.target.value); setTile("all"); }}>
+          <select id="tr-person" className="ui-input" style={{ width: 220, maxWidth: "100%" }} value={forId} onChange={(e) => { setForId(e.target.value); setTile("all"); }}>
             <option value="">Choose an advisor</option>
-            {(people || []).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.districts.join(", ")})</option>)}
+            {(people || []).map((p) => <option key={p.id} value={p.id}>{p.name} · {p.districts.length} {p.districts.length === 1 ? "district" : "districts"}</option>)}
           </select>
           {people && !people.length ? <span style={muted}>Nobody has a territory yet. Give advisors their postcode districts in Administration.</span> : null}
         </div>
@@ -392,23 +380,8 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
         </div>
       </div>
       {total > 0 ? (
-        <div style={{ display: "flex", gap: 10, alignItems: "center", flex: "0 0 auto", flexWrap: "wrap" }}>
-          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={loading || page <= 1} onClick={() => load(page - 1)}>Previous</button>
-          <span style={muted}>{from.toLocaleString("en-GB")} to {to.toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} · page {page} of {pages.toLocaleString("en-GB")}</span>
-          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={loading || page >= pages} onClick={() => load(page + 1)}>Next</button>
-          <label style={{ ...muted, display: "inline-flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
-            Show
-            <select className="ui-input" style={{ height: 30, width: "auto" }} value={customSize || !LIST_SIZES.includes(size) ? "custom" : String(size)}
-              onChange={(e) => { if (e.target.value === "custom") setCustomSize(true); else { setCustomSize(false); pickSize(e.target.value); } }}>
-              {LIST_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-              <option value="custom">Other…</option>
-            </select>
-            {customSize || !LIST_SIZES.includes(size) ? (
-              <input className="ui-input" type="number" min={1} max={50} aria-label="How many to show, up to 50" defaultValue={size} style={{ height: 30, width: 70 }}
-                onChange={(e) => { const v = Number(e.target.value); if (v >= 1 && v <= 50) pickSize(v); }} />
-            ) : null}
-            a page
-          </label>
+        <div style={{ flex: "0 0 auto" }}>
+          <Pager page={page} size={size} total={total} shown={rows.length} onPage={load} busy={loading} sizes={withSize(LIST_SIZES, size)} onSize={pickSize} />
         </div>
       ) : null}
 
