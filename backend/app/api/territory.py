@@ -195,7 +195,7 @@ async def check_tps(business_id: str, body: TpsBody, request: Request, db: Async
     if not number:
         raise HTTPException(status_code=404, detail=NO_GOOGLE_NUMBER if body.google else CR.NO_PHONE)
     out = await tps_check.run(tps_check.CheckBody(numbers=[number], wallet="leadgen"), db)
-    T.forget(ctx["org_id"])
+    await T.patch(db, ctx["org_id"], [business_id])
     result = {"credits_charged": out.get("credits_charged") or 0, "note": out.get("note") or ""}
     if body.google:
         call = await _google_call(db, biz, number)
@@ -224,7 +224,7 @@ async def permissions(business_id: str, body: PermissionBody, request: Request, 
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
     await db.commit()
-    T.forget(ctx["org_id"])  # the list and tile counts follow at once
+    await T.patch(db, ctx["org_id"], [business_id])  # the list and tile counts follow at once
     return await _detail(db, ctx, terr, business_id)
 
 
@@ -259,7 +259,7 @@ async def activities(business_id: str, body: ActivityBody, request: Request, db:
         await db.rollback()
         saved = None
         saved = await T.saved_by_client_id(db, body.client_id)
-    T.forget(ctx["org_id"])  # the list and tile counts follow at once
+    await T.patch(db, ctx["org_id"], [business_id])  # the list and tile counts follow at once
     out = await _detail(db, ctx, terr, business_id)
     return {**out, "saved": saved, "message": T.saved_message(saved)}
 
@@ -274,7 +274,7 @@ async def do_not_contact(business_id: str, body: DncBody, request: Request, db: 
     terr, biz = await _business(db, ctx, request.query_params.get("for", ""), business_id)
     await T.mark_dnc(db, biz, reason=body.reason, **_who(ctx))
     await db.commit()
-    T.forget(ctx["org_id"])  # the list and tile counts follow at once
+    await T.patch(db, ctx["org_id"], [business_id])  # the list and tile counts follow at once
     return await _detail(db, ctx, terr, business_id)
 
 
@@ -334,7 +334,7 @@ async def edit_activity(activity_id: str, body: ActivityEdit, request: Request, 
         await db.commit()
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
-    T.forget(ctx["org_id"])
+    await T.patch(db, ctx["org_id"], [business_id])
     return {**await _after_change(db, ctx, business_id), "saved": saved, "message": "Changed."}
 
 
@@ -349,5 +349,5 @@ async def delete_activity(activity_id: str, request: Request, db: AsyncSession =
         await db.commit()
     except T.TerritoryProblem as err:
         raise HTTPException(status_code=err.status, detail=err.detail)
-    T.forget(ctx["org_id"])
+    await T.patch(db, ctx["org_id"], [business_id])
     return {**await _after_change(db, ctx, business_id), "message": "Deleted."}

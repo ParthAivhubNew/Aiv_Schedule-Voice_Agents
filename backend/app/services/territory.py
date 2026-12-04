@@ -24,6 +24,7 @@ import copy
 import hashlib
 import json
 import logging
+import bisect
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -52,6 +53,7 @@ BUILD_INLINE = False  # tests: build in the request instead of in the background
 _TASKS: set = set()
 LIST_TTL = 60.0  # how long the worked-out order and tiles of a territory are reused (cleared at once by any action in the organisation)
 LIST_MAX = 8
+STALE_MAX = 900.0  # an older list than LIST_TTL is still shown at once, up to this age, while a new one is worked out behind it
 _LISTS: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}  # (org, snapshot id) -> {"order": [ids], "tiles": {id: set}, "counts": {}}
 
 NEW_DAYS = 30  # "New in your areas": registered, or a new director appointed, in this many days (plan 16, step 1.3)
@@ -790,42 +792,121 @@ def reason_rank(f: Dict[str, Any], today: date) -> int:
     return 2
 
 
-async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", today: Optional[date] = None, checks: bool = False) -> Dict[str, Any]:
-    """Every business of the snapshot decided once: its order (those you can act on first, best fit first, do-not-contact last), the tiles it
-    counts in, and the tile counts. "Follow-ups due" holds the businesses where the territory's owner has an open follow-up due today or
-    earlier, oldest first. Kept for LIST_TTL seconds per snapshot and owner when there is no search; cleared by forget() after any action."""
-    today = today or datetime.utcnow().date()
-    key = (org, f"{snap_id}:{owner}:{today.isoformat()}:{int(checks)}")
-    hit = _LISTS.get(key) if not q else None
-    if hit and time.monotonic() - hit[0] < LIST_TTL:
-        return hit[1]
-    decided = []
+def _entry(f: Dict[str, Any], o: Dict[str, Any], owner: str, today: date, checks: bool):
+    """One business decided: the tiles it counts in, its follow-up date for this owner (or None), and its place in the order (a sort key)."""
+    ch = decide_one(f, o)
+    ts = set(CR.tile_of(ch))
+    when = (o.get("follow_ups") or {}).get(owner) if owner else None
+    due = when if when and when <= today else None
+    if due:
+        ts.add("follow_up")
+    if checks and owner and owner in (o.get("flagged_by") or ()):
+        ts.add("flagged")
+    ts |= activity_tiles(o)
+    return ts, due, (CR.is_dnc(ch), -f["fit_raw"], reason_rank(f, today), name_key(f["name"]), f["id"])
+
+
+async def _compute(db, org: str, snap_id: str, q: str, owner: str, today: date, checks: bool) -> Dict[str, Any]:
     counts = {t: 0 for t in TILES + ACTIVITY_TILES if checks or t != "flagged"}
     tiles: Dict[str, set] = {}
     due: Dict[str, date] = {}
-    for f, o in await snapshot_rows(db, org, snap_id, q):
-        ch = decide_one(f, o)
-        ts = set(CR.tile_of(ch))
-        when = (o.get("follow_ups") or {}).get(owner) if owner else None
-        if when and when <= today:
-            ts.add("follow_up")
+    keys: Dict[str, tuple] = {}
+    for n, (f, o) in enumerate(await snapshot_rows(db, org, snap_id, q)):
+        ts, when, key = _entry(f, o, owner, today, checks)
+        if when:
             due[f["id"]] = when
-        if checks and owner and owner in (o.get("flagged_by") or ()):
-            ts.add("flagged")
-        ts |= activity_tiles(o)
         for t in ts:
             counts[t] += 1
         tiles[f["id"]] = ts
-        decided.append((CR.is_dnc(ch), -f["fit_raw"], reason_rank(f, today), name_key(f["name"]), f["id"]))
-    decided.sort()
-    order = [d[-1] for d in decided]
-    rank = {i: n for n, i in enumerate(order)}
-    out = {"order": order, "tiles": tiles, "counts": counts, "due_order": sorted(due, key=lambda i: (due[i], rank[i]))}
+        keys[f["id"]] = key
+        if n % 2000 == 1999:
+            await asyncio.sleep(0)  # a big territory must not hold up everyone else's requests
+    order = sorted(keys, key=keys.__getitem__)
+    return {"order": order, "keys": keys, "tiles": tiles, "counts": counts, "due": due,
+            "due_order": sorted(due, key=lambda i: (due[i], keys[i])), "p": (snap_id, owner, today, checks)}
+
+
+_REFRESHING: set = set()
+_TASKS: set = set()
+
+
+async def _refresh(key: Tuple[str, str], org: str, snap_id: str, owner: str, today: date, checks: bool) -> None:
+    from app.core.tenancy import org_scope
+    from app.database import AsyncSessionLocal
+
+    try:
+        with org_scope(org):
+            async with AsyncSessionLocal() as db:
+                out = await _compute(db, org, snap_id, "", owner, today, checks)
+        _LISTS[key] = (time.monotonic(), out)
+    except Exception as err:  # the old list keeps serving until it is too old
+        logger.warning(f"[territory] refresh of the worked-out list failed: {type(err).__name__}: {err}")
+    finally:
+        _REFRESHING.discard(key)
+
+
+async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", today: Optional[date] = None, checks: bool = False) -> Dict[str, Any]:
+    """Every business of the snapshot decided once: its order (those you can act on first, best fit first, do-not-contact last), the tiles it
+    counts in, and the tile counts. "Follow-ups due" holds the businesses where the territory's owner has an open follow-up due today or
+    earlier, oldest first. Kept per snapshot and owner when there is no search. Younger than LIST_TTL it is used as it is. Older (up to STALE_MAX)
+    it is still used at once while a fresh one is worked out in the background, so a click never waits for the whole territory. An action on one
+    business changes just that business in the kept list (patch())."""
+    today = today or datetime.utcnow().date()
+    key = (org, f"{snap_id}:{owner}:{today.isoformat()}:{int(checks)}")
+    hit = _LISTS.get(key) if not q else None
+    if hit:
+        age = time.monotonic() - hit[0]
+        if age < LIST_TTL:
+            return hit[1]
+        if age < STALE_MAX:
+            if key not in _REFRESHING:
+                _REFRESHING.add(key)
+                task = asyncio.create_task(_refresh(key, org, snap_id, owner, today, checks))
+                _TASKS.add(task)
+                task.add_done_callback(_TASKS.discard)
+            return hit[1]
+    t0 = time.monotonic()
+    out = await _compute(db, org, snap_id, q, owner, today, checks)
+    logger.info(f"[territory] worked out {len(out['order'])} businesses in {time.monotonic() - t0:.1f}s")
     if not q:
         if len(_LISTS) >= LIST_MAX:
             _LISTS.pop(min(_LISTS, key=lambda k: _LISTS[k][0]), None)
         _LISTS[key] = (time.monotonic(), out)
     return out
+
+
+async def patch(db, org: str, business_ids: Sequence[str]) -> None:
+    """After an action on these businesses, change just them in every kept list of the organisation (their tiles, the counts and their place in
+    the order), instead of dropping the lists and working out the whole territory again on the next click."""
+    ids = [i for i in business_ids if i]
+    for key, (stamp, out) in list(_LISTS.items()):
+        if key[0] != org:
+            continue
+        snap_id, owner, today, checks = out["p"]
+        try:
+            rows = await snapshot_rows(db, org, snap_id, ids=ids)
+        except Exception:
+            _LISTS.pop(key, None)  # cannot patch: drop it, the next click works it out again
+            continue
+        order, keys, tiles, counts, due = out["order"], out["keys"], out["tiles"], out["counts"], out["due"]
+        for f, o in rows:
+            i = f["id"]
+            if i in keys:
+                at = bisect.bisect_left(order, keys[i], key=keys.__getitem__)
+                if at < len(order) and order[at] == i:
+                    order.pop(at)
+                for t in tiles[i]:
+                    counts[t] -= 1
+                due.pop(i, None)
+            ts, when, new_key = _entry(f, o, owner, today, checks)
+            keys[i] = new_key
+            order.insert(bisect.bisect_left(order, new_key, key=keys.__getitem__), i)
+            tiles[i] = ts
+            for t in ts:
+                counts[t] += 1
+            if when:
+                due[i] = when
+        out["due_order"] = sorted(due, key=lambda i: (due[i], keys[i]))
 
 
 def activity_tiles(o: Dict[str, Any]) -> set:

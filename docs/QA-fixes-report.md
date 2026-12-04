@@ -24,6 +24,7 @@ All changes below are made in the code and tested on the development machine. No
 |---|---|---|---|---|
 | 3 | Google-sourced phone numbers and websites are stored and counted in lists | Lists → Google List | Google values are no longer kept; only the place ID is stored and the number is fetched live. Cleaning rows already stored is a separate step (a dry run first). | Done, repair of old rows pending |
 | 12 | "Ready to email" is 0 on every list; the reason is cut off | Lists → Google List | The "Missing: …" line now wraps and lists every reason. New "Run register check (N)" button in the Missing bar: free, asks only the company register, runs only when pressed. When it finishes, the list reloads and Ready to email is recalculated. | Done, needs a check on the server |
+| 14 | A phone number fragment shows through the Contact column when scrolling right | Lists → Google List → scroll right | Each scrolling cell is now its own layer, so nothing inside it can draw over the pinned Company column. The pinned column keeps a solid row colour. | Done, needs a check on the server |
 | 13 | Header says "Lists 14" but the table says "1 to 10 of 15" | Lists | The "All companies" row no longer counts in the paging. It stays on top of every page as a summary row. | Done |
 
 ## My territory
@@ -34,6 +35,7 @@ All changes below are made in the code and tested on the development machine. No
 | 26 | Duplicate entries: "Wrote yesterday" seven times | Open & HALT LIMITED | Buttons are disabled while an entry is saving, and the server ignores an identical entry within 60 seconds. Deleting the seven existing duplicates is saved for the pre-handover clean-up. | Done, clean-up pending |
 | 27 | Out-of-date TPS check still allows calls | Open & HALT LIMITED | A call is blocked when the last TPS/CTPS check is more than 14 days old, until it is checked again. Checks only run when a person asks; there is no automatic screening. | Done, needs a check on the server |
 | 29 | List opens in alphabetical order starting with "& HALT" | My territory | Sorted by fit score, then reason to contact now (new director, then new company), then name. Leading punctuation is ignored when sorting names. | Done, needs a check on the server |
+| 32 | Filtering is slow: "Can email now" took about 15 seconds | My territory → Can email now | The worked-out list is kept and shown at once, even when a little old, while a fresh one is built quietly behind it. An action on one business updates only that business in the list. Rows on screen are still checked live. | Done, needs a check on the server |
 | 30 | "89 new in your areas" is mostly freeholder, residents' and RTM companies | Open the banner | The banner leaves out companies with SIC 98000 or with "freehold", "residents", "management company" or the whole word "RTM" in the name. | Done, needs a check on the server |
 | 31 | Email reason missing on rows | My territory rows | The row line now shows the reason for both Call and Email, for example "Call: No phone number yet · Email: No email address yet". | Done |
 
@@ -69,6 +71,22 @@ All changes below are made in the code and tested on the development machine. No
 
 ---
 
+## Also fixed
+
+| Issue | What was done | Status |
+|---|---|---|
+| Company page Summary tab showed "Request failed with status 500" (introduced by the overdue-badge change) | A duplicate import in the company page code made the overdue check crash. Removed it and added a test that finds this kind of mistake across the backend services. | Done |
+
+## Not being done
+
+| # | Decision |
+|---|---|
+| 15 | Skipped |
+| 20 | Skipped (campaign page heading "5 get email") |
+| 34 | Skipped |
+
+---
+
 ## Release 3: Better leads for advisors
 
 | # | Item | Status |
@@ -82,4 +100,28 @@ All changes below are made in the code and tested on the development machine. No
 | 31 | Show why Email is blocked as well as Call | Done |
 | 12 | Show the full "Needs attention" reason, add "Run register check", update Ready to contact afterwards | Done |
 
-Not covered above: items 1, 2 and 4 of the QA list and Releases 1 and 2. Add them from the original list.
+## Every number, 1 to 34
+
+| # | Status |
+|---|---|
+| 1, 4 | Done (confirmed earlier; detail not in this report) |
+| 2 | Waiting on a decision: the system-email and no-reply mailbox split |
+| 3 | Done in code; cleaning old stored Google values pending |
+| 5 | To confirm |
+| 6 | No code change (FSB's own exclusion rules cover it) |
+| 7, 8, 9 | Done |
+| 10 | Dropped |
+| 11, 12, 13, 14 | Done |
+| 15 | Skipped |
+| 16, 17, 18, 19 | Done |
+| 20 | Skipped |
+| 21, 22 | Done |
+| 23 | On hold until just before FSB |
+| 24, 25, 26, 27 | Done (26: existing duplicates still to be deleted before handover) |
+| 28 | On hold until just before FSB |
+| 29, 30, 31, 32, 33 | Done |
+| 34 | Skipped |
+
+**Open items:** #2 (decision), #5 (confirm), #3 (clean old stored values), #23, #28 and the #26 duplicates (before handover).
+
+Releases 1 and 2 are not covered in this report.

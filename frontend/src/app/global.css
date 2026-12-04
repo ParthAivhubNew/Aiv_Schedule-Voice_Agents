@@ -1405,6 +1405,9 @@ button, input, select, textarea {
 /* Every cell stays inside its own width: long text is cut with an ellipsis and the full detail opens in the white hover card. */
 .acc-stick tbody td { max-width: 300px; overflow: hidden; text-overflow: ellipsis; padding-top: 10px; padding-bottom: 10px; }
 .acc-stick tbody td:nth-child(1) { max-width: none; overflow: visible; }
+/* Each scrolling cell is its own stacking layer, so nothing inside it (a hover trigger, a badge) can rise above the pinned Company column
+   when the table is scrolled sideways. The pinned cells keep a solid row colour and sit above (GridTools). */
+.acc-stick tbody td { isolation: isolate; }
 
 /* GridTools (components/GridTools.jsx): pin, hide and resize a table's columns, and copy a cut-off cell. */
 .gt-bar { display: flex; justify-content: flex-end; align-items: center; padding: 6px 10px; flex-shrink: 0; }
