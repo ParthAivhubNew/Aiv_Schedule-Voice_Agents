@@ -46,7 +46,7 @@ export function FitBadge({ fit, compact = false }) {
   };
   const reasons = fit.reasons || [];
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: compact ? 120 : 260 }}>
+    <span style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", maxWidth: compact ? 120 : 260, minWidth: 0, overflow: "hidden" }}>
       <button ref={ref} type="button" aria-label={fitTip(fit).replace(/\n/g, ". ")} onMouseEnter={open} onMouseLeave={() => setSpot(null)} onFocus={open} onBlur={() => setSpot(null)}
         onClick={(e) => { e.stopPropagation(); spot ? setSpot(null) : open(); }}
         style={{ all: "unset", cursor: "help", ...text, fontSize: 12, fontWeight: 700, color: tone.fg, background: tone.bg, borderRadius: 999, padding: "2px 8px", fontVariantNumeric: "tabular-nums", flex: "none" }}>

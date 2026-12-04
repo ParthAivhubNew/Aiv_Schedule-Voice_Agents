@@ -291,7 +291,6 @@ async def build(db: AsyncSession, biz: BusinessRecord, today: Optional[date] = N
         "description": (biz.description or "")[:600],
     }
     out.update(await _saved(db, biz))
-    from app.services import fit_score as FS
     from app.services import icp as ICP
 
     ctx = await ICP.context(db)
