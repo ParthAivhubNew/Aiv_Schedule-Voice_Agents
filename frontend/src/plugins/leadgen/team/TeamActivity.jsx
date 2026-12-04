@@ -19,12 +19,20 @@ const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
 const th = { ...text, textAlign: "right", whiteSpace: "nowrap", position: "sticky", top: 0 }; // look comes from .ls-tbl, the same as the Lists table
 const td = { ...text, textAlign: "right", fontVariantNumeric: "tabular-nums", verticalAlign: "middle" };
 
+// The period choice looks like the Lists / Companies / People tabs: one pale rounded bar, the chosen period raised in white.
+const PERIOD_CSS = `
+.tm-seg{display:inline-flex;box-sizing:border-box;background:var(--ui-sunken);border:1px solid var(--ui-line);border-radius:10px;padding:3px;gap:3px;max-width:100%;overflow-x:auto}
+.tm-seg button{border:none;cursor:pointer;border-radius:7px;padding:0 12px;font:600 13px Inter,sans-serif;background:transparent;color:var(--ui-muted);white-space:nowrap}
+.tm-seg button[aria-checked="true"]{background:${C.surface};color:var(--ui-ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.tm-seg button:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
+`;
+
 function PeriodButtons({ period, onPeriod, height = 44 }) {
   return (
-    <div role="radiogroup" aria-label="Period" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+    <div role="radiogroup" aria-label="Period" className="tm-seg">
+      <style>{PERIOD_CSS}</style>
       {PERIODS.map((p) => (
-        <button key={p.id} type="button" role="radio" aria-checked={period === p.id} onClick={() => onPeriod(p.id)}
-          className={`ui-btn ${period === p.id ? "ui-btn--primary" : "ui-btn--secondary"}`} style={{ minHeight: height }}>{p.label}</button>
+        <button key={p.id} type="button" role="radio" aria-checked={period === p.id} onClick={() => onPeriod(p.id)} style={{ minHeight: Math.max(36, height - 8) }}>{p.label}</button>
       ))}
     </div>
   );
