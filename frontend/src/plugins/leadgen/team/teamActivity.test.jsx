@@ -12,7 +12,7 @@ const html = (el) => renderToStaticMarkup(el);
 const esc = (s) => s.replace(/'/g, "&#x27;");
 const noop = () => {};
 const words = { champion: { label: "★ Champion this week", help: "Top" }, support: { label: "May need support", help: "Quiet" }, on_track: { label: "On track", help: "" } };
-const row = (id, name, more = {}) => ({ id, name, districts: ["BN1"], last_active: "2026-12-02T09:00:00", contacted: 0, visits: 0, calls: 0, letters: 0,
+const row = (id, name, more = {}) => ({ id, name, districts: ["BN1"], last_signed_in: "2026-12-02T09:00:00", contacted: 0, visits: 0, calls: 0, letters: 0,
   email_permissions: 0, interested: 0, joined: 0, follow_ups_overdue: 0, flagged_calls: 0, badges: ["on_track"], ...more });
 const data = {
   scope: "manager", banner: "View only. You can see each advisor's activity and list, but can't log, contact or change anything for them. Every view is recorded.",

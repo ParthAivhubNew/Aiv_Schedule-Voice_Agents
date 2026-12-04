@@ -17,6 +17,7 @@ from sqlalchemy.future import select
 
 from app.models.models import BusinessRecord, ContactEvent, EmailCampaign, EmailEnrollment, LeadAccount
 from app.services import business_records
+from app.services import fit_score as FS
 from app.services import company_contacts as CC
 from app.services import lead_filters, next_action
 
@@ -96,13 +97,14 @@ def signals(biz: BusinessRecord, ch: Dict[str, str], officers: List[Dict[str, An
     if born and 0 <= (today - born).days <= 180:
         out.append({"key": "new_company", "tone": "opportunity", "label": "Newly registered", "detail": f"Set up on {_human(born)}. New companies often need suppliers early."})
     due = _date(ch.get("Accounts.NextDueDate"))
-    if due:
-        if due < today:
+    no_risk = not FS.risk_badges_apply(biz) or (ch.get("Accounts.AccountCategory") or "").upper() in ("GROUP", "FULL", "DORMANT")
+    if due and not no_risk:
+        if (today - due).days > FS.OVERDUE_GRACE_DAYS:
             out.append({"key": "accounts_overdue", "tone": "opportunity", "label": "Accounts overdue", "detail": f"They were due on {_human(due)}. A good moment to offer help with year-end."})
-        elif (due - today).days <= 60:
+        elif 0 <= (due - today).days <= 60:
             out.append({"key": "accounts_due", "tone": "opportunity", "label": "Accounts due soon", "detail": f"Next accounts are due on {_human(due)}."})
     cs_due = _date(ch.get("ConfStmtNextDueDate"))
-    if cs_due and cs_due < today:
+    if cs_due and cs_due < today and not no_risk:
         out.append({"key": "confirmation_overdue", "tone": "caution", "label": "Confirmation statement overdue", "detail": f"It was due on {_human(cs_due)}."})
     renamed = _date(ch.get("PreviousName_1.CONDATE"))
     if renamed and 0 <= (today - renamed).days <= 365:
@@ -266,7 +268,8 @@ async def build(db: AsyncSession, biz: BusinessRecord, today: Optional[date] = N
             sic.append({"code": m.group(1), "text": m.group(2).strip()})
     cat = (ch.get("Accounts.AccountCategory") or "").upper()
     accounts = {"category": ACCOUNTS_WORDS.get(cat, cat.title()), "last_made": _human(_date(ch.get("Accounts.LastMadeUpDate"))), "next_due": _human(_date(ch.get("Accounts.NextDueDate"))),
-                "overdue": bool(_date(ch.get("Accounts.NextDueDate")) and _date(ch.get("Accounts.NextDueDate")) < today and status_tone(biz.status or "") == "green")}
+                "overdue": bool(_date(ch.get("Accounts.NextDueDate")) and (today - _date(ch.get("Accounts.NextDueDate"))).days > FS.OVERDUE_GRACE_DAYS and status_tone(biz.status or "") == "green"
+                                and FS.risk_badges_apply(biz) and (ch.get("Accounts.AccountCategory") or "").upper() not in ("GROUP", "FULL", "DORMANT"))}
     out = {
         "id": biz.id, "name": biz.name, "registration_number": biz.registration_number or "", "status": biz.status or "", "status_tone": status_tone(biz.status or ""),
         "type": biz.company_category or "", "incorporated": _human(born), "age": age_words(born, today), "size": SIZE_WORDS.get(biz.size_band or "", ""),

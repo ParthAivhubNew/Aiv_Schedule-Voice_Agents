@@ -42,7 +42,7 @@ export function TpsEstimateView({ est, total }) {
   return (
     <div style={{ display: "grid", gap: 8, fontSize: 13.5, color: C.textInk, lineHeight: 1.5 }}>
       <div>{previewLine(est, total)}</div>
-      <div>You have {creditsWord(est.balance)}. Numbers checked in the last 28 days are free, and nothing is spent until you press Check numbers.</div>
+      <div>You have {creditsWord(est.balance)}. Numbers checked in the last 14 days are free, and nothing is spent until you press Check numbers.</div>
       {lacking ? <div role="alert" style={{ color: C.red }}>You don't have enough credits for this check. Add credits under Plan &amp; credits, then try again.</div> : null}
       {est.to_check > TPS_CHUNK ? <div style={{ color: C.slate }}>It runs in batches of {TPS_CHUNK.toLocaleString()}, one after another.</div> : null}
     </div>

@@ -403,7 +403,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
     const n = id === "drafts" ? c.total : c.unread;
     return (
       <button key={id} type="button" className={`ml-folder${folder === id ? " on" : ""}`} aria-current={folder === id} onClick={() => { setFolder(id); setOpen(""); setThread(null); setPane("list"); }}>
-        <Icon size={16} /> <span style={{ flex: 1 }}>{label}</span>{n ? <span style={{ ...small, fontWeight: 700, color: id === "inbox" ? "var(--ui-accent)" : C.slate }}>{n}</span> : null}
+        <Icon size={16} /> <span style={{ flex: 1 }}>{label}</span>{n ? <span style={{ ...small, fontWeight: 700, color: id === "inbox" ? "var(--ui-accent)" : C.slate }} title={id === "drafts" ? `${n} draft${n === 1 ? "" : "s"}` : `${n} unread`}>{n}</span> : null}
       </button>
     );
   };
@@ -468,7 +468,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
           <button type="button" className={`ml-folder${!boxId ? " on" : ""}`} onClick={() => setBoxId("")}><Mail size={16} /> <span style={{ flex: 1 }}>All mailboxes</span></button>
           {(boxes || []).map((b) => (
             <button key={b.id} type="button" className={`ml-folder${boxId === b.id ? " on" : ""}`} onClick={() => setBoxId(b.id)} title={b.email}>
-              <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.email}</span>{b.unread ? <span style={{ ...small, fontWeight: 700 }}>{b.unread}</span> : null}
+              <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.email}</span>{b.unread ? <span style={{ ...small, fontWeight: 700 }} title={`${b.unread} unread in this mailbox's Inbox`}>{b.unread} unread</span> : null}
             </button>
           ))}
           <button type="button" className="ml-add" onClick={() => setAdding(true)} title="Connect another email account to read and send from"><Plus size={15} /> Add mailbox</button>
@@ -480,7 +480,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
                 return (
                   <div key={m.id} style={{ marginBottom: 8, color: d.warn ? "#92400e" : C.slate }}>
                     <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: C.ink, fontWeight: 600 }} title={m.email}>{m.email}</div>
-                    <div>Bounced: {d.bounce}</div>
+                    <div title="Counted from campaign emails only. Bounce messages in the inbox from other mail are not included.">Campaign bounces: {d.bounce}</div>
                     <div>Complaints: {d.complaints}</div>
                     {deliverabilityChecks(m).map((c) => {
                       const tone = c.state === "ok" ? ["#166534", "#DCFCE7"] : c.state === "warn" ? ["#92400E", "#FEF3C7"] : ["#991B1B", "#FEE2E2"];
@@ -523,7 +523,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
             </div>
             <label style={{ ...small, display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
               <input type="checkbox" checked={allPicked} disabled={!pageIds.length} onChange={() => sel.togglePage(pageIds)} /> Select shown
-              <span style={{ marginLeft: "auto" }}>{conversations(data.total)}{data.total_capped ? "+" : ""}</span>
+              <span style={{ marginLeft: "auto" }} title="Emails on the same subject are grouped into one conversation">{conversations(data.total)}{data.total_capped ? "+" : ""}</span>
             </label>
             {chosen.length ? (
               <div style={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap" }} aria-label={`Actions for ${chosenWord}`}>

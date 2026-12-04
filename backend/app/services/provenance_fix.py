@@ -105,3 +105,52 @@ async def backfill_field_sources(apply: bool = False) -> Dict[str, Any]:
                     await db.rollback()
     return {"leadsChecked": len(ids), "leadsChanged": leads, "values": values, "bySource": dict(found.most_common()),
             "leftAlone": unexplained, "applied": apply}
+
+
+async def strip_google_values(apply: bool = False) -> Dict[str, Any]:
+    """Google's terms let only its place ID be kept. Saved companies whose phone, website or email came from Google lose that value
+    (the company, its place ID and everything else stay); the live "Google" block shows it again when the company is opened.
+    A dry run unless apply=True."""
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+    from app.models.models import BusinessRecord, LeadAccount
+    from app.services import data_policy as DP
+
+    by_field: Counter = Counter()
+    leads = 0
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            ids = [r for (r,) in (await db.execute(text(
+                "SELECT id FROM lead_accounts WHERE coalesce(phone, '') <> '' OR coalesce(email, '') <> '' OR coalesce(website, '') <> '' ORDER BY id"))).all()]
+            for chunk in _chunks(ids):
+                accts = (await db.execute(select(LeadAccount).where(LeadAccount.id.in_(chunk)))).scalars().all()
+                want = list({a.business_record_id for a in accts if a.business_record_id})
+                recs = {r.id: r for r in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(want)))).scalars().all()} if want else {}
+                for a in accts:
+                    rec = recs.get(a.business_record_id or "")
+                    gone = []
+                    for f in FIELDS:
+                        if not str(getattr(a, f, "") or "").strip():
+                            continue
+                        src = DP.source_of_value(a.field_sources, f)
+                        if src and DP._key(src) not in DP.COPIED:
+                            google = DP.is_google(src)
+                        else:  # no recorded source, or only "copied from the record": the record says whose value it is
+                            google = f in DP.restricted_fields(a, rec) and DP.is_google(DP.record_source(rec if rec is not None else a, f, getattr(a, f), default="google_places"))
+                        if google:
+                            gone.append(f)
+                    if not gone:
+                        continue
+                    leads += 1
+                    for f in gone:
+                        by_field[f] += 1
+                        if apply:
+                            setattr(a, f, "")
+                            if f == "website":
+                                a.domain = ""
+                            a.field_sources = {k: v for k, v in (a.field_sources or {}).items() if k != f}
+                if apply:
+                    await db.commit()
+                else:
+                    await db.rollback()
+    return {"leadsChecked": len(ids), "leadsChanged": leads, "values": sum(by_field.values()), "byField": dict(by_field), "applied": apply}

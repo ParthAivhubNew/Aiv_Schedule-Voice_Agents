@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { statusOf } from "./campaignListLogic";
 import { CountTabs } from "../../components/FilterPopover";
 import { notice } from "../../utils/notice";
 import { C } from "../../tokens";
@@ -17,7 +18,7 @@ import { openPhone } from "../../utils/humanCall";
 import { CampaignsPage } from "./CampaignsPage";
 import { ArrowDown, ArrowUp, Bot, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileText, Info, Lock, Mail, MoreHorizontal, Pause, PenLine, Phone, Play, Plus, Share2, SlidersHorizontal, Sparkles, Trash2, Users, X } from "lucide-react";
 import {
-  CALL_OUTCOMES, FINISH_WORDS, PERSON_WORDS, STAGES, STATUS_TONES, STATUS_WORDS, STEP_TYPES, WEEKDAYS, addedText, blankStep, blockers, headline, moveStep, opensNote, rateText, resultsBar, sortTasks, stepLine, taskGroups,
+  CALL_OUTCOMES, FINISH_WORDS, PERSON_WORDS, STAGES, STEP_TYPES, WEEKDAYS, addedText, blankStep, blockers, headline, moveStep, opensNote, rateText, resultsBar, sortTasks, stepLine, taskGroups,
   SOURCE_EXAMPLES, placeAfterGreeting, sourceState, sourceTagEnd, stepTable, stepsForSave, typeOf, waitText, withSourceLine,
 } from "./journeyLogic";
 
@@ -722,7 +723,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
             <div style={row}>
               <button type="button" title="Rename" onClick={async () => { const n = await askText({ title: "Rename this email campaign", initial: j.name, confirm: "Save" }); if (n && n.trim()) run(() => api.journeySettings(j.id, { name: n.trim() }), "Renamed."); }}
                 style={{ all: "unset", cursor: "pointer", fontSize: 18, fontWeight: 700, overflowWrap: "anywhere" }}>{j.name}</button>
-              <Pill tone={STATUS_TONES[j.status]}>{STATUS_WORDS[j.status] || j.status}</Pill>
+              <Pill tone={statusOf(j).tone}>{statusOf(j).word}</Pill>
             </div>
             <div style={small}>{headline(j.results, j.tasks_open, j.status)}{j.goal ? ` · ${j.goal}` : ""}</div>
           </div>
@@ -762,6 +763,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
             <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12.5, lineHeight: 1.5, color: TONES[p.level]?.ink, background: TONES[p.level]?.bg, borderRadius: 8, padding: "7px 11px" }}>
               <span style={{ flex: "1 1 240px" }}>{p.text}</span>
               {p.fix && fix[p.fix] ? <button type="button" style={{ ...btn(false), padding: "3px 10px" }} onClick={fix[p.fix]}>Fix</button> : null}
+              {p.skip ? <button type="button" style={{ ...btn(false), padding: "3px 10px" }} disabled={busy} title="Hide this heads-up for good. It does not stop the email campaign" onClick={() => task(() => api.emailSkipWarning(p.skip.mailbox_id, p.skip.kind), "Skipped. It won't show again.")}>Skip</button> : null}
             </div>
           ))}
         </div>

@@ -85,6 +85,6 @@ export function lastActiveText(iso, now = new Date()) {
   return `${days} days ago`;
 }
 
-export const BADGE_TONES = { champion: "green", support: "amber", on_track: "slate" };
+export const BADGE_TONES = { champion: "green", support: "amber", on_track: "slate", new: "slate" };
 
 export const csvName = (data) => (data?.period ? `team-activity-${data.period.from}-to-${data.period.to}.csv` : "team-activity.csv");

@@ -1139,7 +1139,10 @@ def _signal_condition(key: str, today: Any, f: Optional[Dict[str, Any]] = None) 
     if key == "accounts_due":
         return B.accounts_due_on.between(today, today + timedelta(days=FS.DUE_SOON_DAYS))
     if key == "filed_late":
-        return and_(func.lower(func.coalesce(B.status, "")) == "active", or_(B.accounts_due_on < today, B.confstmt_due_on < today))
+        # the same rule as fit_score.accounts_overdue_on: accounts only, a month past the date, never a dormant, large or group filer or a PLC
+        return and_(func.lower(func.coalesce(B.status, "")) == "active", B.accounts_due_on < today - timedelta(days=FS.OVERDUE_GRACE_DAYS),
+                    or_(B.size_band.is_(None), B.size_band.notin_(FS.NO_RISK_BANDS)),
+                    ~func.lower(func.coalesce(B.company_category, "")).like("public limited%"))
     if key == "new_company":
         return B.incorporated_on > today - timedelta(days=f.get("new_company_days") or FS.NEW_COMPANY_DAYS)
     # new_director: officers is a JSON list filled per company, so only companies whose directors were already read can match.
@@ -1431,15 +1434,39 @@ def with_default_browse(filters: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
     return {**(filters or {}), "complete_first": True}, True
 
 
-def _complete_commercial() -> Any:
-    """A trading company with a full record: top tier, a trade code that is not education, health, social work, membership,
-    religious, public, dormant or non-trading, a company type that is not a charity, and its own website."""
+def icp_allows(icp: Optional[Dict[str, Any]]) -> frozenset:
+    """Kinds of organisation the opening list normally leaves out that this customer's ideal-customer profile asks for:
+    "large" (medium or large companies), "plc", "guarantee" (companies limited by guarantee, which is what charities and many public bodies are)."""
+    i = icp or {}
+    out = set()
+    if "medium_large" in (i.get("size_bands") or []):
+        out.add("large")
+    types = i.get("company_types") or []
+    if "plc" in types:
+        out.add("plc")
+    if "guarantee" in types or "cic" in types:
+        out.add("guarantee")
+    return frozenset(out)
+
+
+def _complete_commercial(allow: frozenset = frozenset()) -> Any:
+    """A small or medium trading company with a full record: top tier, a trade code that is not education, health, social work, membership,
+    religious, public, dormant or non-trading, a company type that is not a charity, and its own website. Large companies, PLCs and
+    companies limited by guarantee (charities, sanctuaries, housing and research bodies) are left out unless `allow` names them
+    (the customer's company profile asks for them, see icp_allows)."""
     B = BusinessRecord
     main_sic = func.split_part(func.btrim(func.coalesce(B.sic_codes, ""), "|"), "|", 1)
     site = func.coalesce(func.nullif(B.website, ""), B.domain, "")
-    return and_(B.rank_score >= 2 * TIER_STEP, main_sic != "", ~main_sic.op("~")(NON_COMMERCIAL_SIC),
-                ~func.coalesce(B.company_category, "").op("~*")(NON_COMMERCIAL_CATEGORY),
-                site != "", ~or_(*[site.ilike(f"%{h}%") for h in DIRECTORY_SITES]))
+    cat = func.coalesce(B.company_category, "")
+    conds = [B.rank_score >= 2 * TIER_STEP, main_sic != "", ~main_sic.op("~")(NON_COMMERCIAL_SIC),
+             ~cat.op("~*")(NON_COMMERCIAL_CATEGORY), site != "", ~or_(*[site.ilike(f"%{h}%") for h in DIRECTORY_SITES])]
+    if "large" not in allow:
+        conds.append(func.coalesce(B.size_band, "") != "medium_large")
+    if "plc" not in allow:
+        conds.append(~cat.ilike("%public limited%"))
+    if "guarantee" not in allow:
+        conds.append(and_(~cat.ilike("%guarantee%"), ~_charity()))
+    return and_(*conds)
 
 
 COMPLETE_CAP = 5000  # how many complete companies lead the opening list; their ids are kept so the page never has to search for them again
@@ -1470,15 +1497,53 @@ async def complete_ids(db: AsyncSession) -> List[str]:
     return list(ids)
 
 
+_COMPLETE_FIT: Dict[str, List[Any]] = {}  # per ideal-customer profile: [when read, ids best fit first]
+
+
+async def complete_ids_fit(db: AsyncSession, fit: Tuple[Dict[str, Any], Dict[str, int]]) -> List[str]:
+    """The opening list's complete companies in this customer's best-fit order (their company profile's ideal customer), with the kinds
+    of organisation the profile asks for let back in (icp_allows). [] when it can't be read in time: the usual order then stands."""
+    import json
+    import time
+
+    icp, weights = fit
+    key = json.dumps([icp, weights], sort_keys=True, default=str)
+    hit = _COMPLETE_FIT.get(key)
+    if hit and time.monotonic() - hit[0] < _COMPLETE_TTL:
+        return list(hit[1])
+    ids: List[str] = []
+    ttl_back = 0.0
+    try:
+        async with db.begin_nested():
+            if db.get_bind().dialect.name == "postgresql":
+                await db.execute(text("SET LOCAL statement_timeout = '20s'"))
+            where = and_(func.coalesce(_complete_commercial(icp_allows(icp)), False))
+            ids = [r[0] for r in (await db.execute(select(BusinessRecord.id).where(where).order_by(
+                fit_order(icp, weights).desc(), BusinessRecord.rank_score.desc().nullslast(), BusinessRecord.id).limit(COMPLETE_CAP))).all()]
+    except Exception as err:
+        logger.warning(f"[business_records] best-fit opening list could not be read: {err}")
+        ttl_back = _COMPLETE_TTL - 60
+    if len(_COMPLETE_FIT) > 50:
+        _COMPLETE_FIT.clear()
+    _COMPLETE_FIT[key] = [time.monotonic() - ttl_back, ids]
+    return list(ids)
+
+
 async def opening_page(db: AsyncSession, filters: Dict[str, Any], *, limit: int = 25, offset: int = 0, sort: str = "best",
-                       exclude_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+                       exclude_ids: Optional[List[str]] = None, fit: Optional[Tuple[Dict[str, Any], Dict[str, int]]] = None) -> Dict[str, Any]:
     """The whole register as one list: first the trading companies with full records, then every other company, best first.
     A page that runs past the end of the first group carries on into the second, so no company is shown twice or left out."""
     base = {k: v for k, v in (filters or {}).items() if k != "complete_first"}
     offset = max(0, int(offset or 0))
     skip = set(exclude_ids or [])
     policy = await TP.effective(db)  # the shared list of complete companies is made without any policy, so a policy never reads it
-    ids = [i for i in (await complete_ids(db) if sort == "best" and policy.is_empty else []) if i not in skip]
+    if sort == "fit" and fit and policy.is_empty:  # the company profile's ideal customer ranks the complete companies
+        listed = await complete_ids_fit(db, fit)
+    else:
+        listed = await complete_ids(db) if sort == "best" and policy.is_empty else []
+    ids = [i for i in listed if i not in skip]
+    if sort == "fit":
+        sort = "best"  # the rest of the register after the complete companies has no ideal-customer order (scoring all of it is not a search)
     if not ids:  # another sort, or the complete companies are not ready: the whole register in the order asked
         out = await search_filtered(db, base, limit=limit, offset=offset, sort=sort, stats=False, exclude_ids=exclude_ids, broaden=False)
         return {**out, "filters": normalize_filters(filters)}

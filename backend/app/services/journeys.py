@@ -49,6 +49,58 @@ class JourneyError(ValueError):
     """Something the person can fix: said in plain words, shown as-is."""
 
 
+_TEST_UPPER = re.compile(r"\bTEST\b")
+_TEST_START = re.compile(r"^\W*test(ing)?\b", re.I)
+_INTERNAL = re.compile(r"internal only", re.I)
+
+
+def looks_like_test(subject: str, body: str = "") -> bool:
+    """True when a subject or body reads like an internal test ("TEST — ...", "(internal only)"), so it is never sent to real people.
+    A capital TEST anywhere in the subject counts; the lower-case word only when the subject starts with it."""
+    subject, body = subject or "", body or ""
+    return bool(_TEST_UPPER.search(subject) or _TEST_START.search(subject) or _INTERNAL.search(subject) or _INTERNAL.search(body) or re.match(r"^\W*\[TEST\]", body))
+
+
+_ASK_VERB = re.compile(r"^\s*(please\s+)?(draft|write|create|make|generate|compose|prepare|build)\b", re.I)
+_FILLER = re.compile(r"^(a|an|the|me|us|my|our|some)\b\s*|^(concise|polite|short|brief|friendly|professional|simple|good|nice)\b[,\s]*|^and\b\s*", re.I)
+
+
+def tidy_name(name: str, goal: str = "") -> str:
+    """A campaign name people can scan. An instruction typed as the name ("Draft a concise, polite B2B introduction email to these pros")
+    or a very long one becomes a short title; a name someone chose themselves is left alone."""
+    n = re.sub(r"\s+", " ", (name or "").strip())
+    if not n:
+        n = re.sub(r"\s+", " ", (goal or "").strip())
+    if not n or (len(n) <= 60 and not _ASK_VERB.match(n)):
+        return n
+    t = re.split(r"[.!?]", n, maxsplit=1)[0]
+    t = _ASK_VERB.sub("", t).strip(" ,:;-")
+    prev = None
+    while prev != t:
+        prev, t = t, _FILLER.sub("", t).strip(" ,:;-")
+    t = t or n
+    if len(t) > 50:
+        t = t[:50].rsplit(" ", 1)[0]
+    return t[:1].upper() + t[1:]
+
+
+def sender_warnings(mb: Any) -> List[Dict[str, Any]]:
+    """Plain heads-ups for a sending mailbox whose domain is missing a mail-authentication record: {kind, text}. They never stop a campaign
+    (SPF and, unless it was skipped on purpose, DKIM already do that when the mailbox is set up), but they say why mail may land in spam.
+    A heads-up the person skipped for this mailbox is left out."""
+    out: List[Dict[str, Any]] = []
+    domain = (getattr(mb, "email", "") or "").split("@")[-1]
+    details = getattr(mb, "dns_check_details", None)
+    skipped = set((details or {}).get("skipped_warnings") or []) if isinstance(details, dict) else set()
+    if not getattr(mb, "spf_verified", False) and "spf" not in skipped:
+        out.append({"kind": "spf", "text": f"{mb.email}: SPF is missing for {domain}. Email from it is likely to go to spam."})
+    if not getattr(mb, "dkim_verified", False) and "dkim" not in skipped:
+        out.append({"kind": "dkim", "text": f"{mb.email}: DKIM is {'skipped (your choice)' if getattr(mb, 'dkim_override', False) else 'missing'} for {domain}. Without it, campaign email is more likely to go to spam."})
+    if not getattr(mb, "dmarc_verified", False) and "dmarc" not in skipped:
+        out.append({"kind": "dmarc", "text": f"{mb.email}: DMARC is missing for {domain}. Some inboxes may treat its email with suspicion."})
+    return out
+
+
 # ── Steps ───────────────────────────────────────────────────────────────────
 def _int(value: Any, low: int, high: int, default: int = 0) -> int:
     try:
@@ -689,15 +741,21 @@ async def approve(db: AsyncSession, approval_ids: List[str], *, by: str = "", no
     """Approved emails go out in the next sending window, exactly as they read in the queue."""
     now = now or datetime.utcnow()
     n = 0
+    held = 0
     for aid in approval_ids:
         a = await db.get(EmailApproval, aid)
         if a is None or a.status != "pending":
+            continue
+        if looks_like_test(a.subject, a.body):  # a test email is never released by an approval, one at a time or all at once
+            held += 1
             continue
         a.status, a.approved_by, a.approved_at = "approved", by or "", now
         enr = await db.get(EmailEnrollment, a.enrollment_id)
         if enr is not None and enr.status == "active" and enr.waiting_on == f"approval:{a.id}":
             enr.waiting_on, enr.next_action_at = "", now
         n += 1
+    if held and not n:
+        raise JourneyError("That email reads like a test (\"TEST\" or \"internal only\"). Change its subject and text first.")
     return n
 
 
@@ -1236,6 +1294,10 @@ async def preflight(db: AsyncSession, camp: EmailCampaign, org_id: str, aud: Opt
     total_people = (await db.execute(select(func.count(EmailEnrollment.id)).where(EmailEnrollment.campaign_id == camp.id))).scalar() or 0
     if not n_people:
         add("red", "Nobody is waiting to start: everyone in it has finished or left." if total_people else "Nobody is in this email campaign yet.", "people")
+    for i, st in enumerate(steps, 1):
+        if looks_like_test(st.subject, st.body_template):
+            add("red", f"Step {i} reads like a test email (\"{(st.subject or '').strip()[:60]}\"). Change its subject and text before starting.", "steps")
+            break
     if steps and kinds[0] == "email" and not SOURCE_TAG.search(steps[0].body_template or ""):
         add("amber", "Step 1 does not say where you found them. Add {{source_line}} so people know (UK GDPR Article 14).", "step1")
     if any(k == "email" for k in kinds):
@@ -1251,6 +1313,9 @@ async def preflight(db: AsyncSession, camp: EmailCampaign, org_id: str, aud: Opt
         for mb in boxes:
             if mb.status not in ("warming", "active", "graduated"):
                 add("red", f"{mb.email} can't send yet: {', '.join(EO._sending_blockers(mb)) or mb.status}.", "mailboxes")
+                continue
+            for w in sender_warnings(mb):
+                out.append({"level": "amber", "text": w["text"], "fix": "", "skip": {"mailbox_id": mb.id, "kind": w["kind"]}})  # a heads-up: never blocks; Skip hides it for good
         ok, why = await credit.can_start(db, "email_send")
         if not ok:
             add("red", f"Not enough credits to send. {why}", "credits")
@@ -1427,7 +1492,11 @@ async def summary(db: AsyncSession, camp: EmailCampaign, org_id: str, *, full: b
 
 async def list_journeys(db: AsyncSession, org_id: str) -> List[Dict[str, Any]]:
     camps = (await db.execute(select(EmailCampaign).order_by(EmailCampaign.created_at.desc()))).scalars().all()
-    return [await summary(db, c, org_id, full=False) for c in camps]
+    out = [await summary(db, c, org_id, full=False) for c in camps]
+    for row in out:  # older campaigns named with a typed instruction show a short title; the saved name is untouched
+        if isinstance(row.get("name"), str):
+            row["name"] = tidy_name(row["name"]) or row["name"]
+    return out
 
 
 # ── Starting, pausing, stopping ─────────────────────────────────────────────
@@ -1511,7 +1580,8 @@ async def create(db: AsyncSession, *, name: str, goal: str = "", steps: List[Dic
 
     s = settings or {}
     clean = clean_steps(steps)
-    if not (name or "").strip():
+    name = tidy_name(name, goal)
+    if not name:
         raise JourneyError("Give the email campaign a name.")
     start, end = s.get("sending_window_start") or "09:00", s.get("sending_window_end") or "17:00"
     if not (_HM.match(start) and _HM.match(end)) or start >= end:  # the same checks as update_settings

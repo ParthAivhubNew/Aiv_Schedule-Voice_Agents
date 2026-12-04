@@ -1,5 +1,5 @@
-"""TPS/CTPS screening: the vendor's answers are read correctly, a failed key or an empty balance stops a run, results are kept for 28 days,
-only answered numbers are charged, and a repeat check inside 28 days is free."""
+"""TPS/CTPS screening: the vendor's answers are read correctly, a failed key or an empty balance stops a run, results are kept for 14 days,
+only answered numbers are charged, and a repeat check inside 14 days is free."""
 import pytest
 from sqlalchemy import text
 
@@ -120,7 +120,7 @@ async def test_estimate_run_charge_and_free_repeat(client, db, monkeypatch):
     assert used == 2
 
     again = (await client.post("/api/tps-check/estimate", json={"numbers": nums})).json()
-    assert again["to_check"] == 1  # the four answered numbers are fresh for 28 days; only the one without an answer is still to do
+    assert again["to_check"] == 1  # the four answered numbers are fresh for 14 days; only the one without an answer is still to do
     await client.post("/api/tps-check/run", json={"numbers": nums})
     assert len(fake.calls) == 2 and fake.calls[1] == ["+447700900005"]
 

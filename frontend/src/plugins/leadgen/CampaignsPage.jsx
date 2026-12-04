@@ -28,8 +28,8 @@ const css = `
 const PAGE_SIZES = [7, 10, 25, 50]; // seven campaigns to a page
 
 export function CampaignsPage({ journeys, filter, setFilter, onOpen, onNew, onChanged = () => {} }) {
-  const t = listTotals(journeys);
   const shown = journeys.filter((j) => inListFilter(j, filter));
+  const t = listTotals(shown); // the same campaigns the table pages through, so the tiles match its Sent and Replied columns
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(PAGE_SIZES[0]);
   const [picked, setPicked] = useState(() => new Set());
@@ -79,6 +79,9 @@ export function CampaignsPage({ journeys, filter, setFilter, onOpen, onNew, onCh
             <b style={extra === "amber" ? { color: C.amber } : undefined}>{value}{extra && extra !== "amber" ? <span style={{ fontSize: 13, fontWeight: 600, color: C.green, marginLeft: 8 }}>{extra}</span> : null}</b>
           </div>
         ))}
+      </div>
+      <div style={{ fontSize: 12.5, color: C.slate, marginTop: -6 }}>
+        {shown.length ? `Totals for the ${shown.length.toLocaleString("en-GB")} ${shown.length === 1 ? "campaign" : "campaigns"} in this view${shown.length > size ? `, not only the ${rows.length} on this page` : ""}. Archived campaigns are counted only under Archived.` : "No campaigns in this view."}
       </div>
       <div role="group" aria-label="Show campaigns" className="cp-tabs">
         {LIST_FILTERS.filter(([k]) => k !== "archived" || journeys.some((j) => j.archived)).map(([k, w]) => (

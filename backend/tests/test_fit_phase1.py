@@ -107,7 +107,8 @@ def test_signals_due_soon_new_director_and_new_company():
     raw_only = _biz(raw_data={"ds_companies_house": {" CompanyNumber": "1", "ConfStmtNextDueDate": _fd(TODAY + timedelta(days=5))}})
     assert [s["key"] for s in FS.signals(raw_only, TODAY)] == ["confstmt_due"]  # not backfilled yet: read from the register's row
     assert FS.signals(_biz(status="Dissolved", accounts_due_on=TODAY), TODAY) == []
-    assert [s["key"] for s in FS.signals(_biz(accounts_due_on=TODAY - timedelta(days=1)), TODAY)] == ["filed_late"]  # overdue is not "due within 60 days": it is its own reason
+    assert FS.signals(_biz(accounts_due_on=TODAY - timedelta(days=1)), TODAY) == []  # a day past the date is the register catching up, not late
+    assert [s["key"] for s in FS.signals(_biz(accounts_due_on=TODAY - timedelta(days=60)), TODAY)] == ["filed_late"]  # overdue is not "due within 60 days": it is its own reason
 
 
 # ── on a real database ────────────────────────────────────────────────────

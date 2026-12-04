@@ -201,7 +201,10 @@ async def approval_edit(approval_id: str, body: ApprovalEdit, request: Request, 
 @router.post("/approvals/approve-all")
 async def approval_all(body: ApproveAllIn, request: Request, db: AsyncSession = Depends(get_db)):
     ctx = current(request)
-    n = await J.approve_all(db, body.journey, by=ctx.get("operator_id") or "")
+    try:
+        n = await J.approve_all(db, body.journey, by=ctx.get("operator_id") or "")
+    except J.JourneyError as err:
+        raise _fail(err)
     await db.commit()
     return {"approved": n}
 
@@ -209,7 +212,10 @@ async def approval_all(body: ApproveAllIn, request: Request, db: AsyncSession = 
 @router.post("/approvals/{approval_id}/approve")
 async def approval_ok(approval_id: str, request: Request, db: AsyncSession = Depends(get_db)):
     ctx = current(request)
-    n = await J.approve(db, [approval_id], by=ctx.get("operator_id") or "")
+    try:
+        n = await J.approve(db, [approval_id], by=ctx.get("operator_id") or "")
+    except J.JourneyError as err:
+        raise _fail(err)
     if not n:
         raise HTTPException(status_code=400, detail="That email isn't waiting any more.")
     await db.commit()

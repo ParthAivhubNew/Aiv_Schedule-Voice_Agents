@@ -80,7 +80,7 @@ function PermissionForm({ channel, granted, wording, busy, onSave, onCancel }) {
   );
 }
 
-export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged, toast, fresh, onAction, onEdit }) {
+export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged, toast, fresh, onAction, onEdit, acting = false }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -154,7 +154,7 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
           {d.recent_other ? <div role="note" style={{ ...muted, color: C.amber, fontWeight: 600 }}>{recentLine(d.recent_other)}</div> : null}
           {canEdit && onAction ? (
             <div style={{ marginTop: 10 }}>
-              <ActionButtons row={d} canEdit={canEdit} liveNumber={liveNumber} busy={busy}
+              <ActionButtons row={d} canEdit={canEdit} liveNumber={liveNumber} busy={busy || acting}
                 onAction={(k) => onAction(k, { id: d.id, name: d.name, kind: d.kind, channels: d.channels, dnc: d.dnc }, k === "call" ? (d.phone && ch.call?.state === "yes" ? d.phone : liveNumber) : "")} />
             </div>
           ) : null}

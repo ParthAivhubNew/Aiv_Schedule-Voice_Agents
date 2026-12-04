@@ -45,6 +45,11 @@ def is_restricted(source: Any) -> bool:
     return _key(source) in NON_EXPORTABLE
 
 
+def is_google(source: Any) -> bool:
+    """True for a value Google gave. Google's terms allow only its place ID to be kept, so such a value is shown live and never saved."""
+    return _key(source) == "google_places"
+
+
 def exportable(source: Any) -> bool:
     return not is_restricted(source)
 

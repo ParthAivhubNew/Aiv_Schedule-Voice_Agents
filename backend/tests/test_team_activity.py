@@ -71,7 +71,7 @@ async def test_a_manager_sees_their_advisors_and_an_admin_sees_everyone_with_a_t
         ann = out["rows"][0]
         assert ann["districts"] == ["BN1"]
         assert (ann["contacted"], ann["visits"], ann["calls"], ann["letters"], ann["email_permissions"]) == (2, 1, 1, 1, 1)  # a note isn't a contact
-        assert ann["last_active"] and ann["last_activity"]
+        assert ann["last_signed_in"] and ann["last_activity"]
     async with client(w["ta"]) as c:
         out = await get(c, **last30())
         assert out["scope"] == "admin" and out["banner"] == "" and out["can_export"] is True
@@ -162,7 +162,7 @@ async def test_the_csv_is_for_someone_allowed_to_export_and_is_recorded(db):
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
         assert "attachment" in r.headers["content-disposition"]
         lines = r.content.decode("utf-8-sig").strip().splitlines()
-        assert lines[0].startswith("Advisor,Territory,Last active,Businesses contacted,Visits,Calls,Letters,Email permissions")
+        assert lines[0].startswith("Advisor,Territory,Last signed in,Businesses contacted,Visits,Calls,Letters,Email permissions")
         assert lines[1].startswith("Ann,BN1,") and lines[2].startswith("Bob,BN2 BN3,")
         assert lines[-1].startswith("Team total,2 advisors,,4,3,1,1,1,")
     with org_scope(ORG):

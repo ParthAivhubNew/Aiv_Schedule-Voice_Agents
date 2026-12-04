@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 WORDING_V1 = "I agree that {company} may call me on {number} with automated or AI-voiced calls about {product}. I can withdraw this at any time by {method}."
 WORDING_VERSION = "v1"
 WITHDRAW_HOW = "telling {company}, by phone or email"
-RESCREEN_DAYS = 28
+RESCREEN_DAYS = 14  # a TPS/CTPS result older than this no longer allows a call: "Check TPS/CTPS first" until it is rechecked
 METHODS = {
     "verbal_recorded": "They said yes on a recorded call",
     "web_form": "They ticked a box on a web form",

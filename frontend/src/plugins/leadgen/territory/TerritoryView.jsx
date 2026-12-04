@@ -191,7 +191,8 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const asked = useRef(0);
   const picking = isAdmin && !viewFor; // an administrator chooses whose territory
   const who = viewFor ? viewFor.id : (isAdmin ? forId : "");
-  const editable = canEdit && !viewFor;
+  const viewingOther = Boolean(viewFor) || (isAdmin && Boolean(forId)); // only the advisor who owns a territory logs, changes or deletes in it
+  const editable = canEdit && !viewingOther;
   // The advisor picker sits in the top bar beside the page name on a wide screen; narrower ones keep it on the page.
   const barSlotEl = useHeadSlot();
   const wideBar = useWideHead();
@@ -278,8 +279,11 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
     window.location.href = telHref(number);
   }, [forQ]);
 
+  const tapping = useRef(false); // a second tap while the first is still being saved does nothing (state alone is too slow for a double tap)
   const onAction = useCallback(async (kind, target, number = "") => {
+    if ((kind === "letter" || kind === "call") && tapping.current) return;
     if (kind === "letter") {
+      tapping.current = true;
       setActing(true);
       try {
         const r = await logLetter(target.id, forQ);
@@ -287,16 +291,19 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
         toast?.("Letter logged.");
         refresh();
       } catch (e) { toast?.(errorText(e)); }
+      tapping.current = false;
       setActing(false);
       return;
     }
     if (kind === "call") {
       if (number) { startCall(target, number); return; }
+      tapping.current = true;
       setActing(true);
       try {
         const d = await api.getTerritoryBusiness(target.id, forQ); // the number is only handed over when a call is allowed now
         if (d.phone) startCall(target, d.phone); else toast?.(d.channels?.call?.reason || "No number to call.");
       } catch (e) { toast?.(errorText(e)); }
+      tapping.current = false;
       setActing(false);
       return;
     }
@@ -341,6 +348,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
           <span>{person ? `${person.name}'s territory: ` : "Your territory: "}{data.districts.join(", ")}. Existing members are left out.</span>
         </div>
       ) : null}
+      {isAdmin && !viewFor && forId && data ? <div role="note" style={{ ...muted, color: C.textInk }}>{readOnlyLine(person?.name)}</div> : null}
       {!isAdmin && !viewFor && data ? <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}><MyActivityExport toast={toast} /><PrivacyNote /></div> : null}
 
       {data?.counts && data.new_in_area && !q ? <NewInArea key={`${who}:${data.built_at || ""}`} info={data.new_in_area} forQ={forQ} onOpen={setOpenId} /> : null}
@@ -396,8 +404,8 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       ) : null}
 
       <TerritoryPanel businessId={openId} forId={who} canEdit={editable} onClose={() => setOpenId("")} onChanged={refresh} toast={toast}
-        fresh={fresh} onAction={onAction}
-        onEdit={(a, target) => setSheet({ target, kind: a.kind, editing: a, forQ })} />
+        fresh={fresh} onAction={onAction} acting={acting}
+        onEdit={editable ? (a, target) => setSheet({ target, kind: a.kind, editing: a, forQ }) : undefined} />
       {sheet ? (
         <OutcomeSheet key={`${sheet.target.id}:${sheet.kind}:${sheet.startedAt || 0}:${sheet.editing?.id || ""}`} target={sheet.target} kind={sheet.kind}
           startedAt={sheet.startedAt} editing={sheet.editing}

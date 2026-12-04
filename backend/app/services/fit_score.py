@@ -33,6 +33,10 @@ SIZE_BANDS = {"micro": "Micro", "small": "Small", "medium_large": "Medium or lar
 CLOSED_WORDS = ("liquidation", "administration", "receiver", "dissolved", "removed", "voluntary arrangement")
 
 DUE_SOON_DAYS = 60
+OVERDUE_GRACE_DAYS = 30  # the register's file lags a fresh filing, so "overdue" waits a month past the due date before it shows
+# Companies whose filing record says nothing useful about a prospect: dormant ones, and large or group filers (a subsidiary of a big group
+# files with its parent's team, so a late date there is a register quirk, not a small business needing help).
+NO_RISK_BANDS = ("dormant", "medium_large")
 NEW_DIRECTOR_DAYS = 90
 NEW_COMPANY_DAYS = 365
 MAX_RADIUS_MILES = 15
@@ -230,6 +234,23 @@ def director_name(officers: Any) -> str:
     return ""
 
 
+def risk_badges_apply(biz: Any) -> bool:
+    """Whether "accounts overdue" style badges mean anything for this company: not dormant, not a large or group filer, not a PLC."""
+    band = str(getattr(biz, "size_band", "") or "").lower()
+    kind = str(getattr(biz, "company_category", "") or "").lower()
+    return band not in NO_RISK_BANDS and "public limited" not in kind
+
+
+def accounts_overdue_on(biz: Any, today: Optional[date] = None) -> Optional[date]:
+    """The accounts due date when the accounts really are overdue (past it by the grace days, an active company this applies to), else None.
+    Only the accounts date counts here: a late confirmation statement is a different thing and is not shown as late accounts."""
+    today = today or datetime.utcnow().date()
+    if is_closed(getattr(biz, "status", "")) or not risk_badges_apply(biz):
+        return None
+    due = register_dates(biz)["accounts_due_on"]
+    return due if due and (today - due).days > OVERDUE_GRACE_DAYS else None
+
+
 def signals(biz: Any, today: Optional[date] = None) -> List[Dict[str, str]]:
     """"Why now" tags from the register: accounts or confirmation statement due within 60 days, a director appointed in the last
     90 days, a company incorporated in the last 12 months. Closed companies get none."""
@@ -252,9 +273,9 @@ def signals(biz: Any, today: Optional[date] = None) -> List[Dict[str, str]]:
             newest = (on, o)
     if newest:
         out.append({"key": "new_director", "label": "New director", "detail": f"{director_name([newest[1]])} was appointed on {_human(newest[0])}."})
-    late = [x for x in (d["accounts_due_on"], d["confstmt_due_on"]) if x and x < today]
-    if late and not is_closed(getattr(biz, "status", "")):
-        out.append({"key": "filed_late", "label": "Accounts overdue", "detail": f"The register shows a filing that was due on {_human(min(late))}."})
+    late = accounts_overdue_on(biz, today)
+    if late:
+        out.append({"key": "filed_late", "label": "Accounts overdue", "detail": f"The register shows its accounts were due on {_human(late)}."})
     born = d["incorporated_on"]
     if born and 0 <= (today - born).days < NEW_COMPANY_DAYS:
         out.append({"key": "new_company", "label": "New company", "detail": f"Incorporated on {_human(born)}."})

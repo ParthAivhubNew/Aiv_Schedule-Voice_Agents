@@ -579,7 +579,7 @@ async def test_an_advisor_edits_or_deletes_only_their_own_entry_within_a_day_and
         assert r.status_code == 200, r.text
         assert r.json()["status"]["label"] == "Interested" and r.json()["saved"]["edited"] is True
         assert (await c.patch(f"/api/territory/activities/{saved['id']}", json={"outcome": "voicemail"})).status_code == 400  # not for a visit
-    async with client(w["adm"]) as c:  # D1 covers creating only: nobody else may change an advisor's entry
+    async with client(w["adm"]) as c:  # nobody but the advisor changes or deletes their entries
         assert (await c.patch(f"/api/territory/activities/{saved['id']}", json={"note": "x"})).status_code == 403
         assert (await c.delete(f"/api/territory/activities/{saved['id']}")).status_code == 403
     async with client(w["t2"]) as c:

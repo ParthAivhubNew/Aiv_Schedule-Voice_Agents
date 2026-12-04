@@ -45,7 +45,7 @@ describe("results and badge", () => {
   it("badge has a text label and the 28 day tooltip", () => {
     const out = html(<TpsBadge status="clear" ctps={false} checkedAt="2026-11-20T10:00:00Z" />);
     expect(out).toContain("Clear");
-    expect(out).toContain("Checked against the TPS and CTPS registers on 20 Nov 2026. A result lasts 28 days.");
+    expect(out).toContain("Checked against the TPS and CTPS registers on 20 Nov 2026. A result lasts 14 days.");
     expect(html(<TpsBadge />)).toContain("Not screened");
   });
 });

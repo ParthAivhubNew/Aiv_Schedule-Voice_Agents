@@ -85,6 +85,9 @@ async def _campaign(db: AsyncSession, campaign_id: str) -> EmailCampaign:
 
 
 def _dns_fields(mb: EmailMailbox, dns: Dict[str, Any]) -> None:
+    skipped = (mb.dns_check_details or {}).get("skipped_warnings") if isinstance(mb.dns_check_details, dict) else None
+    if skipped:  # a heads-up the person skipped stays skipped when DNS is checked again
+        dns = {**dns, "skipped_warnings": skipped}
     mb.spf_verified = dns["spf_verified"]
     mb.dkim_verified = dns["dkim_verified"]
     mb.dmarc_verified = dns["dmarc_verified"]
@@ -355,6 +358,24 @@ async def set_dkim_override(mailbox_id: str, body: DkimOverrideBody, request: Re
     if body.allow and not mb.spf_verified:
         raise HTTPException(status_code=400, detail="SPF is still missing, and mail without it is usually rejected outright. Add the SPF record first, then you can choose to send without DKIM.")
     mb.dkim_override = body.allow
+    await db.commit()
+    return {"mailbox": _mailbox_out(mb, None)}
+
+
+class SkipWarningBody(BaseModel):
+    kind: str  # spf | dkim | dmarc
+
+
+@router.post("/mailboxes/{mailbox_id}/skip-warning")
+async def skip_warning(mailbox_id: str, body: SkipWarningBody, request: Request, db: AsyncSession = Depends(get_db)):
+    """The person chose to skip a "SPF, DKIM or DMARC is missing" heads-up for this mailbox. It stops showing in the email campaigns'
+    checklist for everyone. It changes nothing about sending: SPF/DKIM still gate warm-up, and a skipped DKIM is the dkim-override above."""
+    if body.kind not in ("spf", "dkim", "dmarc"):
+        raise HTTPException(status_code=400, detail="Say spf, dkim or dmarc.")
+    mb = await _own_mailbox(db, current(request), mailbox_id)
+    details = dict(mb.dns_check_details or {})
+    details["skipped_warnings"] = sorted({*(details.get("skipped_warnings") or []), body.kind})
+    mb.dns_check_details = details
     await db.commit()
     return {"mailbox": _mailbox_out(mb, None)}
 

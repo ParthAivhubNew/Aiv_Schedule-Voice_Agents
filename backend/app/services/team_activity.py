@@ -24,11 +24,9 @@ class ViewOnly(Exception):
 
 
 def write_guard(ctx: Dict[str, Any], terr: Dict[str, Any]) -> None:
-    """Raise ViewOnly when the caller would write in someone else's territory without being an administrator. `terr` is territory.resolve()'s
-    answer: own is True for the caller's own territory."""
+    """Raise ViewOnly unless the caller is writing in their own territory. Nobody else writes in an advisor's territory, administrators and
+    regional managers included: they look, and every look is recorded. `terr` is territory.resolve()'s answer: own is True for the caller's own."""
     if terr.get("own"):
-        return
-    if ctx.get("is_admin") and ctx.get("type") != "api_key":
         return
     raise ViewOnly()
 
@@ -48,7 +46,7 @@ PERIODS = ("this_week", "last_week", "this_month", "custom")
 PERIOD_WORDS = {"this_week": "this week", "last_week": "last week", "this_month": "this month", "custom": "for these dates"}
 CONTACT_KINDS = ("visit", "call", "letter", "email")  # a note is not a contact; "email" is on older rows
 MAX_DAYS = 366
-QUIET_DAYS = 7  # no activity for this long: "May need support"
+QUIET_DAYS = 7  # no activity for this long: "May need support" (never said of someone set up in the last QUIET_DAYS days)
 MANY_OVERDUE = 5  # more follow-ups overdue than this: "May need support"
 
 # The words on the page (D6: FSB approves them before go-live, so they are kept here, in one place).
@@ -57,6 +55,7 @@ BANNER = ("View only. You can see each advisor's activity and list, but can't lo
 BADGES = {
     "champion": {"label": "★ Champion {period}", "help": "Top of the team for businesses contacted, or for email permissions captured."},
     "support": {"label": "May need support", "help": f"No activity for {QUIET_DAYS} days, or more than {MANY_OVERDUE} follow-ups overdue."},
+    "new": {"label": "Just set up", "help": f"Set up in the last {QUIET_DAYS} days, so no activity is expected yet."},
     "on_track": {"label": "On track", "help": "Logging activity, with follow-ups under control."},
 }
 NOT_ALLOWED = "Team activity is for administrators and regional managers."
@@ -67,7 +66,7 @@ BAD_DATES = "Choose a start and end date, with the start first, no more than a y
 BAD_PERIOD = "Choose this week, last week, this month or your own dates."
 
 COUNTS = ("contacted", "visits", "calls", "letters", "email_permissions", "interested", "joined", "follow_ups_overdue", "flagged_calls")
-CSV_HEADER = ["Advisor", "Territory", "Last active", "Businesses contacted", "Visits", "Calls", "Letters", "Email permissions", "Interested",
+CSV_HEADER = ["Advisor", "Territory", "Last signed in", "Businesses contacted", "Visits", "Calls", "Letters", "Email permissions", "Interested",
               "Joined", "Follow-ups overdue", "Calls to check", "Badge"]
 
 
@@ -129,7 +128,7 @@ async def audience(db, ctx: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]]]:
     me, org = str(ctx.get("operator_id") or ""), str(ctx.get("org_id") or "")
     if ctx.get("type") == "api_key" or not me:
         raise TeamProblem(403, NOT_ALLOWED)
-    q = (select(Operator.id, Operator.name, Operator.username, Operator.last_login_at, OperatorDataScope.districts)
+    q = (select(Operator.id, Operator.name, Operator.username, Operator.last_login_at, OperatorDataScope.districts, Operator.created_at)
          .join(OperatorDataScope, OperatorDataScope.operator_id == Operator.id)
          .where(Operator.org_id == org, OperatorDataScope.org_id == org, Operator.is_active.isnot(False)))
     if ctx.get("is_admin"):
@@ -140,11 +139,11 @@ async def audience(db, ctx: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]]]:
     else:
         raise TeamProblem(403, NOT_ALLOWED)
     people = []
-    for op_id, name, username, last_login, districts in (await db.execute(q)).all():
+    for op_id, name, username, last_login, districts, created in (await db.execute(q)).all():
         ds = sorted({str(d).upper() for d in (districts or []) if str(d).strip()})
         if scope == "admin" and not ds:
             continue
-        people.append({"id": op_id, "name": name or username or "", "districts": ds, "last_login_at": last_login})
+        people.append({"id": op_id, "name": name or username or "", "districts": ds, "last_login_at": last_login, "created_at": created})
     return scope, sorted(people, key=lambda p: p["name"].lower())
 
 
@@ -219,7 +218,8 @@ async def counts(db, org: str, ids: List[str], start: datetime, end: datetime, n
 
 def badges(rows: List[Dict[str, Any]], now: Optional[datetime] = None) -> None:
     """Sets each row's badges, from activity they logged only: champion (top for businesses contacted, or for email permissions; ties share it)
-    and/or support (nothing logged for QUIET_DAYS, or more than MANY_OVERDUE follow-ups overdue); on_track otherwise."""
+    and/or support (nothing logged for QUIET_DAYS, or more than MANY_OVERDUE follow-ups overdue); on_track otherwise. Someone set up in the last
+    QUIET_DAYS days is "new", not "support", for having logged nothing yet."""
     now = now or datetime.utcnow()
     top_contacted = max((r["contacted"] for r in rows), default=0)
     top_permissions = max((r["email_permissions"] for r in rows), default=0)
@@ -227,9 +227,13 @@ def badges(rows: List[Dict[str, Any]], now: Optional[datetime] = None) -> None:
         b = []
         if (top_contacted and r["contacted"] == top_contacted) or (top_permissions and r["email_permissions"] == top_permissions):
             b.append("champion")
+        made = r.get("created_at")
+        new = bool(made and made > now - timedelta(days=QUIET_DAYS))
         quiet = r["last_activity"] is None or r["last_activity"] < now - timedelta(days=QUIET_DAYS)
-        if quiet or r["follow_ups_overdue"] > MANY_OVERDUE:
+        if r["follow_ups_overdue"] > MANY_OVERDUE or (quiet and not new):
             b.append("support")
+        elif new and not b:
+            b.append("new")
         r["badges"] = b or ["on_track"]
 
 
@@ -246,13 +250,14 @@ async def report(db, ctx: Dict[str, Any], period: str = "this_week", start: str 
     rows = []
     for person in people:
         c = got[person["id"]]
-        last = max([d for d in (c["last_activity"], person["last_login_at"]) if d], default=None)
-        rows.append({"id": person["id"], "name": person["name"], "districts": person["districts"], "last_active": last,
-                     "last_activity": c["last_activity"], **{k: c[k] for k in COUNTS}})
+        # "Last signed in" is the person's last sign-in and nothing else; what they logged is counted in the columns, and drives the badges.
+        rows.append({"id": person["id"], "name": person["name"], "districts": person["districts"], "last_signed_in": person["last_login_at"],
+                     "last_activity": c["last_activity"], "created_at": person.get("created_at"), **{k: c[k] for k in COUNTS}})
     badges(rows, now)
     totals = {k: sum(r[k] for r in rows) for k in COUNTS}
     for r in rows:
-        r["last_active"], r["last_activity"] = _iso(r["last_active"]), _iso(r["last_activity"])
+        r["last_signed_in"], r["last_activity"] = _iso(r["last_signed_in"]), _iso(r["last_activity"])
+        r.pop("created_at", None)
     message = "" if rows else (NO_ADVISORS if scope == "manager" else NO_TERRITORIES)
     labels = {k: {"label": v["label"].format(period=p["words"]), "help": v["help"]} for k, v in BADGES.items()}
     return {"scope": scope, "banner": BANNER if scope == "manager" else "", "period": {k: p[k] for k in ("key", "words", "from", "to")},
@@ -268,7 +273,7 @@ def report_csv(out: Dict[str, Any]) -> bytes:
 
     lines: List[List[Any]] = [CSV_HEADER]
     for r in out["rows"]:
-        lines.append([r["name"], " ".join(r["districts"]), (r["last_active"] or "")[:16].replace("T", " "), r["contacted"], r["visits"],
+        lines.append([r["name"], " ".join(r["districts"]), (r["last_signed_in"] or "")[:16].replace("T", " "), r["contacted"], r["visits"],
                       r["calls"], r["letters"], r["email_permissions"], r["interested"], r["joined"], r["follow_ups_overdue"],
                       r["flagged_calls"], badge(r)])
     t = out["totals"]

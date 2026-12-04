@@ -100,7 +100,7 @@ export function VerdictBadge({ verification, withWhy = false, note = "", missing
       {v.label}
     </span>
   ) : <span style={{ ...clamp, color: C.slateLight }}>Not checked</span>;
-  const shortMissing = missing.length ? `Missing: ${missing.slice(0, 2).join(", ")}${missing.length > 2 ? ` +${missing.length - 2}` : ""}` : "";
+  const fullMissing = missing.length ? `Missing: ${missing.join(", ")}` : ""; // every reason, wrapped: a cut-off list hides what to fix
   const card = [
     why ? <div key="h" style={{ fontWeight: 700, color: C.ink }}>{why.headline}</div> : <div key="h" style={{ fontWeight: 700, color: C.ink }}>Not checked yet</div>,
     why?.means ? <div key="m" style={{ marginTop: 3 }}>{why.means}</div> : null,
@@ -116,7 +116,7 @@ export function VerdictBadge({ verification, withWhy = false, note = "", missing
       {badge}
       {withWhy && why?.headline ? <span style={{ ...text, ...clamp, fontSize: 11.5, color: bad ? C.red : C.slate, fontWeight: bad ? 600 : 400, lineHeight: 1.3 }}>{why.headline}{note ? ` · ${note}` : ""}</span> : null}
       {nothing ? <span style={{ ...text, ...clamp, fontSize: 11.5, color: C.slate }}>Searched {nothing.sources.length} sources, nothing new found</span> : null}
-      {shortMissing ? <span style={{ ...text, ...clamp, fontSize: 11.5, color: C.warning }}>{shortMissing}</span> : null}
+      {fullMissing ? <span style={{ ...text, fontSize: 11.5, color: C.warning, lineHeight: 1.35, overflowWrap: "anywhere" }}>{fullMissing}</span> : null}
       {checking ? <span style={{ ...text, ...clamp, fontSize: 11.5, fontWeight: 600, color: C.cobalt }}>Checking: {checking}</span> : null}
     </span>
   );
@@ -822,7 +822,7 @@ export const FORCEABLE = {
   web: { when: "our records or the register already know the company", why: "already_known", id: "key_google_places" },
   finder: { when: "the email on file already matches the contact", why: "email_on_file", id: "" },
   research: { when: "the company was searched before", why: "researched_before", id: "key_tavily" },
-  screening: { when: "the number was screened in the last 28 days", why: "checked_recently", id: "provero_tps" },
+  screening: { when: "the number was screened in the last 14 days", why: "checked_recently", id: "provero_tps" },
 };
 
 // The ids to tick and force for "Run again with this source" on a trail step that was skipped for a forceable reason, else null.
@@ -1237,8 +1237,9 @@ export function forceChoices(src, picked, { research = false } = {}) {
 // ---------------------------------------------------------------- the box before a run
 export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode = "check", alreadyUsed = null }) {
   // Phone and email checks are part of every run, not options: a company isn't checked until both are.
-  const email = true, phone = true;
-  const [web, setWeb] = useState(true);
+  const regOnly = mode === "register"; // the register alone: free, no web search, phone or email lookups
+  const email = !regOnly, phone = !regOnly;
+  const [web, setWeb] = useState(!regOnly);
   const [est, setEst] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1313,7 +1314,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
         style={{ width: "min(100%, 520px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center" }}>
           <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>
-            {rerun ? "Run again on" : alreadyUsed ? "Try other sources on" : contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
+            {rerun ? "Run again on" : alreadyUsed ? "Try other sources on" : regOnly ? "Register check for" : contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
           </div>
           <button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
@@ -1327,9 +1328,9 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
         <div style={{ display: "grid", gap: 10 }}>
           <StepRow label="Our records" note="free" items={src && src.records} limit={4} picked={picked} onToggle={toggleSource} />
           <StepRow label="Register" note="free" items={src && src.register} picked={picked} onToggle={toggleSource} />
-          <StepRow label="Web search" note={est ? `${est.rates.google_deep_search} credits` : ""} items={src && src.web} picked={picked} onToggle={toggleSource} />
-          <StepRow label="Phone" note={est ? `${est.rates.lead_phone_check} credit per 5 numbers` : ""} items={src && [...(src.phone || []), ...(src.screening || [])]} picked={picked} onToggle={toggleSource} />
-          <StepRow label="Email" note={est ? `${est.rates.check_email} credits per find · a director is looked up when there's no contact` : ""} items={src && src.email} limit={20} picked={picked} onToggle={toggleSource} />
+          {regOnly ? null : <StepRow label="Web search" note={est ? `${est.rates.google_deep_search} credits` : ""} items={src && src.web} picked={picked} onToggle={toggleSource} />}
+          {regOnly ? null : <StepRow label="Phone" note={est ? `${est.rates.lead_phone_check} credit per 5 numbers` : ""} items={src && [...(src.phone || []), ...(src.screening || [])]} picked={picked} onToggle={toggleSource} />}
+          {regOnly ? null : <StepRow label="Email" note={est ? `${est.rates.check_email} credits per find · a director is looked up when there's no contact` : ""} items={src && src.email} limit={20} picked={picked} onToggle={toggleSource} />}
           {contacts ? <StepRow label="Web research" note={est ? `${est.rates.lead_lookup} credits per find` : ""} items={src && src.research} picked={picked} onToggle={toggleSource} /> : null}
           {contacts ? <StepRow label="Social pages" note={searchOff(src) ? "free: web search is off in your company's rules, so only their own websites are read" : est ? `${est.rates.lead_social} credits per page` : ""} items={null} /> : null}
         </div>
@@ -1341,11 +1342,12 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
             </div>
           </div>
         ) : null}
-        {contacts ? null : <label title="A live search of the open web for the company's people, phone numbers and emails" style={{ ...li, display: "flex", gap: 8, alignItems: "center" }}>
+        {contacts || regOnly ? null : <label title="A live search of the open web for the company's people, phone numbers and emails" style={{ ...li, display: "flex", gap: 8, alignItems: "center" }}>
           <input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} />
           <span>Also search the web for people, phones and emails{est ? ` (${est.rates.lead_lookup} credits per find)` : ""}</span>
         </label>}
-        {contacts ? null : costBox}
+        {contacts || regOnly ? null : costBox}
+        {regOnly ? <div style={{ ...li, background: C.paperSoft, borderRadius: 6, padding: "8px 12px" }}>Free. This only asks the company register, so nothing is charged. It does not search the web or look up phones and emails.</div> : null}
         {short ? (
           <div role="status" style={{ ...li, background: C.warningSoft, borderRadius: 6, padding: "10px 12px", display: "grid", gap: 8 }}>
             <span>The most this could cost is more than your {est.balance.toLocaleString()} credits. You only pay for what is found, so it may fit, but it can stop part-way.</span>

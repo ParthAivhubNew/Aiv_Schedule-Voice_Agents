@@ -36,7 +36,7 @@ export const MORE_FOLDERS = ["drafts", "spam", "trash"];
 // A mailbox's one-line health from what /email/mailboxes returns for the last 7 days.
 export function deliverability(m) {
   const sent = Number(m.sent_7d || 0);
-  const pct = sent ? `${((Number(m.bounced_7d || 0) / sent) * 100).toFixed(1)}%` : "No sends yet";
+  const pct = sent ? `${((Number(m.bounced_7d || 0) / sent) * 100).toFixed(1)}%` : "No campaign emails sent yet";
   return {
     bounce: pct,
     complaints: Number(m.complaints_7d || 0),

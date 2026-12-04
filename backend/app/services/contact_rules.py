@@ -10,7 +10,7 @@ permission.
   Visit, Post   allowed unless the business asked not to be contacted.
   Call          a limited company or LLP: allowed unless the number is on CTPS.
                 a sole trader or partnership: allowed unless the number is on TPS (or CTPS); a call permission they gave overrides that.
-                A number with no TPS/CTPS result from the last 28 days is not shown to call: "Check TPS/CTPS first".
+                A number with no TPS/CTPS result from the last 14 days is not shown to call: "Check TPS/CTPS first".
                 A number only Google gave is never stored or shown from our copy: it is read live from Google when the advisor opens the business.
   Email         a limited company or LLP: allowed (campaign emails carry an unsubscribe link).
                 a sole trader or partnership: only with a recorded email permission; otherwise "ask first".
@@ -192,12 +192,14 @@ def tile_of(channels: Dict[str, Dict[str, Any]]) -> List[str]:
 
 
 def blocked_line(channels: Dict[str, Dict[str, Any]]) -> str:
-    """One line for the row: the reason behind the first channel that is not plainly allowed (call, then email, then visit and post)."""
+    """One line for the row: the reason behind each of call and email that is not plainly allowed, so both show ("Call: No phone number yet
+    · Email: No email address yet"). Visit and post only when call and email are both fine."""
     if all(channels[c]["reason"] == DNC for c in CHANNELS):
         return DNC
-    for ch in ("call", "email", "visit", "post"):
-        if channels[ch]["state"] != YES:
-            return f"{ch.capitalize()}: {channels[ch]['reason']}"
+    for group in (("call", "email"), ("visit", "post")):
+        lines = [f"{ch.capitalize()}: {channels[ch]['reason']}" for ch in group if channels[ch]["state"] != YES]
+        if lines:
+            return " · ".join(lines)
     return ""
 
 

@@ -93,8 +93,12 @@ def _row(m: MailMessage, box: Optional[EmailMailbox], full: bool = False) -> Dic
 async def my_mailboxes(request: Request, db: AsyncSession = Depends(get_db)):
     ctx = current(request)
     boxes = await _boxes(db, ctx)
-    unread = dict((await db.execute(select(MailMessage.mailbox_id, func.count()).where(
-        MailMessage.folder == "inbox", MailMessage.is_read.is_(False)).group_by(MailMessage.mailbox_id))).all())
+    # Same rule as /counts: warm-up mail is left out, so the number beside a mailbox matches the Inbox's unread number.
+    own = await _own_addresses(db)
+    where = [MailMessage.folder == "inbox", MailMessage.is_read.is_(False)]
+    if own:
+        where.append(or_(MailMessage.from_email.is_(None), func.lower(MailMessage.from_email).notin_(own)))
+    unread = dict((await db.execute(select(MailMessage.mailbox_id, func.count()).where(*where).group_by(MailMessage.mailbox_id))).all())
     return {"mailboxes": [{
         "id": m.id, "email": m.email, "name": m.display_name or "", "signature": m.signature or "",
         "aliases": m.aliases or [], "status": m.status, "synced_at": _iso(m.mail_synced_at),

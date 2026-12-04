@@ -52,7 +52,7 @@ def test_reasons_to_get_in_touch_now_each_come_from_a_stored_field():
 
 
 def test_overdue_accounts_a_proposal_to_strike_off_and_a_closed_company_are_told_apart():
-    ch = CP.register_fields(_biz(ch=_ch(**{"Accounts.NextDueDate": _d(10)})))
+    ch = CP.register_fields(_biz(ch=_ch(**{"Accounts.NextDueDate": _d(60)})))
     assert [s["key"] for s in CP.signals(_biz(), ch, [], [], TODAY)] == ["accounts_overdue", "confirmation_overdue"]
     strike = CP.signals(_biz(status="Active - Proposal to Strike off"), ch, [], [], TODAY)
     assert strike[0]["key"] == "strike_off" and strike[0]["tone"] == "caution"

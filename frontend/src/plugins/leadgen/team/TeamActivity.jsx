@@ -49,7 +49,7 @@ function Badges({ codes, words }) {
 
 const sortValue = (r, key) => {
   if (key === "name") return (r.name || "").toLowerCase();
-  if (key === "last_active") return Date.parse(r.last_active || "") || 0;
+  if (key === "last_signed_in") return Date.parse(r.last_signed_in || "") || 0;
   if (key === "badge") return (r.badges || [])[0] || "";
   return Number(r[key]) || 0;
 };
@@ -138,7 +138,7 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
                   <thead>
                     <tr>
                       <SortHead label="Advisor" k="name" sort={sort} onSort={setSort} dirFor={firstDir} style={{ ...th, textAlign: "left" }} />
-                      <SortHead label="Last active" k="last_active" sort={sort} onSort={setSort} dirFor={firstDir} style={{ ...th, textAlign: "left" }} />
+                      <SortHead label="Last signed in" k="last_signed_in" sort={sort} onSort={setSort} dirFor={firstDir} style={{ ...th, textAlign: "left" }} />
                       {COLUMNS.map((c) => <SortHead key={c.id} label={c.short} k={c.id} sort={sort} onSort={setSort} right dirFor={firstDir} title={c.title || c.label} style={th} />)}
                       <SortHead label="Badge" k="badge" sort={sort} onSort={setSort} right dirFor={firstDir} style={th} />
                     </tr>
@@ -153,7 +153,7 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
                           ) : r.name}
                           <div style={{ ...muted, fontWeight: 400, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={(r.districts || []).join(", ") || undefined}>{(r.districts || []).join(", ") || "No territory"}</div>
                         </th>
-                        <td style={{ ...td, textAlign: "left", whiteSpace: "nowrap" }}>{lastActiveText(r.last_active, now)}</td>
+                        <td style={{ ...td, textAlign: "left", whiteSpace: "nowrap" }}>{lastActiveText(r.last_signed_in, now)}</td>
                         {COLUMNS.map((c) => <td key={c.id} style={{ ...td, color: c.id === "flagged_calls" && r[c.id] ? C.red : C.textInk }}>{r[c.id] ?? 0}</td>)}
                         <td style={td}><Badges codes={r.badges} words={data.badges} /></td>
                       </tr>

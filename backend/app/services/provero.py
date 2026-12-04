@@ -1,6 +1,6 @@
 """TPS/CTPS screening through Provero: one POST per number to /api/validate/phone-tps, answered with whether the number is on each register.
 
-The API key is saved by staff in the admin portal (Platform keys, Leads tab) and kept sealed in an app setting. A result is kept for 28 days in
+The API key is saved by staff in the admin portal (Platform keys, Leads tab) and kept sealed in an app setting. A result is kept for 14 days in
 phone_screenings (see call_permission.py); Provero itself prices a check at about 0.4p, so the platform only asks for numbers with no fresh result.
 Client-facing text never names the vendor (brand rule); only the admin screens do.
 """

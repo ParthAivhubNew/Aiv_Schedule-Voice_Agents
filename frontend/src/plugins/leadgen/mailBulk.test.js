@@ -42,7 +42,7 @@ describe("reply chips in Mail", () => {
   it("reads a mailbox's seven days in plain words", () => {
     const d = deliverability({ sent_7d: 200, bounced_7d: 4, complaints_7d: 1, spf_verified: true, dkim_verified: false, dmarc_verified: false, bounce_health: { state: "warning" } });
     expect(d).toMatchObject({ bounce: "2.0%", complaints: 1, spf: "Set up", dkim: "Not set up", dmarc: "Not found", warn: true });
-    expect(deliverability({}).bounce).toBe("No sends yet");
+    expect(deliverability({}).bounce).toBe("No campaign emails sent yet");
   });
 });
 

@@ -730,7 +730,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
                                                             offset=body.offset, exclude_ids=body.exclude_ids, sort="fit", stats=False, fit=fit_ctx)
                 if opening:
                     return business_records.opening_page(db, f, limit=body.limit, offset=body.offset, exclude_ids=body.exclude_ids,
-                                                         sort="best" if sort == "fit" else sort)
+                                                         sort=sort, fit=fit_ctx if sort == "fit" else None)
                 return business_records.search_filtered(db, f, limit=body.limit, offset=body.offset, exclude_ids=body.exclude_ids,
                                                         sort=sort, stats=False, fit=fit_ctx)
 
@@ -856,7 +856,7 @@ async def search_select_all(body: SelectAllIn, db: AsyncSession = Depends(get_db
             def run(f, _offset=offset, _step=step):
                 if f.get("complete_first"):
                     return business_records.opening_page(db, f, limit=_step, offset=_offset, exclude_ids=body.exclude_ids,
-                                                         sort="best" if sort == "fit" else sort)
+                                                         sort=sort, fit=fit_ctx if sort == "fit" else None)
                 return business_records.search_filtered(db, f, limit=_step, offset=_offset, exclude_ids=body.exclude_ids, sort=sort,
                                                         stats=False, fit=fit_ctx)
 
@@ -2292,6 +2292,11 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             if getattr(row, _f):
                 _rec = next((b for b in claimed_rows if b.id == row.business_record_id), None)
                 _from = _DP.record_source(_rec, _f, getattr(row, _f), default="") if _rec is not None else ""
+                if _DP.is_google(_from):  # Google's own phone, website or email is shown live, never saved on a row (only its place ID is kept)
+                    setattr(row, _f, "")
+                    if _f == "website":
+                        row.domain = ""
+                    continue
                 _set_source(row, _f, _from or ("import" if item.source == "import" else "user"))
         db.add(row)
         added.append(row)
@@ -2571,11 +2576,15 @@ async def _apply_shared_record(db: AsyncSession, row: LeadAccount) -> Optional[B
 
         row.phone = _phone(row.phone)
         if not row.phone and _phone(shared.phone):
-            row.phone = _phone(shared.phone)
-            _CF.set_source(row, "phone", _DP.record_source(shared, "phone", default="record"))
+            src = _DP.record_source(shared, "phone", default="record")
+            if not _DP.is_google(src):  # Google's number is never copied onto a saved company
+                row.phone = _phone(shared.phone)
+                _CF.set_source(row, "phone", src)
         if not row.email and _clean(shared.email, 200):
-            row.email = _clean(shared.email, 200).lower()
-            _CF.set_source(row, "email", _DP.record_source(shared, "email", default="record"))
+            src = _DP.record_source(shared, "email", default="record")
+            if not _DP.is_google(src):
+                row.email = _clean(shared.email, 200).lower()
+                _CF.set_source(row, "email", src)
         if shared.shared_research and not row.research:
             row.research = shared.shared_research
             row.researched_at = row.updated_at = shared.updated_at or datetime.utcnow()

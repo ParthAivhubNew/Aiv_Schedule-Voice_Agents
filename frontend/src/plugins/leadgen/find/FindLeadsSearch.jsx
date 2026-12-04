@@ -244,6 +244,49 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     })();
   }, [view, companies]);
 
+  // "Map all": the map shows the page on screen. This reads the rest of the same search (up to MAP_ALL_LIMIT) page by page, finds each
+  // company's point, and hands the map the lot. A new search forgets it.
+  const [mapAll, setMapAll] = useState({ key: "", running: false, done: 0, target: 0, extra: [], noPostcode: 0, finished: false });
+  const mapAllRun = useRef(0);
+  useEffect(() => { mapAllRun.current += 1; setMapAll((m) => (m.key || m.running ? { key: "", running: false, done: 0, target: 0, extra: [], noPostcode: 0, finished: false } : m)); }, [selKey]);
+  const startMapAll = async () => {
+    const q = lastQuery.current;
+    if (!q) return;
+    const run = ++mapAllRun.current;
+    const target = Math.min(total, MAP_ALL_LIMIT);
+    const seen = new Set(companies.map((c) => c.id));
+    const extra = [];
+    let missing = 0;
+    setMapAll({ key: selKey, running: true, done: companies.length, target, extra: [], noPostcode: 0, finished: false });
+    try {
+      for (let offset = 0; offset < target && run === mapAllRun.current; offset += 250) {
+        const r = await api.searchCompanies({ ...q, limit: 250, offset });
+        if (run !== mapAllRun.current) return;
+        const fresh = (r.companies || []).filter((c) => !seen.has(c.id));
+        fresh.forEach((c) => seen.add(c.id));
+        if (!r.companies?.length) break;
+        const ids = fresh.map((c) => c.id).filter((id) => !asked.current.has(id));
+        ids.forEach((id) => asked.current.add(id));
+        let got = {};
+        for (let i = 0; i < ids.length; i += 200) {
+          try { got = { ...got, ...((await api.geocodeCompanies(ids.slice(i, i + 200))).points || {}) }; } catch { ids.slice(i, i + 200).forEach((id) => asked.current.delete(id)); }
+        }
+        if (run !== mapAllRun.current) return;
+        setPoints((p) => ({ ...p, ...got }));
+        extra.push(...fresh);
+        missing += fresh.filter((c) => !got[c.id]).length;
+        setMapAll({ key: selKey, running: true, done: Math.min(target, companies.length + extra.length), target, extra: [...extra], noPostcode: missing, finished: false });
+      }
+    } catch { /* what was read stays on the map */ }
+    if (run === mapAllRun.current) setMapAll({ key: selKey, running: false, done: companies.length + extra.length, target, extra: [...extra], noPostcode: missing, finished: true });
+  };
+  const stopMapAll = () => { mapAllRun.current += 1; setMapAll((m) => ({ ...m, running: false, finished: true })); };
+  const mapMore = !area && tab === "companies" && total > companies.length ? {
+    companies: mapAll.key === selKey && mapAll.extra.length ? [...companies, ...mapAll.extra] : companies,
+    more: { total, limit: MAP_ALL_LIMIT, running: mapAll.running, done: mapAll.done, target: mapAll.target, noPostcode: mapAll.noPostcode, all: mapAll.finished && mapAll.key === selKey,
+            shown: companies.length + (mapAll.key === selKey ? mapAll.extra.length : 0), capped: total > MAP_ALL_LIMIT || capped, onAll: startMapAll, onStop: stopMapAll },
+  } : null;
+
   // Opening Find Leads shows the whole register within the person's limits (their areas, the organisation's rules), with no
   // filters set. With an ideal customer it is in best-fit order: the ICP ranks companies, it never hides any. Filters then narrow it.
   const browsed = useRef(false);
@@ -744,7 +787,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
           <SlidersHorizontal size={15} /> Filters{filterCount ? <span className="fl-count">{filterCount}</span> : null}
         </button>
         <form onSubmit={(e) => { setExcluded([]); if (tab === "people") searchPeople(e); else search(e); }} style={{ flex: "999 1 320px", minWidth: 0, display: "flex" }}>
-          <SearchField label="Company name" title="Find a company by its name. Searches every registered company" value={form.name} onChange={(v) => setField("name", v)} placeholder="Search a company by name, e.g. Tesco, Greggs, Smith & Sons" />
+          <SearchField label="Company or trade" title="Search by company name or trade" value={form.name} onChange={(v) => setField("name", v)} placeholder="Search by company name or trade" />
         </form>
         {tab === "companies" ? <SavedSearches filters={formToFilters(form)} hasFilters={Object.keys(formToFilters(form)).some((k) => ["keyword", "sector", "sic_codes", "industry_types", "towns", "postcode_prefixes", "name_contains", "near", "signals"].includes(k))} onApply={applySaved} icpFilters={icp.isSet ? icp.filters : null} /> : null}
         {showResults || firstLoad ? null : lookFor}
@@ -810,7 +853,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
       </div>
       </div>
@@ -841,6 +884,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   );
 }
 
+const MAP_ALL_LIMIT = 1000; // the most matches "Map all" reads
 export function FindLeadsView({ access, store, listsStore, onGo, incoming, onAskAssistant, importAsk, onOpenCompany, isAdmin = false, shown = true }) {
   const [sub, setSub] = useState("search");
   useEffect(() => { if (importAsk) setSub("import"); }, [importAsk]);

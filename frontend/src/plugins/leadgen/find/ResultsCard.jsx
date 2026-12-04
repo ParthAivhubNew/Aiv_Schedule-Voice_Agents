@@ -27,7 +27,7 @@ import { muted, text } from "./findParts";
 export function ResultsCard({
   results: { companies, rows, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
-  mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView },
+  mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
   contacts: { store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
   onSetIcp,
@@ -75,7 +75,7 @@ export function ResultsCard({
         <span aria-hidden="true" style={{ width: 1, height: 22, background: C.border, margin: "0 4px" }} />
         <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.ink, display: "flex", alignItems: "center", minWidth: 0 }}>
           {areaPending ? (areaStep.phase === "counting" ? "Looking at your area…" : "Your area is ready") : tab === "people" ? (
-            <>{people.length.toLocaleString()} {people.length === 1 ? "person" : "people"} <span style={{ fontWeight: 400, color: C.slate }}>&nbsp;· at {peopleTotal.toLocaleString()}{capped ? "+" : ""} {peopleTotal === 1 ? "company" : "companies"}</span></>
+            <>{people.length.toLocaleString()} {people.length === 1 ? "person" : "people"} on this page <span style={{ fontWeight: 400, color: C.slate }}>&nbsp;· {peopleTotal.toLocaleString()}{capped ? "+" : ""}{peopleOf != null && peopleOf > peopleTotal ? ` of ${peopleOf.toLocaleString()}` : ""} {peopleOf != null ? (peopleOf === 1 ? "company has" : "companies have") : (peopleTotal === 1 ? "company has" : "companies have")} people on file</span></>
           ) : searched && !area ? (
             <CountTiles total={total} capped={capped} saved={savedTotal} filter={form.saved} onPick={(v) => pickSaved(form.saved === v ? "" : v)} busy={busy} />
           ) : null}
@@ -108,7 +108,7 @@ export function ResultsCard({
       ) : null}
       {view === "map" ? (
         <div ref={mapRef} style={{ padding: 12, scrollMarginTop: 8 }}>
-          <LeadsMap onClose={() => setView("list")} companies={companies} points={points} area={area} busy={busy} onArea={drawArea} onClear={clearArea} hint={form.sector} statusOf={statusOf} actions={mapActions} filter={mapFilter} onFilter={changeMapFilter} />
+          <LeadsMap onClose={() => setView("list")} companies={mapMore?.companies || companies} more={mapMore?.more} points={points} area={area} busy={busy} onArea={drawArea} onClear={clearArea} hint={form.sector} statusOf={statusOf} actions={mapActions} filter={mapFilter} onFilter={changeMapFilter} />
           {area && areaNote ? <div role="status" style={{ ...muted, marginTop: 8 }}>{areaNote}</div> : null}
           {area && rows.some((c) => c.phone) ? (
             <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -236,9 +236,6 @@ export function ResultsCard({
                 <Users size={14} /> Find people at the next {fillIds.length} companies
               </button>
             </div>
-          ) : null}
-          {people.length && peopleOf != null && peopleOf > peopleTotal ? (
-            <div style={{ ...muted, fontSize: 12.5, padding: "6px 14px" }}>People are on file for {peopleTotal.toLocaleString()} of {peopleOf.toLocaleString()} matching companies.</div>
           ) : null}
           {people.length ? (
             <PeopleTable rows={people} onOpen={(c, p) => { setOpenPerson(p || null); setOpenCo(c); }} isSaved={isPersonSaved} onSave={savePerson}

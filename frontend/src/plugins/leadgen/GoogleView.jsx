@@ -104,6 +104,10 @@ export function GoogleViewBody({ policy, phase, result, error, onShow, onClose }
   );
 }
 
+// Google's details are held here, in the page's memory, while the app stays open: opening and closing the panel does not ask again.
+// Nothing is written to storage, the database or the browser's disk, so a refresh or leaving the app clears it and the next view asks again.
+const LIVE = new Map();
+
 export function GoogleView({ companyId }) {
   const [policy, setPolicy] = useState(null);
   const [phase, setPhase] = useState("idle"); // idle | loading | done
@@ -118,10 +122,12 @@ export function GoogleView({ companyId }) {
   useEffect(() => { setPhase("idle"); setResult(null); setError(""); }, [companyId]);
 
   const show = async () => {
-    setPhase("loading");
     setError("");
+    if (LIVE.has(companyId)) { setResult(LIVE.get(companyId)); setPhase("done"); return; }
+    setPhase("loading");
     try {
       const r = await api.getGoogleView(companyId);
+      if (r && r.found) LIVE.set(companyId, r);
       setResult(r);
       setPhase("done");
       if (r && r.credits_charged > 0) announceCreditsChanged();

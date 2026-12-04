@@ -1,7 +1,7 @@
 """TPS and CTPS screening at the moment a person checks a company.
 
 Nothing runs in the background. When someone checks one company (the web research or the deep web search on a saved company), its UK phone
-numbers that have no result under 28 days old are screened then, and charged to the Leads wallet through the same rate item as the manual
+numbers that have no result under 14 days old are screened then, and charged to the Leads wallet through the same rate item as the manual
 check in api/tps_check.py: 2 credits per 5 numbers that got an answer. Fresh numbers, non-UK numbers and numbers that got no answer cost
 nothing. A missing provider key, too few credits or an unreachable service never fails the check: the numbers are left unscreened and the
 caller says why (see `status`).

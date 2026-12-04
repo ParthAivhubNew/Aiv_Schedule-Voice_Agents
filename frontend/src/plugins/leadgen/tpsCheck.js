@@ -69,7 +69,7 @@ export function dateWord(iso) {
 
 export function badgeTip(checkedAt) {
   const when = dateWord(checkedAt);
-  return `Checked against the TPS and CTPS registers${when ? ` on ${when}` : ""}. A result lasts 28 days.`;
+  return `Checked against the TPS and CTPS registers${when ? ` on ${when}` : ""}. A result lasts 14 days.`;
 }
 
 // Runs the list in chunks of 500, one after another. A failure part-way keeps what was done.
@@ -117,7 +117,7 @@ export function tpsByKey(rows) {
   return m;
 }
 
-// The line shown BEFORE anything is spent: "3 numbers to check, 7 already checked, cost 2 credits." Numbers checked in the last 28 days and
+// The line shown BEFORE anything is spent: "3 numbers to check, 7 already checked, cost 2 credits." Numbers checked in the last 14 days and
 // numbers outside the UK are free; the UK ones are counted apart so the sums add up.
 export function previewParts(est, total) {
   const toCheck = Number(est?.to_check) || 0;

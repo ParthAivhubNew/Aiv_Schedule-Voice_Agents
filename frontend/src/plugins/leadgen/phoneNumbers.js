@@ -41,7 +41,7 @@ export const tpsComplete = (a) => {
   return nums.length > 0 && nums.every((n) => n.screening);
 };
 
-// Every distinct number on these companies, ready for the check dialog (which skips the ones checked in the last 28 days, free).
+// Every distinct number on these companies, ready for the check dialog (which skips the ones checked in the last 14 days, free).
 export const numbersToCheck = (accounts) => uniqueNumbers((accounts || []).flatMap((a) => allNumbers(a).map((n) => n.text)));
 
 // How many numbers on these companies already hold a result, and how many do not (a rough local count; the server decides what is fresh).

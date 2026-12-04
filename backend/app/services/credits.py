@@ -81,7 +81,7 @@ DEFAULT_RATES: Dict[str, Dict[str, Any]] = {
     "number_check": {"label": "Number check", "unit": "5 numbers", "credits": 1, "wallet": "voice", "charged": True},
     "lead_email_write": {"label": "Personalised email lines (Leads)", "unit": "5 lines", "credits": 1, "wallet": "leadgen", "charged": True},
     "lead_phone_check": {"label": "Phone check (Leads)", "unit": "5 numbers", "credits": 1, "wallet": "leadgen", "charged": True},
-    # TPS/CTPS screening of phone numbers. A number with a result under 28 days old is not charged again.
+    # TPS/CTPS screening of phone numbers. A number with a result under 14 days old is not charged again.
     "tps_check": {"label": "TPS/CTPS check", "unit": "5 numbers", "credits": 2, "wallet": "voice", "charged": True},
     "lead_tps_check": {"label": "TPS/CTPS check (Leads)", "unit": "5 numbers", "credits": 2, "wallet": "leadgen", "charged": True},
 }

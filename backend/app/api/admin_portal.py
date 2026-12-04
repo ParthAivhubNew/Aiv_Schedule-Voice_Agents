@@ -2192,12 +2192,13 @@ async def fix_provenance(body: ProvenanceFixBody, request: Request):
     from app.services import provenance_fix as PF
 
     who = _who(request)
-    out = {"contactPoints": await PF.relabel_contact_points(apply=body.apply), "savedCompanies": await PF.backfill_field_sources(apply=body.apply)}
+    out = {"contactPoints": await PF.relabel_contact_points(apply=body.apply), "savedCompanies": await PF.backfill_field_sources(apply=body.apply),
+           "googleValues": await PF.strip_google_values(apply=body.apply)}
     if body.apply:
         name = who.get("email") or who.get("name") or "staff"
         async with AsyncSessionLocal() as db:
             await audit.record(db, "provenance.fixed", target="platform", detail={"contactPoints": out["contactPoints"]["rows"],
-                               "savedCompanies": out["savedCompanies"]["values"]}, actor_id=str(who.get("id") or name), actor_name=name)
+                               "savedCompanies": out["savedCompanies"]["values"], "googleValues": out["googleValues"]["values"]}, actor_id=str(who.get("id") or name), actor_name=name)
             await db.commit()
     return out
 

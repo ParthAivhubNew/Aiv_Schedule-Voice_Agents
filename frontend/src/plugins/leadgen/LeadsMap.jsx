@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { MarkerClusterGroup } from "leaflet.markercluster";
+import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import { Eraser, Eye, MapPin, Minus, Pencil, Phone, Globe, Plus, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
@@ -37,10 +39,11 @@ export function circleArea(lat, lng, miles, corners = 36) {
 // `points` is {companyId: [lat, lng]}; `area` is the drawn polygon [[lat, lng], ...] or null.
 // Each pin shows the kind of business (see mapPins.js); clicking one opens a card with the company's details
 // and what can be done with it. `statusOf(c)` says whether it is saved or a favourite, and `actions` are
-// {onSave, onFavourite, onAddToList, onRemove}; `hint` is what the user searched for.
+// {onSave, onFavourite, onAddToList, onRemove}; `hint` is what the user searched for. `more` ({total, running, done, noPostcode, capped, onAll, onStop}) is
+// set when the search has more matches than the companies given: the box then says so and offers to map them all.
 // Drawing: press and drag to draw around the area, let go to finish (the end joins back to the start),
 // Esc cancels. Works with a mouse, a finger or a stylus.
-export function LeadsMap({ onClose, companies, points, area, busy, onArea, onClear, height = 460, statusOf, actions, hint = "", filter, onFilter }) {
+export function LeadsMap({ onClose, companies, points, area, busy, onArea, onClear, height = 460, statusOf, actions, hint = "", filter, onFilter, more = null }) {
   const el = useRef(null);
   const map = useRef(null);
   const markers = useRef(null);
@@ -86,7 +89,7 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
       maxBounds: REGION, maxBoundsViscosity: 0.9,
     });
     L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION }).addTo(m);
-    markers.current = L.layerGroup().addTo(m);
+    markers.current = new MarkerClusterGroup({ maxClusterRadius: 45, showCoverageOnHover: false, spiderfyOnMaxZoom: true, chunkedLoading: true }).addTo(m); // close pins gather into a numbered circle
     map.current = m;
     setTimeout(() => m.invalidateSize(), 0);
     // The screen can be hidden while the user visits another tab and shown again: the map redraws itself
@@ -324,6 +327,27 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
             <Eye size={13} /> Showing {visible.length.toLocaleString()} of {placed.length.toLocaleString()}
             <span style={{ marginLeft: "auto", color: C.slate, fontWeight: 400 }}>{legendOpen ? "Hide" : "Filter"}</span>
           </button>
+          {more ? (
+            <div style={{ padding: "0 2px 6px", color: C.slate, display: "grid", gap: 4 }}>
+              {more.running ? (
+                <>
+                  <span>Mapping {more.done.toLocaleString()} of {more.target.toLocaleString()}…</span>
+                  <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ ...btn, height: 24, fontSize: 11.5, padding: "0 8px", justifySelf: "start" }} onClick={more.onStop}>Stop</button>
+                </>
+              ) : more.all ? (
+                <span>
+                  All {more.shown.toLocaleString()} matches are on the map{more.noPostcode ? ` (${more.noPostcode.toLocaleString()} have no usable postcode)` : ""}.
+                  {more.capped ? ` The search has ${more.total.toLocaleString()}: narrow it to see the rest.` : ""}
+                </span>
+              ) : (
+                <>
+                  <span>This page only. The search has {more.total.toLocaleString()} matches.</span>
+                  <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" style={{ ...btn, height: 26, fontSize: 12, padding: "0 8px", justifySelf: "start" }} onClick={more.onAll}
+                    title="Put the matches from every page on the map (up to 1,000)">Map all {Math.min(more.total, more.limit).toLocaleString()}</button>
+                </>
+              )}
+            </div>
+          ) : null}
           {legendOpen ? (
             <>
               <div style={{ display: "flex", gap: 4, flexWrap: "wrap", padding: "0 2px 6px" }}>
@@ -347,6 +371,17 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
                   </div>
                 );
               })}
+              {visible.length >= 10 ? (
+                <div style={{ marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.borderLight}`, color: C.slate, lineHeight: 1.45 }}>
+                  <div style={{ color: C.ink, fontWeight: 600, marginBottom: 2 }}>Numbered circles</div>
+                  <div>The number is how many companies are in that group. Click a circle or zoom in to split it.</div>
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 4 }}>
+                    {[["#B5E28C", "under 10"], ["#F1D357", "10 to 99"], ["#FD9C73", "100+"]].map(([c, w]) => (
+                      <span key={w} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 11, height: 11, borderRadius: "50%", background: c, border: "1px solid rgba(0,0,0,.2)" }} />{w}</span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {narrowed ? <button type="button" onClick={showAll} style={{ all: "unset", cursor: "pointer", marginTop: 4, padding: "2px", color: C.cobalt, fontWeight: 600 }}>Show everything</button> : null}
             </>
           ) : null}

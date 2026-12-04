@@ -160,3 +160,11 @@ def test_a_soft_opt_in_allows_email_to_a_sole_trader_and_says_why():
 def test_a_sole_trader_with_no_address_may_give_one_with_their_permission():
     assert CR.decide(facts("sole_trader", email=""))["email"] == {"state": "no", "reason": CR.NO_EMAIL, "action": "record_permission"}
     assert CR.decide(facts("company", email=""))["email"] == {"state": "no", "reason": CR.NO_EMAIL}
+
+
+def test_row_line_shows_both_call_and_email_reasons():
+    ok = {"state": CR.YES, "reason": ""}
+    ch = {"call": {"state": CR.NO, "reason": "No phone number yet"}, "email": {"state": CR.NO, "reason": CR.NO_EMAIL}, "visit": ok, "post": ok}
+    assert CR.blocked_line(ch) == "Call: No phone number yet · Email: No email address yet"
+    ch["call"] = ok
+    assert CR.blocked_line(ch) == "Email: No email address yet"

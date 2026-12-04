@@ -1,4 +1,4 @@
-"""D2 (plan 17): a regional manager is view only on the server, through the API and not only the screen. Administrators keep writing (D1)."""
+"""D2 (plan 17): a regional manager is view only on the server, through the API and not only the screen. Nobody but the advisor who owns a territory writes in it, administrators included."""
 import pytest
 
 from app.core.tenancy import org_scope
@@ -19,7 +19,7 @@ WRITES = [
 ]
 
 
-async def test_every_territory_write_from_a_regional_manager_is_refused_and_an_admin_still_writes(db):
+async def test_every_territory_write_from_a_regional_manager_or_an_admin_is_refused(db):
     w = await world(db)
     boss, tb = await make_user(db, "tboss", "Regional manager", org_id=ORG)
     with org_scope(ORG):
@@ -35,18 +35,20 @@ async def test_every_territory_write_from_a_regional_manager_is_refused_and_an_a
         for method in ("put", "patch", "delete"):  # any other way of changing an activity, now or later
             assert (await getattr(c, method)("/api/territory/activities/act_1")).status_code == 403
     async with client(w["adm"]) as c:
-        r = await c.post("/api/territory/business/b2/activities", json={"kind": "visit", "outcome": "no_answer", "note": "Admin was there"},
-                         params={"for": w["u1"].id})
-        assert r.status_code == 200, r.text
+        for path, body in WRITES:
+            r = await c.post(path, json=body, params={"for": w["u1"].id})
+            assert r.status_code == 403 and r.json()["detail"].startswith("View only."), (path, r.text)
+        for method in ("patch", "delete"):  # an administrator has no territory of their own, so no entries to change
+            kw = {"json": {"note": "x"}} if method == "patch" else {}
+            assert (await c.request(method.upper(), "/api/territory/activities/act_1", **kw)).status_code == 403
+        assert (await c.get("/api/territory", params={"for": w["u1"].id})).status_code == 200  # looking stays open
     with org_scope(ORG):
-        notes = [a.note for a in (await db.execute(select(BusinessActivity))).scalars().all()]
-    assert notes == ["Admin was there"]  # nothing the manager sent was saved
+        assert (await db.execute(select(BusinessActivity))).scalars().all() == []  # nothing the manager or the admin sent was saved
 
 
-def test_the_write_guard_allows_your_own_territory_and_administrators_only():
+def test_the_write_guard_allows_your_own_territory_only():
     TA.write_guard({"is_admin": False}, {"own": True})
-    TA.write_guard({"is_admin": True}, {"own": False})
-    for ctx in ({"is_admin": False}, {"is_admin": False, "perms": {"leadgen": "full"}}, {"is_admin": True, "type": "api_key"}):
+    for ctx in ({"is_admin": False}, {"is_admin": False, "perms": {"leadgen": "full"}}, {"is_admin": True}, {"is_admin": True, "type": "api_key"}):
         with pytest.raises(TA.ViewOnly) as err:
             TA.write_guard(ctx, {"own": False})
         assert err.value.status == 403 and err.value.detail.startswith("View only.")

@@ -56,8 +56,8 @@ async def _territory(db, ctx, for_id: str) -> Dict[str, Any]:
 
 
 def _write_guard(ctx, terr: Dict[str, Any]) -> None:
-    """Plan 17, D2: someone who isn't an administrator writes only in their own territory, whatever their role says (a regional manager, or a
-    custom role with Leads "full"). Administrators keep writing (decision D1)."""
+    """Only the advisor who owns a territory writes in it, whatever the role says (an administrator, a regional manager, or a custom role
+    with Leads "full"). Others see it read-only (this replaces plan 17's decision D1, which let administrators write)."""
     try:
         TA.write_guard(ctx, terr)
     except TA.ViewOnly as err:
@@ -317,7 +317,8 @@ async def _after_change(db, ctx, business_id: str) -> Dict[str, Any]:
 def _own_entry_guard(request: Request, ctx) -> None:
     """C7's routes change only the caller's own entries, and never take `for`: asking for someone else's is refused like any write there."""
     for_id = request.query_params.get("for", "")
-    _write_guard(ctx, {"own": not for_id or for_id == str(ctx.get("operator_id") or "")})
+    # An administrator has no territory of their own, so they have no entries to change either.
+    _write_guard(ctx, {"own": not ctx.get("is_admin") and (not for_id or for_id == str(ctx.get("operator_id") or ""))})
 
 
 @router.patch("/activities/{activity_id}")

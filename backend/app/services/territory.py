@@ -58,6 +58,11 @@ NEW_DAYS = 30  # "New in your areas": registered, or a new director appointed, i
 NEW_PAGE = 5  # New in your areas is read this many at a time (5, so the tiles and list below show without scrolling, unless the person chose 10, 25, 50 or their own number up to NEW_MAX), newest first
 NEW_MAX = 50
 NEW_READ = 2000  # at most this many are read to sort
+# Property-holding companies (freeholds, residents' and right-to-manage companies) are registered in their hundreds and nobody sells to them,
+# so "New in your areas" leaves them out: SIC 98000 (residents property management) or one of these in the name.
+PROPERTY_NAME_WORDS = ("freehold", "residents", "management company")
+PROPERTY_SIC = "98000"
+_RTM = re.compile(r'\bRTM\b', re.I)  # a whole word: "RTM" inside another word is not this
 
 NO_TERRITORY = "No territory is set for you yet. Ask your administrator to add your postcode districts in Administration."
 PICK_PERSON = "Choose an advisor to see their territory."
@@ -131,7 +136,7 @@ async def resolve(db, ctx: Dict[str, Any], for_id: str = "") -> Dict[str, Any]:
         if not op:
             raise TerritoryProblem(404, "That person isn't in your organisation.")
         districts = DA.clean_districts(row[0] if row else [])
-        return {"operator_id": op.id, "name": op.name or op.username or "", "districts": districts, "own": False, "read_only": not admin}
+        return {"operator_id": op.id, "name": op.name or op.username or "", "districts": districts, "own": False, "read_only": True}
     scope = await DA.current_scope(db)
     if scope.admin:
         raise TerritoryProblem(409, PICK_PERSON)
@@ -722,7 +727,7 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
     opt_email = exists().where(F.email_norm != "", PlatformOptOut.email == F.email_norm)
     opt_phone = exists().where(F.phone_key != "", PlatformOptOut.phone_key == F.phone_key)
     query = (select(F.business_id, F.name, F.registration_number, F.kind, F.label, F.corporate, F.postcode, F.district, F.region, F.has_address,
-                    F.phone, F.phone_digits, F.email, F.email_norm, F.email_domain, F.google_phone, F.fit_raw,
+                    F.phone, F.phone_digits, F.email, F.email_norm, F.email_domain, F.google_phone, F.fit_raw, F.incorporated_on, F.new_director_on,
                     PS.tps_status, PS.ctps, PS.screened_at, suppressed.label("suppressed"), opt_email.label("opt_email"), opt_phone.label("opt_phone"))
              .outerjoin(PS, and_(F.phone_norm != "", PS.number == F.phone_norm)).where(F.snapshot_id == snap_id))
     if ids is not None:
@@ -742,7 +747,7 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
         f = {"id": r.business_id, "name": r.name or "", "registration_number": r.registration_number or "", "kind": r.kind, "label": r.label,
              "corporate": bool(r.corporate), "postcode": r.postcode or "", "district": r.district or "", "region": r.region or "",
              "address": bool(r.has_address), "phone": r.phone or "", "email": r.email or "", "google_phone": bool(r.google_phone) and google_ok,
-             "fit_raw": float(r.fit_raw or 0)}
+             "fit_raw": float(r.fit_raw or 0), "incorporated_on": r.incorporated_on, "new_director_on": r.new_director_on or ""}
         dnc = set(state["biz"].get(r.business_id, set()))
         tps = {"status": "unknown", "ctps": False, "fresh": False, "checked_at": None}
         if f["phone"]:
@@ -763,6 +768,26 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
         out.append((f, {"dnc": dnc, "tps": tps, "email_blocked": email_blocked, "given_email": pe, "permissions": CR.latest_permissions(history),
                         "history": history, **state["acts"].get(r.business_id, no_activity())}))
     return out
+
+
+def name_key(name: str) -> str:
+    """A name to sort by: without leading punctuation or spaces, so "& HALT" files under H and "'THE GEORGE" under T."""
+    return re.sub(r"^[^0-9A-Za-z]+", "", name or "").lower() or (name or "").lower()
+
+
+def reason_rank(f: Dict[str, Any], today: date) -> int:
+    """Among businesses with the same fit: 0 a director appointed in the last 90 days, 1 a company under a year old, 2 neither."""
+    from app.services import fit_score as FS
+
+    try:
+        if f.get("new_director_on") and 0 <= (today - date.fromisoformat(str(f["new_director_on"])[:10])).days <= FS.NEW_DIRECTOR_DAYS:
+            return 0
+    except ValueError:
+        pass
+    inc = f.get("incorporated_on")
+    if inc and 0 <= (today - inc).days < FS.NEW_COMPANY_DAYS:
+        return 1
+    return 2
 
 
 async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", today: Optional[date] = None, checks: bool = False) -> Dict[str, Any]:
@@ -791,9 +816,9 @@ async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", 
         for t in ts:
             counts[t] += 1
         tiles[f["id"]] = ts
-        decided.append((CR.is_dnc(ch), -f["fit_raw"], f["name"].lower(), f["id"]))
+        decided.append((CR.is_dnc(ch), -f["fit_raw"], reason_rank(f, today), name_key(f["name"]), f["id"]))
     decided.sort()
-    order = [d[3] for d in decided]
+    order = [d[-1] for d in decided]
     rank = {i: n for n, i in enumerate(order)}
     out = {"order": order, "tiles": tiles, "counts": counts, "due_order": sorted(due, key=lambda i: (due[i], rank[i]))}
     if not q:
@@ -838,11 +863,15 @@ async def new_in_area(db, snap_id: str, *, days: int = NEW_DAYS, today: Any = No
     today = today or datetime.utcnow().date()
     since = today - timedelta(days=days)
     F = TerritoryFact
+    property_sic = exists().where(BusinessRecord.id == F.business_id, BusinessRecord.sic_codes.like(f"%|{PROPERTY_SIC}|%"))
     rows = (await db.execute(
         select(F.business_id, F.name, F.label, F.postcode, F.district, F.incorporated_on, F.new_director_on)
-        .where(F.snapshot_id == snap_id, or_(F.incorporated_on >= since, F.new_director_on >= since.isoformat())).limit(NEW_READ))).all()
+        .where(F.snapshot_id == snap_id, or_(F.incorporated_on >= since, F.new_director_on >= since.isoformat()), ~property_sic,
+               *[~F.name.ilike(f"%{w}%") for w in PROPERTY_NAME_WORDS]).limit(NEW_READ))).all()
     items = []
     for r in rows:
+        if _RTM.search(r.name or ""):
+            continue
         why, on = [], None
         if r.incorporated_on and since <= r.incorporated_on <= today:
             why.append(f"Registered {_day(r.incorporated_on)}")
@@ -1163,6 +1192,15 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
         if same is not None:
             return same
     now = now or datetime.utcnow()
+    # The same person saving the same entry on the same business within DUPLICATE_SECONDS is one tap counted twice (a double tap, a slow
+    # connection, a button pressed again): the entry already saved is returned and nothing new is written.
+    twin = (await db.execute(select(BusinessActivity).where(
+        BusinessActivity.business_id == biz.id, BusinessActivity.by_id == by_id, BusinessActivity.kind == kind,
+        BusinessActivity.outcome == outcome, BusinessActivity.note == CR.clean_wording(note, NOTE_MAX),
+        BusinessActivity.spoke_to == (spoke_to if kind in ("visit", "call") else ""), BusinessActivity.deleted_at.is_(None),
+        BusinessActivity.at > now - timedelta(seconds=DUPLICATE_SECONDS)).limit(1))).scalars().first()
+    if twin is not None:
+        return twin
     when = parse_when(occurred_at, now)
     flag = await call_flag(db, biz) if kind == "call" else ""
     # C3: anything new this advisor logs on the business closes their open follow-ups on it (the new entry's own follow-up stays open).
@@ -1194,6 +1232,7 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
 
 
 EDIT_HOURS = 24
+DUPLICATE_SECONDS = 60  # an identical entry by the same person on the same business inside this is the first one again
 NOT_YOURS = "You can only change your own entries, within 24 hours of saving them."
 NO_ENTRY = "That entry isn't there."
 
@@ -1336,7 +1375,7 @@ async def saved_by_client_id(db, client_id: str) -> Optional[Dict[str, Any]]:
 
 
 FLAG_WORDS = {CR.ON_TPS: "This number is on TPS", CR.ON_CTPS: "This number is on CTPS", CR.DNC: "This business asked not to be contacted",
-              CR.CHECK_TPS: "This number hasn't been checked against TPS/CTPS in the last 28 days",
+              CR.CHECK_TPS: "This number hasn't been checked against TPS/CTPS in the last 14 days",
               CR.NO_PHONE: "We hold no number for this business"}
 
 

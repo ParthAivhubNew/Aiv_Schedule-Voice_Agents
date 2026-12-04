@@ -1,4 +1,4 @@
-"""Check phone numbers against the TPS and CTPS registers. Numbers with a result under 28 days old are free and answered from our own record;
+"""Check phone numbers against the TPS and CTPS registers. Numbers with a result under 14 days old are free and answered from our own record;
 the rest are screened and charged to the organisation: 2 credits per 5 numbers that got an answer (the rate card sets the price).
 
 Numbers come as a list, or as saved account ids (`account_ids`): then every number on those accounts is gathered (the company's own, each one research

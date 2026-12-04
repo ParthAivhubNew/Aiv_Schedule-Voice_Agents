@@ -21,7 +21,7 @@ export function TpsScreening({ canEdit }) {
   return (
     <div style={{ ...card, display: "grid", gap: 10 }}>
       <div style={{ fontSize: 12.5, color: C.slate }}>
-        Checks whether a UK phone number is on the TPS or CTPS register before it is called. One check is made per number, then the answer is kept for 28 days,
+        Checks whether a UK phone number is on the TPS or CTPS register before it is called. One check is made per number, then the answer is kept for 14 days,
         so repeat checks in that time are free and are not charged. Users are charged by the rate card (Credit rates: "TPS/CTPS check", starting at 2 credits per 5 numbers).
         {" "}{data.priceNote}
       </div>

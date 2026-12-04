@@ -331,7 +331,9 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         const flat = admin ? (person === "all" && !find.trim() && !grouped ? [pinned, ...shown] : shown) : userSorted ? [pinned, ...shown] : rowsAll;
         const ownerCol = admin || showOwner;
         const cols = 7 + (showFit ? 1 : 0) + (ownerCol ? 1 : 0) + (admin ? 1 : 0);
-        const paged = admin && grouped ? shown : flat;
+        // The "All companies" row sits on top of every page as a summary; the page count and "Lists 1 to 10 of N" cover real lists only.
+        const paged = admin && grouped ? shown : flat.filter((r) => r.id !== "all");
+        const summaryRow = flat.find((r) => r.id === "all");
         const pages = Math.max(1, Math.ceil(paged.length / pageSize));
         const at = Math.min(page, pages);
         const pageRows = paged.slice((at - 1) * pageSize, at * pageSize);
@@ -439,7 +441,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
                         {g.rows.map(row)}
                       </React.Fragment>
                     ))
-                    : pageRows.map(row)}
+                    : [...(summaryRow ? [summaryRow] : []), ...pageRows].map(row)}
                   {admin && !flat.length && !(grouped && shown.length) ? <tr><td colSpan={cols} style={{ color: C.slate, padding: 16 }}>{find.trim() ? "No list or person matches that search." : "No lists to show here."}</td></tr> : null}
                 </tbody>
               </table>

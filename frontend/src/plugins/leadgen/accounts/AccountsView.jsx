@@ -157,6 +157,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const inNotReady = !picks && !only && tab === "needs";
   const missingCounts = {};
   if (inNotReady) inTab.forEach((a) => missingOf(a).forEach((k) => { missingCounts[k] = (missingCounts[k] || 0) + 1; }));
+  const registerIds = inNotReady ? inTab.filter((a) => missingOf(a).includes("register")).map((a) => a.id) : []; // the register check is free, so it gets its own button
   const missingOn = inNotReady ? missingSel.filter((k) => missingCounts[k]) : [];
   const sourceChoices = sourceOptions(inTab);
   const activeSource = sourceChoices.some((o) => o.key === fromSource) ? fromSource : "";
@@ -353,6 +354,11 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
               );
             })}
             {missingOn.length ? <button type="button" className="ui-link" style={{ fontSize: 12.5 }} onClick={() => setMissingSel([])}>Clear</button> : null}
+            {registerIds.length ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ marginLeft: "auto" }} disabled={check.job?.status === "running"}
+              title="Ask the company register about these companies. Free. It does not search the web or use phone or email credits. Ready to email updates when it finishes"
+              onClick={() => setChecking({ ids: registerIds, pendingOnly: false, mode: "register" })}>
+              <ShieldCheck size={14} /> Run register check ({registerIds.length.toLocaleString()})
+            </button> : null}
           </div>
         ) : null}
         {filtersOn.length ? <div style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}` }}><FilterChips chips={filtersOn} onClearAll={clearFilters} /></div> : null}

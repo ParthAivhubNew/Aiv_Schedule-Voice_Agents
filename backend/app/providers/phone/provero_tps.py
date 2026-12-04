@@ -1,4 +1,4 @@
-"""Provero: TPS / CTPS screening of UK numbers (services/provero.py makes the calls; results are kept 28 days in phone_screenings).
+"""Provero: TPS / CTPS screening of UK numbers (services/provero.py makes the calls; results are kept 14 days in phone_screenings).
 Client-facing text never names the vendor."""
 from __future__ import annotations
 

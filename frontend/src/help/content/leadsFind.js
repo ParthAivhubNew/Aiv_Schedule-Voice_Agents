@@ -12,7 +12,7 @@ export const leadsFindDoc = {
       blocks: [
         p("Find Leads searches our company register. The register holds registered companies, plus sole traders and premises we could match from other registers. When you open the screen with no filters, you see the whole register, best profiles first. Filters narrow it down."),
         p("Searching the register costs no credits. Credits are only used when you ask us to look for a contact detail we do not already hold. The sections below say exactly when."),
-        p("The screen has three parts. The filter panel is on the left. The results are on the right. Along the top are the “Company name” box, “Saved searches”, the “Companies” and “People” switch, and the “List” and “Map” switch. On a phone, the panel and the results are two panes, called “Search” and “Results”."),
+        p("The screen has three parts. The filter panel is on the left. The results are on the right. Along the top are the “Company or trade” box, “Saved searches”, the “Companies” and “People” switch, and the “List” and “Map” switch. On a phone, the panel and the results are two panes, called “Search” and “Results”."),
         {
           type: "table",
           headers: ["Column", "What it shows"],
@@ -80,7 +80,7 @@ export const leadsFindDoc = {
             ["Your lists", "Any, Not in my lists, In my lists"],
           ],
         },
-        p("The “Company name” box at the top of the screen is separate from the groups. Type a company name such as Tesco or Smith & Sons and press Enter. It searches every registered company by name. If no company has that name, we offer to treat the words as an industry and a town instead, for example “Search dentists in Leeds instead”."),
+        p("The “Company or trade” box at the top of the screen is separate from the groups. Type a company name such as Tesco or Smith & Sons, or a trade such as plumber, and press Enter. It searches every registered company by name and by trade. If nothing matches, we offer to treat the words as an industry and a town instead, for example “Search dentists in Leeds instead”."),
       ],
     },
     {

@@ -76,12 +76,20 @@ async def test_human_listed_but_consented_is_allowed(db):
     assert (await compliance.check_call_allowed(db, NUM, NOW, kind="human")).allowed
 
 
-async def test_rescreen_after_28_days_is_stale(db):
-    await CP.save_screening(db, NUM, "clear", provider_name="test", now=NOW - timedelta(days=27))
+def test_a_result_is_fresh_for_14_days_and_a_thirteen_day_old_one_still_allows_the_call():
+    from types import SimpleNamespace
+
+    row = lambda days: SimpleNamespace(screened_at=NOW - timedelta(days=days), tps_status="clear")  # noqa: E731
+    assert CP.RESCREEN_DAYS == 14
+    assert CP._fresh(row(13), NOW) and not CP._fresh(row(15), NOW) and not CP._fresh(row(20), NOW)
+
+
+async def test_rescreen_after_14_days_is_stale(db):
+    await CP.save_screening(db, NUM, "clear", provider_name="test", now=NOW - timedelta(days=13))
     await db.commit()
     assert (await CP.status(db, NUM, NOW))["fresh"]
     assert (await CP.decide(db, NUM, "human", NOW))["flags"] == []
-    stale = NOW + timedelta(days=2)
+    stale = NOW + timedelta(days=2)  # 15 days old
     assert not (await CP.status(db, NUM, stale))["fresh"]
     assert "check_tps" in (await CP.decide(db, NUM, "human", stale))["flags"]
 
