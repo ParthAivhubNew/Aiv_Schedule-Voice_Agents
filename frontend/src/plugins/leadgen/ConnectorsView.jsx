@@ -39,7 +39,12 @@ const mark = (letters, bg, fg = "#fff") => function MarkLogo({ size = 24 }) {
     </svg>
   );
 };
-const FINDER_LOGOS = { hunter: mark("H", "#FA5320"), findymail: mark("F", "#1F7A5A"), icypeas: mark("I", "#2F6FE4"), leadmagic: mark("L", "#6D3FD1"), bettercontact: mark("B", "#0F172A") };
+const FINDER_LOGOS = {
+  hunter: mark("H", "#FA5320"), findymail: mark("F", "#1F7A5A"), icypeas: mark("I", "#2F6FE4"), leadmagic: mark("L", "#6D3FD1"), bettercontact: mark("B", "#0F172A"),
+  telnyx: mark("T", "#00A36C"), provero: mark("P", "#1E3A8A"), // the number check and TPS screening services, named to clients (owner request 2026-12-07)
+};
+LOGOS.telnyx = FINDER_LOGOS.telnyx;
+LOGOS.provero = FINDER_LOGOS.provero;
 const BLANK_LOGO = letterLogo("·");
 export const Logo = ({ name, size = 32 }) => {
   const L = LOGOS[name] || BLANK_LOGO;

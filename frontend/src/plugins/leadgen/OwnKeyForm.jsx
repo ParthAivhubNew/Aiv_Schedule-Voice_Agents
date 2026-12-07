@@ -3,7 +3,11 @@ import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 
 // Where each key is saved. A company that brings its own Google Places key uses it, free of credits, whatever its rules say.
-export const OWN_KEY_TARGET = { key_openai: "openai", key_deepseek: "deepseek", key_tavily: "tavily", key_apollo: "apollo", key_google_places: "google_places" };
+// A company's own Companies House key (a REST key from the developer hub) is used for its own look-ups of directors and owners.
+export const OWN_KEY_TARGET = {
+  key_openai: "openai", key_deepseek: "deepseek", key_tavily: "tavily", key_apollo: "apollo", key_google_places: "google_places",
+  ds_companies_house_people: "companies_house",
+};
 
 const text = { fontFamily: FONT_BODY };
 

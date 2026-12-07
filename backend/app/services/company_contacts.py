@@ -155,6 +155,9 @@ async def refresh_from_registry(db: AsyncSession, biz: BusinessRecord) -> bool:
     if not reg:
         return False
     sources = (await db.execute(select(DataSource).where(DataSource.kind == "api", DataSource.status == "active"))).scalars().all()
+    from app.services.company_check import with_own_register_key
+
+    sources = await with_own_register_key(list(sources))  # the company's own Companies House key, when it saved one
     failed = False
     asked = False
     for source in sources:

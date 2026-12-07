@@ -1038,12 +1038,34 @@ async def live_sources() -> List[Any]:
         cfg = s.config or {}
         if not (cfg.get("search_endpoint") and cfg.get("search_field_map")):
             continue
-        if s.auth_type not in ("none", "", None) and not s.api_key:
+        if s.auth_type not in ("none", "", None) and not s.api_key and s.id != CH_SOURCE:  # a company's own key may stand in for ours
             continue
         out.append(SimpleNamespace(id=s.id, name=s.name, kind=s.kind, base_url=s.base_url, auth_type=s.auth_type, api_key=s.api_key,
                                    config=dict(cfg), min_delay_ms=s.min_delay_ms or 0))
+    out = await with_own_register_key(out)
+    out = [s for s in out if s.auth_type in ("none", "", None) or s.api_key]
     out.sort(key=lambda s: (0 if "registration_number" in (s.config.get("search_field_map") or {}) else 1, s.id))
     return out
+
+
+CH_SOURCE = "ds_companies_house"
+
+
+async def own_register_key() -> str:
+    """The Companies House key this company saved itself (Data sources > directors and owners), or ""."""
+    from app.services.enrichment_service import own_key
+
+    return await own_key("companies house")
+
+
+async def with_own_register_key(sources: List[Any]) -> List[Any]:
+    """The company's own Companies House key, when it saved one, in place of ours. Our key is never changed: the Companies House
+    source comes back as a copy carrying the company's key."""
+    mine = await own_register_key()
+    if not mine:
+        return sources
+    keep = ("id", "name", "kind", "base_url", "auth_type", "config", "min_delay_ms")
+    return [SimpleNamespace(**{k: getattr(s, k, None) for k in keep}, api_key=mine) if s.id == CH_SOURCE else s for s in sources]
 
 
 def price_parts(rates: Dict[str, Dict[str, Any]], rows: int, with_contact: int, *, registry: bool, deep: bool, email: bool, web_rows: int = 0, phone_rows: int = 0, social_pages: int = 0, tps_numbers: int = 0) -> Dict[str, int]:

@@ -25,6 +25,8 @@ def identify_provider(provider_raw: str) -> str:
         return "apollo"
     if "google places" in s or "google_places" in s:
         return "google_places"
+    if "companies house" in s or "companies_house" in s:
+        return "companies_house"
     if "anthropic" in s or "claude" in s:
         return "anthropic"
     if "groq" in s:
@@ -264,6 +266,16 @@ async def _validate_google_places(client: httpx.AsyncClient, api_key: str, base_
     if res.status_code in (400, 401, 403):
         return {"valid": False, "error": "Google Places did not accept this key. Check that the Places API (New) is switched on for it."}
     return {"valid": False, "error": f"Google Places returned status {res.status_code}: {res.text[:150]}"}
+
+
+async def _validate_companies_house(client: httpx.AsyncClient, api_key: str, base_url: Optional[str], account_sid: Optional[str], model: Optional[str], provider: str) -> Dict[str, Any]:
+    """A REST API key from the Companies House developer hub (not a stream key): one company profile is read with it."""
+    res = await client.get("https://api.company-information.service.gov.uk/company/00000006", auth=(api_key, ""))
+    if res.status_code in (200, 404):
+        return {"valid": True, "provider": "Companies House", "details": "Authenticated successfully (directors and owners ready)."}
+    if res.status_code in (401, 403):
+        return {"valid": False, "error": "Companies House did not accept this key. Use a REST API key from the developer hub, not a stream key."}
+    return {"valid": False, "error": f"Companies House returned status {res.status_code}: {res.text[:150]}"}
 
 
 async def _validate_apollo(client: httpx.AsyncClient, api_key: str, base_url: Optional[str], account_sid: Optional[str], model: Optional[str], provider: str) -> Dict[str, Any]:
@@ -552,6 +564,7 @@ PROVIDER_HANDLERS = {
     "tavily": _validate_tavily,
     "apollo": _validate_apollo,
     "google_places": _validate_google_places,
+    "companies_house": _validate_companies_house,
     "openai": _validate_openai,
     "anthropic": _validate_anthropic,
     "groq": _validate_groq,

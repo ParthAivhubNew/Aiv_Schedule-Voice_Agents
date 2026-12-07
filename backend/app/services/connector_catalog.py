@@ -244,7 +244,21 @@ async def _uses_30d(db, org_id: str) -> Dict[str, int]:
 
 
 # -- the catalogue ----------------------------------------------------------------------------------------------------------------
-async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: bool, people: Optional[int] = None) -> List[Dict[str, Any]]:
+async def _own_ch(org_id: str) -> bool:
+    """Whether this company saved its own Companies House key."""
+    from app.core.tenancy import org_scope
+    from app.services.company_check import own_register_key
+
+    try:
+        with org_scope(org_id):
+            return bool(await own_register_key())
+    except Exception as err:
+        logger.warning(f"[connectors] own Companies House key unread for {org_id}: {err}")
+        return False
+
+
+async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: bool, people: Optional[int] = None,
+                     own_ch: bool = False) -> List[Dict[str, Any]]:
     from app.models.models import DataSource
 
     runs: Dict[str, List[Any]] = {}
@@ -285,7 +299,7 @@ async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: 
             e["runState"] = ds.run_state
         out.append(e)
         if ds.id == PEOPLE_PARENT:
-            out.append(_people_entry(ds, mine, people, staff))
+            out.append(_people_entry(ds, mine, people, staff, own_ch))
     return out
 
 
@@ -293,7 +307,7 @@ PEOPLE_PARENT = "ds_companies_house"
 PEOPLE_ID = "ds_companies_house_people"
 
 
-def _people_entry(ds: Any, runs: List[Any], people: Optional[int], staff: bool) -> Dict[str, Any]:
+def _people_entry(ds: Any, runs: List[Any], people: Optional[int], staff: bool, own: bool = False) -> Dict[str, Any]:
     """The Companies House API as its own card: the company register above is the bulk file; this one is the per-company download of directors
     and owners, read through the API a few hundred thousand companies at a time (data_sources.py, the "people" job). Its count is the companies
     whose people are loaded so far, which is why it is smaller than the register's."""
@@ -303,19 +317,25 @@ def _people_entry(ds: Any, runs: List[Any], people: Optional[int], staff: bool) 
     synced = max(done, default=None)
     paused = ds.run_state == "paused" and latest is not None
     failed = latest is not None and latest[1] in ("error", "stuck") and ds.run_state != "paused"
-    if ds.status == "disabled":
+    # Connected means a key is set: ours on the server (the "people" job and live look-ups use it) or the company's own.
+    key_source = "own" if own else ("platform" if ds.api_key else "none")
+    loaded = (" Downloaded so far: best-ranked companies first, still growing. A company not read yet is looked up when you open it."
+              if people else " A company's directors and owners are looked up when you open it.")
+    if own:
+        status, why = "connected", "Your own key. Your look-ups of directors and owners use it." + loaded
+    elif ds.status == "disabled":
         status, why = "off", "Switched off by Aivhub. The directors and owners already loaded stay searchable."
     elif paused:
         status, why = "paused", "The directors and owners already loaded are searchable. New downloads are paused."
     elif failed:
         status, why = "error", "The directors and owners already loaded are searchable. The last download didn't finish."
-    elif not people:
-        status, why = "not_connected", "Not loaded yet. Aivhub downloads each company's directors and owners from the register's API; they show here once in."
+    elif key_source == "none":
+        status, why = "not_connected", "No key yet. Add your own Companies House key below, or ask Aivhub to switch it on."
     else:
-        status, why = "connected", "Downloaded from the register's API, best-ranked companies first, and still growing. Companies not read yet show no people."
+        status, why = "connected", "Provided by Outreach." + loaded
     e = _entry(PEOPLE_ID, "Companies House (UK): directors and owners", "registers", status,
                "Each company's directors and owners, downloaded through the Companies House API. The count is companies read so far, out of every registered company.",
-               statusText=why, provides=["people"], logo="companies_house", records=people, lastSyncedAt=_iso(synced))
+               statusText=why, provides=["people"], logo="companies_house", records=people, lastSyncedAt=_iso(synced), keySource=key_source)
     if staff and latest is not None:
         e["lastError"] = (latest[2] if latest[1] in ("error", "stuck") else "") or ""
         e["runState"] = ds.run_state
@@ -373,10 +393,12 @@ async def _services(org_id: str, records: Dict[str, int], stats: Dict[str, Any],
         e["parts"] = parts
     out.append(e)
 
-    for pid, name, desc, kind, logo, pricing in (
-            ("telnyx_lookup", "Phone number check", "Checks a number is live and whether it's a mobile or a landline.", "phone", "phone", ""),
+    # The service behind each check is named to clients, with its logo (owner request 2026-12-07): Telnyx for the number check, Provero for TPS.
+    for pid, name, desc, kind, logo, pricing, via in (
+            ("telnyx_lookup", "Phone number check", "Checks a number is live and whether it's a mobile or a landline.", "phone", "telnyx", "",
+             {"id": "telnyx", "name": "Telnyx"}),
             ("provero_tps", "TPS & CTPS screening", "Checks numbers against the Telephone Preference Service and Corporate TPS registers before you call.",
-             "screening", "tps", "")):
+             "screening", "provero", "", {"id": "provero", "name": "Provero"})):
         p = registry.get(pid)
         if p is None:
             continue
@@ -389,6 +411,7 @@ async def _services(org_id: str, records: Dict[str, int], stats: Dict[str, Any],
                "no_credit": "It has used up its credit, so checks fail until Aivhub tops it up."}[status]
         out.append(_entry(pid, (f"{name} ({p.label()})" if staff else name), "services", status, desc, statusText=why, provides=[kind], logo=logo,
                           pricing=pricing, uses30d=uses.get(pid, 0) if pid == "telnyx_lookup" else None,  # TPS checks aren't in the cost ledger yet
+                          via=[via],
                           testable=has_key and allowed and (staff or not p.manifest.test_spends)))
 
     sites = (records.get("contacts_web") or 0) + (records.get("contacts_web_all") or 0) if records else None
@@ -472,7 +495,7 @@ async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
     uses = await _uses_30d(db, org_id)
     empty = await _empty_balances(db)
     items: List[Dict[str, Any]] = []
-    items += await _registers(db, records, leads, staff, stats.get("people"))
+    items += await _registers(db, records, leads, staff, stats.get("people"), own_ch=await _own_ch(org_id))
     items += _datasets(records, leads, staff)
     items += await _services(org_id, records, stats, uses, staff, empty)
     items += await _keys(org_id, uses, staff, empty)
