@@ -1,15 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CircleSlash, Clock, Copy, GitBranch, GripVertical, Play, Plus, Redo2, Send, Trash2, Undo2, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Play, Plus, Redo2, Trash2, Undo2, X, Zap } from "lucide-react";
 import { api } from "../api/apiClient";
 import { Spinner } from "../app/Loader";
 import { C, FONT_BODY } from "../tokens";
+import { Canvas, canvasCss, nodeTitle } from "./WorkflowCanvas";
+import { tidy } from "./workflowLayout";
 import { LIST_ACTIONS, LIST_EVENTS, PLUGIN_NAME, blankAction, blockAt, blockText, canMoveTo, childId, conditionText, insertAt, moveAt, moveTo, opLabel, problem, removeAt, setupIssues, simulate, updateAt } from "./workflowModel";
 
 // The builder is a canvas and an inspector. The canvas is the workflow as a column of steps with a + between them and the two paths of an if side by
 // side; choosing a step opens its fields on the right. Anyone can build a whole workflow from nothing here: every event, filter and step the server
 // knows is offered, and the test panel says in plain words what the workflow will do and what is still missing.
 
-export const editorCss = `
+export const editorCss = canvasCss + `
 .wb{display:grid;grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:auto 1fr;gap:14px 20px;align-items:start;width:100%;margin:0;font-family:${FONT_BODY};color:var(--ui-ink,#111827)}
 .wb-top{grid-column:1;grid-row:1;display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
 .wb-acts{grid-column:2;grid-row:1;display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
@@ -22,8 +24,6 @@ export const editorCss = `
 .wb-ib{all:unset;box-sizing:border-box;cursor:pointer;width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--ui-muted,#6B7280);border:1px solid var(--ui-line,#E3E6EB);background:var(--ui-surface,#fff)}
 .wb-ib:hover{background:var(--ui-hover,#F0F2F5);color:var(--ui-ink,#111827)}.wb-ib:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
 .wb-ib:disabled{opacity:.35;cursor:default}
-.wb-canvas{grid-column:1;grid-row:2;min-width:0;min-height:520px;overflow:auto;padding:28px 20px 72px;background-color:var(--ui-sunken,#F8F9FB);background-image:radial-gradient(var(--ui-line,#D5DBE3) 1.2px,transparent 1.2px);background-size:20px 20px;border:1px solid var(--ui-line,#E3E6EB);border-radius:14px;display:flex;flex-direction:column;align-items:center}
-.wb-insp{grid-column:2;grid-row:2;position:sticky;top:76px;max-height:calc(100vh - 100px);overflow:auto;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:14px;min-width:0}
 .wb-ih{padding:14px 18px;border-bottom:1px solid var(--ui-line,#E3E6EB);display:flex;align-items:center;justify-content:space-between;gap:8px}
 .wb-ih small{display:block;font-size:12px;font-weight:600;color:var(--ui-muted,#6B7280)}
 .wb-ih strong{font-size:14.5px;font-weight:600;overflow-wrap:anywhere}
@@ -39,41 +39,6 @@ export const editorCss = `
 .wb-msg{width:100%;border:1px solid var(--ui-line,#E3E6EB);background:var(--ui-surface,#fff);border-radius:8px;padding:9px 12px;min-height:84px;resize:vertical;font:14px/1.5 ${FONT_BODY};color:var(--ui-ink,#111827)}
 .wb-msg:focus{outline:2px solid var(--ui-accent,#3457D5);outline-offset:1px}
 .wb-warn{background:#FDE4E1;color:#B42318;padding:8px 10px;border-radius:8px;font-size:13px;font-weight:600}
-.wb-col{display:flex;flex-direction:column;align-items:center;width:100%;min-width:0}
-.wb-node{all:unset;box-sizing:border-box;width:min(310px,100%);background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;padding:12px 14px;box-shadow:0 1px 2px rgba(16,24,40,.05);cursor:pointer;display:flex;align-items:flex-start;gap:11px;transition:border-color .15s,box-shadow .15s}
-.wb-node:hover{border-color:var(--ui-line-strong,#CBD1D9)}
-.wb-node:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
-.wb-node[aria-current="true"]{border-color:var(--ui-accent,#3457D5);box-shadow:0 0 0 2px var(--ui-accent,#3457D5)}
-.wb-node[data-bad="true"]{border-color:var(--ui-bad,#B4390A)}
-.wb-node[data-bad="true"][aria-current="true"]{box-shadow:0 0 0 2px var(--ui-bad,#B4390A)}
-.wb-ni{width:32px;height:32px;border-radius:8px;background:var(--ui-accent-soft,#EEF2FE);color:var(--ui-accent,#3457D5);display:grid;place-items:center;flex:none}
-.wb-ni--t{background:#14262D;color:#8CF0D0}
-.wb-ni--l{background:#FEF3C7;color:#B45309}
-.wb-ni--s{background:var(--ui-hover,#F0F2F5);color:var(--ui-ink-2,#374151)}
-.wb-nb{flex:1;min-width:0}
-.wb-nt{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13.5px;font-weight:600}
-.wb-nbad{font-size:11px;font-weight:600;color:#B42318;background:#FDE4E1;padding:1px 7px;border-radius:99px;flex:none}
-.wb-ns{font-size:12.5px;color:var(--ui-muted,#6B7280);margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.wb-ins{display:flex;justify-content:center;align-items:center;height:40px;position:relative;width:100%}
-.wb-ins::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:1.5px;background:var(--ui-line-strong,#CBD1D9);transform:translateX(-50%)}
-.wb-ins>button{all:unset;box-sizing:border-box;cursor:pointer;position:relative;z-index:2;width:24px;height:24px;border-radius:50%;border:1.5px solid var(--ui-line-strong,#CBD1D9);background:var(--ui-surface,#fff);display:grid;place-items:center;color:var(--ui-ink-2,#374151)}
-.wb-ins>button:hover,.wb-ins>button[aria-expanded="true"]{border-color:var(--ui-accent,#3457D5);background:var(--ui-accent,#3457D5);color:#fff}
-.wb-ins>button:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
-.wb-menu{position:absolute;top:34px;left:50%;transform:translateX(-50%);z-index:6;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:12px;box-shadow:0 8px 24px rgba(16,24,40,.14);padding:6px;width:min(260px,86vw);display:grid;gap:1px}
-.wb-opt{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:8px;font-size:14px;font-weight:500}
-.wb-opt:hover,.wb-opt:focus-visible{background:var(--ui-hover,#F0F2F5)}
-.wb-opt small{display:block;color:var(--ui-muted,#6B7280);font-size:12px;font-weight:400}
-.wb-branch{display:flex;flex-direction:column;align-items:center;width:100%}
-.wb-line{width:1.5px;height:18px;background:var(--ui-line-strong,#CBD1D9)}
-.wb-lanes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;position:relative;padding:18px 0;width:100%}
-.wb-lanes::before,.wb-lanes::after{content:"";position:absolute;left:25%;right:25%;height:1.5px;background:var(--ui-line-strong,#CBD1D9)}
-.wb-lanes::before{top:0}.wb-lanes::after{bottom:0}
-.wb-lane{display:flex;flex-direction:column;align-items:center;position:relative;min-width:0;isolation:isolate}
-.wb-lane::before{content:"";position:absolute;left:50%;top:-18px;bottom:-18px;width:1.5px;background:var(--ui-line-strong,#CBD1D9);transform:translateX(-50%);z-index:-1}
-.wb-bl{font-size:12px;font-weight:700;padding:3px 10px;border-radius:99px;background:var(--ui-hover,#F0F2F5);color:var(--ui-ink-2,#374151)}
-.wb-bl--y{background:#DDF5EA;color:#0F7B55}
-.wb-none{font-size:12.5px;color:var(--ui-muted,#6B7280);background:var(--ui-surface,#fff);border:1px dashed var(--ui-line-strong,#CBD1D9);border-radius:8px;padding:8px 14px;margin-top:10px}
-.wb-note{font-size:12.5px;color:var(--ui-muted,#6B7280);text-align:center;max-width:300px}
 .wb-card{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:12px;padding:14px;display:grid;gap:10px}
 .wb-card h2{margin:0;font-size:13.5px;font-weight:700}
 .wb-tl{display:grid;border-left:2px solid var(--ui-line,#E3E6EB);margin-left:6px;padding-left:14px}
@@ -81,26 +46,7 @@ export const editorCss = `
 .wb-tl>div::before{content:"";position:absolute;left:-20px;top:11px;width:8px;height:8px;border-radius:50%;background:var(--ui-accent,#3457D5)}
 .wb-tl i{font-style:normal;color:var(--ui-muted,#6B7280);font-size:12px;display:block}
 .wb-result{background:var(--ui-accent-soft,#EEF2FE);border-radius:12px;padding:14px;display:grid;gap:8px}
-.wb-dn{width:min(354px,100%);display:flex;align-items:flex-start;gap:2px}.wb-dn>.wb-node{flex:1;width:auto;min-width:0}.wb-dn::after{content:"";width:22px;flex:none}
-.wb-node[data-dragging="true"]{opacity:.4}
-.wb-grip{flex:none;width:22px;height:40px;display:grid;place-items:center;cursor:grab;color:var(--ui-muted,#9AA1AD);border-radius:6px;touch-action:none}
-.wb-grip:hover{background:var(--ui-hover,#F0F2F5);color:var(--ui-ink,#111827)}.wb-grip:active{cursor:grabbing}
-.wb-ins[data-drop="ok"]{height:52px}
-.wb-ins[data-drop="ok"]::after{content:"Drop here";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;font-size:12px;font-weight:600;color:var(--ui-accent,#3457D5);background:var(--ui-accent-soft,#EEF2FE);border:1.5px dashed var(--ui-accent,#3457D5);border-radius:8px;padding:4px 14px;white-space:nowrap}
-.wb-ins[data-drop="ok"]>button{visibility:hidden}
-.wb-ins[data-drop="over"]::after{background:var(--ui-accent,#3457D5);color:#fff;border-style:solid}
 .wb-hint{font-size:13px;color:var(--ui-muted,#6B7280)}
-.wb-node[data-sim="active"]{border-color:var(--ui-accent,#3457D5);box-shadow:0 0 0 3px var(--ui-accent-soft,#DCE4FC)}
-.wb-node[data-sim="passed"]{border-color:#0F7B55}
-.wb-node[data-sim="failed"]{border-color:var(--ui-bad,#B4390A)}
-.wb-node[data-sim="skipped"]{opacity:.5;border-style:dashed}
-.wb-node[data-sim="idle"]{opacity:.65}
-.wb-sim{font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;flex:none;background:var(--ui-hover,#F0F2F5);color:var(--ui-ink-2,#374151);white-space:nowrap}
-.wb-sim--active{background:var(--ui-accent-soft,#EEF2FE);color:var(--ui-accent,#3457D5)}
-.wb-sim--passed{background:#DDF5EA;color:#0F7B55}
-.wb-sim--failed{background:#FDE4E1;color:#B42318}
-.wb-banner{position:sticky;top:0;z-index:4;align-self:stretch;margin:-10px 0 14px;padding:9px 12px;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13px;box-shadow:0 2px 8px rgba(16,24,40,.06)}
-.wb-banner div{min-width:0}.wb-banner strong{display:block}.wb-banner span{display:block;color:var(--ui-muted,#6B7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-day{font-size:12px;font-weight:700;color:var(--ui-muted,#6B7280);margin:6px 0 4px}
 .wb-log{all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer;padding:9px 11px;border:1px solid var(--ui-line,#E3E6EB);border-radius:9px;background:var(--ui-surface,#fff);font-size:13px;line-height:1.4;margin-bottom:6px;overflow-wrap:anywhere}
 .wb-log:hover{border-color:var(--ui-line-strong,#CBD1D9)}.wb-log:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
@@ -111,12 +57,10 @@ export const editorCss = `
 @media (max-width:1000px){
   .wb{grid-template-columns:minmax(0,1fr);grid-template-rows:none}
   .wb-top,.wb-canvas,.wb-insp,.wb-acts{grid-column:1;grid-row:auto}
-  .wb-insp{position:static;max-height:none}
   .wb-acts{position:sticky;bottom:0;z-index:5;margin:0 -12px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--ui-surface,#fff);border-top:1px solid var(--ui-line,#E3E6EB);box-shadow:0 -4px 12px rgba(16,24,40,.06);justify-content:flex-start}
   .wb-acts .ui-btn--primary{flex:1 1 auto}
-  .wb-canvas{min-height:360px;padding:20px 12px 56px}
 }
-@media (max-width:640px){.wb-lanes{grid-template-columns:minmax(0,1fr);gap:30px}.wb-lanes::before,.wb-lanes::after{display:none}.wb-ib{width:40px;height:40px}}
+@media (max-width:640px){.wb-ib{width:40px;height:40px}}
 @media (prefers-reduced-motion:reduce){.wb *{transition:none!important}}
 `;
 
@@ -133,35 +77,7 @@ function Field({ label, hint, children }) {
 const newBlock = (type) => (type === "wait" ? { type: "wait", hours: 24 } : type === "stop" ? { type: "stop" }
   : type === "if" ? { type: "if", cond: { field: "stage", op: "is", value: "new" }, then: [blankAction()], else: [] } : blankAction());
 
-const ADD = [
-  ["action", "Do something", "Move a lead, add a note, send an email, plan a follow-up", Send],
-  ["wait", "Wait a while", "Pause for hours or days, then carry on", Clock],
-  ["if", "If / else", "Do different things depending on the company", GitBranch],
-  ["stop", "Stop here", "Ends the whole workflow for this company", CircleSlash],
-];
-const ICON = { action: Send, wait: Clock, if: GitBranch, stop: CircleSlash };
-const ICON_CLASS = { action: "", wait: " wb-ni--l", if: " wb-ni--l", stop: " wb-ni--s" };
 const ACTIONS_WITH_TEXT = (a) => !["set_stage", "add_to_list", "webhook", "add_dnc", ...LIST_ACTIONS].includes(a);
-
-function nodeTitle(b, meta) {
-  if (b.type === "wait") return "Wait";
-  if (b.type === "stop") return "Stop here";
-  if (b.type === "if") return "If / else";
-  return meta.actions[b.action] || b.action;
-}
-
-function nodeSummary(b, meta) {
-  if (b.type === "wait") return `${blockText(b, meta).replace(/^Wait /, "")}, then carry on`;
-  if (b.type === "stop") return "Ends the whole workflow for this company.";
-  if (b.type === "if") return conditionText(b.cond, meta);
-  const v = String(b.value || "").trim();
-  if (b.action === "set_stage") return v ? `to ${v.replace(/_/g, " ")}` : "Choose a stage";
-  if (b.action === "add_dnc") return "Stops every app from contacting them again.";
-  if (LIST_ACTIONS.includes(b.action)) return v || "The list behind the event";
-  if (b.action === "follow_up") return `in ${b.days ?? 1} ${(b.days ?? 1) === 1 ? "day" : "days"}${v ? `: ${v}` : ""}`;
-  if (b.action === "send_email") return b.subject || v || "Not filled in yet";
-  return v || "Not filled in yet";
-}
 
 // What a person picks for one filter or if: the thing to check, how to compare, and the value.
 function ConditionFields({ cond, onChange, meta, label }) {
@@ -233,88 +149,6 @@ function StepFields({ block, onChange, meta }) {
   );
 }
 
-// The + between two steps (and before the first): opens the list of things that can go there.
-function Gap({ at, onPick, depth, drop, last }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef(null);
-  useEffect(() => {
-    if (!open) return undefined;
-    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
-    const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); } };
-    document.addEventListener("mousedown", away); document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
-  }, [open]);
-  return (
-    <div className="wb-ins" ref={box} data-drop={drop?.state}
-      onDragOver={drop?.state ? (e) => { e.preventDefault(); drop.over(true); } : undefined}
-      onDragLeave={drop?.state ? () => drop.over(false) : undefined}
-      onDrop={drop?.state ? (e) => { e.preventDefault(); drop.over(false); drop.drop(); } : undefined}>
-      <button type="button" aria-label="Add a step here" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)}><Plus size={14} /></button>
-      {open ? (
-        <div className="wb-menu" role="menu">
-          {ADD.filter(([k]) => (k !== "if" || depth < 2) && (k !== "stop" || last)).map(([k, label, hint, Ico]) => (
-            <button key={k} type="button" role="menuitem" className="wb-opt" onClick={() => { setOpen(false); onPick(k, at); }}>
-              <Ico size={15} aria-hidden="true" /><span>{label}<small>{hint}</small></span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-// One list of steps ("" is the top list, "2/then" the yes path of step 2), drawn as nodes with a + before, between and after them.
-function Flow({ blocks, container, ctx }) {
-  const gap = (at) => {
-    const ok = ctx.drag && canMoveTo(ctx.blocks, ctx.drag, container, at);
-    return { state: !ok ? undefined : ctx.over === `${container}#${at}` ? "over" : "ok", over: (on) => ctx.setOver(on ? `${container}#${at}` : ""), drop: () => ctx.dropAt(container, at) };
-  };
-  const depth = container ? container.split("/").filter((s) => s === "then" || s === "else").length : 0;
-  return (
-    <div className="wb-col">
-      <Gap at={0} depth={depth} last={!blocks.length} drop={gap(0)} onPick={(kind, i) => ctx.insert(container, kind, i)} />
-      {blocks.map((b, i) => {
-        const id = childId(container, i);
-        const Icon = ICON[b.type] || Send;
-        const bad = ctx.issues.get(id);
-        const sim = ctx.sim(id);
-        return (
-          <React.Fragment key={i}>
-            <div className="wb-dn" onDragOver={(e) => { if (ctx.drag) e.preventDefault(); }}>
-            <span className="wb-grip" draggable role="img" aria-label="Drag to move this step" title="Drag to move this step"
-              onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); const card = e.currentTarget.parentElement; e.dataTransfer.setDragImage(card, 24, 20); ctx.setDrag(id); }}
-              onDragEnd={() => { ctx.setDrag(""); ctx.setOver(""); }}><GripVertical size={16} aria-hidden="true" /></span>
-            <button type="button" className="wb-node" data-dragging={ctx.drag === id ? "true" : undefined} data-bad={bad ? "true" : undefined} data-sim={sim?.state} aria-current={ctx.sel === id ? "true" : undefined} onClick={() => ctx.select(id)}>
-              <span className={`wb-ni${ICON_CLASS[b.type] ?? ""}`} aria-hidden="true"><Icon size={16} /></span>
-              <span className="wb-nb">
-                <span className="wb-nt"><span>{nodeTitle(b, ctx.meta)}</span>{sim?.badge ? <span className={`wb-sim wb-sim--${sim.state}`}>{sim.badge}</span> : bad ? <span className="wb-nbad">Needs setup</span> : null}</span>
-                <span className="wb-ns" style={{ display: "-webkit-box" }}>{nodeSummary(b, ctx.meta)}</span>
-              </span>
-            </button>
-            </div>
-            {b.type === "if" ? (
-              <div className="wb-branch">
-                <div className="wb-line" />
-                <div className="wb-lanes">
-                  {[["then", "Yes", "wb-bl wb-bl--y"], ["else", "Otherwise", "wb-bl"]].map(([k, label, cls]) => (
-                    <div key={k} className="wb-lane">
-                      <span className={cls} style={{ marginBottom: 10 }}>{label}</span>
-                      {!(b[k] || []).length ? <div className="wb-none">Does nothing</div> : null}
-                      <Flow blocks={b[k] || []} container={`${id}/${k}`} ctx={ctx} />
-                    </div>
-                  ))}
-                </div>
-                <div className="wb-line" />
-              </div>
-            ) : null}
-            {b.type === "stop" && i + 1 === blocks.length ? null : <Gap at={i + 1} depth={depth} last={i + 1 === blocks.length} drop={gap(i + 1)} onPick={(kind, at) => ctx.insert(container, kind, at)} />}
-          </React.Fragment>
-        );
-      })}
-    </div>
-  );
-}
-
 // What the workflow will do, in order, with the day each step lands on (waits move the day on).
 function timeline(blocks, meta, day, out) {
   for (const b of blocks) {
@@ -336,8 +170,6 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   const [people, setPeople] = useState([]);
   const [leadId, setLeadId] = useState("sample_1");
   const [samples, setSamples] = useState([]);
-  const [drag, setDrag] = useState(""); // the step being dragged, by id
-  const [over, setOver] = useState(""); // the drop point it is over
   const [sel, setSel] = useState("trigger");
   const [panel, setPanel] = useState("edit"); // edit | test
   const [past, setPast] = useState([]);
@@ -425,13 +257,14 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   const lim = w.limits;
   const steps = [];
   timeline(w.do, meta, 0, steps);
-  const dropAt = (cont, at) => {
-    const from = drag;
-    setDrag(""); setOver("");
-    const r = moveTo(w.do, from, cont, at);
-    if (r.blocks !== w.do) { change((x) => ({ ...x, do: r.blocks })); setSel(r.id); setPanel("edit"); }
+  // Dragging a card somewhere just remembers where it was put. Dropping it on a "+" runs it at that point instead, and it takes its tidy place again.
+  const placeCard = (id, pos) => change((x) => (id === "trigger" ? { ...x, trigger_pos: pos } : { ...x, do: updateAt(x.do, id, (b) => ({ ...b, pos })) }));
+  const reorder = (id, cont, at) => {
+    const r = moveTo(w.do, id, cont, at);
+    if (r.blocks === w.do) return;
+    change((x) => ({ ...x, do: updateAt(r.blocks, r.id, (b) => { const { pos, ...rest } = b; return rest; }) }));
+    setSel(r.id); setPanel("edit");
   };
-  const ctx = { meta, sel, select, insert, issues: issueMap, sim, blocks: w.do, drag, setDrag, over, setOver, dropAt };
   const TriggerIcon = Zap;
 
   const inspector = panel === "test" ? (
@@ -549,25 +382,15 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
         <input className="wb-name" aria-label="Workflow name" value={w.name} maxLength={80} placeholder={info?.label ? `Name this workflow (${info.label})` : "Name this workflow"} onChange={(e) => set({ name: e.target.value })} />
         {todo ? <button type="button" className="wb-state wb-state--todo" onClick={firstIssue}>{todo} to finish</button> : <span className="wb-state wb-state--ok">Ready</span>}
       </div>
-      <div className="wb-canvas" role="region" aria-label="The steps of this workflow">
-        {trial && trial.entries[cursor] ? (
+      <Canvas w={w} meta={meta} sel={sel} selected={panel === "edit"} issues={issueMap} sim={sim}
+        trigger={{ icon: <TriggerIcon size={16} />, title: info?.label || "Choose what starts it", summary: info ? `${info.hint.replace(/^when /i, "When ")}${w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}${(w.conditions || []).length ? ` · ${(w.conditions || []).length} ${(w.conditions || []).length === 1 ? "filter" : "filters"}` : ""}` : "Not chosen yet" }}
+        banner={trial && trial.entries[cursor] ? (
           <div className="wb-banner" role="status" aria-live="polite">
             <div><strong>{trial.lead.name} · Day {trial.entries[cursor].day} ({cursor + 1}/{trial.entries.length})</strong><span>{trial.entries[cursor].label}: {trial.entries[cursor].result}</span></div>
             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={clearTrial}>Clear</button>
           </div>
         ) : null}
-        <div className="wb-col">
-          <button type="button" className="wb-node" data-bad={issueMap.get("trigger") ? "true" : undefined} data-sim={sim("trigger")?.state} aria-current={sel === "trigger" && panel === "edit" ? "true" : undefined} onClick={() => select("trigger")}>
-            <span className="wb-ni wb-ni--t" aria-hidden="true"><TriggerIcon size={16} /></span>
-            <span className="wb-nb">
-              <span className="wb-nt"><span>{info?.label || "Choose what starts it"}</span>{sim("trigger")?.badge ? <span className={`wb-sim wb-sim--${sim("trigger").state}`}>{sim("trigger").badge}</span> : issueMap.get("trigger") ? <span className="wb-nbad">Needs setup</span> : null}</span>
-              <span className="wb-ns" style={{ display: "-webkit-box" }}>{info ? `${info.hint.replace(/^when /i, "When ")}${w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}` : "Not chosen yet"}{(w.conditions || []).length ? ` · ${(w.conditions || []).length} ${(w.conditions || []).length === 1 ? "filter" : "filters"}` : ""}</span>
-            </span>
-          </button>
-          <Flow blocks={w.do} container="" ctx={ctx} />
-          {!w.do.length ? <span className="wb-note">Nothing happens yet. Press + to add the first step.</span> : null}
-        </div>
-      </div>
+        onSelect={select} onInsert={insert} onMove={placeCard} onReorder={reorder} onTidy={() => change((x) => tidy(x))} />
       <aside className="wb-insp" aria-label="Details">
         {error ? <div role="alert" className="wb-warn" style={{ margin: 12 }}>{error}</div> : null}
         {inspector}

@@ -109,6 +109,17 @@ def clean_condition(raw: Any) -> Optional[Dict[str, str]]:
     return {"field": field, "op": op, "value": value}
 
 
+def _clean_pos(raw: Any) -> Optional[Dict[str, int]]:
+    """Where a card was dragged to on the builder canvas (display only; it never changes what runs). None when it is not a place."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        x, y = int(raw.get("x")), int(raw.get("y"))
+    except (TypeError, ValueError):
+        return None
+    return {"x": min(max(x, 0), 20000), "y": min(max(y, 0), 20000)}
+
+
 def _clean_blocks(raw: Any, depth: int, count: List[int], trusted: frozenset = frozenset()) -> Optional[List[Dict[str, Any]]]:
     """The flow in the shape the engine runs, or None when a block is not valid. Old rules (a plain list of actions) read as the same flow."""
     out: List[Dict[str, Any]] = []
@@ -162,6 +173,9 @@ def _clean_blocks(raw: Any, depth: int, count: List[int], trusted: frozenset = f
             out.append(step)
         else:
             return None
+        pos = _clean_pos(b.get("pos"))
+        if pos and out:
+            out[-1]["pos"] = pos
     return out
 
 
@@ -220,9 +234,13 @@ def clean_workflow(raw: Dict[str, Any], trusted: frozenset = frozenset()) -> Opt
         days = min(max(int(lim.get("days") or 7), 1), 365)
     except (TypeError, ValueError):
         return None
-    return {"id": _clean_id(raw.get("id")), "name": str(raw.get("name") or "").strip()[:80] or "Untitled workflow",
-            "enabled": bool(raw.get("enabled", True)), "event": event, "when": {"outcome": outcome} if outcome else {}, "conditions": conditions,
-            "do": flow, "limits": {"reenroll": reenroll, "days": days, "per_day": per_day}}
+    cleaned = {"id": _clean_id(raw.get("id")), "name": str(raw.get("name") or "").strip()[:80] or "Untitled workflow",
+               "enabled": bool(raw.get("enabled", True)), "event": event, "when": {"outcome": outcome} if outcome else {}, "conditions": conditions,
+               "do": flow, "limits": {"reenroll": reenroll, "days": days, "per_day": per_day}}
+    trigger_pos = _clean_pos(raw.get("trigger_pos"))
+    if trigger_pos:
+        cleaned["trigger_pos"] = trigger_pos
+    return cleaned
 
 
 def _mask_url(url: str) -> str:

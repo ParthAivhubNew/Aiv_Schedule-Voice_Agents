@@ -291,6 +291,14 @@ async def test_trying_a_workflow_with_no_saved_company_uses_a_sample_and_saves_n
     assert await _runs(db, org) == []
 
 
+def test_where_a_card_was_dragged_to_is_kept_as_display_only_and_junk_is_dropped():
+    rule = _rule(trigger_pos={"x": 12, "y": 30}, do=[{"type": "action", "action": "set_stage", "value": "won", "pos": {"x": 340.6, "y": -9}},
+                                                    {"type": "wait", "hours": 24, "pos": "bad"}])
+    w = W.clean_workflow(rule)
+    assert w["trigger_pos"] == {"x": 12, "y": 30}
+    assert w["do"][0]["pos"] == {"x": 340, "y": 0} and "pos" not in w["do"][1]
+
+
 # ── The page's data, and who can see it ─────────────────────────────────────
 async def test_the_page_gets_every_event_action_filter_and_template_and_each_workflows_numbers(db):
     org = "org_wf11"
