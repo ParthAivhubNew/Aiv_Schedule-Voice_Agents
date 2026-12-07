@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blankAction, blankWorkflow, blockAt, chipText, insertAt, moveAt, problem, quoteLine, removeAt, setupIssues, summary, updateAt, whereItIs } from "./workflowModel";
+import { blankAction, blankWorkflow, blockAt, canMoveTo, chipText, moveTo, insertAt, moveAt, problem, quoteLine, removeAt, setupIssues, simulate, summary, updateAt, whereItIs } from "./workflowModel";
 
 const meta = {
   event_info: { "call.completed": { label: "A call finished", hint: "When a call ends", lead: true, outcomes: ["no_answer"] }, "post.published": { label: "A post went live", hint: "When a post goes live", lead: false, outcomes: [] } },
@@ -99,5 +99,84 @@ describe("builder paths", () => {
     expect(setupIssues(ok({ do: f }), meta).map(([id]) => id)).toEqual(["0", "1/then/0", "2"]);
     expect(setupIssues(ok({ do: [{ type: "if", cond: { field: "stage", op: "is", value: "" }, then: [], else: [] }] }), meta)[0]).toEqual(["0", "Finish the if."]);
     expect(setupIssues(ok(), meta)).toEqual([]);
+  });
+});
+
+describe("simulate", () => {
+  const L = (label, result, ok = true) => ({ label, result, ok });
+  const flow = { conditions: [], do: [
+    { type: "action", action: "follow_up", value: "x", days: 2 },
+    { type: "wait", hours: 48 },
+    { type: "if", cond: { field: "stage", op: "is", value: "new" }, then: [{ type: "action", action: "notify", value: "n" }], else: [{ type: "stop" }] },
+    { type: "action", action: "add_note", value: "z" },
+  ] };
+
+  it("matches each line to its step, moves the day on at a wait, and dims the path not taken", () => {
+    const r = simulate(flow, [L("Plan", "would plan"), L("Wait", "would wait 48 hours"), L("If Stage is new", "yes"), L("Notify", "would send"), L("Note", "would add a note")]);
+    expect(r.entries.map((e) => [e.id, e.day])).toEqual([["0", 0], ["1", 2], ["2", 2], ["2/then/0", 2], ["3", 2]]);
+    expect(r.skipped).toEqual(["2/else/0"]);
+  });
+
+  it("stops at a stop: nothing after it ran", () => {
+    const r = simulate(flow, [L("Plan", "a"), L("Wait", "b"), L("If Stage is new", "no"), L("Stop", "ended")]);
+    expect(r.entries.map((e) => e.id)).toEqual(["0", "1", "2", "2/else/0"]);
+    expect(r.skipped).toEqual(["2/then/0", "3"]);
+  });
+
+  it("a filter that fails means no step ran", () => {
+    const w = { ...flow, conditions: [{ field: "stage", op: "is", value: "won" }] };
+    const r = simulate(w, [L("Only if Stage is won", "no, so it would not run")]);
+    expect(r.entries).toHaveLength(1);
+    expect(r.ended).toBe(true);
+    expect(r.skipped).toEqual(["0", "1", "2", "2/then/0", "2/else/0", "3"]);
+  });
+});
+
+describe("moveTo", () => {
+  const a = (n) => ({ type: "action", action: "add_note", value: n });
+  const iff = (then, other = []) => ({ type: "if", cond: { field: "stage", op: "is", value: "new" }, then, else: other });
+  const names = (l) => l.map((b) => b.value || b.type);
+
+  it("moves a step down and up in its own list", () => {
+    const f = [a("a"), a("b"), a("c")];
+    expect(names(moveTo(f, "0", "", 3).blocks)).toEqual(["b", "c", "a"]);
+    expect(moveTo(f, "0", "", 3).id).toBe("2");
+    expect(names(moveTo(f, "2", "", 0).blocks)).toEqual(["c", "a", "b"]);
+  });
+
+  it("does nothing when dropped where it already is", () => {
+    const f = [a("a"), a("b")];
+    expect(canMoveTo(f, "0", "", 0)).toBe(false);
+    expect(canMoveTo(f, "0", "", 1)).toBe(false);
+    expect(moveTo(f, "0", "", 1).blocks).toBe(f);
+  });
+
+  it("moves a step into a path of an if and out again", () => {
+    const f = [a("a"), iff([a("x")]), a("c")];
+    const into = moveTo(f, "0", "0/then", 0);
+    expect(into.blocks).toBeDefined();
+    const r = moveTo(f, "0", "1/then", 1);
+    expect(names(r.blocks[0].then)).toEqual(["x", "a"]);
+    expect(r.id).toBe("0/then/1");
+    const out = moveTo(f, "1/then/0", "", 0);
+    expect(names(out.blocks)).toEqual(["x", "a", "if", "c"]);
+  });
+
+  it("will not drop an if into itself, or nest ifs past two levels", () => {
+    const f = [iff([a("x")]), a("y")];
+    expect(canMoveTo(f, "0", "0/then", 0)).toBe(false);
+    const deep = [iff([iff([a("x")])]), iff([a("z")])];
+    expect(canMoveTo(deep, "1", "0/then/0/then", 0)).toBe(false);
+    expect(canMoveTo(deep, "1", "0/then", 0)).toBe(true);
+  });
+
+  it("keeps a stop last: nothing after it, and it only goes at the end", () => {
+    const f = [a("a"), { type: "stop" }, a("b")];
+    expect(canMoveTo([a("a"), a("b"), { type: "stop" }], "0", "", 3)).toBe(false); // already last-but-one: moving a past the stop
+    expect(canMoveTo([a("a"), { type: "stop" }], "0", "", 2)).toBe(false);
+    expect(canMoveTo([a("a"), a("b"), { type: "stop" }], "2", "", 0)).toBe(false);
+    expect(canMoveTo([a("a"), a("b"), { type: "stop" }], "0", "", 2)).toBe(true);
+    expect(canMoveTo([a("a"), iff([a("x")])], "1", "", 1)).toBe(false);
+    expect(f).toHaveLength(3);
   });
 });

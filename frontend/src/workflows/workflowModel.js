@@ -124,6 +124,45 @@ export function moveAt(blocks, id, dir) {
   return moved ? { blocks: next, id: childId(c, i + dir) } : { blocks, id };
 }
 
+// How many levels of if a step holds, itself included (a plain step is 0). The server allows two levels of if inside if.
+const ifLevels = (b) => (b.type === "if" ? 1 + Math.max(0, ...(b.then || []).map(ifLevels), ...(b.else || []).map(ifLevels)) : 0);
+const levelOf = (container) => container.split("/").filter((s) => s === "then" || s === "else").length;
+
+// Whether the step `id` may be dropped at position `index` of `container` (see childId for what a container is).
+export function canMoveTo(blocks, id, container, index) {
+  const b = blockAt(blocks, id);
+  if (!b) return false;
+  if (container === id || container.startsWith(`${id}/`)) return false; // not into itself
+  const [from, i] = cut(id);
+  if (from === container && (index === i || index === i + 1)) return false; // already there
+  // A stop ends the whole workflow, so nothing may sit after one in its list, and a stop only goes last.
+  const rest = (container ? blockAt(blocks, container.slice(0, container.lastIndexOf("/")))?.[container.slice(container.lastIndexOf("/") + 1)] : blocks) || [];
+  const list = from === container ? rest.filter((_, k) => k !== i) : rest;
+  const at = from === container && index > i ? index - 1 : index;
+  const firstStop = list.findIndex((x) => x.type === "stop");
+  if (firstStop >= 0 && at > firstStop) return false;
+  if (b.type === "stop" && at < list.length) return false;
+  return levelOf(container) + ifLevels(b) <= 2;
+}
+
+// Moves a step to a position in any list: up, down, or into another path. Returns the new tree and the step's new id (the same tree when it may not go there).
+export function moveTo(blocks, id, container, index) {
+  if (!canMoveTo(blocks, id, container, index)) return { blocks, id };
+  const b = blockAt(blocks, id);
+  const [from, i] = cut(id);
+  // Taking the step out shifts what comes after it; a drop point after it in the same list, or under a later step, has to follow.
+  const fix = (cid) => {
+    const parts = cid.split("/");
+    const fromParts = from ? from.split("/") : [];
+    if (parts.length > fromParts.length && fromParts.every((x, k) => parts[k] === x) && Number(parts[fromParts.length]) > i) parts[fromParts.length] = String(Number(parts[fromParts.length]) - 1);
+    return parts.join("/");
+  };
+  const target = fix(container);
+  const at = from === container && index > i ? index - 1 : index;
+  const next = insertAt(removeAt(blocks, id), target, at, b);
+  return { blocks: next, id: childId(target, at) };
+}
+
 // Every step that still needs something filled in, as [id, reason]. The builder marks each of these on the canvas.
 export function setupIssues(w, meta) {
   const out = [];
@@ -143,6 +182,55 @@ export function setupIssues(w, meta) {
   walk(w.do || [], "");
   if ((w.conditions || []).some((c) => !String(c.value || "").trim())) out.unshift(["trigger", "Finish the filter, or remove it."]);
   return out;
+}
+
+// Lines the server wrote for a dry run, matched to the steps that wrote them. The server writes one line per filter, then one per step it reached
+// (an if writes yes or no and carries on down that path; a stop ends the run). Returns, in order: {id, label, result, day, kind} for each line,
+// plus `skipped`, the ids of steps on a path that was not taken or that came after a stop.
+export function simulate(w, log) {
+  const lines = [...(log || [])];
+  const out = [];
+  const skipped = [];
+  let day = 0;
+  let at = 0;
+  const next = () => lines[at++];
+  for (let i = 0; i < (w.conditions || []).length; i += 1) {
+    const l = next();
+    if (!l) break;
+    out.push({ id: "trigger", label: l.label, result: l.result, day, kind: "filter", ok: l.result === "yes" });
+    if (l.result !== "yes") { markAll(w.do, "", skipped); return { entries: out, skipped, ended: true }; }
+  }
+  const walk = (blocks, container, live) => {
+    for (let i = 0; i < blocks.length; i += 1) {
+      const id = childId(container, i);
+      const b = blocks[i];
+      if (!live) { skipped.push(id); if (b.type === "if") { walk(b.then || [], `${id}/then`, false); walk(b.else || [], `${id}/else`, false); } continue; }
+      const l = next();
+      if (!l) { skipped.push(id); live = false; continue; }
+      if (b.type === "wait") { day += Math.round((Number(b.hours) || 0) / 24); out.push({ id, label: l.label, result: l.result, day, kind: "wait", ok: l.ok !== false }); continue; }
+      if (b.type === "stop") { out.push({ id, label: l.label, result: l.result, day, kind: "stop", ok: true }); live = false; continue; }
+      if (b.type === "if") {
+        const yes = l.result === "yes";
+        out.push({ id, label: l.label, result: yes ? "Yes, so it takes the first path" : "No, so it takes the other path", day, kind: "if", ok: true, branch: yes ? "then" : "else" });
+        const stopped = walk(yes ? b.then || [] : b.else || [], `${id}/${yes ? "then" : "else"}`, true);
+        walk(yes ? b.else || [] : b.then || [], `${id}/${yes ? "else" : "then"}`, false);
+        if (stopped) live = false;
+        continue;
+      }
+      out.push({ id, label: l.label, result: l.result, day, kind: "action", ok: l.ok !== false });
+    }
+    return !live;
+  };
+  walk(w.do || [], "", true);
+  return { entries: out, skipped, ended: false };
+}
+
+function markAll(blocks, container, skipped) {
+  blocks.forEach((b, i) => {
+    const id = childId(container, i);
+    skipped.push(id);
+    if (b.type === "if") { markAll(b.then || [], `${id}/then`, skipped); markAll(b.else || [], `${id}/else`, skipped); }
+  });
 }
 
 export const when = (iso) => {

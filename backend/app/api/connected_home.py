@@ -604,13 +604,26 @@ async def test_workflow(body: WorkflowTestIn, db: AsyncSession = Depends(get_db)
     """Try a workflow on one of your companies: says what each block would do. Nothing is changed or sent."""
     from app.core.tenancy import current_org
 
-    lead = await db.get(LeadAccount, body.lead_id) if body.lead_id else (await db.execute(select(LeadAccount).order_by(LeadAccount.created_at.desc()).limit(1))).scalars().first()
+    sample = body.lead_id.startswith("sample_")
+    if sample:
+        lead = W.sample_company(body.lead_id)
+    else:
+        lead = await db.get(LeadAccount, body.lead_id) if body.lead_id else (await db.execute(select(LeadAccount).order_by(LeadAccount.created_at.desc()).limit(1))).scalars().first()
     if lead is None:
-        raise HTTPException(status_code=400, detail="Save a company first, then try the workflow on it.")
+        # Nothing saved (or that company is gone): walk the first made-up company through instead. It is never added to the database.
+        sample, lead = True, W.sample_company("sample_1")
     try:
-        return {"lead": {"id": lead.id, "name": lead.name}, "log": await W.test_run(db, current_org(), body.workflow, lead)}
+        return {"lead": {"id": lead.id, "name": lead.name, "stage": lead.stage or "new"}, "sample": sample, "log": await W.test_run(db, current_org(), body.workflow, lead)}
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.get("/together/workflows/test-companies", dependencies=[Depends(need_any_plan)])
+async def test_companies(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """The latest saved companies, to pick one to try a workflow on."""
+    rows = (await db.execute(select(LeadAccount).order_by(LeadAccount.created_at.desc()).limit(8))).scalars().all()
+    return {"companies": [{"id": r.id, "name": r.name, "stage": r.stage or "new"} for r in rows],
+            "samples": [{"id": k, "name": v["name"], "stage": v["stage"]} for k, v in W.SAMPLE_COMPANIES.items()]}
 
 
 # ── Meetings that did not happen (LC-6, VC-3) ───────────────────────────────

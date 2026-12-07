@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CircleSlash, Clock, Copy, GitBranch, Play, Plus, Redo2, Send, Trash2, Undo2, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, CircleSlash, Clock, Copy, GitBranch, GripVertical, Play, Plus, Redo2, Send, Trash2, Undo2, X, Zap } from "lucide-react";
 import { api } from "../api/apiClient";
 import { Spinner } from "../app/Loader";
 import { C, FONT_BODY } from "../tokens";
-import { LIST_ACTIONS, LIST_EVENTS, PLUGIN_NAME, blankAction, blockAt, blockText, childId, conditionText, insertAt, moveAt, opLabel, problem, removeAt, setupIssues, updateAt } from "./workflowModel";
+import { LIST_ACTIONS, LIST_EVENTS, PLUGIN_NAME, blankAction, blockAt, blockText, canMoveTo, childId, conditionText, insertAt, moveAt, moveTo, opLabel, problem, removeAt, setupIssues, simulate, updateAt } from "./workflowModel";
 
 // The builder is a canvas and an inspector. The canvas is the workflow as a column of steps with a + between them and the two paths of an if side by
 // side; choosing a step opens its fields on the right. Anyone can build a whole workflow from nothing here: every event, filter and step the server
@@ -81,7 +81,33 @@ export const editorCss = `
 .wb-tl>div::before{content:"";position:absolute;left:-20px;top:11px;width:8px;height:8px;border-radius:50%;background:var(--ui-accent,#3457D5)}
 .wb-tl i{font-style:normal;color:var(--ui-muted,#6B7280);font-size:12px;display:block}
 .wb-result{background:var(--ui-accent-soft,#EEF2FE);border-radius:12px;padding:14px;display:grid;gap:8px}
+.wb-dn{width:min(310px,100%);cursor:grab}.wb-dn>.wb-node{width:100%}
+.wb-node[data-dragging="true"]{opacity:.4}
+.wb-grip{color:var(--ui-line-strong,#CBD1D9);flex:none;margin:7px -6px 0 -8px}
+.wb-node:hover .wb-grip{color:var(--ui-muted,#6B7280)}
+.wb-ins[data-drop="ok"]{height:52px}
+.wb-ins[data-drop="ok"]::after{content:"Drop here";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;font-size:12px;font-weight:600;color:var(--ui-accent,#3457D5);background:var(--ui-accent-soft,#EEF2FE);border:1.5px dashed var(--ui-accent,#3457D5);border-radius:8px;padding:4px 14px;white-space:nowrap}
+.wb-ins[data-drop="ok"]>button{visibility:hidden}
+.wb-ins[data-drop="over"]::after{background:var(--ui-accent,#3457D5);color:#fff;border-style:solid}
 .wb-hint{font-size:13px;color:var(--ui-muted,#6B7280)}
+.wb-node[data-sim="active"]{border-color:var(--ui-accent,#3457D5);box-shadow:0 0 0 3px var(--ui-accent-soft,#DCE4FC)}
+.wb-node[data-sim="passed"]{border-color:#0F7B55}
+.wb-node[data-sim="failed"]{border-color:var(--ui-bad,#B4390A)}
+.wb-node[data-sim="skipped"]{opacity:.5;border-style:dashed}
+.wb-node[data-sim="idle"]{opacity:.65}
+.wb-sim{font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;flex:none;background:var(--ui-hover,#F0F2F5);color:var(--ui-ink-2,#374151);white-space:nowrap}
+.wb-sim--active{background:var(--ui-accent-soft,#EEF2FE);color:var(--ui-accent,#3457D5)}
+.wb-sim--passed{background:#DDF5EA;color:#0F7B55}
+.wb-sim--failed{background:#FDE4E1;color:#B42318}
+.wb-banner{position:sticky;top:0;z-index:4;align-self:stretch;margin:-10px 0 14px;padding:9px 12px;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13px;box-shadow:0 2px 8px rgba(16,24,40,.06)}
+.wb-banner div{min-width:0}.wb-banner strong{display:block}.wb-banner span{display:block;color:var(--ui-muted,#6B7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-day{font-size:12px;font-weight:700;color:var(--ui-muted,#6B7280);margin:6px 0 4px}
+.wb-log{all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer;padding:9px 11px;border:1px solid var(--ui-line,#E3E6EB);border-radius:9px;background:var(--ui-surface,#fff);font-size:13px;line-height:1.4;margin-bottom:6px;overflow-wrap:anywhere}
+.wb-log:hover{border-color:var(--ui-line-strong,#CBD1D9)}.wb-log:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
+.wb-log[aria-current="true"]{border-color:var(--ui-accent,#3457D5);background:var(--ui-accent-soft,#EEF2FE)}
+.wb-log[data-ok="false"]{border-color:var(--ui-bad,#B4390A)}
+.wb-log small{display:block;color:var(--ui-muted,#6B7280);font-size:12.5px;margin-top:1px}
+.wb-log--off{opacity:.45}
 @media (max-width:1000px){
   .wb{grid-template-columns:minmax(0,1fr);grid-template-rows:none}
   .wb-top,.wb-canvas,.wb-insp,.wb-acts{grid-column:1;grid-row:auto}
@@ -111,7 +137,7 @@ const ADD = [
   ["action", "Do something", "Move a lead, add a note, send an email, plan a follow-up", Send],
   ["wait", "Wait a while", "Pause for hours or days, then carry on", Clock],
   ["if", "If / else", "Do different things depending on the company", GitBranch],
-  ["stop", "Stop here", "Nothing after this runs for the company", CircleSlash],
+  ["stop", "Stop here", "Ends the whole workflow for this company", CircleSlash],
 ];
 const ICON = { action: Send, wait: Clock, if: GitBranch, stop: CircleSlash };
 const ICON_CLASS = { action: "", wait: " wb-ni--l", if: " wb-ni--l", stop: " wb-ni--s" };
@@ -126,7 +152,7 @@ function nodeTitle(b, meta) {
 
 function nodeSummary(b, meta) {
   if (b.type === "wait") return `${blockText(b, meta).replace(/^Wait /, "")}, then carry on`;
-  if (b.type === "stop") return "Nothing after this runs for the company.";
+  if (b.type === "stop") return "Ends the whole workflow for this company.";
   if (b.type === "if") return conditionText(b.cond, meta);
   const v = String(b.value || "").trim();
   if (b.action === "set_stage") return v ? `to ${v.replace(/_/g, " ")}` : "Choose a stage";
@@ -163,7 +189,7 @@ function ConditionFields({ cond, onChange, meta, label }) {
 // The fields of the step chosen on the canvas.
 function StepFields({ block, onChange, meta }) {
   const set = (patch) => onChange({ ...block, ...patch });
-  if (block.type === "stop") return <p className="wb-fh" style={{ margin: 0 }}>Ends the workflow here for this company. Nothing after this on the same path runs.</p>;
+  if (block.type === "stop") return <p className="wb-fh" style={{ margin: 0 }}>Ends the whole workflow here for this company, on every path: nothing else runs after it, and it does not start again by itself. Put it last in its path.</p>;
   if (block.type === "if") return <ConditionFields cond={block.cond} onChange={(cond) => set({ cond })} meta={meta} label="If" />;
   if (block.type === "wait") {
     const days = block.hours % 24 === 0;
@@ -208,7 +234,7 @@ function StepFields({ block, onChange, meta }) {
 }
 
 // The + between two steps (and before the first): opens the list of things that can go there.
-function Gap({ at, onPick, depth }) {
+function Gap({ at, onPick, depth, drop, last }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   useEffect(() => {
@@ -219,11 +245,14 @@ function Gap({ at, onPick, depth }) {
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
   }, [open]);
   return (
-    <div className="wb-ins" ref={box}>
+    <div className="wb-ins" ref={box} data-drop={drop?.state}
+      onDragOver={drop?.state ? (e) => { e.preventDefault(); drop.over(true); } : undefined}
+      onDragLeave={drop?.state ? () => drop.over(false) : undefined}
+      onDrop={drop?.state ? (e) => { e.preventDefault(); drop.over(false); drop.drop(); } : undefined}>
       <button type="button" aria-label="Add a step here" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)}><Plus size={14} /></button>
       {open ? (
         <div className="wb-menu" role="menu">
-          {ADD.filter(([k]) => k !== "if" || depth < 2).map(([k, label, hint, Ico]) => (
+          {ADD.filter(([k]) => (k !== "if" || depth < 2) && (k !== "stop" || last)).map(([k, label, hint, Ico]) => (
             <button key={k} type="button" role="menuitem" className="wb-opt" onClick={() => { setOpen(false); onPick(k, at); }}>
               <Ico size={15} aria-hidden="true" /><span>{label}<small>{hint}</small></span>
             </button>
@@ -236,23 +265,31 @@ function Gap({ at, onPick, depth }) {
 
 // One list of steps ("" is the top list, "2/then" the yes path of step 2), drawn as nodes with a + before, between and after them.
 function Flow({ blocks, container, ctx }) {
+  const gap = (at) => {
+    const ok = ctx.drag && canMoveTo(ctx.blocks, ctx.drag, container, at);
+    return { state: !ok ? undefined : ctx.over === `${container}#${at}` ? "over" : "ok", over: (on) => ctx.setOver(on ? `${container}#${at}` : ""), drop: () => ctx.dropAt(container, at) };
+  };
   const depth = container ? container.split("/").filter((s) => s === "then" || s === "else").length : 0;
   return (
     <div className="wb-col">
-      <Gap at={0} depth={depth} onPick={(kind, i) => ctx.insert(container, kind, i)} />
+      <Gap at={0} depth={depth} last={!blocks.length} drop={gap(0)} onPick={(kind, i) => ctx.insert(container, kind, i)} />
       {blocks.map((b, i) => {
         const id = childId(container, i);
         const Icon = ICON[b.type] || Send;
         const bad = ctx.issues.get(id);
+        const sim = ctx.sim(id);
         return (
           <React.Fragment key={i}>
-            <button type="button" className="wb-node" data-bad={bad ? "true" : undefined} aria-current={ctx.sel === id ? "true" : undefined} onClick={() => ctx.select(id)}>
+            <div className="wb-dn" draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); ctx.setDrag(id); }} onDragEnd={() => { ctx.setDrag(""); ctx.setOver(""); }}>
+            <button type="button" className="wb-node" data-dragging={ctx.drag === id ? "true" : undefined} data-bad={bad ? "true" : undefined} data-sim={sim?.state} aria-current={ctx.sel === id ? "true" : undefined} onClick={() => ctx.select(id)}>
+              <GripVertical size={16} className="wb-grip" aria-hidden="true" />
               <span className={`wb-ni${ICON_CLASS[b.type] ?? ""}`} aria-hidden="true"><Icon size={16} /></span>
               <span className="wb-nb">
-                <span className="wb-nt"><span>{nodeTitle(b, ctx.meta)}</span>{bad ? <span className="wb-nbad">Needs setup</span> : null}</span>
+                <span className="wb-nt"><span>{nodeTitle(b, ctx.meta)}</span>{sim?.badge ? <span className={`wb-sim wb-sim--${sim.state}`}>{sim.badge}</span> : bad ? <span className="wb-nbad">Needs setup</span> : null}</span>
                 <span className="wb-ns" style={{ display: "-webkit-box" }}>{nodeSummary(b, ctx.meta)}</span>
               </span>
             </button>
+            </div>
             {b.type === "if" ? (
               <div className="wb-branch">
                 <div className="wb-line" />
@@ -268,7 +305,7 @@ function Flow({ blocks, container, ctx }) {
                 <div className="wb-line" />
               </div>
             ) : null}
-            <Gap at={i + 1} depth={depth} onPick={(kind, at) => ctx.insert(container, kind, at)} />
+            {b.type === "stop" && i + 1 === blocks.length ? null : <Gap at={i + 1} depth={depth} last={i + 1 === blocks.length} drop={gap(i + 1)} onPick={(kind, at) => ctx.insert(container, kind, at)} />}
           </React.Fragment>
         );
       })}
@@ -291,7 +328,14 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   const [w, setW] = useState(initial);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [trial, setTrial] = useState(null);
+  const [trial, setTrial] = useState(null); // {lead, sample, entries, skipped}: the last run of the steps
+  const [cursor, setCursor] = useState(-1); // which line of the run the canvas is showing
+  const [playing, setPlaying] = useState(false);
+  const [people, setPeople] = useState([]);
+  const [leadId, setLeadId] = useState("sample_1");
+  const [samples, setSamples] = useState([]);
+  const [drag, setDrag] = useState(""); // the step being dragged, by id
+  const [over, setOver] = useState(""); // the drop point it is over
   const [sel, setSel] = useState("trigger");
   const [panel, setPanel] = useState("edit"); // edit | test
   const [past, setPast] = useState([]);
@@ -299,6 +343,14 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   const lastPush = useRef(0);
   const resultRef = useRef(null);
   useEffect(() => { if (trial) resultRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [trial]);
+  useEffect(() => { api.getWorkflowTestCompanies().then((r) => { setPeople(r.companies || []); setSamples(r.samples || []); }).catch(() => {}); }, []);
+  // The run plays one line at a time so the canvas shows where the company is; "Show all" or reduced motion jumps to the end.
+  useEffect(() => {
+    if (!playing || !trial) return undefined;
+    if (cursor >= trial.entries.length - 1) { setPlaying(false); return undefined; }
+    const t = setTimeout(() => setCursor((c) => c + 1), 750);
+    return () => clearTimeout(t);
+  }, [playing, cursor, trial]);
   const info = meta.event_info[w.event];
 
   // Undo steps back through the workflow; typing in one box counts as one step, not one per letter.
@@ -307,13 +359,14 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
     const now = Date.now();
     if (now - lastPush.current > 800) setPast((p) => [...p.slice(-24), w]);
     lastPush.current = now;
-    setFuture([]); setError(""); setTrial(null);
+    setFuture([]); setError(""); clearTrial();
     setW(next);
   };
+  const clearTrial = () => { setTrial(null); setCursor(-1); setPlaying(false); };
   const set = (patch) => change((x) => ({ ...x, ...patch }));
   const keep = (x, id) => (id === "trigger" || blockAt(x.do, id) ? id : "trigger");
-  const undo = () => { if (!past.length) return; const prev = past[past.length - 1]; setPast(past.slice(0, -1)); setFuture((f) => [w, ...f]); setW(prev); setSel((s) => keep(prev, s)); setTrial(null); lastPush.current = 0; };
-  const redo = () => { if (!future.length) return; const nxt = future[0]; setFuture(future.slice(1)); setPast((p) => [...p, w]); setW(nxt); setSel((s) => keep(nxt, s)); setTrial(null); lastPush.current = 0; };
+  const undo = () => { if (!past.length) return; const prev = past[past.length - 1]; setPast(past.slice(0, -1)); setFuture((f) => [w, ...f]); setW(prev); setSel((s) => keep(prev, s)); clearTrial(); lastPush.current = 0; };
+  const redo = () => { if (!future.length) return; const nxt = future[0]; setFuture(future.slice(1)); setPast((p) => [...p, w]); setW(nxt); setSel((s) => keep(nxt, s)); clearTrial(); lastPush.current = 0; };
 
   // A blank name falls back to what starts the workflow, so saving never needs typing.
   const named = (x) => (x.name.trim() ? x : { ...x, name: info?.label || "" });
@@ -324,9 +377,30 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   const firstIssue = () => { if (issues[0]) { setSel(issues[0][0]); setPanel("edit"); } };
 
   const tryIt = async () => {
-    setPanel("test"); setBusy("try"); setError(""); setTrial(null);
-    try { setTrial(await api.testWorkflow(named(w))); } catch (err) { setError(err.message || "I could not try that."); }
+    const run = named(w);
+    setPanel("test"); setBusy("try"); setError(""); clearTrial();
+    try {
+      const r = await api.testWorkflow(run, leadId);
+      const sim = simulate(run, r.log);
+      const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      setTrial({ lead: r.lead, sample: !!r.sample, ...sim });
+      setCursor(still ? sim.entries.length - 1 : -1);
+      setPlaying(!still);
+    } catch (err) { setError(err.message || "I could not try that."); }
     setBusy("");
+  };
+  const showAll = () => { setPlaying(false); if (trial) setCursor(trial.entries.length - 1); };
+
+  // How a step looks while a run is on show: the line the company is at, the ones it has passed, and the paths it will not take.
+  const sim = (id) => {
+    if (!trial) return null;
+    const at = trial.entries[cursor];
+    const hits = trial.entries.slice(0, cursor + 1).filter((e) => e.id === id);
+    if (at && at.id === id) return { state: at.ok ? "active" : "failed", badge: `Day ${at.day} · ${playing ? "Running" : at.ok ? "Ran" : "Problem"}` };
+    if (hits.length) { const last = hits[hits.length - 1]; return { state: last.ok ? "passed" : "failed", badge: `Ran · Day ${last.day}` }; }
+    if (id === "trigger") return cursor < 0 ? { state: "active", badge: "Starts" } : { state: "passed", badge: "Started" };
+    if (trial.skipped.includes(id) && cursor >= trial.entries.length - 1) return { state: "skipped", badge: "Skipped" };
+    return { state: "idle", badge: "" };
   };
   const save = async () => {
     if (why) { setError(why); firstIssue(); return; }
@@ -349,7 +423,13 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   const lim = w.limits;
   const steps = [];
   timeline(w.do, meta, 0, steps);
-  const ctx = { meta, sel, select, insert, issues: issueMap };
+  const dropAt = (cont, at) => {
+    const from = drag;
+    setDrag(""); setOver("");
+    const r = moveTo(w.do, from, cont, at);
+    if (r.blocks !== w.do) { change((x) => ({ ...x, do: r.blocks })); setSel(r.id); setPanel("edit"); }
+  };
+  const ctx = { meta, sel, select, insert, issues: issueMap, sim, blocks: w.do, drag, setDrag, over, setOver, dropAt };
   const TriggerIcon = Zap;
 
   const inspector = panel === "test" ? (
@@ -359,18 +439,41 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setPanel("edit")}>Back to the step</button>
       </div>
       <div className="wb-ibody">
-        <div className="wb-tl" aria-label="In order, for any company">
+        {!trial ? <div className="wb-tl" aria-label="In order, for any company">
           <div><b>Day 0</b> {info ? info.hint : "It starts"}{w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}</div>
           {(w.conditions || []).map((c, i) => <div key={`c${i}`}>Only if {conditionText(c, meta).toLowerCase()}</div>)}
           {steps.map(([t, d], i) => <div key={i}>{t}<i>{d ? `Day ${d}` : "Same day"}</i></div>)}
+        </div> : null}
+        <span className="wb-fh">Nothing is sent or changed. Pick a company, and the canvas walks it through the steps.</span>
+        {info && !info.lead ? (
+          <span className="wb-fh">{LIST_EVENTS.includes(w.event) ? "This starts from a list, not one company. Steps on a list show what they would do; steps that need one company are skipped." : "No company is behind this event, so steps that need one are skipped."}</span>
+        ) : (
+          <Field label="Company to try it on" hint="Made-up companies are never saved. Pick different ones to see an if go either way.">
+            <Select label="Company to try it on" value={leadId} onChange={(v) => { setLeadId(v); clearTrial(); }}>
+              <optgroup label="Made-up companies">{samples.map((p) => <option key={p.id} value={p.id}>{p.name} ({String(p.stage).replace(/_/g, " ")})</option>)}</optgroup>
+              {people.length ? <optgroup label="Your saved companies"><option value="">My latest saved company</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name} ({String(p.stage).replace(/_/g, " ")})</option>)}</optgroup> : null}
+            </Select>
+          </Field>
+        )}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="ui-btn ui-btn--primary" style={{ flex: 1 }} disabled={!!busy || !!why} title={why || ""} onClick={tryIt}>{busy === "try" ? <Spinner size={13} /> : <><Play size={13} aria-hidden="true" /> {trial ? "Run it again" : "Run the test"}</>}</button>
+          {trial && cursor < trial.entries.length - 1 ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={showAll}>Show all</button> : null}
+          {trial ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={clearTrial}>Clear</button> : null}
         </div>
-        <span className="wb-fh">Nothing is sent from here. The test runs your latest saved company through the steps without changing anything.</span>
-        <button type="button" className="ui-btn ui-btn--primary" disabled={!!busy || !!why} title={why || ""} onClick={tryIt}>{busy === "try" ? <Spinner size={13} /> : <><Play size={13} aria-hidden="true" /> Try it on a company</>}</button>
         {why ? <span className="wb-fh" style={{ color: C.red }}>{why}</span> : null}
         {trial ? (
-          <div ref={resultRef} className="wb-result" role="status" aria-label="What would happen">
-            <div style={{ fontWeight: 700, fontSize: 13.5 }}>What would happen for {trial.lead.name} <span style={{ ...muted, fontWeight: 400 }}>(nothing was changed or sent)</span></div>
-            <ol style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 3, fontSize: 12.5 }}>{trial.log.map((l, i) => <li key={i}><strong>{l.label}:</strong> {l.result}</li>)}</ol>
+          <div ref={resultRef} role="status" aria-label="What would happen">
+            <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 6 }}>{trial.lead.name} <span style={{ ...muted, fontWeight: 400 }}>{trial.sample ? "(sample company, nothing saved)" : "(nothing was changed or sent)"}</span></div>
+            {trial.entries.map((e, i) => (
+              <React.Fragment key={i}>
+                {i === 0 || trial.entries[i - 1].day !== e.day ? <div className="wb-day">{e.day ? `Day ${e.day}` : "Day 0, straight away"}</div> : null}
+                <button type="button" className={`wb-log${i > cursor ? " wb-log--off" : ""}`} data-ok={e.ok ? "true" : "false"} aria-current={i === cursor ? "true" : undefined} onClick={() => { setPlaying(false); setCursor(i); }}>
+                  <strong>{e.label}</strong>
+                  <small>{e.result}</small>
+                </button>
+              </React.Fragment>
+            ))}
+            {trial.entries.length && trial.entries[trial.entries.length - 1].kind === "filter" && !trial.entries[trial.entries.length - 1].ok ? <span className="wb-fh">This company does not match the filter, so none of the steps would run for it. Pick another company to see the steps.</span> : null}
           </div>
         ) : null}
       </div>
@@ -445,11 +548,17 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
         {todo ? <button type="button" className="wb-state wb-state--todo" onClick={firstIssue}>{todo} to finish</button> : <span className="wb-state wb-state--ok">Ready</span>}
       </div>
       <div className="wb-canvas" role="region" aria-label="The steps of this workflow">
+        {trial && trial.entries[cursor] ? (
+          <div className="wb-banner" role="status" aria-live="polite">
+            <div><strong>{trial.lead.name} · Day {trial.entries[cursor].day} ({cursor + 1}/{trial.entries.length})</strong><span>{trial.entries[cursor].label}: {trial.entries[cursor].result}</span></div>
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={clearTrial}>Clear</button>
+          </div>
+        ) : null}
         <div className="wb-col">
-          <button type="button" className="wb-node" data-bad={issueMap.get("trigger") ? "true" : undefined} aria-current={sel === "trigger" && panel === "edit" ? "true" : undefined} onClick={() => select("trigger")}>
+          <button type="button" className="wb-node" data-bad={issueMap.get("trigger") ? "true" : undefined} data-sim={sim("trigger")?.state} aria-current={sel === "trigger" && panel === "edit" ? "true" : undefined} onClick={() => select("trigger")}>
             <span className="wb-ni wb-ni--t" aria-hidden="true"><TriggerIcon size={16} /></span>
             <span className="wb-nb">
-              <span className="wb-nt"><span>{info?.label || "Choose what starts it"}</span>{issueMap.get("trigger") ? <span className="wb-nbad">Needs setup</span> : null}</span>
+              <span className="wb-nt"><span>{info?.label || "Choose what starts it"}</span>{sim("trigger")?.badge ? <span className={`wb-sim wb-sim--${sim("trigger").state}`}>{sim("trigger").badge}</span> : issueMap.get("trigger") ? <span className="wb-nbad">Needs setup</span> : null}</span>
               <span className="wb-ns" style={{ display: "-webkit-box" }}>{info ? `${info.hint.replace(/^when /i, "When ")}${w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}` : "Not chosen yet"}{(w.conditions || []).length ? ` · ${(w.conditions || []).length} ${(w.conditions || []).length === 1 ? "filter" : "filters"}` : ""}</span>
             </span>
           </button>

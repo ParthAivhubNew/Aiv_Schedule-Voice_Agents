@@ -782,14 +782,41 @@ async def test_run(db: AsyncSession, org_id: str, rule: Dict[str, Any], lead: Le
     cleaned = (await clean_all(db, [rule]))[0]
     if cleaned is None:
         raise ValueError("This workflow is not complete yet.")
-    probe = WorkflowRun(workflow_id=cleaned["id"], workflow_name=cleaned["name"], event=cleaned["event"], lead_id=lead.id, lead_name=lead.name, queue=list(cleaned["do"]), log=[])
+    # A list step with no name works on the list behind the event. A trial has no real event, so it names a stand-in instead of saying "skipped".
+    def name_lists(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        out = []
+        for b in blocks:
+            if b.get("type") == "if":
+                b = {**b, "then": name_lists(b["then"]), "else": name_lists(b["else"])}
+            elif b.get("type", "action") == "action" and (b.get("action") in PAID_ACTIONS or b.get("action") == "ask_campaign") and not b.get("value"):
+                b = {**b, "value": "your list"}
+            out.append(b)
+        return out
+
+    cleaned = {**cleaned, "do": name_lists(cleaned["do"])}
+    # Events with no company behind them (a post, a list) run with none, exactly as they would for real: steps that need a company say so.
+    who = lead if EVENT_INFO[cleaned["event"]]["lead"] else None
+    probe = WorkflowRun(workflow_id=cleaned["id"], workflow_name=cleaned["name"], event=cleaned["event"], lead_id=who.id if who else "", lead_name=who.name if who else "", queue=list(cleaned["do"]), log=[])
     for cond in cleaned["conditions"]:
-        ok = await check(db, cond, lead)
+        ok = await check(db, cond, who)
         probe.log = list(probe.log) + [_line(f"Only if {describe_condition(cond)}", "yes" if ok else "no, so it would not run")]
         if not ok:
             return probe.log
-    await advance(db, org_id, probe, cleaned, lead, dry=True)
+    await advance(db, org_id, probe, cleaned, who, dry=True)
     return probe.log
+
+
+# Made-up companies to try a workflow on. They differ in stage, email and industry so an if or a filter can go either way. They are never saved.
+SAMPLE_COMPANIES: Dict[str, Dict[str, str]] = {
+    "sample_1": {"name": "Zenga Electrical Ltd", "stage": "contacted", "email": "david@zenga-electrical.example", "phone": "+441110000001", "industry": "Electrical and trades", "region": "UK"},
+    "sample_2": {"name": "Brighton Cafe Ltd", "stage": "interested", "email": "hannah@brighton-cafe.example", "phone": "", "industry": "Hospitality", "region": "UK"},
+    "sample_3": {"name": "Northgate Dental", "stage": "new", "email": "", "phone": "+441110000003", "industry": "Healthcare", "region": "UK"},
+}
+
+
+def sample_company(key: str) -> Optional[LeadAccount]:
+    s = SAMPLE_COMPANIES.get(key)
+    return LeadAccount(id=key, **s) if s else None
 
 
 # ── Ready-made workflows ────────────────────────────────────────────────────

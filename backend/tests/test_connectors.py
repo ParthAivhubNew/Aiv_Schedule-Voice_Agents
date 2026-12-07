@@ -159,7 +159,12 @@ async def test_every_status_and_count_comes_from_the_server(db, client, keys):
     soon = {c["id"] for c in CC.COMING_SOON}
     assert all(by[i]["status"] == "coming_soon" for i in soon)
     assert body["canTest"] is True and body["countsAt"]
-    words = got.text
+    # Telnyx and Provero are named only as the service behind their own card (owner request 2026-12-07); no other supplier is named.
+    assert by["telnyx_lookup"]["via"] == [{"id": "telnyx", "name": "Telnyx"}] and by["telnyx_lookup"]["name"] == "Phone number check"
+    assert by["provero_tps"]["via"] == [{"id": "provero", "name": "Provero"}]
+    import json
+
+    words = json.dumps([c for c in body["connectors"] if c["id"] not in ("telnyx_lookup", "provero_tps")])
     for supplier in ("BN leads file", "ScrapeGraph", "Hunter", "Icypeas", "Telnyx", "Provero", "HTTP 500"):
         assert supplier not in words, supplier
 

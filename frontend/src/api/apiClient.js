@@ -569,6 +569,7 @@ export const api = {
   cancelWorkflowRun: (id) => apiRequest(`/together/workflow-runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   approveWorkflowRun: (id, action) => apiRequest(`/together/workflow-runs/${encodeURIComponent(id)}/approve`, { method: 'POST', body: { action } }),
   testWorkflow: (workflow, leadId = '') => apiRequest('/together/workflows/test', { method: 'POST', body: { workflow, lead_id: leadId } }),
+  getWorkflowTestCompanies: () => apiRequest('/together/workflows/test-companies'),
   getDoNotContact: () => apiRequest('/compliance/do-not-contact'),
   addDoNotContact: (body) => apiRequest('/compliance/do-not-contact', { method: 'POST', body }),
   removeDoNotContact: (id) => apiRequest(`/compliance/do-not-contact/${encodeURIComponent(id)}`, { method: 'DELETE' }),

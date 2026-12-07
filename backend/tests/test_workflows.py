@@ -272,6 +272,25 @@ async def test_trying_a_workflow_changes_nothing_and_says_what_each_block_would_
     assert await _stage(db, org, "la_t") == "new" and await _runs(db, org) == []
 
 
+async def test_trying_a_workflow_with_no_saved_company_uses_a_sample_and_saves_nothing(db):
+    org = "org_wf10b"
+    _, token = await make_user(db, "wf10b", "Admin", org_id=org)
+    rule = _rule(do=[{"type": "action", "action": "set_stage", "value": "won"}, {"type": "wait", "hours": 24}])
+    async with _client(token) as c:
+        r = (await c.post("/api/together/workflows/test", json={"workflow": rule})).json()
+        assert r["sample"] is True and r["lead"]["name"] == "Zenga Electrical Ltd"
+        assert [l["result"] for l in r["log"]] == ["would set stage to won", "would wait 24 hours"]
+        got = (await c.get("/api/together/workflows/test-companies")).json()
+        assert got["companies"] == [] and [x["id"] for x in got["samples"]] == ["sample_1", "sample_2", "sample_3"]
+        # a list step with no name still says what it would do, and a post (no company behind it) skips the steps that need one
+        ll = _rule(event="list.imported", do=[{"type": "action", "action": "check_list", "value": ""}, {"type": "action", "action": "ask_campaign", "value": ""}])
+        r = (await c.post("/api/together/workflows/test", json={"workflow": ll, "lead_id": "sample_2"})).json()
+        assert "your list" in r["log"][0]["result"] and "your list" in r["log"][1]["result"]
+        post = _rule(event="post.published", do=[{"type": "action", "action": "set_stage", "value": "won"}])
+        assert (await c.post("/api/together/workflows/test", json={"workflow": post, "lead_id": "sample_1"})).json()["log"][0]["result"].startswith("skipped")
+    assert await _runs(db, org) == []
+
+
 # ── The page's data, and who can see it ─────────────────────────────────────
 async def test_the_page_gets_every_event_action_filter_and_template_and_each_workflows_numbers(db):
     org = "org_wf11"
