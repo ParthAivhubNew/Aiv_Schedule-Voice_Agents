@@ -81,10 +81,10 @@ export const editorCss = `
 .wb-tl>div::before{content:"";position:absolute;left:-20px;top:11px;width:8px;height:8px;border-radius:50%;background:var(--ui-accent,#3457D5)}
 .wb-tl i{font-style:normal;color:var(--ui-muted,#6B7280);font-size:12px;display:block}
 .wb-result{background:var(--ui-accent-soft,#EEF2FE);border-radius:12px;padding:14px;display:grid;gap:8px}
-.wb-dn{width:min(310px,100%);cursor:grab}.wb-dn>.wb-node{width:100%}
+.wb-dn{width:min(354px,100%);display:flex;align-items:flex-start;gap:2px}.wb-dn>.wb-node{flex:1;width:auto;min-width:0}.wb-dn::after{content:"";width:22px;flex:none}
 .wb-node[data-dragging="true"]{opacity:.4}
-.wb-grip{color:var(--ui-line-strong,#CBD1D9);flex:none;margin:7px -6px 0 -8px}
-.wb-node:hover .wb-grip{color:var(--ui-muted,#6B7280)}
+.wb-grip{flex:none;width:22px;height:40px;display:grid;place-items:center;cursor:grab;color:var(--ui-muted,#9AA1AD);border-radius:6px;touch-action:none}
+.wb-grip:hover{background:var(--ui-hover,#F0F2F5);color:var(--ui-ink,#111827)}.wb-grip:active{cursor:grabbing}
 .wb-ins[data-drop="ok"]{height:52px}
 .wb-ins[data-drop="ok"]::after{content:"Drop here";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;font-size:12px;font-weight:600;color:var(--ui-accent,#3457D5);background:var(--ui-accent-soft,#EEF2FE);border:1.5px dashed var(--ui-accent,#3457D5);border-radius:8px;padding:4px 14px;white-space:nowrap}
 .wb-ins[data-drop="ok"]>button{visibility:hidden}
@@ -280,9 +280,11 @@ function Flow({ blocks, container, ctx }) {
         const sim = ctx.sim(id);
         return (
           <React.Fragment key={i}>
-            <div className="wb-dn" draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); ctx.setDrag(id); }} onDragEnd={() => { ctx.setDrag(""); ctx.setOver(""); }}>
+            <div className="wb-dn" onDragOver={(e) => { if (ctx.drag) e.preventDefault(); }}>
+            <span className="wb-grip" draggable role="img" aria-label="Drag to move this step" title="Drag to move this step"
+              onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); const card = e.currentTarget.parentElement; e.dataTransfer.setDragImage(card, 24, 20); ctx.setDrag(id); }}
+              onDragEnd={() => { ctx.setDrag(""); ctx.setOver(""); }}><GripVertical size={16} aria-hidden="true" /></span>
             <button type="button" className="wb-node" data-dragging={ctx.drag === id ? "true" : undefined} data-bad={bad ? "true" : undefined} data-sim={sim?.state} aria-current={ctx.sel === id ? "true" : undefined} onClick={() => ctx.select(id)}>
-              <GripVertical size={16} className="wb-grip" aria-hidden="true" />
               <span className={`wb-ni${ICON_CLASS[b.type] ?? ""}`} aria-hidden="true"><Icon size={16} /></span>
               <span className="wb-nb">
                 <span className="wb-nt"><span>{nodeTitle(b, ctx.meta)}</span>{sim?.badge ? <span className={`wb-sim wb-sim--${sim.state}`}>{sim.badge}</span> : bad ? <span className="wb-nbad">Needs setup</span> : null}</span>
