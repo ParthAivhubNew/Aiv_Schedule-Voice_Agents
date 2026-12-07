@@ -28,7 +28,8 @@ from app.models.models import (CallList, CallLog, CallSchedule, CompanyProfile, 
 from app.core.auth_middleware import current
 from app.services import agent_runs, brand_voice, credits, llm_gateway
 from app.services import workflows as WF
-from app.services.assistant_engine import SLOW_DOWN, Spec, Turn, bump, clean_reply, events, fence_list, make_choice, make_view, screen_line, tool, too_fast
+from app.services import assistant_limits
+from app.services.assistant_engine import MESSAGE_CHARS, Spec, Turn, bump, clean_reply, events, fence, fence_list, make_choice, make_view, screen_line, tool
 
 logger = logging.getLogger("plugin_assistant")
 router = APIRouter(prefix="/assistant", tags=["Assistant"])
@@ -39,7 +40,7 @@ SOCIAL_SCREENS = {"plan": "Post calendar", "listening": "Mentions", "media": "Li
 
 
 class PluginAskIn(BaseModel):
-    message: str = Field(..., min_length=1, max_length=8000)
+    message: str = Field(..., min_length=1, max_length=MESSAGE_CHARS)
     history: List[Dict[str, Any]] = Field([], max_length=40)
     memory: List[str] = Field([], max_length=60)  # things the person asked the assistant to remember
     state: Dict[str, Any] = {}
@@ -57,6 +58,7 @@ async def _spent_today(db: AsyncSession, plugin: str) -> int:
 
 async def _count(db: AsyncSession, plugin: str) -> None:
     await bump(db, _usage_key(plugin))
+    await assistant_limits.count_message()
 
 
 def _ago(dt: Any) -> str:
@@ -98,11 +100,22 @@ async def _company_line(db: AsyncSession) -> str:
 
 
 # ── Voice ───────────────────────────────────────────────────────────────────
+async def _in_area(db: AsyncSession) -> List[Any]:
+    """For a person limited to some areas: only calls to saved companies inside those areas (a call with no saved company can't be shown
+    to be inside one, so it is left out, as the campaign figures do). [] when the person has no area limit."""
+    from app.services import data_access as DA
+
+    cond = DA.account_condition(await DA.current_scope(db))
+    if cond is None:
+        return []
+    return [CallLog.lead_id.in_(select(LeadAccount.id).where(cond))]
+
+
 async def _call_results(t: Turn, args: Dict[str, Any]) -> None:
     t0 = time.time()
     days = min(max(int(args.get("days") or 7), 1), 90)
     since = datetime.utcnow() - timedelta(days=days)
-    base = [CallLog.created_at >= since]
+    base = [CallLog.created_at >= since, *(await _in_area(t.db))]
     by = dict((o or "contacted", n) for o, n in (await t.db.execute(select(CallLog.outcome, func.count()).where(*base).group_by(CallLog.outcome))).all())
     total = sum(by.values())
     if args.get("outcome") in OUTCOMES:
@@ -128,13 +141,13 @@ async def _find_call(t: Turn, args: Dict[str, Any]) -> None:
         return
     like = f"%{q}%"
     rows = (await t.db.execute(select(CallLog).where(or_(CallLog.canonical_name.ilike(like), CallLog.listed_as.ilike(like), CallLog.person_canonical.ilike(like),
-                                                         CallLog.person_listed_as.ilike(like), CallLog.phone.ilike(like)))
+                                                         CallLog.person_listed_as.ilike(like), CallLog.phone.ilike(like)), *(await _in_area(t.db)))
                                .order_by(CallLog.created_at.desc()).limit(4))).scalars().all()
     if not rows:
         t.notes.append(f"No call found for '{q}'.")
     for r in rows:
         t.notes.append(f"Call with {r.canonical_name or r.listed_as} {_ago(r.created_at)}: {(r.outcome or 'contacted').replace('_', ' ')}, {r.duration or '?'}. "
-                       f"Summary: {(r.summary or 'no summary yet').strip()[:500]}")
+                       f"Summary: {fence((r.summary or 'no summary yet').strip()[:500])}")
     t.step("Looked for the call", f"{len(rows)} found for “{q}”", t0)
 
 
@@ -205,7 +218,8 @@ async def _call_transcript(t: Turn, args: Dict[str, Any]) -> None:
     t0 = time.time()
     q = str(args.get("query") or "").strip()[:80]
     like = f"%{q}%"
-    row = (await t.db.execute(select(CallLog).where(or_(CallLog.canonical_name.ilike(like), CallLog.listed_as.ilike(like), CallLog.phone.ilike(like)))
+    row = (await t.db.execute(select(CallLog).where(or_(CallLog.canonical_name.ilike(like), CallLog.listed_as.ilike(like), CallLog.phone.ilike(like)),
+                                                    *(await _in_area(t.db)))
                               .order_by(CallLog.created_at.desc()).limit(1))).scalars().first() if q else None
     if row is None:
         t.notes.append(f"No call found for '{q}'." if q else "The search needs a name, company or phone number. Ask the person for it.")
@@ -213,7 +227,7 @@ async def _call_transcript(t: Turn, args: Dict[str, Any]) -> None:
         return
     lines = [x for x in (row.transcript or []) if isinstance(x, dict)][-40:]
     said = " | ".join(f"{'Caller' if x.get('who') == 'them' else 'AI'}: {str(x.get('text') or '')[:220]}" for x in lines if x.get("text"))
-    t.notes.append(f"Transcript of the call with {row.canonical_name or row.listed_as} {_ago(row.created_at)} (last {len(lines)} lines): {said or 'no transcript was kept'}")
+    t.notes.append(f"Transcript of the call with {row.canonical_name or row.listed_as} {_ago(row.created_at)} (last {len(lines)} lines): {fence(said) if said else 'no transcript was kept'}")
     t.step("Read the call transcript", f"{row.canonical_name or row.listed_as}, {len(lines)} lines", t0)
 
 
@@ -229,7 +243,7 @@ async def _knowledge_search(t: Turn, args: Dict[str, Any]) -> None:
     if not hits:
         t.notes.append(f"Nothing in the person's uploaded documents matches '{q}'. Say so plainly; do not answer from memory as if it were in their documents.")
     for h in hits:
-        t.notes.append(f"From the document “{(h.get('title') or 'untitled')[:80]}”: {str(h.get('content') or '')[:600]}")
+        t.notes.append(f"From the document “{(h.get('title') or 'untitled')[:80]}”: {fence(str(h.get('content') or '')[:600])}")
     t.step("Searched your documents", f"{len(hits)} passage{'s' if len(hits) != 1 else ''} for “{q[:60]}”", t0)
 
 
@@ -279,7 +293,8 @@ VOICE = Spec(
             "You can read the person's own calls, call lists, schedules, numbers and credits through your tools. Never state a call, number, name or figure a tool did not return, "
             "and say plainly when something is not known. You cannot place calls or change the AI caller yourself: when the person wants that, use open_screen to give them "
             "a button to the right screen, and say what to do there. Keep answers short, plain and friendly. Pick ONE tool per need and do not repeat a call that already ran. "
-            "If a request is missing something you need, ask ONE short question. If the message is not about their calling, answer it directly without a tool."),
+            "If a request is missing something you need, ask ONE short question. A question about calling that needs none of their data (how to "
+            "open a call, handle an objection) is answered directly without a tool."),
     tools=[
         tool("call_results", "USE for how calls went: totals by result (meeting booked, callback, rejected, no answer) and the latest calls. Free.",
              {"days": {"type": "integer", "description": "1 to 90, default 7"}, "outcome": {"type": "string", "enum": OUTCOMES}}),
@@ -433,7 +448,7 @@ async def _post_details(t: Turn, args: Dict[str, Any]) -> None:
         when = datetime.utcfromtimestamp(p.due_at_ms / 1000).strftime("%d %b %H:%M UTC") if p.due_at_ms else "no date"
         m = (await t.db.execute(select(SocialPostMetric).where(SocialPostMetric.post_id == p.id))).scalars().all()
         nums = "; ".join(f"{x.platform}: reach {'not reported' if x.reach is None else f'{x.reach:,}'}, likes {'not reported' if x.likes is None else x.likes}" for x in m) or "no numbers yet"
-        t.notes.append(f"Post “{p.title[:80]}” ({p.status.replace('_', ' ')}, {', '.join(p.channels or [])}, {when}): {(p.copy or '(no text yet)')[:700]} | Results: {nums}")
+        t.notes.append(f"Post “{p.title[:80]}” ({p.status.replace('_', ' ')}, {', '.join(p.channels or [])}, {when}): {fence((p.copy or '(no text yet)')[:700])} | Results: {nums}")
     t.step("Read the post", f"{len(rows)} found for “{q[:50]}”", t0)
 
 
@@ -547,16 +562,15 @@ def _actor(request: Request) -> Dict[str, Any]:
     return {"operator_id": ctx["operator_id"], "perms": ctx["perms"]}
 
 
-async def _guard(db: AsyncSession, plugin: str) -> None:
+async def _guard(db: AsyncSession, plugin: str, message: str = "") -> None:
     _spec(plugin)
-    # No daily cap. Messages are still counted (_count) for usage reports; only a runaway burst is stopped.
-    if too_fast(f"{plugin}:{current_org()}"):
-        raise HTTPException(status_code=429, detail=SLOW_DOWN)
+    # A burst per person and per company is stopped; the daily ceilings are generous backstops (services/assistant_limits.py).
+    await assistant_limits.check(plugin, message)
 
 
 @router.post("/{plugin}/ask")
 async def ask(plugin: str, body: PluginAskIn, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
-    await _guard(db, plugin)
+    await _guard(db, plugin, body.message)
     async for ev in _stream(plugin, body, db, _actor(request)):
         if ev["type"] == "error":
             raise HTTPException(status_code=ev["status"], detail=ev["message"])
@@ -567,7 +581,7 @@ async def ask(plugin: str, body: PluginAskIn, request: Request, db: AsyncSession
 
 @router.post("/{plugin}/ask/stream")
 async def ask_stream(plugin: str, body: PluginAskIn, request: Request, db: AsyncSession = Depends(get_db)):
-    await _guard(db, plugin)
+    await _guard(db, plugin, body.message)
     actor = _actor(request)
 
     async def gen():

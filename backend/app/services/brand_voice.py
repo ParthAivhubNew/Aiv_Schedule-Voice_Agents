@@ -188,7 +188,7 @@ async def learn(db) -> Dict[str, Any]:
         async with TEXT_SLOTS.slot(PRIORITY_INTERACTIVE):
             res = await call_open_chat_llm(messages=[{"role": "user", "content": "\n\n".join(parts)[:16000]}], system_prompt=system,
                                            api_key=ai["api_key"], provider=ai["provider"], model=ai["model"],
-                                           base_url=ai["base_url"], max_tokens=output_token_limit(ai["provider"], 1200), db=db)
+                                           base_url=ai["base_url"], max_tokens=output_token_limit(ai["provider"], 1200), db=db, scope="scheduler")
         if not res.get("success", True) or res.get("error") or not (res.get("reply") or "").strip():
             raise platform_ai.AIUnavailable(res.get("error") or "The writing AI returned an empty reply.")
         return res

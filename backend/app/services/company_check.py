@@ -681,8 +681,8 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
                        "website": place.get("website", "")} if place else {"found": False})
         if place:
             for fld in ("phone", "website"):
-                if place.get(fld):
-                    findings.append({"field": fld, "value": str(place[fld]), "source": "Google Places"})
+                if place.get(fld):  # Google's terms: only the place ID is kept. The run records that Google had it, never the value.
+                    findings.append({"field": fld, "value": "", "source": "Google Places", "live": True})
     elif not known and not pending and not ctx.deep_ready:
         ev["deep"] = {"state": "off"}
     if ctx.deep_ready:

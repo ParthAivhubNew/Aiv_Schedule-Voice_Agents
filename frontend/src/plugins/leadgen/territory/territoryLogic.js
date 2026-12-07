@@ -24,10 +24,10 @@ const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, vi
 // Plan 17, D4: the filters on an advisor's list opened by their regional manager, from what was logged against each business. Counted over
 // the whole territory by the server, like the tiles above.
 export const ACTIVITY_FILTERS = [
-  { id: "contacted", label: "Contacted", tip: "A visit, call or letter was logged" },
-  { id: "visited", label: "Visited", tip: "A visit was logged" },
-  { id: "called", label: "Called", tip: "A call was logged" },
-  { id: "wrote", label: "Wrote", tip: "A letter was logged" },
+  { id: "contacted", label: "Contacted", tip: "A visit, call or letter was logged on the business, by anyone, at any time" },
+  { id: "visited", label: "Visited", tip: "A visit was logged on the business, by anyone, at any time" },
+  { id: "called", label: "Called", tip: "A call was logged on the business, by anyone, at any time" },
+  { id: "wrote", label: "Wrote", tip: "A letter was logged on the business, by anyone, at any time" },
   { id: "permission", label: "Email permission", tip: "They said yes to email, and haven't withdrawn it" },
   { id: "interested", label: "Interested", tip: "Someone logged \"Spoke: interested\"" },
   { id: "not_contacted", label: "Not contacted", tip: "Nothing logged yet" },

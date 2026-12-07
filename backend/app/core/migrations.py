@@ -1292,6 +1292,15 @@ async def _register_listed_rule(conn: AsyncConnection) -> None:
         await conn.execute(text(f"ALTER TABLE org_exclusion_rules ADD CONSTRAINT {name} CHECK ({rule})"))
 
 
+async def _size_band_rule(conn: AsyncConnection) -> None:
+    """Allows the "company size" exclusion rule (services/org_rules.py, size_band): large companies, or any size the register records, left out
+    for an organisation that wants small and medium businesses only. The kind check is made again with the new kind."""
+    kinds = ("'sic','company_type','name_word','category','postcode','company_number','charity_register','status_only','ch_number_only',"
+             "'register_listed','size_band'")
+    await conn.execute(text("ALTER TABLE org_exclusion_rules DROP CONSTRAINT IF EXISTS ck_org_exclusion_kind"))
+    await conn.execute(text(f"ALTER TABLE org_exclusion_rules ADD CONSTRAINT ck_org_exclusion_kind CHECK (kind IN ({kinds}))"))
+
+
 async def _ico_matches_companies(conn: AsyncConnection) -> None:
     """The ICO register lists limited companies under its own number, so each one became a second record of its Companies House company.
     From now on an ICO row joins the company with the same name at the same postcode (business_records.bulk_upsert, match_companies)."""
@@ -1576,6 +1585,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_20_territory_business_dnc", _territory_business_dnc),
     ("2026_12_21_territory_new_dates", _territory_new_dates),
     ("2026_12_22_business_record_newest_director_index", _business_record_newest_director_index),
+    ("2026_12_23_size_band_rule", _size_band_rule),
 ]
 
 
@@ -1661,4 +1671,18 @@ async def _regional_manager(conn: AsyncConnection) -> None:
 
 STEPS += [
     ("2026_12_23_regional_manager", _regional_manager),
+]
+
+
+# -- Plan 18: AI cost per person and prompt-cache savings ------------------------------------------------------------------------------------
+async def _ai_usage_person_and_cache(conn: AsyncConnection) -> None:
+    """Who made each AI call, how much of its input the provider served from its prompt cache, and the cached-input price."""
+    await conn.execute(text("ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS operator_id VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS cached_input_tokens INTEGER DEFAULT 0"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_ai_usage_operator_id ON ai_usage (operator_id)"))
+    await conn.execute(text("ALTER TABLE provider_prices ADD COLUMN IF NOT EXISTS price_cached_in_usd DOUBLE PRECISION DEFAULT 0"))
+
+
+STEPS += [
+    ("2026_12_26_ai_usage_person_and_cache", _ai_usage_person_and_cache),
 ]

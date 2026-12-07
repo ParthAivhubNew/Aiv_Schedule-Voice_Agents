@@ -15,7 +15,8 @@ import { SourceBadge } from "../SourceBadge";
 import { OriginSelect, SourceSelect, TpsChip, TpsNote } from "../ListFilterBar";
 import { CountTabs, FilterChips, FilterPopover } from "../../../components/FilterPopover";
 import { hasSource, hasTpsCheck, screeningOf, sourceOptions } from "../listFilters";
-import { tpsComplete } from "../phoneNumbers";
+import { allNumbers } from "../phoneNumbers";
+import { tpsKey } from "../tpsCheck";
 import { numbersToCheck } from "../phoneNumbers";
 import { C } from "../../../tokens";
 import { AddToListDialog } from "../Lists";
@@ -521,7 +522,13 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                           {phoneFor(a).text}
                           <FieldMark flags={a.restricted} notes={a.restricted_note} sources={a.field_sources} field="phone" />
                           <TpsChip screening={screeningOf(a, phoneFor(a).text)} />
-                          {!tpsComplete(a) ? <span title="At least one phone number on this company has not been checked against TPS and CTPS, so it is not Ready yet. Use Check TPS/CTPS." style={{ ...text, marginLeft: 6, fontSize: 11.5, fontWeight: 600, color: C.warning }}>TPS not checked</span> : null}
+                          {(() => { // one TPS status per number: the chip above is the number shown; this says only what is still unchecked
+                            const open = allNumbers(a).filter((n) => !n.screening);
+                            if (!open.length) return null;
+                            const shownOpen = open.some((n) => n.key === tpsKey(phoneFor(a).text));
+                            const label = shownOpen ? "TPS not checked" : `${open.length} other number${open.length === 1 ? "" : "s"} not checked`;
+                            return <span title="A phone number on this company has not been checked against TPS and CTPS, so it is not Ready yet. Use Check TPS/CTPS." style={{ ...text, marginLeft: 6, fontSize: 11.5, fontWeight: 600, color: C.warning }}>{label}</span>;
+                          })()}
                           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Call this number from your browser" aria-label={`Call ${a.name} in the browser`}
                             onClick={(e) => { e.stopPropagation(); openPhone({ number: phoneFor(a).text, leadId: a.id, name: a.name }); }}><PhoneCall size={13} /></button>
                           {a.verification?.phone?.verified === true ? <span title={a.verification.phone.note} style={{ color: C.success }}> ✓</span> : null}

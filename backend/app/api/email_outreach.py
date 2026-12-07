@@ -1112,11 +1112,6 @@ class AiDraftRequest(BaseModel):
     recipient_name: str = "Alex"
     company_name: str = "Target Account"
     sender_name: str = ""
-    # Optional dedicated model & credentials override for test runs
-    api_key: Optional[str] = None
-    provider: Optional[str] = None
-    model: Optional[str] = None
-    base_url: Optional[str] = None
 
 
 @router.post("/ai/draft")
@@ -1185,10 +1180,6 @@ async def generate_or_refine_email_draft(body: AiDraftRequest, request: Request,
             system_prompt=system_prompt,
             temperature=0.3,
             db=db,
-            api_key=body.api_key,
-            provider=body.provider,
-            model=body.model,
-            base_url=body.base_url,
             scope="leadgen",
         )
         reply_raw = llm_result.get("reply") or ""

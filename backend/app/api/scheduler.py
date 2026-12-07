@@ -2308,6 +2308,7 @@ Current calendar (id | date time | channel | status | headline):
                 base_url=ai["base_url"],
                 max_tokens=output_token_limit(ai["provider"], 6000),
                 db=db,
+                scope="scheduler",
             )
         if not res.get("success", True) or res.get("error") or not (res.get("reply") or "").strip():
             raise platform_ai.AIUnavailable(res.get("error") or "The writing AI returned an empty reply.")

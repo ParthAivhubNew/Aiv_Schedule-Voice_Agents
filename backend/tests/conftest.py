@@ -63,6 +63,19 @@ def fresh_search_figures():
 
 
 @pytest.fixture(autouse=True)
+def no_background_ai_usage(monkeypatch):
+    """An AI call made without a session records its usage on a session of its own in the background (services/llm_gateway._record).
+    In tests that insert would race the database reset between tests, so it is off unless a test switches it back on."""
+    from app.services import assistant_limits, llm_gateway
+
+    monkeypatch.setattr(llm_gateway, "_record_in_background", False)
+    # The assistant limits count in Redis when it runs; tests count in memory so runs never share or keep counts.
+    monkeypatch.setattr(assistant_limits, "_redis", lambda: None)
+    monkeypatch.setattr(assistant_limits, "_flags_on", False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def isolated_voice_stack(tmp_path, monkeypatch):
     """Every test starts with an empty in-memory voice stack and no legacy stack file."""
     from app.services import voice_plugin_plan

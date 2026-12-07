@@ -19,6 +19,11 @@ def _client(token):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": f"Bearer {token}"})
 
 
+def _sent(kw):
+    """Everything the model is sent: the system prompt and the messages (tool results arrive as messages after the chat)."""
+    return (kw.get("system_prompt") or "") + "\n" + "\n".join(str(m.get("content") or "") for m in kw.get("messages") or [])
+
+
 def _call(name, **args):
     return {"id": f"c_{name}", "function": {"name": name, "arguments": json.dumps(args)}}
 
@@ -171,7 +176,7 @@ async def test_questions_about_my_own_leads_are_answered_from_my_data(db, fakes,
     seen = {}
 
     async def answer(**kw):
-        seen["prompt"] = kw["system_prompt"]
+        seen["prompt"] = _sent(kw)
         return {"success": True, "reply": "Done."}
 
     monkeypatch.setattr(llm_gateway, "call_open_chat_llm", answer)
@@ -192,7 +197,7 @@ async def test_every_reply_carries_suggestions_and_remembered_notes_reach_the_mo
     seen = {}
 
     async def plan(**kw):
-        seen["prompt"] = kw["system_prompt"]
+        seen["prompt"] = _sent(kw)
         return {"success": True, "reply": "Hi", "tool_calls": []}
 
     monkeypatch.setattr(llm_gateway, "call_open_chat_llm_with_tools", plan)
@@ -218,7 +223,7 @@ async def test_tools_chain_over_rounds_and_each_round_sees_the_last(db, fakes, m
              {"success": True, "reply": "Here are 2 like your best customers.", "tool_calls": []}]
 
     async def plan(**kw):
-        seen.append(kw["system_prompt"])
+        seen.append(_sent(kw))
         return plans[len(seen) - 1]
 
     monkeypatch.setattr(llm_gateway, "call_open_chat_llm_with_tools", plan)
@@ -290,7 +295,7 @@ async def test_the_last_results_reach_the_model_so_the_second_one_resolves(db, f
     seen = {}
 
     async def plan(**kw):
-        seen["prompt"] = kw["system_prompt"]
+        seen["prompt"] = _sent(kw)
         return {"success": True, "reply": "ok", "tool_calls": []}
 
     monkeypatch.setattr(llm_gateway, "call_open_chat_llm_with_tools", plan)

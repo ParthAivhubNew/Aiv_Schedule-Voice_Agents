@@ -2589,6 +2589,19 @@ class ModelPriceBody(BaseModel):
     priceIn: float
     priceOut: float = 0.0
     billing: str = ""  # lookups only: per_find | per_search; left out, it stays as it was
+    priceCachedIn: Optional[float] = None  # llm only: per 1K input tokens read from the provider's prompt cache; left out, it stays as it was
+
+
+@router.get("/ai-usage/people")
+async def get_ai_usage_people(request: Request, days: int = 7):
+    """Who is using the AI and what it costs: model calls, tokens (and the share served from the prompt cache) and $ per company and person."""
+    from app.core.tenancy import system_scope
+    from app.services.ai_pricing import usage_by_person
+
+    _who(request)
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            return await usage_by_person(db, days)
 
 
 @router.put("/model-pricing/{price_id}")
@@ -2598,7 +2611,8 @@ async def put_model_pricing(price_id: str, body: ModelPriceBody, request: Reques
     who = _admin_only(request)
     async with AsyncSessionLocal() as db:
         try:
-            out = await set_price(db, price_id, body.priceIn, body.priceOut, who.get("name") or who.get("email") or "", body.billing)
+            out = await set_price(db, price_id, body.priceIn, body.priceOut, who.get("name") or who.get("email") or "", body.billing,
+                                  body.priceCachedIn)
         except ValueError as err:
             raise HTTPException(status_code=404, detail=str(err))
         await db.commit()

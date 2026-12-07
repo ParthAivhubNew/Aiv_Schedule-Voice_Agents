@@ -65,13 +65,41 @@ _ASK_VERB = re.compile(r"^\s*(please\s+)?(draft|write|create|make|generate|compo
 _FILLER = re.compile(r"^(a|an|the|me|us|my|our|some)\b\s*|^(concise|polite|short|brief|friendly|professional|simple|good|nice)\b[,\s]*|^and\b\s*", re.I)
 
 
+# An instruction that is not a drafting request ("introduce myself as Hemant Mehta who is ..."): it becomes "Introduction · Hemant Mehta".
+_VERB_NOUN = {"introduce": "Introduction", "intro": "Introduction", "invite": "Invitation", "thank": "Thank you", "remind": "Reminder",
+              "follow": "Follow-up", "announce": "Announcement", "offer": "Offer", "promote": "Promotion", "welcome": "Welcome",
+              "pitch": "Pitch", "send": "Email", "email": "Email", "contact": "Outreach", "reach": "Outreach", "tell": "Message", "ask": "Request",
+              "share": "Message", "let": "Message", "say": "Message"}
+_OTHER_VERB = re.compile(r"^\s*(please\s+)?(" + "|".join(_VERB_NOUN) + r")\b\s*(?:out\s+|up\s+)?(.*)$", re.I)
+_SELF = re.compile(r"^(myself|me|ourselves|us|my\s+\w+)\s*(as|from|at)?\s*\b", re.I)
+_CUT = re.compile(r"\s+(who|that|which|to|for|about|from|at|with|and|so)\b|[,.;:!?(]", re.I)
+
+
+def _instruction_title(n: str) -> str:
+    """"introduce myself as Hemant Mehta who is Membership advisor for ..." -> "Introduction · Hemant Mehta". "" when n is not such an instruction."""
+    m = _OTHER_VERB.match(n)
+    if not m or _ASK_VERB.match(n):
+        return ""
+    noun = _VERB_NOUN[m.group(2).lower()]
+    rest = _SELF.sub("", m.group(3).strip(), count=1).strip()
+    subject = _CUT.split(rest, maxsplit=1)[0].strip(" -")
+    words = subject.split()[:4]
+    subject = " ".join(words)
+    return f"{noun} · {subject}" if subject else noun
+
+
 def tidy_name(name: str, goal: str = "") -> str:
     """A campaign name people can scan. An instruction typed as the name ("Draft a concise, polite B2B introduction email to these pros")
     or a very long one becomes a short title; a name someone chose themselves is left alone."""
     n = re.sub(r"\s+", " ", (name or "").strip())
     if not n:
         n = re.sub(r"\s+", " ", (goal or "").strip())
-    if not n or (len(n) <= 60 and not _ASK_VERB.match(n)):
+    if not n:
+        return n
+    titled = _instruction_title(n) if len(n.split()) >= 5 else ""  # a short name someone chose ("Follow up") is left alone
+    if titled:
+        return titled
+    if len(n) <= 60 and not _ASK_VERB.match(n):
         return n
     t = re.split(r"[.!?]", n, maxsplit=1)[0]
     t = _ASK_VERB.sub("", t).strip(" ,:;-")

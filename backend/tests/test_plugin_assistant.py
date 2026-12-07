@@ -20,6 +20,11 @@ def _client(token):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": f"Bearer {token}"})
 
 
+def _sent(kw):
+    """Everything the model is sent: the system prompt and the messages (tool results arrive as messages after the chat)."""
+    return (kw.get("system_prompt") or "") + "\n" + "\n".join(str(m.get("content") or "") for m in kw.get("messages") or [])
+
+
 def _call(name, **args):
     return {"id": f"c_{name}", "function": {"name": name, "arguments": json.dumps(args)}}
 
@@ -32,7 +37,7 @@ def fakes(monkeypatch):
         return state["plan"]
 
     async def answer(**kw):
-        state["seen"].append(kw["system_prompt"])
+        state["seen"].append(_sent(kw))
         return {"success": True, "reply": "Here is what I found."}
 
     monkeypatch.setattr(llm_gateway, "call_open_chat_llm_with_tools", plan)

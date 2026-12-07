@@ -882,7 +882,9 @@ Propose 2-3 concrete times directly from this dictionary when scheduling (never 
 6. AUTOMATIC HANGUP: When meeting details are finalized and you say goodbye, or when the caller says goodbye, the call gracefully ends.
 7. DYNAMIC MULTILINGUAL AUTO-SWITCH: Seamlessly detect and respond in whatever language the caller speaks (e.g., English, Hindi, Spanish, French, German, Italian, Portuguese, etc.). If the caller greets or asks questions in Hindi or Hinglish (e.g. 'Namaste', 'Kaise ho', 'Haan boliye'), reply naturally in conversational Hindi/Hinglish. If they speak Spanish, reply in Spanish. If they speak or switch to any other language, mirror their language instantly. If they switch back to English, smoothly switch back to English. Never ask them what language they want to speak — simply mirror their chosen language immediately and naturally.
 """
-    return instructions.strip()
+    from app.services.conversation_engine import CALL_GUARD
+
+    return (instructions + CALL_GUARD).strip()
 
 
 def get_xai_tool_definitions() -> List[Dict[str, Any]]:

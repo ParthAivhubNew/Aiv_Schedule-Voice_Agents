@@ -123,6 +123,7 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
               <section aria-label="Team totals" style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
                 {COLUMNS.map((c) => <StatTile key={c.id} label={c.label} value={data.totals?.[c.id] ?? 0} tone={c.id === "flagged_calls" && data.totals?.[c.id] ? "alert" : undefined} />)}
               </section>
+              <div style={muted}>These count what each advisor logged themselves in this period. An advisor's own list also shows what anyone else, administrators included, logged on those businesses at any time, so its numbers can be higher.</div>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <style>{LISTS_CSS}</style>
                 {Object.keys(data.badges || {}).length ? (

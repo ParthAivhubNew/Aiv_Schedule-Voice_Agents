@@ -466,6 +466,9 @@ async def _human_calls_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if "postgres_secure_password_2026" in str(os.getenv("DATABASE_URL", "")):
+        logger.warning("DATABASE_URL uses the public default password from docker-compose.yml. Set POSTGRES_PASSWORD in .env on any "
+                       "server that is reachable from outside.")
     logger.info("Initializing database tables...")
     async with engine.begin() as conn:
         # Enable pgvector extension if running on PostgreSQL
@@ -1127,6 +1130,12 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_security_headers)
+
+# A request limit per person and per address for the whole API (log-only until API_LIMITS_ENFORCE is on). Added first, so it runs inside
+# the sign-in check below and knows who is asking (core/api_limits.py).
+from app.core.api_limits import ApiLimitMiddleware  # noqa: E402
+
+app.add_middleware(ApiLimitMiddleware)
 
 # Response security headers (outermost response wrapper)
 app.add_middleware(SecurityHeadersMiddleware)

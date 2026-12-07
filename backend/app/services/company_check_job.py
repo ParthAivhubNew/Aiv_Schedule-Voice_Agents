@@ -345,8 +345,9 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
 
 
 async def start(db, accounts: List[Any], include_email: bool, include_web: bool = False, include_phone: bool = False, include_social: bool = False, web_all: bool = False, selected: Optional[List[str]] = None,
-                force: Optional[List[str]] = None) -> Dict[str, Any]:
-    """Hold the credits and start the run. Returns {error} when it can't start."""
+                force: Optional[List[str]] = None, source: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Hold the credits and start the run. Returns {error} when it can't start. `source` ({list, kind, chain}) says which list an automated run
+    (an assistant plan or a workflow) is working on, and is passed on in the check.completed / enrich.completed event."""
     org = current_org()
     pointer = await _read(_latest_key(org))
     if pointer.get("job_id"):
@@ -380,6 +381,7 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
     doc["selected"] = selected  # the ticked data sources, so "add more sources" can offer the rest
     doc["picked"] = _picked_names(listed, selected)  # their names, for "what each source did" after the run
     doc["trail"] = {}
+    doc["source"] = dict(source or {})
     await _write(_key(org, job_id), doc)
     await _write(_ids_key(org, job_id), {"ids": [a.id for a in accounts]})
     await _write(_latest_key(org), {"job_id": job_id})
@@ -581,6 +583,23 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
         except Exception:
             logger.warning("[company_check] final progress not saved")
         _TASKS.pop(job_id, None)
+        _announce(org, job_id, doc)
+
+
+def _announce(org: str, job_id: str, doc: Dict[str, Any]) -> None:
+    """A check that finished tells the workflows: check.completed, or enrich.completed when it searched the web for contacts."""
+    if doc.get("status") != "done":
+        return
+    try:
+        from app.services import connections as C
+
+        src = doc.get("source") or {}
+        opts = doc.get("options") or {}
+        kind = src.get("kind") or ("enrich" if opts.get("web") or opts.get("social") else "check")
+        C.emit(org, f"{kind}.completed", {"id": job_id, "kind": kind, "list_name": src.get("list", ""), "done": doc.get("done", 0), "total": doc.get("total", 0),
+                                         "chain": int(src.get("chain") or 0)}, event_id=job_id)
+    except Exception as err:
+        logger.warning(f"[company_check] could not announce {job_id}: {err}")
 
 
 def _phone_client():

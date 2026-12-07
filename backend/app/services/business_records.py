@@ -901,7 +901,7 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
     picked = [v for v in dict.fromkeys(x.lower() for x in _as_list((filters or {}).get("data_from"))) if v in DATA_FROM]
     if picked:
         out["data_from"] = picked
-    for key in ("has_website", "has_email", "has_phone", "tps_checked", "has_google_data", "include_non_business", "include_secondary_activity", "name_whole_word", "complete_commercial", "complete_first",
+    for key in ("has_website", "has_email", "has_phone", "tps_checked", "has_google_data", "include_non_business", "include_secondary_activity", "name_whole_word", "complete_commercial", "not_complete_commercial", "complete_first",
                 "exclude_charities"):
         if (filters or {}).get(key):
             out[key] = True
@@ -1111,6 +1111,8 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
         conds.append(~or_(*[func.coalesce(B.company_category, "").ilike(_like(t), escape="\\") for t in f["not_company_category"]]))
     if f.get("complete_commercial"):  # the first half of the opening list (see complete_ids)
         conds.append(func.coalesce(_complete_commercial(), False))
+    if f.get("not_complete_commercial"):  # the second half of the opening list when a brand policy stops the cached first half being used
+        conds.append(~func.coalesce(_complete_commercial(), False))
     if not _wants_non_business(f):  # a school, nursery, church or community place without a company number is not a business lead
         conds.append(~and_(func.coalesce(B.registration_number, "") == "",
                            or_(func.coalesce(B.industry, "").op("~*")(_NB_INDUSTRY), B.name.op("~*")(_NB_NAME))))
@@ -1529,6 +1531,19 @@ async def complete_ids_fit(db: AsyncSession, fit: Tuple[Dict[str, Any], Dict[str
     return list(ids)
 
 
+async def _zero_count(db: AsyncSession, where) -> int:
+    return BROADEN_BELOW  # matching() needs a count; here it only has to say "do not broaden"
+
+
+async def _policy_pass(db: AsyncSession, ids: List[str]) -> List[str]:
+    """`ids` (best first) with every company the organisation's exclusion rules, areas and suppression leave out taken away, order kept."""
+    if not ids:
+        return []
+    where, _n, _b = await matching(db, normalize_filters({}), [BusinessRecord.id.in_(ids)], count=_zero_count, broaden=False)
+    allowed = {r[0] for r in (await db.execute(select(BusinessRecord.id).where(where))).all()}
+    return [i for i in ids if i in allowed]
+
+
 async def opening_page(db: AsyncSession, filters: Dict[str, Any], *, limit: int = 25, offset: int = 0, sort: str = "best",
                        exclude_ids: Optional[List[str]] = None, fit: Optional[Tuple[Dict[str, Any], Dict[str, int]]] = None) -> Dict[str, Any]:
     """The whole register as one list: first the trading companies with full records, then every other company, best first.
@@ -1539,11 +1554,31 @@ async def opening_page(db: AsyncSession, filters: Dict[str, Any], *, limit: int 
     policy = await TP.effective(db)  # the shared list of complete companies is made without any policy, so a policy never reads it
     if sort == "fit" and fit and policy.is_empty:  # the company profile's ideal customer ranks the complete companies
         listed = await complete_ids_fit(db, fit)
+    elif sort == "fit" and fit:  # the same best-fit list, cut down to what this organisation's own rules let it see
+        listed = await _policy_pass(db, await complete_ids_fit(db, fit))
     else:
         listed = await complete_ids(db) if sort == "best" and policy.is_empty else []
     ids = [i for i in listed if i not in skip]
     if sort == "fit":
         sort = "best"  # the rest of the register after the complete companies has no ideal-customer order (scoring all of it is not a search)
+    if not ids and not policy.is_empty and sort == "best":
+        # A brand policy (its own exclusions, areas or suppression) cannot use the shared list of complete companies, but the opening list
+        # must still lead with small and medium trading companies, never with water companies, football clubs and charities.
+        # So the complete companies are searched under the policy first, then everything else.
+        first = await search_filtered(db, {**base, "complete_commercial": True}, limit=limit, offset=offset, sort="best", stats=False,
+                                      exclude_ids=exclude_ids, broaden=False)
+        rows = list(first["rows"])
+        rest = None
+        if len(rows) < limit:
+            rest = await search_filtered(db, {**base, "not_complete_commercial": True}, limit=limit - len(rows),
+                                         offset=max(0, offset - first["total"]), sort="best", stats=False, exclude_ids=exclude_ids, broaden=False)
+            rows += rest["rows"][:limit - len(rows)]
+        else:
+            rest = await search_filtered(db, {**base, "not_complete_commercial": True}, limit=1, offset=0, sort="best", stats=False,
+                                         exclude_ids=exclude_ids, broaden=False)
+        total = first["total"] + rest["total"]
+        return {**first, "rows": rows, "total": min(total, COUNT_CAP), "total_capped": total > COUNT_CAP or first["total_capped"] or rest["total_capped"],
+                "filters": normalize_filters(filters)}
     if not ids:  # another sort, or the complete companies are not ready: the whole register in the order asked
         out = await search_filtered(db, base, limit=limit, offset=offset, sort=sort, stats=False, exclude_ids=exclude_ids, broaden=False)
         return {**out, "filters": normalize_filters(filters)}

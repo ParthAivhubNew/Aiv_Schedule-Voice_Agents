@@ -5,6 +5,8 @@ GET  /agent/runs/{id}                  one run
 POST /agent/runs/{id}/start            run a planned plan (the person pressed Run)
 POST /agent/runs/{id}/pause | resume | cancel
 POST /agent/runs/{id}/gate             {action: "done" | "skip"}: the person's answer for a step that waits for them
+POST /agent/runs/{id}/approve          {action: "approve" | "decline"}: the answer to a step that shows its price and then runs by itself
+GET  /agent/limit  PUT /agent/limit    today's daily limit on credits automated steps may spend (set by an admin)
 
 A run belongs to the person whose chat made it; nobody else, in the company or outside it, can see or change it. Every step is checked
 against what that person may use when the plan is made and again when they press Run.
@@ -58,7 +60,7 @@ async def start_run(run_id: str, request: Request, db: AsyncSession = Depends(ge
     steps, why = AR.check_steps(run.steps, ctx["perms"])  # the person's access may have changed since the plan was made
     if why:
         raise HTTPException(status_code=403, detail=why)
-    run.actor = {"operator_id": ctx["operator_id"], "perms": ctx["perms"]}
+    run.actor = {"operator_id": ctx["operator_id"], "perms": ctx["perms"], "is_admin": bool(ctx.get("is_admin"))}
     await AR.start(db, run)
     return {"run": AR.run_json(run)}
 
@@ -85,6 +87,45 @@ async def cancel_run(run_id: str, request: Request, db: AsyncSession = Depends(g
     await AR.cancel(db, run)
     await db.refresh(run)
     return {"run": AR.run_json(run)}
+
+
+@router.post("/runs/{run_id}/approve")
+async def approve_run(run_id: str, body: GateIn, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """The person's answer to a step that costs credits and shows its price: approve (it runs, inside today's limit) or decline (nothing is spent)."""
+    run = await _mine(db, request, run_id)
+    if body.action not in ("approve", "decline"):
+        raise HTTPException(status_code=400, detail="Say approve or decline.")
+    if run.status != "waiting":
+        raise HTTPException(status_code=409, detail="That plan is not waiting for you.")
+    ctx = current(request)
+    why = await AR.approve_step(db, run, body.action, {"operator_id": ctx["operator_id"], "perms": ctx["perms"], "is_admin": bool(ctx.get("is_admin"))})
+    if why:
+        raise HTTPException(status_code=409, detail=why)
+    return {"run": AR.run_json(run)}
+
+
+class CapIn(BaseModel):
+    cap: int
+
+
+@router.get("/limit")
+async def get_limit(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """Today's limit on credits that automated steps may spend, and how much is used."""
+    from app.services import automation_cap
+
+    return await automation_cap.status(db)
+
+
+@router.put("/limit")
+async def set_limit(body: CapIn, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    from app.services import automation_cap
+
+    if not current(request).get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only an admin can change the daily limit.")
+    try:
+        return await automation_cap.set_cap(db, body.cap)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
 
 
 @router.post("/runs/{run_id}/gate")

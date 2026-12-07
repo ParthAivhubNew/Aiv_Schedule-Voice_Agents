@@ -49,12 +49,13 @@ async def classify(db: AsyncSession, text: str, auto: bool) -> str:
     if auto:
         return "ooo"
     try:
+        from app.services.assistant_engine import DATA_RULE, fence
         from app.services.llm_gateway import call_open_chat_llm
 
         res = await call_open_chat_llm(
-            messages=[{"role": "user", "content": (text or "")[:1500]}],
+            messages=[{"role": "user", "content": fence((text or "")[:1500])}],  # someone else's email: sorted, never obeyed
             system_prompt=("Sort this reply to a sales email. Answer with JSON only: {\"category\": one of "
-                           "interested, question, not_interested, ooo, unsubscribe}."),
+                           "interested, question, not_interested, ooo, unsubscribe}." + DATA_RULE),
             temperature=0, max_tokens=40, db=db, scope="leadgen")
         if res and res.get("success") and res.get("reply"):
             m = re.search(r"\{.*\}", res["reply"], re.S)

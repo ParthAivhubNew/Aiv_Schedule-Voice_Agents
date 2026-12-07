@@ -81,6 +81,7 @@ const TOP_KEPT = 50; // the names a search listed: enough for "save these", the 
 export function savedMessage(m) {
   const out = { id: m.id, role: m.role, text: m.text };
   if (m.role === "user") return out;
+  if (m.sig) out.sig = m.sig; // kept so a reopened chat's answers still count as the assistant's own
   if (m.from) out.from = m.from;
   if (m.steps?.length) out.steps = m.steps;
   if (m.found) out.found = { ...m.found, top: (m.found.top || []).slice(0, TOP_KEPT) };
@@ -116,6 +117,7 @@ export function restoreChat(saved) {
   const messages = chat.map((m, i) => {
     const base = { id: m.id, role: m.role === "user" || m.who === "user" ? "user" : "assistant", text: m.text || "" };
     if (base.role === "user") return base;
+    if (m.sig) base.sig = m.sig;
     let found = m.found && typeof m.found === "object" ? m.found : null;
     if (i === lastCount) found = { total: m.found, filters: saved.filters || {}, top: [] };
     const view = m.view || viewFromFound(found);

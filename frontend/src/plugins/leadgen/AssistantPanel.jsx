@@ -537,7 +537,8 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onG
     setInput("");
     if (/^\/remember(\s|$)/i.test(text)) { await remember_(text.replace(/^\/remember\s*/i, "")); return; }
     if (/^\/memory(\s|$)/i.test(text)) { showMemory(); return; }
-    const prior = messages.map((m) => ({ role: m.role, content: m.text }));
+    // sig: the server's mark on each of its own answers; an answer without one is left out of what the assistant reads back.
+    const prior = messages.map((m) => ({ role: m.role, content: m.text, ...(m.sig ? { sig: m.sig } : {}) }));
     const asked = [...messages, { id: `u${Date.now()}`, role: "user", text }];
     setMessages(asked);
     setBusy(true);
@@ -575,7 +576,7 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onG
       if (res.found) listed.current = { total: res.found.total, capped: res.found.capped, asked: res.found.asked, filters: res.found.filters, top: (res.found.top || []).slice(0, 50) };
       if (res.state) turn.current = res.state;
       setSuggest(res.suggestions || []);
-      next = [...asked, { id: `a${Date.now()}`, role: "assistant", text: res.reply, steps: res.steps, tookMs: res.took_ms, found: res.found, proposals: res.proposals, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
+      next = [...asked, { id: `a${Date.now()}`, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, tookMs: res.took_ms, found: res.found, proposals: res.proposals, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
     }
     setMessages(next);
     if (!failure) remember(next);
@@ -636,7 +637,7 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onG
       return;
     }
     setActs((a) => ({ ...a, [p.id]: { state: "done", text: `Asked the ${target.short} assistant. Its answer is below.` } }));
-    setMessages((m) => [...m, { id: `a${Date.now()}`, role: "assistant", from: target.short, text: res.reply, steps: res.steps, tookMs: res.took_ms }]);
+    setMessages((m) => [...m, { id: `a${Date.now()}`, role: "assistant", from: target.short, text: res.reply, sig: res.sig, steps: res.steps, tookMs: res.took_ms }]);
   };
 
   const confirm = async (p) => {

@@ -533,6 +533,15 @@ def _browse_chips(chips: List[str], default_on: bool, out: Dict[str, Any]) -> Li
     return chips
 
 
+def _fit_in_order(cards: List[Dict[str, Any]], sort: str) -> List[Dict[str, Any]]:
+    """The page in the order of the fit score printed on it. The server orders the whole search by an SQL copy of the score (business_records.
+    fit_order) that cannot see everything the shown score does (a verified email, a new director), so two rows can swap; this puts the page right
+    and keeps the server's order among equal scores."""
+    if sort != "fit":
+        return cards
+    return sorted(cards, key=lambda c: -float(((c.get("fit") or {}).get("score")) or 0))
+
+
 async def _overlay_held(db: AsyncSession, cards: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """A company already in one of your lists shows the phone, email and website you hold for it, so search never offers a paid lookup
     for a detail you have. `held` names which ones came from your own list."""
@@ -718,7 +727,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
                     now = {r.id: r for r in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(ids)))).scalars().all()}
                     cached = {**cached, "companies": [LF.card(now[i]) for i in ids if i in now]}
                 mine = await business_records.saved_ids(db, [c["id"] for c in cached["companies"]])
-                shown = await _overlay_held(db, await ICP.attach_to_cards(db, await RV.mask(db, cached["companies"]), fit_ctx))
+                shown = _fit_in_order(await _overlay_held(db, await ICP.attach_to_cards(db, await RV.mask(db, cached["companies"]), fit_ctx)), cached.get("sort_used", body.sort))
                 return await DA.with_notice(db, {**cached, "companies": [{**c, "saved": c["id"] in mine} for c in shown], "icp_set": bool(fit_ctx)},
                                             shown_filters, cached.get("total"))
             def run(f):
@@ -767,7 +776,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     cards = [lead_filters.card(r) for r in out["rows"]]
     mine = await business_records.saved_ids(db, [c["id"] for c in cards])
     shown = await RV.mask(db, cards)  # the page cache below keeps the unmasked cards: it is shared, each organisation is masked on the way out
-    shown = await _overlay_held(db, await ICP.attach_to_cards(db, shown, fit_ctx))
+    shown = _fit_in_order(await _overlay_held(db, await ICP.attach_to_cards(db, shown, fit_ctx)), out.get("sort_used", body.sort))
     answer = {"companies": [{**c, "saved": c["id"] in mine} for c in shown], "total": out["total"], "icp_set": bool(fit_ctx),
               "sort_used": out.get("sort_used", body.sort),
               "total_capped": out.get("total_capped", False), "filters": out["filters"], "chips": chips, "points": out.get("points", {}),
@@ -2383,7 +2392,22 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
         from app.api.lead_lists import put_in_list
 
         out["list"] = await put_in_list(db, body.list_id, body.list_name, [a.id for a in added] + matched, owner=owner)
+        if added:
+            _announce_list(out["list"], len(added))
     return out
+
+
+def _announce_list(lst: Dict[str, Any], added: int) -> None:
+    """Tell the workflows a list received companies (list.imported). One announcement per list per half hour, so an import that arrives in
+    several batches starts a workflow once, not once per batch."""
+    from datetime import datetime as _dt
+
+    from app.core.tenancy import current_org
+    from app.services import connections as C
+
+    now = _dt.utcnow()
+    bucket = f"{now:%Y%m%d%H}{now.minute // 30}"
+    C.emit(current_org(), "list.imported", {"id": f"{lst['id']}:{bucket}", "list_id": lst["id"], "list_name": lst["name"], "count": added}, event_id=f"{lst['id']}:{bucket}")
 
 
 class CallRowIn(BaseModel):

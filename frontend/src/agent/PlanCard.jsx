@@ -22,6 +22,7 @@ export function PlanCard({ plan }) {
     try { await fn(); } catch (err) { setError(err.message || "That did not work. Try again."); } finally { setBusy(""); }
   };
   const gates = run.steps.filter((s) => s.kind === "gate").length;
+  const paid = run.steps.filter((s) => s.kind === "paid").length;
   const plugins = [...new Set(run.steps.map((s) => s.plugin))];
   return (
     <div className="as-card" role="group" aria-label={`Plan: ${run.title}`}>
@@ -34,13 +35,14 @@ export function PlanCard({ plan }) {
           <li key={s.i} style={{ display: "flex", gap: 8, ...text, fontSize: 12.5, alignItems: "flex-start" }}>
             {s.state === "done" ? <Check size={13} color={C.green} aria-label="done" style={{ flex: "none", marginTop: 3 }} />
               : s.state === "running" ? <span style={{ flex: "none", marginTop: 2 }}><Spinner size={12} /></span>
-                : s.state === "waiting" || (s.kind === "gate" && s.state === "pending") ? <Hand size={13} color={C.amber} aria-label="your turn" style={{ flex: "none", marginTop: 3 }} />
+                : s.state === "waiting" || s.state === "approval" || (s.kind === "gate" && s.state === "pending") ? <Hand size={13} color={C.amber} aria-label="your turn" style={{ flex: "none", marginTop: 3 }} />
                   : <span style={{ flex: "none", width: 12, height: 12, marginTop: 3, borderRadius: "50%", border: "1.5px solid #C9CED8", boxSizing: "border-box" }} aria-hidden="true" />}
             <span style={{ fontSize: 10.5, fontWeight: 700, color: "#fff", background: PLUGIN_COLOR[s.plugin], borderRadius: 6, padding: "1px 6px", marginTop: 2, flex: "none" }}>{PLUGIN_LABEL[s.plugin]}</span>
-            <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{s.label}{s.kind === "gate" && planned ? <span style={{ color: C.amber }}> · you do this one</span> : null}</span>
+            <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{s.label}{s.kind === "gate" && planned ? <span style={{ color: C.amber }}> · you do this one</span> : null}{s.kind === "paid" && planned ? <span style={{ color: C.amber }}> · you approve the price</span> : null}</span>
           </li>
         ))}
       </ol>
+      {planned && paid ? <div style={{ ...muted, marginTop: 8 }}>{paid === 1 ? "One step costs credits. A popup shows the price first: approve and it runs, otherwise the plan stops there." : `${paid} steps cost credits. A popup shows each price first: approve and it runs, otherwise the plan stops there.`}</div> : null}
       {planned && gates ? <div style={{ ...muted, marginTop: 8 }}>{gates === 1 ? "One step costs credits or sends something, so it waits for you." : `${gates} steps cost credits or send something, so they wait for you.`}</div> : null}
       {error ? <div role="alert" style={{ ...muted, color: C.red, marginTop: 6 }}>{error}</div> : null}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>

@@ -7,9 +7,11 @@ A rule is (kind, value, mode):
   category         a directory-style category (Places of Worship): the name words and SIC codes it stands for (exclusion_categories.py)
   postcode         a postcode district (BN9, SW1A, BN1 4)
   company_number   one company (Companies House form)
-  charity_register leaves out everything on the Charity Commission register (no value)
+  charity_register leaves out every charity: on the Charity Commission register, a charity company type, or a charity number (no value)
   status_only      keeps only companies whose status is exactly "Active" (no value)
   ch_number_only   keeps only Companies House companies, i.e. an 8-character company number (no value)
+  size_band        the size the register records for a company: "medium_large" (what is called large or medium), "small", "micro", "dormant" or
+                   "unknown". One rule leaves out one size; a company with no recorded size is never left out by it.
   register_listed  (keep only) lets a business with no company number past ch_number_only when an official register that lists
                    non-company businesses has it: sole traders and partnerships paying the ICO fee, food businesses, care providers,
                    NHS practices (no value; LISTING_REGISTERS). On its own, without ch_number_only, it changes nothing.
@@ -30,7 +32,12 @@ from sqlalchemy import and_, cast, func, or_, String
 from app.models.models import BusinessRecord
 
 KINDS = ("sic", "company_type", "name_word", "category", "postcode", "company_number", "charity_register", "status_only", "ch_number_only",
-         "register_listed")
+         "register_listed", "size_band")
+SIZE_BANDS = ("medium_large", "small", "micro", "dormant", "unknown")
+SIZE_WORDS = {"large": "medium_large", "large companies": "medium_large", "big": "medium_large", "medium and large": "medium_large",
+              "medium and large companies": "medium_large", "medium_large": "medium_large", "medium/large": "medium_large"}
+SIZE_NAMES = {"medium_large": "medium and large companies", "small": "small companies", "micro": "micro companies", "dormant": "dormant companies",
+              "unknown": "companies of unknown size"}
 SWITCHES = ("charity_register", "status_only", "ch_number_only", "register_listed")
 KEEP_KINDS = ("name_word", "register_listed")
 # The registers (DataSource ids) that list businesses which are not companies. Charity registers are not here: the charity rule decides those.
@@ -45,8 +52,14 @@ CH_NUMBER = "^[A-Z0-9]{8}$"
 KIND_LABELS = {
     "sic": "Industry (SIC code)", "company_type": "Company type", "name_word": "Word in the name", "category": "Category",
     "postcode": "Postcode district", "company_number": "One company", "charity_register": "Register check",
-    "status_only": "Register check", "ch_number_only": "Register check", "register_listed": "Register check",
+    "status_only": "Register check", "ch_number_only": "Register check", "register_listed": "Register check", "size_band": "Company size",
 }
+# The register writes one company type many ways ("PRI/LTD BY GUAR/NSC (Private, limited by guarantee...)", "Registered charity"): a rule for the
+# plain type also leaves out these spellings.
+TYPE_LIKE = {"public limited company": ("public limited%", "plc%"),
+             "private limited company by guarantee": ("%guarantee%", "%by guar%", "%/lbg/%"),
+             "charitable incorporated organisation": ("%charitable incorporated%", "registered charity"),
+             "community interest company": ("%community interest%",)}
 
 # What the register calls a company type, lower case (the rule matches the whole type exactly).
 KNOWN_TYPES = ("charitable incorporated organisation", "scottish charitable incorporated organisation", "registered society", "royal charter company",
@@ -104,6 +117,11 @@ def clean_value(kind: str, value: Any, mode: str = "exclude") -> str:
         return v
     if kind == "company_type":
         return v.lower()
+    if kind == "size_band":
+        band = SIZE_WORDS.get(v.lower(), v.lower().replace(" ", "_"))
+        if band not in SIZE_BANDS:
+            raise ValueError(f"A company size is one of: large, small, micro, dormant, unknown. Not: {v}")
+        return band
     if kind == "postcode":
         v = v.upper()
         if not _POSTCODE.fullmatch(v):
@@ -152,6 +170,8 @@ def parse_items(items: Iterable[Any]) -> Tuple[List[Dict[str, str]], List[Dict[s
             kind = "name_word"
         elif low in _SWITCH_PHRASES:
             kind = _SWITCH_PHRASES[low]
+        elif low in SIZE_WORDS or low.replace(" ", "_") in SIZE_BANDS:
+            kind = "size_band"
         elif low in KNOWN_TYPES:
             kind = "company_type"
         elif XC.key(body) in XC.CATEGORIES:
@@ -182,6 +202,8 @@ def meaning(kind: str, value: str, mode: str = "exclude") -> str:
         return f"Leaves out companies with a SIC code starting {value}" if len(value) < 5 else f"Leaves out companies with SIC code {value}"
     if kind == "company_type":
         return f"Leaves out the company type: {value}"
+    if kind == "size_band":
+        return f"Leaves out {SIZE_NAMES.get(value, value)}"
     if kind == "name_word" and mode == "keep":
         return f'Keeps names with "{value}", even when a word above matches'
     if kind == "name_word":
@@ -193,7 +215,7 @@ def meaning(kind: str, value: str, mode: str = "exclude") -> str:
     if kind == "company_number":
         return f"Leaves out company {value}"
     if kind == "charity_register":
-        return "Leaves out everything on the Charity Commission register"
+        return "Leaves out charities: on the Charity Commission register, a charity company type or a charity number"
     if kind == "status_only":
         return "Keeps only companies whose status is Active"
     if kind == "ch_number_only":
@@ -270,9 +292,14 @@ def conditions(rules: List[Dict[str, Any]]) -> list:
         conds.append(or_(ch, live))
     types = of("company_type")
     if types:
-        conds.append(~func.lower(func.btrim(func.coalesce(B.company_category, ""))).in_(types))
+        cat = func.lower(func.btrim(func.coalesce(B.company_category, "")))
+        likes = [pat for t in types for pat in TYPE_LIKE.get(t, ())]
+        conds.append(~or_(cat.in_(types), *[cat.like(pat) for pat in likes]))
+    bands = of("size_band")
+    if bands:  # a company with no recorded size is not judged by a size rule
+        conds.append(func.coalesce(B.size_band, "").notin_(bands))
     if any(r["kind"] == "charity_register" for r in ex):
-        conds.append(~func.coalesce(cast(B.sources, String), "").like('%"ds_charity_commission"%'))  # a record with no sources is not on the register
+        conds.append(~BR._charity())  # the register type says charity, a charity number (CC-...), or the Charity Commission register lists it
     keep_rx = "(" + "|".join(_fragment(w) for w in keeps) + ")" if keeps else None
     words = of("name_word")
     if words:
@@ -308,9 +335,12 @@ def record_reasons(rec: Any, rules: List[Dict[str, Any]]) -> List[Tuple[str, str
             out.append(("ch_number_only", "it has no Companies House number"))
     types = {str(r["value"]).lower() for r in ex if r["kind"] == "company_type"}
     category = (getattr(rec, "company_category", "") or "").strip().lower()
-    if category and category in types:
+    if category and (category in types or any(re.fullmatch(p.replace("%", ".*"), category) for t in types for p in TYPE_LIKE.get(t, ()))):
         out.append(("company_type", f"its company type is {category}"))
-    if any(r["kind"] == "charity_register" for r in ex) and '"ds_charity_commission"' in sources:
+    band = (getattr(rec, "size_band", "") or "").strip()
+    if band and any(r["kind"] == "size_band" and r["value"] == band for r in ex):
+        out.append(("size_band", f"it is one of the {SIZE_NAMES.get(band, band)}"))
+    if any(r["kind"] == "charity_register" for r in ex) and ('"ds_charity_commission"' in sources or "charit" in category or number.upper().startswith("CC-")):
         out.append(("charity_register", "it is on the charity register"))
     keeps = [str(r["value"]) for r in rules if r.get("mode") == "keep" and r["kind"] == "name_word"]
     kept_name = bool(keeps) and re.search(r"\b(" + "|".join(_fragment(w) for w in keeps) + r")\b", name.lower()) is not None

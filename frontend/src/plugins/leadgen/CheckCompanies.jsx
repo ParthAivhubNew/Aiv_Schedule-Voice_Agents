@@ -620,7 +620,7 @@ function RunResults({ results, limit = 8 }) {
             </summary>
             <div style={{ display: "grid", gap: 3, padding: "0 0 8px 16px", fontSize: 12.5, color: C.slate }}>
               {news.map((f) => (
-                <div key={f.field} style={{ color: C.green }}><b style={{ fontWeight: 600 }}>New {NEW_WORDS[f.field] || f.field}:</b> {f.value}{f.source ? ` · ${f.source}` : ""}</div>
+                <div key={f.field} style={{ color: C.green }}><b style={{ fontWeight: 600 }}>New {NEW_WORDS[f.field] || f.field}:</b> {f.value || "Open the company to see it"}{f.source ? ` · ${f.source}` : ""}</div>
               ))}
               {checks.map(([k, c]) => (
                 <div key={k} style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
@@ -766,7 +766,7 @@ function RunFeed({ feed, running, now }) {
       {feed.slice(-5).reverse().map((f) => (
         <div key={f.key} className="cr-feed-row">
           <span style={{ color: "#15803D", fontWeight: 600, flex: "none" }}>+ {(FIND_WORDS[f.field] || [f.field, f.field])[1]}</span>
-          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><b style={{ fontWeight: 600 }}>{f.value}</b> <span style={{ color: C.slate }}>· {f.company}</span></span>
+          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><b style={{ fontWeight: 600 }}>{f.value || "Open the company to see it"}</b> <span style={{ color: C.slate }}>· {f.company}</span></span>
           <span style={{ ...muted, fontSize: 12, flex: "none", display: "inline-flex", alignItems: "center", gap: 4 }}><SourceLogo s={sourceBits(f.source)} size={13} /> {f.source}</span>
         </div>
       ))}
@@ -1249,6 +1249,7 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
   const [rerun] = useState(() => takeRerun()); // "Run again with this source": only those sources, ticked and forced
   const [forced, setForced] = useState(() => new Set()); // the steps to ask even where the run would skip them (see FORCEABLE)
   useEffect(() => { clearRerun(); }, []);
+  useEffect(() => { if (regOnly) setForced(new Set(["register"])); }, [regOnly]); // the register-only check always asks the register itself: it is there to get its live answer, not our stored copy
   const everySource = src ? [...new Map(Object.values(src).flat().map((s) => [s.id, s])).values()] : [];
   const canUse = everySource.filter((s) => s.status === "connected");
   const canAdd = everySource.filter((s) => s.status !== "connected");

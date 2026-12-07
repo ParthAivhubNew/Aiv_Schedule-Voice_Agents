@@ -492,7 +492,7 @@ async def get_workflows(request: Request, db: AsyncSession = Depends(get_db)) ->
             c["runs"] += n
         c["skipped"] += n if status == "skipped" else 0
         c["failed"] += n if status == "failed" else 0
-        c["waiting"] += n if status == "waiting" else 0
+        c["waiting"] += n if status in ("waiting", "approval") else 0
         c["last"] = max([x for x in (c["last"], last) if x], default=None)
 
     def stats(wid: str) -> Dict[str, Any]:
@@ -527,6 +527,7 @@ async def put_workflows(body: WorkflowsIn, db: AsyncSession = Depends(get_db)) -
 def _run_out(r: Any) -> Dict[str, Any]:
     return {"id": r.id, "workflow_id": r.workflow_id, "workflow_name": r.workflow_name, "event": r.event, "lead_id": r.lead_id, "lead_name": r.lead_name,
             "status": r.status, "log": r.log or [], "resume_at": (r.resume_at.isoformat() + "Z") if r.resume_at else None,
+            "approval": next((s.get("quote") for s in (r.queue or [])[:1] if r.status == "approval" and isinstance(s, dict)), None),
             "created_at": (r.created_at.isoformat() + "Z") if r.created_at else None}
 
 
@@ -566,11 +567,30 @@ async def retry_workflow_run(run_id: str, db: AsyncSession = Depends(get_db)) ->
 @router.post("/together/workflow-runs/{run_id}/cancel", dependencies=[Depends(need_any_plan)])
 async def cancel_workflow_run(run_id: str, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     run = await _run_or_404(db, run_id)
-    if run.status not in ("waiting", "failed"):
+    if run.status not in ("waiting", "failed", "approval"):
         raise HTTPException(status_code=409, detail="That run is not waiting.")
     run.status, run.queue, run.resume_at = "stopped", [], None
     run.log = list(run.log or []) + [W._line("Stopped", "You stopped it.")]
     await db.commit()
+    return {"run": _run_out(run)}
+
+
+class ApprovalIn(BaseModel):
+    action: str
+
+
+@router.post("/together/workflow-runs/{run_id}/approve", dependencies=[Depends(need_any_plan)])
+async def approve_workflow_run(run_id: str, body: ApprovalIn, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """The answer to a workflow run that shows the price of a check or enrich: approve (the check starts, inside today's limit) or decline (the run ends, nothing is spent)."""
+    require(request, "company", "full")
+    if body.action not in ("approve", "decline"):
+        raise HTTPException(status_code=400, detail="Say approve or decline.")
+    run = await _run_or_404(db, run_id)
+    why = await W.answer_approval(db, run, body.action)
+    await db.commit()
+    if why:
+        raise HTTPException(status_code=409, detail=why)
+    await db.refresh(run)
     return {"run": _run_out(run)}
 
 

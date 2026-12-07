@@ -42,7 +42,12 @@ EVENT_INFO: Dict[str, Dict[str, Any]] = {
     "lead.created": {"label": "A company was saved", "plugin": "leads", "lead": True, "outcomes": [], "hint": "When a company is saved"},
     "campaign.completed": {"label": "An email campaign finished sending", "plugin": "leads", "lead": False, "outcomes": [], "hint": "When a campaign finishes"},
     "post.published": {"label": "A post went live", "plugin": "social", "lead": False, "outcomes": [], "hint": "When a post goes live"},
+    "list.imported": {"label": "A list received new companies", "plugin": "leads", "lead": False, "outcomes": [], "hint": "When a list is saved or imported"},
+    "check.completed": {"label": "A company check finished", "plugin": "leads", "lead": False, "outcomes": [], "hint": "When a check finishes"},
+    "enrich.completed": {"label": "An enrich finished", "plugin": "leads", "lead": False, "outcomes": [], "hint": "When an enrich finishes"},
 }
+LIST_EVENTS = ("list.imported", "check.completed", "enrich.completed")  # events that carry a list name: an action with no list typed uses that one
+MAX_CHAIN = 3  # automated checks that each start the next one: after three in a row the workflows stop answering, so two rules can never loop
 EVENTS: Dict[str, str] = {k: v["label"] for k, v in EVENT_INFO.items()}
 
 # action -> label; needs_lead: it works on the lead behind the event (and is skipped when an event has none)
@@ -55,7 +60,14 @@ ACTION_INFO: Dict[str, Dict[str, Any]] = {
     "webhook": {"label": "Send the details to my own web address (webhook)", "needs_lead": False},
     "add_dnc": {"label": "Add the lead to the do-not-contact list", "needs_lead": True},
     "add_note": {"label": "Add a note to the lead's timeline", "needs_lead": True},
+    # Work on a whole list. Leave the list name empty to use the list behind the event. The two that cost credits stop and ask for approval
+    # (the price is shown first), run inside the daily limit for automated steps, and the run waits for the check to end before the next block.
+    "check_list": {"label": "Check the list (asks me to approve the price)", "needs_lead": False, "paid": True},
+    "enrich_list": {"label": "Enrich the list (asks me to approve the price)", "needs_lead": False, "paid": True},
+    "ask_campaign": {"label": "Tell me the list is ready for an email campaign", "needs_lead": False},
 }
+PAID_ACTIONS = {"check_list": "run_check", "enrich_list": "run_enrich"}
+ADMIN_ACTOR = {"operator_id": "", "is_admin": True}  # a workflow belongs to the organisation, so it may use any of its lists
 ACTIONS: Dict[str, str] = {k: v["label"] for k, v in ACTION_INFO.items()}
 STAGES = ["new", "contacted", "interested", "meeting", "won", "lost", "do_not_contact"]
 
@@ -189,6 +201,8 @@ def clean_workflow(raw: Dict[str, Any], trusted: frozenset = frozenset()) -> Opt
     flow = _clean_blocks(raw.get("do"), 0, [0], trusted)
     if not flow:
         return None
+    if (event == "check.completed" and _has_action(flow, "check_list")) or (event == "enrich.completed" and _has_action(flow, "enrich_list")):
+        return None  # a check that starts a check when it ends never stops
     conditions = []
     for c in (raw.get("conditions") or [])[:6]:
         cond = clean_condition(c)
@@ -396,6 +410,14 @@ async def run_action(db: AsyncSession, org_id: str, lead: Optional[LeadAccount],
         if dry:
             return "would send the details to your web address"
         return await _post_webhook(value, rule, event, lead, data or {})
+    if action == "ask_campaign":
+        name = value.strip() or str((data or {}).get("list_name") or "")
+        if not name:
+            return "skipped: no list behind this event"
+        if not dry:
+            # Starting a campaign is always the person's own step: this only tells them the list is ready.
+            db.add(Notification(id=f"n_{uuid.uuid4().hex[:8]}", text=f"“{name}” is ready. Open Email campaigns to start the campaign when you want to."[:300], type="info", time="Just now", link=None))
+        return f"{would}tell you “{name}” is ready for an email campaign"
     return "unknown action"
 
 
@@ -437,6 +459,85 @@ def _action_label(step: Dict[str, Any]) -> str:
     return ACTION_INFO.get(step.get("action"), {}).get("label", step.get("action", "Action"))
 
 
+CHECK_POLL_MINUTES = 1
+
+
+async def _paid_block(db: AsyncSession, run: WorkflowRun, step: Dict[str, Any], queue: List[Dict[str, Any]], log: List[Dict[str, Any]], dry: bool) -> Optional[str]:
+    """A check or enrich of a list. Three moments, one per call: (1) stop with the price and wait for the person's approval; (2) once approved,
+    start the check job and park the run; (3) when the run wakes, see whether the job ended, and carry on or park again.
+    Returns None to carry on with the next block, or the status to stop with (the caller has `queue` and `log` as they should be saved)."""
+    from app.services import agent_runs as AR
+    from app.services import company_check_job as job
+
+    if step.get("type") == "await_job":
+        doc = await job.get_job(step["job_id"])
+        if doc.get("status") == "running":
+            run.resume_at = datetime.utcnow() + timedelta(minutes=CHECK_POLL_MINUTES)
+            queue.insert(0, step)
+            return "waiting"
+        try:
+            log.append(_line(step["label"], await AR.settle_paid(db, step["tool"], step["started"], doc)))
+            return None
+        except AR.StepStopped as why:
+            queue.insert(0, {**step["step"], "approved": False})  # Try again asks for approval again
+            log.append(_line(step["label"], str(why), ok=False))
+            return "failed"
+    action = step["action"]
+    tool = PAID_ACTIONS[action]
+    label = _action_label(step)
+    name = str(step.get("value") or "").strip()
+    if not name:
+        log.append(_line(label, "skipped: no list behind this event"))
+        return None
+    if dry:
+        log.append(_line(label, f"would show the price of “{name}” and wait for your approval"))
+        return None
+    if not step.get("approved"):
+        q = await AR.quote_paid(db, tool, name, ADMIN_ACTOR)
+        queue.insert(0, {**step, "quote": q})
+        log.append(_line(label, q["problem"] or f"waiting for your approval: up to {q['credits']} credits on {q['companies']} companies", ok=not q["problem"]))
+        db.add(Notification(id=f"n_{uuid.uuid4().hex[:8]}", text=f"A workflow needs your approval to {label.split(' (')[0].lower()} “{name}”: open Workflows."[:300], type="info", time="Just now", link=None))
+        return "approval"
+    try:
+        started = await AR.start_paid(db, tool, name, ADMIN_ACTOR, chain=int(step.get("chain") or 0))
+    except AR.StepStopped as why:
+        queue.insert(0, {**step, "approved": False})  # Try again asks for approval again
+        log.append(_line(label, str(why), ok=False))
+        return "failed"
+    queue.insert(0, {"type": "await_job", "job_id": started["job_id"], "tool": tool, "label": label.split(" (")[0], "step": {k: v for k, v in step.items() if k not in ("quote", "approved")},
+                     "started": {"quote": started["quote"], "list": started["list"], "companies": started["companies"]}})
+    log.append(_line(label.split(" (")[0], f"started on {started['companies']} companies in “{started['list']}” (up to {started['quote']['credits']} credits)"))
+    run.resume_at = datetime.utcnow() + timedelta(minutes=CHECK_POLL_MINUTES)
+    return "waiting"
+
+
+async def answer_approval(db: AsyncSession, run: WorkflowRun, action: str) -> str:
+    """The person's answer to a run that shows a price: "approve" carries on (the check starts), "decline" ends the run there. Returns "" or why not."""
+    from app.services import agent_runs as AR
+
+    queue = [dict(s) for s in (run.queue or [])]
+    if run.status != "approval" or not queue or queue[0].get("action") not in PAID_ACTIONS:
+        return "That run is not waiting for your approval."
+    head = queue[0]
+    if action == "decline":
+        run.status, run.queue, run.resume_at = "stopped", [], None
+        run.log = list(run.log or []) + [_line("Stopped", f"You stopped here: the price of “{head.get('value')}” was not approved, so nothing was spent on it or on the blocks after it.")]
+        run.updated_at = datetime.utcnow()
+        return ""
+    q = await AR.quote_paid(db, PAID_ACTIONS[head["action"]], str(head.get("value") or ""), ADMIN_ACTOR)  # the price may have moved
+    if q["problem"]:
+        head["quote"] = q
+        run.queue = [head] + queue[1:]
+        run.log = list(run.log or []) + [_line(_action_label(head), q["problem"], ok=False)]
+        return q["problem"]
+    head["approved"] = True
+    run.queue = [head] + queue[1:]
+    run.log = list(run.log or []) + [_line("Approved", f"you approved up to {q['credits']} credits")]
+    if not await continue_run(db, run):
+        return "That run is already going."
+    return ""
+
+
 async def advance(db: AsyncSession, org_id: str, run: WorkflowRun, rule: Dict[str, Any], lead: Optional[LeadAccount], dry: bool = False,
                   event: str = "", data: Optional[Dict[str, Any]] = None) -> None:
     """Carry a run forward from where it stands until it ends, waits or a block fails. The run keeps what is still to do, so a wait or a retry picks up there."""
@@ -463,6 +564,12 @@ async def advance(db: AsyncSession, org_id: str, run: WorkflowRun, rule: Dict[st
             yes = await check(db, step["cond"], lead)
             log.append(_line(f"If {describe_condition(step['cond'])}", "yes" if yes else "no"))
             queue = [dict(s) for s in (step["then"] if yes else step["else"])] + queue
+            continue
+        if kind == "await_job" or (kind == "action" and step.get("action") in PAID_ACTIONS):
+            done = await _paid_block(db, run, step, queue, log, dry)
+            if done is not None:
+                status = done
+                break
             continue
         try:
             log.append(_line(_action_label(step), await run_action(db, org_id, lead, step, rule, dry, event, data)))
@@ -507,6 +614,22 @@ async def _blocked_why(db: AsyncSession, rule: Dict[str, Any], lead: Optional[Le
     return ""
 
 
+def _bind(blocks: List[Dict[str, Any]], list_name: str, chain: int) -> List[Dict[str, Any]]:
+    """The flow for one run of a list event: an action that works on a list and has no list typed takes the list behind the event, and a
+    check or enrich remembers how many automated checks came before it (see MAX_CHAIN). Done when the run starts, because a wait loses the event."""
+    out: List[Dict[str, Any]] = []
+    for b in blocks:
+        b = dict(b)
+        if b.get("type", "action") == "action" and b.get("action") in ("check_list", "enrich_list", "ask_campaign"):
+            if not str(b.get("value") or "").strip():
+                b["value"] = list_name
+            b["chain"] = chain
+        elif b.get("type") == "if":
+            b["then"], b["else"] = _bind(b.get("then") or [], list_name, chain), _bind(b.get("else") or [], list_name, chain)
+        out.append(b)
+    return out
+
+
 async def on_event(org_id: str, event: str, data: Dict[str, Any]) -> None:
     """The bus handler: start a run of every matching workflow, on the lead behind the event."""
     async with AsyncSessionLocal() as db:
@@ -526,18 +649,22 @@ async def on_event(org_id: str, event: str, data: Dict[str, Any]) -> None:
                                        queue=[], log=[_line("Skipped", "no company in your list matches this event", ok=True)]))
                 await db.commit()
                 return
+        chain = int(data.get("chain") or 0)
         for rule in rules:
             key = _key(rule, event, data, lead)
             why = await _blocked_why(db, rule, lead, key)
             if why == DUPLICATE:  # the same event again (a retry on our side): it already ran, so there is nothing to record
                 continue
+            if not why and chain >= MAX_CHAIN:
+                why = f"checks started by workflows already followed each other {MAX_CHAIN} times, so this one waits for a person"
             if not why:
                 for cond in rule.get("conditions") or []:
                     if not await check(db, cond, lead):
                         why = f"it did not match: {describe_condition(cond)}"
                         break
             run = WorkflowRun(workflow_id=rule["id"], workflow_name=rule["name"], event=event, event_key=key, lead_id=lead.id if lead else "",
-                              lead_name=(lead.name if lead else "")[:200], status="skipped" if why else "running", queue=[] if why else list(rule["do"]),
+                              lead_name=(lead.name if lead else "")[:200], status="skipped" if why else "running",
+                              queue=[] if why else (_bind(rule["do"], str(data.get("list_name") or ""), chain + 1) if event in LIST_EVENTS else list(rule["do"])),
                               log=[_line("Skipped", why, ok=True)] if why else [])
             db.add(run)
             await db.flush()
@@ -564,6 +691,9 @@ async def continue_run(db: AsyncSession, run: WorkflowRun) -> bool:
                              .returning(WorkflowRun.id).execution_options(synchronize_session=False))).first()
     if took is None:
         return False
+    # The UPDATE above changed the row behind the object's back. Without this, a run that was "waiting" and goes straight back to "waiting"
+    # (a wait after a wait, or a check still going) looks unchanged to the session and the row stays "running".
+    await db.refresh(run, attribute_names=["status"])
     rule = await _rule_of(db, run)
     if rule is None or not rule.get("enabled"):
         run.status, run.queue, run.resume_at = "stopped", [], None
@@ -628,7 +758,7 @@ async def prune() -> None:
         async with AsyncSessionLocal() as db:
             from sqlalchemy import delete
 
-            await db.execute(delete(WorkflowRun).where(WorkflowRun.created_at < datetime.utcnow() - timedelta(days=KEEP_RUNS_DAYS), WorkflowRun.status.notin_(["waiting", "running"])))
+            await db.execute(delete(WorkflowRun).where(WorkflowRun.created_at < datetime.utcnow() - timedelta(days=KEEP_RUNS_DAYS), WorkflowRun.status.notin_(["waiting", "running", "approval"])))
             await db.commit()
 
 
@@ -668,6 +798,16 @@ def _a(action: str, value: str = "", **kw: Any) -> Dict[str, Any]:
 
 
 TEMPLATES: List[Dict[str, Any]] = [
+    {"id": "t_pipeline", "name": "Check, enrich, then tell me the list is ready", "about": "When a list is saved or imported: checks it, enriches it, then tells you it is ready for an email campaign. Each step that costs credits shows its price and waits for your approval, and you start the campaign yourself.",
+     "event": "list.imported", "when": {}, "do": [_a("check_list", ""), _a("enrich_list", ""), _a("ask_campaign", "")]},
+    {"id": "t_check_only", "name": "Check every new list and tell me", "about": "Checks each list as soon as it is saved or imported, then tells you. The check shows its price and waits for your approval, so nothing is spent without a yes.",
+     "event": "list.imported", "when": {}, "do": [_a("check_list", ""), _a("notify", "The check on your list is done.")]},
+    {"id": "t_after_check", "name": "Enrich the list once its check is done", "about": "When a company check finishes, enriches the same list and then tells you it is ready for an email campaign. The enrich shows its price and waits for your approval.",
+     "event": "check.completed", "when": {}, "do": [_a("enrich_list", ""), _a("ask_campaign", "")]},
+    {"id": "t_ready", "name": "Tell me when a list is ready to email", "about": "When an enrich finishes, tells you the list is ready for an email campaign. You start the campaign yourself.",
+     "event": "enrich.completed", "when": {}, "do": [_a("ask_campaign", "")]},
+    {"id": "t_new_company", "name": "Note and tell me about each new company", "about": "When a company is saved, adds a note to its timeline and tells you.",
+     "event": "lead.created", "when": {}, "do": [_a("add_note", "Saved to the workspace."), _a("notify", "{{company}} was saved.")]},
     {"id": "t_meeting", "name": "Move to Meeting and plan the prep", "about": "Moves the lead to Meeting, reminds you to prepare the day before, and tells you.",
      "event": "meeting.booked", "when": {}, "do": [_a("set_stage", "meeting"), _a("follow_up", "Prepare for the meeting with {{company}}", days=1), _a("notify", "A meeting was booked with {{company}}.")]},
     {"id": "t_crm", "name": "Send it to my own system", "about": "Posts the lead's details to a web address you give (your CRM or a Zapier hook).",
@@ -693,6 +833,8 @@ def workflow_tool() -> Dict[str, Any]:
     act = "; ".join(f"{k} = {v['label']}" for k, v in ACTION_INFO.items())
     return tool("create_workflow", "USE when the person wants something to happen automatically every time something else happens (\"when a call ends with a callback, plan a follow-up\"). "
                 "It shows the workflow on screen for them to turn on; nothing runs until they do. Events: " + ev + ". Actions: " + act + ". "
+                "For list work (events list.imported, check.completed, enrich.completed) use check_list, enrich_list and ask_campaign: their value is a list name, or empty for the list behind the event; "
+                "check_list and enrich_list show their price and wait for the person to approve, and a workflow never starts a campaign by itself (ask_campaign only tells the person). "
                 "Each step is {action, value, days?} (set_stage value is a stage: " + ", ".join(STAGES) + "; follow_up value is the text and days the wait; webhook value is a web address), "
                 "{type:'wait', hours}, {type:'stop'} or {type:'if', cond:{field,op,value}, then:[...], else:[...]}. Conditions: {field, op, value} with field one of stage, industry, region, has_email, has_phone, in_list and op one of is, is_not, contains, not_contains (has_email and has_phone take value yes or no).",
                 {"name": {"type": "string"}, "event": {"type": "string", "enum": list(EVENT_INFO)}, "outcome": {"type": "string", "description": "only for the events that list outcomes"},

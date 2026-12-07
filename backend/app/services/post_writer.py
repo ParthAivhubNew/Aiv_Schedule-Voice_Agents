@@ -1109,7 +1109,8 @@ Return ONLY valid JSON:
             base_url=base_url,
             temperature=0.7,
             max_tokens=output_token_limit(provider, 4000),  # room for the whole post, the picture brief and the extras
-            db=db
+            scope="scheduler",
+            db=db,
         )
         if not (res and res.get("success") and res.get("reply")):
             return None
@@ -1333,6 +1334,7 @@ Return ONLY a valid JSON array with exactly one object per item, in the same ord
         temperature=0.7,
         max_tokens=output_token_limit(provider, 1400 * len(items) + 400),
         db=db,
+        scope="scheduler",
     )
     if not res or not res.get("success"):
         raise RuntimeError((res or {}).get("error") or "The writing AI did not answer.")

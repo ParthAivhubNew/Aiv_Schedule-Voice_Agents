@@ -1636,6 +1636,7 @@ class ProviderPrice(Base):
     # per minute (stt), per 1K characters (tts). price_out_usd (per 1K output tokens) is llm-only.
     price_in_usd = Column(Float, default=0.0)
     price_out_usd = Column(Float, default=0.0)
+    price_cached_in_usd = Column(Float, default=0.0)  # llm: per 1K input tokens read from the provider's prompt cache; 0 = charged at price_in_usd
     confirmed = Column(Boolean, default=False)  # false until staff has actually set/checked this price
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -1654,11 +1655,27 @@ class AiUsage(Base):
     kind = Column(String, nullable=False)  # llm | image | tts | stt
     provider = Column(String, nullable=False)
     model = Column(String, default="")
-    input_tokens = Column(Integer, default=0)
+    operator_id = Column(String, default="", index=True)  # the signed-in person whose action made the call; "" for background work
+    input_tokens = Column(Integer, default=0)  # all input, cached part included
+    cached_input_tokens = Column(Integer, default=0)  # the part of input_tokens the provider served from its prompt cache
     output_tokens = Column(Integer, default=0)
     units = Column(Float, default=0.0)  # calls / minutes / characters -- whichever `kind` implies
     cost_usd = Column(Float, default=0.0)
     priced = Column(Boolean, default=False)  # false if no confirmed price existed yet at call time
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class AssistantFlag(Base):
+    """An assistant message that was held back: an attempt to change the assistant's rules (kind "injection") or one over a limit
+    (kind "limit"). Staff see them per company and person; nothing is blocked automatically beyond the message itself."""
+    __tablename__ = "assistant_flags"
+
+    id = Column(String, primary_key=True)
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    operator_id = Column(String, default="", index=True)
+    plugin = Column(String, default="")  # leads | voice | social | copilot
+    kind = Column(String, nullable=False)  # injection | limit
+    excerpt = Column(String, default="")  # the first 200 characters of the message, for staff to judge
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
@@ -2919,7 +2936,7 @@ class OrgExclusionRule(Base):
 
     __table_args__ = (
         UniqueConstraint("org_id", "kind", "value", "mode", name="uq_org_exclusion_rule"),
-        CheckConstraint("kind IN ('sic','company_type','name_word','category','postcode','company_number','charity_register','status_only','ch_number_only','register_listed')",
+        CheckConstraint("kind IN ('sic','company_type','name_word','category','postcode','company_number','charity_register','status_only','ch_number_only','register_listed','size_band')",
                         name="ck_org_exclusion_kind"),
         CheckConstraint("mode IN ('exclude','keep')", name="ck_org_exclusion_mode"),
         CheckConstraint("mode = 'exclude' OR kind IN ('name_word','register_listed')", name="ck_org_exclusion_keep_kind"),

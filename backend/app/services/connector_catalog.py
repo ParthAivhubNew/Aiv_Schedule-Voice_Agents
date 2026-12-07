@@ -50,8 +50,8 @@ _FIELD_KIND = {"name": "company", "registration_number": "company", "industry": 
                "postcode": "address", "region": "address", "phone": "phone", "email": "email", "website": "website"}
 
 REGISTER_TEXT: Dict[str, Dict[str, Any]] = {
-    "ds_companies_house": {"desc": "Every UK registered company: its number, status, address, industry codes, filed accounts and officers.",
-                           "provides": ["company", "people", "address", "credit"], "logo": "companies_house"},
+    "ds_companies_house": {"desc": "Every UK registered company, from the register's bulk file: its number, status, address, industry codes and filed accounts. Directors and owners are the next card.",
+                           "provides": ["company", "address", "credit"], "logo": "companies_house"},
     "ds_charity_commission": {"desc": "Registered charities in England and Wales, with their contact details.",
                               "provides": ["company", "address", "phone", "email", "website"], "logo": "charity"},
     "ds_food_hygiene": {"desc": "Food businesses the councils have inspected, including sole traders, with their hygiene rating.",
@@ -175,7 +175,10 @@ async def refresh_stats() -> Dict[str, Any]:
                 "SELECT k, count(*) FROM business_records, LATERAL jsonb_object_keys(CASE WHEN json_typeof(raw_data) = 'object' "
                 "THEN raw_data::jsonb ELSE '{}'::jsonb END) k GROUP BY k"))).all()
             postcodes = (await s.execute(text("SELECT count(*) FROM postcode_geo WHERE lat IS NOT NULL"))).scalar() or 0
-            doc = {"at": datetime.utcnow().isoformat(), "records": {k: int(n) for k, n in rows}, "postcodes": int(postcodes),
+            # Companies whose directors and owners the Companies House API has been read for (kept as a list on the record).
+            people = (await s.execute(text(
+                "SELECT count(*) FROM business_records WHERE officers IS NOT NULL AND officers::text NOT IN ('[]', 'null')"))).scalar() or 0
+            doc = {"at": datetime.utcnow().isoformat(), "records": {k: int(n) for k, n in rows}, "postcodes": int(postcodes), "people": int(people),
                    "seconds": round(time.monotonic() - started, 1)}
             await _put_doc(s, STATS_KEY, doc)
             await s.commit()
@@ -241,7 +244,7 @@ async def _uses_30d(db, org_id: str) -> Dict[str, int]:
 
 
 # -- the catalogue ----------------------------------------------------------------------------------------------------------------
-async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: bool) -> List[Dict[str, Any]]:
+async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: bool, people: Optional[int] = None) -> List[Dict[str, Any]]:
     from app.models.models import DataSource
 
     runs: Dict[str, List[Any]] = {}
@@ -281,7 +284,42 @@ async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: 
             e["lastError"] = (latest[2] if latest is not None and latest[1] in ("error", "stuck") else "") or ds.last_error or ""
             e["runState"] = ds.run_state
         out.append(e)
+        if ds.id == PEOPLE_PARENT:
+            out.append(_people_entry(ds, mine, people, staff))
     return out
+
+
+PEOPLE_PARENT = "ds_companies_house"
+PEOPLE_ID = "ds_companies_house_people"
+
+
+def _people_entry(ds: Any, runs: List[Any], people: Optional[int], staff: bool) -> Dict[str, Any]:
+    """The Companies House API as its own card: the company register above is the bulk file; this one is the per-company download of directors
+    and owners, read through the API a few hundred thousand companies at a time (data_sources.py, the "people" job). Its count is the companies
+    whose people are loaded so far, which is why it is smaller than the register's."""
+    mine = [r for r in runs if isinstance(r[5], dict) and r[5].get("job") == "people"]
+    latest = mine[0] if mine else None
+    done = [r[4] for r in mine if r[1] == "done" and r[4]]
+    synced = max(done, default=None)
+    paused = ds.run_state == "paused" and latest is not None
+    failed = latest is not None and latest[1] in ("error", "stuck") and ds.run_state != "paused"
+    if ds.status == "disabled":
+        status, why = "off", "Switched off by Aivhub. The directors and owners already loaded stay searchable."
+    elif paused:
+        status, why = "paused", "The directors and owners already loaded are searchable. New downloads are paused."
+    elif failed:
+        status, why = "error", "The directors and owners already loaded are searchable. The last download didn't finish."
+    elif not people:
+        status, why = "not_connected", "Not loaded yet. Aivhub downloads each company's directors and owners from the register's API; they show here once in."
+    else:
+        status, why = "connected", "Downloaded from the register's API, best-ranked companies first, and still growing. Companies not read yet show no people."
+    e = _entry(PEOPLE_ID, "Companies House (UK): directors and owners", "registers", status,
+               "Each company's directors and owners, downloaded through the Companies House API. The count is companies read so far, out of every registered company.",
+               statusText=why, provides=["people"], logo="companies_house", records=people, lastSyncedAt=_iso(synced))
+    if staff and latest is not None:
+        e["lastError"] = (latest[2] if latest[1] in ("error", "stuck") else "") or ""
+        e["runState"] = ds.run_state
+    return e
 
 
 def _datasets(records: Dict[str, int], leads: Dict[str, int], staff: bool) -> List[Dict[str, Any]]:
@@ -434,7 +472,7 @@ async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
     uses = await _uses_30d(db, org_id)
     empty = await _empty_balances(db)
     items: List[Dict[str, Any]] = []
-    items += await _registers(db, records, leads, staff)
+    items += await _registers(db, records, leads, staff, stats.get("people"))
     items += _datasets(records, leads, staff)
     items += await _services(org_id, records, stats, uses, staff, empty)
     items += await _keys(org_id, uses, staff, empty)

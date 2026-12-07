@@ -58,6 +58,14 @@ export const pauseRun = act((id) => api.agentPause(id));
 export const resumeRun = act((id) => api.agentResume(id));
 export const cancelRun = act((id) => api.agentCancel(id));
 export const answerGate = act((id, action) => api.agentGate(id, action));
+export const answerApproval = act((id, action) => api.agentApprove(id, action));
+
+// The one line a person reads before approving a paid step: what it is for, how many companies, the most it can cost, and the room left today.
+export function quoteLine(q) {
+  if (!q) return "";
+  const n = Number(q.companies || 0);
+  return `${q.list ? `“${q.list}”: ` : ""}${n} ${n === 1 ? "company" : "companies"}, up to ${q.credits} credits. You have ${q.balance}; ${q.cap_left} of today's ${q.cap} for automated steps is left.`;
+}
 
 // Called by the widget while it is on screen: loads the runs once and keeps them fresh while any is active.
 export function watchRuns() {

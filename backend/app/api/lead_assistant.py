@@ -28,7 +28,8 @@ from app.core.tenancy import current_org
 from app.database import get_db
 from app.models.models import CompanyProfile, EmailCampaign, EmailEnrollment, EmailMailbox, EmailMessage, LeadAccount
 from app.services import assistant_engine as AE
-from app.services.assistant_engine import DATA_RULE, SLOW_DOWN, bump, clean_reply, fence_list, make_choice, make_view, order_choices, proposal_reply, screen_line, too_fast
+from app.services.assistant_engine import MESSAGE_CHARS, bump, fence, fence_list, make_choice, make_view, order_choices, proposal_reply, screen_line
+from app.services import assistant_limits
 from app.services import workflows as WF
 from app.services import journey_assistant as JA
 from app.services import agent_runs, business_records, credits, lead_filters, llm_gateway, phrase_understanding
@@ -107,14 +108,15 @@ _SYSTEM = (
     "When asked to write emails or a sequence, write them from the business profile with merge fields such as {{first_name}} and {{company}}, never invent facts about a recipient, "
     "and say they can set it up under Outreach. When asked which companies fit best, explain only with the fields a search returned. "
     "If the business profile is not filled in and the request needs it, ask what the business sells and who buys it before guessing. "
-    "If the message is not about finding, saving or contacting companies, answer it directly without a tool."
+    "A question about prospecting or outreach that needs none of their data (how to write a subject line, who to target) is answered "
+    "directly without a tool."
     + JA.SYSTEM
     + agent_runs.AGENT_PROMPT
 )
 
 
 class AskIn(BaseModel):
-    message: str = Field(..., min_length=1, max_length=2000)
+    message: str = Field(..., min_length=1, max_length=MESSAGE_CHARS)
     history: List[Dict[str, Any]] = Field([], max_length=40)
     filters: Dict[str, Any] = {}
     lists: List[Dict[str, Any]] = Field([], max_length=200)  # [{id, name, count}]: the person's own lists
@@ -139,6 +141,7 @@ async def _spent_today(db: AsyncSession) -> int:
 
 async def _count_message(db: AsyncSession) -> None:
     await bump(db, _usage_key())
+    await assistant_limits.count_message()
 
 
 def _list_named(lists: List[Dict[str, Any]], name: str) -> Optional[Dict[str, Any]]:
@@ -248,7 +251,7 @@ async def _market(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def _customer_profile(db: AsyncSession) -> Dict[str, Any]:
-    rows = (await db.execute(select(LeadAccount.industry, LeadAccount.region, LeadAccount.stage))).all()
+    rows = (await db.execute(select(LeadAccount.industry, LeadAccount.region, LeadAccount.stage).where(*(await _mine(db))))).all()  # inside the person's areas
     best = [r for r in rows if r[2] in ("interested", "meeting", "won")]
     use = best or rows
 
@@ -475,7 +478,7 @@ async def _tool_company(db: AsyncSession, t: _Turn, name: str) -> None:
     t.proposals.append({"id": f"p{len(t.proposals)}", "kind": "company_open", "title": f"Open {biz.name}", "detail": "The full page: facts, why now, people and contact details.",
                         "params": {"company_id": biz.id}})
     t.steps.append({"label": "Read a company", "detail": biz.name, "ms": _ms(t0)})
-    t.notes.append(f"{biz.name}: {CP.brief_text(p)} Use only these facts; say what is not known.")
+    t.notes.append(f"{biz.name}: {fence(CP.brief_text(p))} Use only these facts; say what is not known.")
 
 
 async def _tool_my_data(db: AsyncSession, t: _Turn, topic: str, company: str = "") -> None:
@@ -535,7 +538,7 @@ async def _tool_company_details(db: AsyncSession, t: _Turn, name: str) -> None:
     for a in rows:
         nxt = f"{a.next_action} on {a.next_action_at.strftime('%d %b')}" if a.next_action and a.next_action_at else "nothing planned"
         t.notes.append(f"{a.name} ({a.industry or 'no industry'}, {a.region or 'no town'}): stage {a.stage or 'new'}; contact {a.contact_name or 'none'}{' (' + a.contact_title + ')' if a.contact_title else ''}; "
-                       f"phone {a.phone or 'none'}; email {a.email or 'none'}; website {a.website or 'none'}; last call {a.last_call_outcome or 'none'}; next: {nxt}; notes: {(a.notes or 'none')[:300]}")
+                       f"phone {a.phone or 'none'}; email {a.email or 'none'}; website {a.website or 'none'}; last call {a.last_call_outcome or 'none'}; next: {nxt}; notes: {fence((a.notes or 'none')[:300])}")
     t.steps.append({"label": "Read the company", "detail": ", ".join(a.name for a in rows), "ms": _ms(t0)})
 
 
@@ -620,23 +623,14 @@ async def _run_tool(db: AsyncSession, t: _Turn, name: str, args: Dict[str, Any])
         t.notes.append(f"There is no tool called '{name_in}'. Do not call it again.")
 
 
-def _prompt_for(context: str, notes: List[str]) -> str:
-    if not notes:
-        return _SYSTEM + DATA_RULE + "\n\n" + context
-    return (_SYSTEM + DATA_RULE + "\n\n" + context + "\n\nWhat your tools have returned so far this turn (this is all you know; do not add companies or facts). "
-            "Call another tool only if the person's request still needs one; otherwise answer now in two to four short sentences, saying what was found or prepared and what they can do next:\n"
-            + fence_list(notes))
-
-
 _DOING = {"search_companies": "Searching the company register", "my_data": "Reading your account", "show_credits": "Checking your credits",
           "company_details": "Reading the company", "create_workflow": "Writing the workflow", "propose_plan": "Writing the plan", "use_plugin": "Checking the other plugin", "add_to_list": "Preparing the list", "check_list": "Finding your list", "start_campaign": "Finding your list", "journeys": "Working on your email campaigns", "search_web": "Preparing a web search"}
 
 
-async def _guard(db: AsyncSession) -> None:
-    # No daily cap unless the company's plan sets one (services/plan_rules.py: assistant_day). Messages are always counted
-    # (_count_message) for usage reports; a runaway burst is stopped either way.
-    if too_fast(f"leads:{current_org()}"):
-        raise HTTPException(status_code=429, detail=SLOW_DOWN)
+async def _guard(db: AsyncSession, message: str = "") -> None:
+    # A burst per person and per company is stopped; the daily ceilings are generous backstops (services/assistant_limits.py). A plan
+    # that sets its own daily number (plan_rules: assistant_day) is always held to it, as before.
+    await assistant_limits.check("leads", message)
     from app.services import plan_rules
 
     allowed = await plan_rules.limit("assistant_day")
@@ -648,16 +642,22 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     """One message, as it happens: status, tool, step and ui events, then one final event holding the whole reply.
     A failure the person must see arrives as an error event with its status code."""
     started = time.time()
-    history = [{"role": "assistant" if m.get("role") in ("assistant", "ai", "bot") else "user", "content": str(m.get("content") or "")[:1500]}
-               for m in body.history[-8:] if str(m.get("content") or "").strip()]
     lists = [{"id": str(x.get("id", "")), "name": str(x.get("name", ""))[:80], "count": x.get("count")} for x in body.lists[:60]]
+    last = body.state if isinstance(body.state, dict) else {}
+    refused = AE.screen_message(body.message)
+    if refused:  # no model call and no tools for a message that tries to change the rules
+        AE.flag_later("leads", "injection", body.message)
+        yield {"type": "final", "result": {"reply": refused, "sig": AE.sign_reply(refused), "steps": [], "proposals": [],
+                                           "took_ms": int((time.time() - started) * 1000), "suggestions": suggestions(found=False, proposals=False, lists=lists, has_profile=True),
+                                           "found": None, "view": None, "choices": [], "filters": body.filters or {},
+                                           "state": {"last_total": last.get("last_total"), "last_names": last.get("last_names", [])}}}
+        return
     context = (await _business_line(db, request)
                + f"\nFilters in use now: {json.dumps(body.filters or {}, default=str)[:2000]}"
                + f"\nThe person's lists: {', '.join(x['name'] for x in lists) or 'none yet'}"
                + "\n" + await JA.context_line(db)
                + screen_line(body.workspace)
                + f"\nWeb search switch: {'ON, you may offer search_web' if body.web_search else 'OFF, you have no web search; if the register is not enough, say they can switch Web search on'}")
-    last = body.state if isinstance(body.state, dict) else {}
     names = [str(n)[:80] for n in (last.get("last_names") or [])[:TOP] if str(n).strip()]
     if names:
         context += f"\nThe last search showed (in this order, so 'the second one' means number 2): {'; '.join(f'{i + 1}. {n}' for i, n in enumerate(names))}"
@@ -672,70 +672,43 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     turn = _Turn(body, lists)
     ctx_auth = current(request)
     turn.actor = {"operator_id": ctx_auth["operator_id"], "perms": ctx_auth["perms"]}
-    messages = [*history, {"role": "user", "content": body.message}]
-    ran: set = set()
-    reply = ""
-    answered = False
-    for rnd in range(MAX_ROUNDS):
-        yield {"type": "status", "text": "Thinking" if rnd == 0 else "Reading what came back"}
-        plan = await llm_gateway.call_open_chat_llm_with_tools(
-            messages=messages, tools=tools, system_prompt=_prompt_for(context, turn.notes), temperature=0.2, max_tokens=500, db=db, scope="leadgen")
-        if not plan.get("success"):
-            logger.warning("assistant plan failed: %s", plan.get("error"))
-            if rnd == 0:
-                yield {"type": "error", "status": 502, "message": "The AI service did not answer. Try again in a moment."}
-                return
-            break
-        if rnd == 0:
-            await _count_message(db)
-        fresh = []
-        for call in plan.get("tool_calls") or []:
-            fn = call.get("function") or {}
-            try:
-                args = json.loads(fn.get("arguments") or "{}")
-            except ValueError:
-                args = {}
-            args = args if isinstance(args, dict) else {}
-            sig = (fn.get("name"), json.dumps(args, sort_keys=True, default=str))
-            if sig not in ran:
-                ran.add(sig)
-                fresh.append((fn.get("name") or "", args))
-        if not fresh:
-            if plan.get("tool_calls") and turn.notes:
-                break  # it only repeated a lookup it already has: its text is "I'll do X", so write the answer from what came back
-            reply = clean_reply(plan.get("reply") or "")
-            answered = bool(reply)
-            break
-        for name, args in fresh[:MAX_ROUNDS]:
-            yield {"type": "tool", "name": name, "text": _DOING.get(name, "Working")}
-            seen, had_found = len(turn.steps), turn.found
-            try:
-                await _run_tool(db, turn, name, args)
-            except Exception as err:  # one tool failing must not lose the rest of the turn
-                logger.warning("assistant tool %s failed: %s", name, err)
-                turn.notes.append(f"The {name} tool failed ({type(err).__name__}), so there is nothing from it. Say so plainly and offer to try again.")
-                turn.steps.append({"label": f"Could not finish: {name.replace('_', ' ')}", "detail": "Something went wrong. Try again.", "ms": 0, "failed": True})
-            for s in turn.steps[seen:]:
-                yield {"type": "step", "step": s}
-            if turn.found is not had_found and turn.found:
-                yield {"type": "ui", "action": "filters", "filters": turn.found["filters"], "total": turn.found["total"]}
+    messages = [*AE.clean_history(body.history), {"role": "user", "content": body.message}]
+    system = AE.system_prompt(_SYSTEM, context)
+    shown = {"found": None}
 
-    if turn.notes and not answered:
+    async def run_tool(name: str, args: Dict[str, Any]) -> None:
+        await _run_tool(db, turn, name, args)
+
+    def after_tool() -> List[Dict[str, Any]]:
+        if turn.found is not shown["found"] and turn.found:  # a new search: the Find Leads panel shows the same filters
+            shown["found"] = turn.found
+            return [{"type": "ui", "action": "filters", "filters": turn.found["filters"], "total": turn.found["total"]}]
+        return []
+
+    async def count() -> None:
+        await _count_message(db)
+
+    got = AE.Rounds()
+    async for ev in AE.run_rounds(db=db, system=system, tools=tools, messages=messages, notes=turn.notes, run_tool=run_tool, steps=turn.steps,
+                                  scope="leadgen", label="leads", count_message=count, doing=_DOING, after_tool=after_tool, out=got):
+        yield ev
+        if ev["type"] == "error":
+            return
+    reply = got.reply
+    if turn.notes and not got.answered:
         yield {"type": "status", "text": "Writing the answer"}
-        final = await llm_gateway.call_open_chat_llm(
-            messages=messages, system_prompt=_prompt_for(context, turn.notes) + "\n\nAnswer now, without calling anything else.",
-            temperature=0.3, max_tokens=400, db=db, scope="leadgen")
-        reply = clean_reply(final.get("reply") or "") if final.get("success") else ""
+        reply = await AE.final_answer(db=db, system=system, messages=messages, scope="leadgen")
         if not reply:
-            reply = proposal_reply(turn.proposals) or " ".join(n for n in turn.notes if not n.startswith("A proposal") and not n.startswith("A web search")) or "Done. Check what is on screen."
+            reply = proposal_reply(turn.proposals) or AE.FAILED_REPLY  # internal notes are never shown as the answer
     if not reply:
         reply = "I'm not sure what to do with that. Tell me who you want to find, for example “cafes in Leeds”."
+    reply = AE.check_reply(reply, system)
 
     found = turn.found
     has_profile = not context.startswith("The business profile is not filled in")
     thin = bool(found is not None and found["total"] <= THIN)
     yield {"type": "final", "result": {
-        "reply": reply, "steps": turn.steps, "proposals": turn.proposals, "took_ms": int((time.time() - started) * 1000),
+        "reply": reply, "sig": AE.sign_reply(reply), "steps": turn.steps, "proposals": turn.proposals, "took_ms": int((time.time() - started) * 1000),
         "suggestions": suggestions(found=bool(found and found["total"]), proposals=bool(turn.proposals), lists=lists, has_profile=has_profile,
                                    asked=body.message, thin=thin, web=body.web_search),
         "found": ({"total": found["total"], "capped": found.get("capped", False), "filters": found["filters"], "top": found["top"], "asked": found.get("asked", 0),
@@ -748,7 +721,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
 
 @router.post("/ask")
 async def ask(body: AskIn, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
-    await _guard(db)
+    await _guard(db, body.message)
     async for ev in _events(body, request, db):
         if ev["type"] == "error":
             raise HTTPException(status_code=ev["status"], detail=ev["message"])
@@ -764,7 +737,7 @@ def sse(ev: Dict[str, Any]) -> str:
 @router.post("/ask/stream")
 async def ask_stream(body: AskIn, request: Request, db: AsyncSession = Depends(get_db)):
     """The same turn as /ask, sent as server-sent events so the chat can show each step the moment it is done."""
-    await _guard(db)
+    await _guard(db, body.message)
 
     async def gen():
         try:

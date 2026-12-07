@@ -887,6 +887,7 @@ async def _maybe_execute_booking_tool(
             base_url=llm.base_url,
             temperature=0.3,
             max_tokens=300,
+            scope="voice",  # recorded as voice spend; the call's own key is used either way
         )
     except Exception as e:
         logger.warning(f"[MODULAR] Booking tool pre-pass failed: {e}")
@@ -1405,6 +1406,7 @@ async def run_modular_pipeline(
                         base_url=llm.base_url if llm else None,
                         temperature=0.7,
                         max_tokens=180,
+                        scope="voice" if llm else "",  # recorded as voice spend; without the call's own model the key choice stays as before
                     ):
                         if bridge._barge.is_set() or bridge.closed.is_set():
                             break

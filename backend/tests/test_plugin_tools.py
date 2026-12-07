@@ -74,7 +74,8 @@ async def test_voice_answers_from_the_uploaded_documents_and_says_so_when_nothin
     _, token = await make_user(db, "vk1", "Admin", org_id="org_vk1")
     async with _client(token) as c:
         r = (await c.post("/api/assistant/voice/ask", json={"message": "how much is a sample box?"})).json()
-        assert "From the document “Price list”: A sample box costs nothing" in fakes["seen"][-1] and "1 passage" in r["steps"][0]["detail"]
+        # the passage is stored text, so it reaches the model inside the untrusted-data markers
+        assert "From the document “Price list”: <<<UNTRUSTED DATA\nA sample box costs nothing" in fakes["seen"][-1] and "1 passage" in r["steps"][0]["detail"]
         hits["v"] = []
         await c.post("/api/assistant/voice/ask", json={"message": "and shipping to Mars?"})
     assert "Nothing in the person's uploaded documents matches" in fakes["seen"][-1]

@@ -284,17 +284,12 @@ class DiscoverAccountsRequest(BaseModel):
     include_big: bool = False  # household-name companies are left out unless asked for
 
 class CopilotChatRequest(BaseModel):
-    message: Optional[str] = ""
-    messages: Optional[List[Dict[str, str]]] = None
-    history: Optional[List[Dict[str, str]]] = []
+    message: Optional[str] = Field("", max_length=2000)
+    messages: Optional[List[Dict[str, str]]] = Field(None, max_length=40)
+    history: Optional[List[Dict[str, str]]] = Field([], max_length=40)
     target_role: Optional[str] = None
     plugin: Optional[str] = "leadgen"
-    api_key: Optional[str] = None
-    apiKey: Optional[str] = None
-    provider: Optional[str] = None
-    model: Optional[str] = None
-    base_url: Optional[str] = None
-    baseUrl: Optional[str] = None
+    # No key, provider, model or address from the browser: the platform's own AI answers. A caller-chosen address once received our key.
     contacts: Optional[List[Dict[str, Any]]] = None
     channel: Optional[str] = "voice"
     filters: Optional[Dict[str, Any]] = None  # Find Leads: the filters currently applied, so chat refines them
@@ -526,25 +521,28 @@ async def delete_leads_chat(chat_id: str, request: Request, db: AsyncSession = D
 @router.post("/open-chat")
 async def copilot_chat(req: CopilotChatRequest, db: AsyncSession = Depends(get_db)):
     """
-    Universal, unrestricted open AI chat copilot:
-    Powered by the user's configured LLM (OpenAI, DeepSeek, Anthropic, Groq, xAI, Ollama, etc.).
-    Answers ANY question, discusses strategies, provides prompt/lead engineering,
-    and returns structured leads when prospecting requests are made.
+    The chat beside the Voice calling screen (and the older Leads chat): helps with the person's outreach, fills gaps in a loaded contact
+    list, and returns structured leads when prospecting requests are made. Same scope, limits and history rules as the other assistants.
     """
+    from app.services import assistant_engine as AE, assistant_limits
+
+    latest_msg = (req.message or "").strip()
+    if not latest_msg and req.messages:  # older callers send the whole chat in `messages`: the last person's turn is the message
+        latest_msg = next((str(m.get("content") or "").strip() for m in reversed(req.messages) if m.get("role") in ("user", "human")), "")[:2000]
+    await assistant_limits.check("copilot", latest_msg)
+    refused = AE.screen_message(latest_msg)
+    if refused:
+        AE.flag_later("copilot", "injection", latest_msg)
+        return {"reply": refused, "sig": AE.sign_reply(refused), "fills": [], "leads": [], "incompleteCount": 0}
     try:
-        # Build conversational messages list
-        chat_msgs: List[Dict[str, str]] = []
-        if req.messages and len(req.messages) > 0:
-            chat_msgs = req.messages
-        else:
-            for h in (req.history or []):
-                chat_msgs.append({
-                    "role": h.get("sender", h.get("role", "user")),
-                    "content": h.get("text", h.get("content", ""))
-                })
-            latest_msg = (req.message or "").strip()
-            if latest_msg:
-                chat_msgs.append({"role": "user", "content": latest_msg})
+        # The chat as the model may see it: no system turns from the browser, assistant turns only with the server's mark.
+        prior = list(req.history or []) if not req.messages else list(req.messages[:-1] if req.messages[-1].get("role") in ("user", "human") else req.messages)
+        chat_msgs: List[Dict[str, str]] = AE.clean_history(prior)
+        if chat_msgs and chat_msgs[-1]["role"] == "user" and chat_msgs[-1]["content"].strip() == latest_msg:
+            chat_msgs.pop()  # older pages send the new message inside the history too: it is added once, below
+        if latest_msg:
+            chat_msgs.append({"role": "user", "content": latest_msg})
+        await assistant_limits.count_message()
 
         user_text = ""
         for m in reversed(chat_msgs):
@@ -552,10 +550,6 @@ async def copilot_chat(req: CopilotChatRequest, db: AsyncSession = Depends(get_d
                 user_text = m.get("content", "")
                 break
 
-        key = req.api_key or req.apiKey
-        burl = req.base_url or req.baseUrl
-        prov = req.provider
-        mod = req.model
         plugin_type = (req.plugin or "leadgen").lower()
         lower_t = user_text.lower()
         contacts = req.contacts or []
@@ -626,17 +620,15 @@ async def copilot_chat(req: CopilotChatRequest, db: AsyncSession = Depends(get_d
 
         if plugin_type == "email":
             system_prompt = (
-                "You are an elite B2B Email Outreach Strategist & AI Copilot in Outreach by Aivhub. "
-                "You help users craft high-converting cold email sequences, refine subject lines, "
-                "handle objections, and analyze inbound email replies. You are also an unrestricted AI "
-                "assistant ready to answer any general, technical, or strategic question thoroughly."
+                "You are the email outreach assistant in Outreach by Aivhub. "
+                "You help users craft cold email sequences, refine subject lines, "
+                "handle objections, and analyze inbound email replies."
             )
         elif plugin_type == "scheduler":
             system_prompt = (
-                "You are an elite Social Media & Content Strategist AI Copilot in Outreach by Aivhub. "
-                "You help users ideate viral social posts, plan multi-platform calendars, "
-                "develop creative concepts, and write engaging hooks. You are also an unrestricted AI "
-                "assistant ready to discuss any topic, concept, or strategy in detail."
+                "You are the social media assistant in Outreach by Aivhub. "
+                "You help users come up with social posts, plan multi-platform calendars, "
+                "develop creative concepts, and write engaging hooks for their business."
             )
         elif plugin_type == "voice":
             system_prompt = (
@@ -650,12 +642,12 @@ async def copilot_chat(req: CopilotChatRequest, db: AsyncSession = Depends(get_d
             )
         else:
             system_prompt = (
-                "You are an elite Autonomous AI Copilot & Lead Engineering Strategist for Outreach by Aivhub. "
-                "You specialize in outbound prospecting, decision-maker discovery, cold call scripting, "
-                "account research, and conversational sales intelligence. You are also a completely open, "
-                "unrestricted AI assistant ready to discuss any topic, answer questions, provide coding "
-                "or architectural advice, and help the user succeed."
+                "You are the prospecting assistant in Outreach by Aivhub. "
+                "You help with outbound prospecting, decision-maker discovery, cold call scripting, "
+                "account research, and sales conversations."
             )
+        # The same scope and data rules as every assistant; what follows the split is about this person's screen and list.
+        system_prompt += AE.llm_gateway.SCOPE_RULE + AE.DATA_RULE + AE.llm_gateway.CACHE_SPLIT
 
         if contacts:
             gap_lines = []
@@ -748,18 +740,16 @@ async def copilot_chat(req: CopilotChatRequest, db: AsyncSession = Depends(get_d
             llm_response = await call_open_chat_llm(
                 messages=chat_msgs,
                 system_prompt=system_prompt,
-                api_key=key,
-                provider=prov,
-                model=mod,
-                base_url=burl,
                 temperature=0.7,
+                max_tokens=1000,  # chat replies; was the 2048 default
                 db=db,
                 scope="leadgen"
             )
         except Exception as llm_err:
             logger.warning(f"Voice copilot LLM unavailable: {llm_err}")
 
-        reply_text = llm_response.get("reply", "") if isinstance(llm_response, dict) else ""
+        reply_text = llm_response.get("reply", "") if isinstance(llm_response, dict) and llm_response.get("success") else ""
+        reply_text = AE.check_reply(reply_text, system_prompt) if reply_text else ""
 
         # Belt-and-braces: a model can ignore the instruction above and claim it has no live web
         # access despite the search having already run -- never let that reach the user when real
@@ -796,6 +786,7 @@ async def copilot_chat(req: CopilotChatRequest, db: AsyncSession = Depends(get_d
         return {
             "success": True,
             "reply": reply_text,
+            "sig": AE.sign_reply(reply_text),
             "leads": discovered_leads,
             "fills": fills,
             "registry": ({"companies": registry["leads"], "total": registry["total"], "total_capped": registry["capped"],
@@ -803,9 +794,7 @@ async def copilot_chat(req: CopilotChatRequest, db: AsyncSession = Depends(get_d
                           "tiers": registry.get("tiers"), "saved_total": registry.get("saved_total")}
                          if registry is not None and not registry.get("needs") else None),
             "removed_names": removed_names,
-            "incompleteCount": len(incomplete),
-            "model": llm_response.get("model", mod) if isinstance(llm_response, dict) else mod,
-            "provider": llm_response.get("provider", prov) if isinstance(llm_response, dict) else prov
+            "incompleteCount": len(incomplete),  # the model and supplier are never sent to the browser (clients never see supplier names)
         }
 
     except HTTPException:

@@ -165,3 +165,23 @@ async def test_a_partner_server_has_its_own_limit_not_the_visitor_one(monkeypatc
     assert G.count("signup", "81.2.3.4", 3600) == 0  # the server's address isn't counted as a visitor
     await S._new_company_allowed(_request(), None)  # a person on the embed is counted as a visitor
     assert G.count("signup", "81.2.3.4", 3600) == 1
+
+
+async def test_every_verification_email_to_one_address_shares_one_hourly_cap(monkeypatch):
+    """Sign-up, resend and the partner API all send through _send_verification, so one address gets at most 3 an hour."""
+    from types import SimpleNamespace
+
+    sent = []
+
+    async def fake_send(*a, **k):
+        sent.append(a)
+        return {"ok": True}
+
+    monkeypatch.setattr("app.core.mailer.send_account_email", fake_send)
+    G.HITS.clear()
+    op = SimpleNamespace(id="u1", name="Ann Lee", email="Ann@Acme.test")
+    results = [await S._send_verification(op) for _ in range(5)]
+    assert results[:3] == [True, True, True] and results[3:] == [False, False]
+    assert len(sent) == 3
+    other = SimpleNamespace(id="u2", name="Bo", email="bo@acme.test")
+    assert await S._send_verification(other) is True  # another address is not affected

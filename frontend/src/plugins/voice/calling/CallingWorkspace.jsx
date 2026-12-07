@@ -2478,7 +2478,8 @@ export function CallingWorkspace({
       const contactSnapshot = startedFresh ? [] : serializeForGaps(rows);
       const res = await api.copilotChat({
         message: text,
-        history: [...historySource, userMsg].map((m) => ({ sender: m.who === "ai" ? "ai" : "user", text: m.text })),
+        // sig: the server's mark on its own answers; an answer without one is left out of what the assistant reads back
+        history: historySource.map((m) => ({ sender: m.who === "ai" ? "ai" : "user", text: m.text, ...(m.sig ? { sig: m.sig } : {}) })),
         plugin: "voice",
         contacts: contactSnapshot,
       });
@@ -2509,7 +2510,7 @@ export function CallingWorkspace({
         });
         if (startedFresh && !fileName) setFileName(parseNewListName(text) || "AI list");
       }
-      setChat((c) => [...c, { id: "c_" + Date.now(), who: "ai", text: (res && res.reply) || "Looked at that." }]);
+      setChat((c) => [...c, { id: "c_" + Date.now(), who: "ai", text: (res && res.reply) || "Looked at that.", ...(res && res.reply && res.sig ? { sig: res.sig } : {}) }]);
     } catch (e) {
       setChat((c) => [...c, { id: "c_" + Date.now(), who: "ai", text: e.message || "Chat failed. Set keys in AI config." }]);
     } finally {

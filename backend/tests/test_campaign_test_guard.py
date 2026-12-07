@@ -17,6 +17,13 @@ def test_an_instruction_typed_as_the_name_becomes_a_short_title():
     assert len(J.tidy_name("x " * 80)) <= 60
 
 
+def test_an_introduce_myself_prompt_becomes_a_short_title():
+    full = "introduce myself as Hemant Mehta who is Membership advisor for FSB and wants to meet local members"
+    assert J.tidy_name(full) == "Introduction · Hemant Mehta"
+    assert J.tidy_name("introduce myself as Hemant Mehta who is Membership advisor f") == "Introduction · Hemant Mehta"
+    assert J.tidy_name("Follow up") == "Follow up"  # a short name someone chose is left alone
+
+
 def test_a_name_someone_chose_is_left_alone():
     assert J.tidy_name("Brighton electricians - December") == "Brighton electricians - December"
 

@@ -175,6 +175,10 @@ async def run_bulk(run_id: str) -> None:
             source = (await db.execute(select(DataSource).where(DataSource.id == run.source_id))).scalars().first()
             if not source:
                 return
+            # The file is read from the top on every start and resume, so the tallies start from zero too;
+            # otherwise "new" keeps what an earlier pass counted while "read" restarts, and new ends up above read.
+            run.records_found = run.records_new = run.records_updated = 0
+            await db.commit()
 
         async def _finish(status: str, error: str = "") -> None:
             async with AsyncSessionLocal() as finish_db:

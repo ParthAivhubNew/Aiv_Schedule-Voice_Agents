@@ -30,7 +30,8 @@ SECTION = {"leads": "leadgen", "voice": "calling", "social": "scheduler"}
 PLUGIN_NAME = {"leads": "Leads", "voice": "Voice", "social": "Social"}
 
 # plugin -> tool -> (kind, what it does in a few words). read: only reads. do: changes data but is free. gate: costs credits, sends or places
-# something, so the person does it on its screen. go is where the person is taken for a gate.
+# something, so the person does it on its screen. go is where the person is taken for a gate. paid: costs credits but the person approves the
+# quoted price in the chat and the run does it, inside the organisation's daily automation limit (services/automation_cap.py).
 CATALOG: Dict[str, Dict[str, Dict[str, Any]]] = {
     "leads": {
         "search_companies": {"kind": "read", "does": "search the UK company register with filters (free)"},
@@ -45,6 +46,8 @@ CATALOG: Dict[str, Dict[str, Dict[str, Any]]] = {
         "journey_report": {"kind": "read", "does": "read how one email campaign is doing (journey)"},
         "journey_people": {"kind": "gate", "does": "add a saved list to an email campaign (journey, list_name); the person confirms", "go": "#/leadgen/outreach"},
         "journey_run": {"kind": "gate", "does": "start an email campaign (journey); the person presses Start", "go": "#/leadgen/outreach"},
+        "run_check": {"kind": "paid", "does": "check a saved list against the company register, its emails and its phone numbers (costs credits; list_name). Shows its price for the person to approve, then runs on its own inside the daily limit"},
+        "run_enrich": {"kind": "paid", "does": "enrich a saved list: search the web for contacts and social pages (costs credits; list_name). Shows its price for the person to approve, then runs on its own inside the daily limit"},
     },
     "voice": {
         "call_results": {"kind": "read", "does": "read how calls went (days, outcome)"},
@@ -72,7 +75,9 @@ AGENT_PROMPT = (
     "call create_workflow with it: you do not need a campaign or an email campaign for that, and the person turns it on from the card. "
     "When the person wants a job with several steps, or one that needs more than one plugin, first talk it through: ask what is missing, suggest options and say the plan "
     "in plain words. When they agree (or tell you to go ahead), call propose_plan with the full ordered steps: nothing runs until they press Run on the plan. "
-    "A step runs one tool of any plugin. Steps that cost credits, send or place something wait for the person to do them on their screen. "
+    "A step runs one tool of any plugin. Steps that send or place something wait for the person to do them on their screen. "
+    "To check or enrich a saved list use run_check or run_enrich, not check_list: each shows its price in a popup first: if the person approves it runs by itself, inside the daily limit for automated steps; if they do not, the whole plan stops there."
+    "For a list that is not saved yet, put add_to_list before it. Starting an email campaign always stays the person's own step. "
     "After propose_plan say in one sentence that the plan is on screen and they can ask for changes or press Run. If they ask for a change call propose_plan again with the "
     "revised steps and replace_run_id. If a single answer needs another plugin's data, call use_plugin so they can approve first: the button asks that plugin's assistant and brings its answer back into this chat."
 )
@@ -105,7 +110,7 @@ def run_json(r: AgentRun) -> Dict[str, Any]:
 
 
 def _need(kind: str) -> str:
-    return P.FULL if kind == "do" else P.VIEW
+    return P.FULL if kind in ("do", "paid") else P.VIEW
 
 
 def check_steps(raw: Any, perms: Dict[str, str]) -> tuple[List[Dict[str, Any]], str]:
@@ -238,6 +243,8 @@ async def _save_to_list(db: AsyncSession, ctx: Dict[str, Any], args: Dict[str, A
 
 async def run_step(db: AsyncSession, run: AgentRun, step: Dict[str, Any], actor: Dict[str, Any]) -> str:
     plugin, name, args = step["plugin"], step["tool"], dict(step.get("args") or {})
+    if step["kind"] == "paid":
+        return await _run_paid(db, step, actor)
     ctx = dict(run.ctx or {})
     sink = _Sink(db)
     sink.actor = actor
@@ -270,6 +277,155 @@ async def run_step(db: AsyncSession, run: AgentRun, step: Dict[str, Any], actor:
     await spec.handlers[name](t, args)
     sink.steps, sink.notes = t.steps, t.notes
     return _digest(sink)
+
+
+# ── Steps that cost credits and are approved in the chat ────────────────────
+PAID_TIMEOUT_S = 3600
+POLL_S = 3
+MAX_COMPANIES = 5000
+# what each paid tool asks of the check job: (email, web, phone, social)
+PAID_OPTIONS = {"run_check": dict(include_email=True, include_web=False, include_phone=True, include_social=False),
+                "run_enrich": dict(include_email=True, include_web=True, include_phone=False, include_social=True)}
+
+
+class StepStopped(Exception):
+    """A step that cannot go on, with the reason in plain words for the person."""
+
+
+async def _list_accounts(db: AsyncSession, actor: Dict[str, Any], name: str) -> tuple[str, List[Any]]:
+    """(the list's name, its companies) for one of the person's own lists; an admin may use any list. Raises StepStopped when there is none."""
+    from sqlalchemy import select as _select
+
+    from app.api import lead_lists as LL
+    from app.models.models import LeadAccount
+
+    wanted = " ".join(str(name or "").split()).lower()
+    lists = await LL._load(db)
+    hit = next((l for l in lists if l["name"].lower() == wanted and (actor.get("is_admin") or (l.get("owner_id") and l.get("owner_id") == actor.get("operator_id")))), None)
+    if not hit:
+        raise StepStopped(f"There is no list called “{name}” that you can use, so nothing was checked.")
+    ids = await LL._existing(db, hit["ids"])
+    if not ids:
+        raise StepStopped(f"“{hit['name']}” has no companies in it, so nothing was checked.")
+    if len(ids) > MAX_COMPANIES:
+        raise StepStopped(f"“{hit['name']}” has {len(ids)} companies. A check takes at most {MAX_COMPANIES}: split the list first.")
+    rows: List[Any] = []
+    for n in range(0, len(ids), 500):
+        rows += list((await db.execute(_select(LeadAccount).where(LeadAccount.id.in_(ids[n:n + 500])))).scalars().all())
+    return hit["name"], rows
+
+
+async def quote_step(db: AsyncSession, step: Dict[str, Any], actor: Dict[str, Any]) -> Dict[str, Any]:
+    return await quote_paid(db, step["tool"], (step.get("args") or {}).get("list_name", ""), actor)
+
+
+async def quote_paid(db: AsyncSession, tool: str, list_name: str, actor: Dict[str, Any]) -> Dict[str, Any]:
+    """What a paid step (run_check or run_enrich on a list) would cost at most, and whether it may run now. Charges and counts nothing.
+    `problem` is empty when it may run. Used by plans and by Workflows."""
+    from app.services import automation_cap, company_check_job as job
+
+    try:
+        name, accounts = await _list_accounts(db, actor, list_name)
+    except StepStopped as why:
+        return {"list": str(list_name), "companies": 0, "credits": 0, "balance": 0, "cap": 0, "cap_left": 0, "problem": str(why)}
+    opts = PAID_OPTIONS[tool]
+    est = await job.estimate(db, accounts, opts["include_email"], opts["include_web"], opts["include_phone"], opts["include_social"], False, None, None)
+    credits = int(est["max_credits"].get("total") or 0)
+    cap = await automation_cap.status(db)
+    problem = ""
+    if credits > int(est["balance"]):
+        problem = f"This needs up to {credits} credits and you have {est['balance']}. Top up, or choose a shorter list."
+    elif credits > cap["left"]:
+        problem = (f"This needs up to {credits} credits, but only {cap['left']} of today's {cap['cap']} credit limit for automated steps is left. "
+                   "An admin can raise the limit, or you can run it from its screen.")
+    return {"list": name, "companies": len(accounts), "credits": credits, "balance": int(est["balance"]), "cap": cap["cap"], "cap_left": cap["left"], "problem": problem}
+
+
+async def start_paid(db: AsyncSession, tool: str, list_name: str, actor: Dict[str, Any], chain: int = 0) -> Dict[str, Any]:
+    """Price the step again, count it against today's limit and start the check job. Returns {job_id, quote, list, companies, doc}.
+    Raises StepStopped (with nothing spent or counted) when it cannot start. The job runs in the background."""
+    from app.services import automation_cap, company_check_job as job
+
+    name, accounts = await _list_accounts(db, actor, list_name)
+    q = await quote_paid(db, tool, list_name, actor)
+    if q["problem"]:
+        raise StepStopped(q["problem"])
+    counted = await automation_cap.take(db, q["credits"])
+    if counted is None:
+        raise StepStopped("Today's limit for automated steps was used up by something else while this waited. Nothing was spent.")
+    opts = PAID_OPTIONS[tool]
+    source = {"list": name, "kind": "enrich" if tool == "run_enrich" else "check", "chain": int(chain)}
+    try:
+        started = await job.start(db, accounts, opts["include_email"], opts["include_web"], opts["include_phone"], opts["include_social"], source=source)
+    except Exception:
+        await automation_cap.give_back(db, q["credits"])
+        raise
+    if started.get("error"):
+        await automation_cap.give_back(db, q["credits"])
+        raise StepStopped(f"{started['error']} Nothing was spent.")
+    return {"job_id": started["job"]["job_id"], "quote": q, "list": name, "companies": len(accounts), "doc": started["job"]}
+
+
+async def settle_paid(db: AsyncSession, tool: str, started: Dict[str, Any], doc: Dict[str, Any]) -> str:
+    """When the check job has ended: hand back what it did not use (only what it really cost counts toward the day) and say how it went.
+    Raises StepStopped when it did not finish."""
+    from app.services import automation_cap
+
+    q = started["quote"]
+    spent = int(((doc.get("charged") or {}).get("total")) or 0) if doc.get("charged") else q["credits"]
+    if spent < q["credits"]:
+        await automation_cap.give_back(db, q["credits"] - spent)
+    if doc.get("status") == "running":
+        raise StepStopped("The check is still going after an hour. It carries on by itself: see Check companies for how it ends.")
+    if doc.get("status") in ("error", "stalled"):
+        raise StepStopped("The check stopped before it finished. Credits for what was not done are returned.")
+    verb = "Enriched" if tool == "run_enrich" else "Checked"
+    counts = ", ".join(f"{n} {k}" for k, n in (doc.get("counts") or {}).items() if n)
+    return f"{verb} {doc.get('done', started['companies'])} of {started['companies']} companies in “{started['list']}”" + (f" ({counts})" if counts else "") + f". Used {spent} credits of today's {q['cap']}."
+
+
+async def _run_paid(db: AsyncSession, step: Dict[str, Any], actor: Dict[str, Any]) -> str:
+    """The approved paid step in a plan: starts the check and waits for it to end."""
+    from app.services import company_check_job as job
+
+    started = await start_paid(db, step["tool"], (step.get("args") or {}).get("list_name", ""), actor)
+    waited = 0
+    doc: Dict[str, Any] = started["doc"]
+    while doc.get("status") == "running" and waited < PAID_TIMEOUT_S:
+        await asyncio.sleep(POLL_S)
+        waited += POLL_S
+        doc = await job.get_job(started["job_id"])
+    return await settle_paid(db, step["tool"], started, doc)
+
+
+async def approve_step(db: AsyncSession, run: AgentRun, action: str, actor: Dict[str, Any]) -> str:
+    """The person's answer to a step waiting for approval: "approve" or "decline". Returns "" or the reason it could not be approved."""
+    steps = [dict(s) for s in run.steps or []]
+    if run.cursor >= len(steps) or steps[run.cursor]["state"] != "approval":
+        return "That step is not waiting for your approval."
+    if action == "approve":
+        q = await quote_step(db, steps[run.cursor], actor)  # the price may have moved since it was shown
+        if q["problem"]:
+            steps[run.cursor]["quote"] = q
+            run.steps = steps
+            await db.commit()
+            return q["problem"]
+        steps[run.cursor]["state"] = "approved"
+        steps[run.cursor]["quote"] = q
+        run.steps = steps
+    else:  # not approved: the plan stops right here, and the run says so
+        at = steps[run.cursor]
+        credits = int((at.get("quote") or {}).get("credits") or 0)
+        steps[run.cursor].update(state="skipped", result="You stopped here: the price was not approved, so nothing was spent.")
+        for later in steps[run.cursor + 1:]:
+            later.update(state="skipped", result=f"Not run: you stopped the plan at “{at['label']}”.")
+        run.steps, run.cursor = steps, len(steps)
+        _finish(run, "cancelled")
+        run.summary = (f"You stopped the plan at “{at['label']}”" + (f" (up to {credits} credits)" if credits else "") + ": it was not approved, so nothing was spent on it or on the steps after it.")[:1500]
+        await db.commit()
+        return ""
+    await start(db, run)
+    return ""
 
 
 # ── The runner ──────────────────────────────────────────────────────────────
@@ -317,13 +473,19 @@ async def _drive(run_id: str, org_id: str, gen: int = 0, before: Optional[asynci
                         run.steps, run.status = steps, "waiting"
                         await db.commit()
                         return
+                    if step["kind"] == "paid" and step["state"] != "approved":  # nothing is spent until the person approves the quoted price
+                        step["quote"] = await quote_step(db, step, run.actor or {})
+                        step["state"] = "approval"
+                        run.steps, run.status = steps, "waiting"
+                        await db.commit()
+                        return
                     step["state"] = "running"
                     run.steps = steps
                     await db.commit()
                     t0 = time.time()
                     outcome, failed = "", False
                     try:
-                        outcome = await asyncio.wait_for(run_step(db, run, step, run.actor or {}), STEP_TIMEOUT_S)
+                        outcome = await asyncio.wait_for(run_step(db, run, step, run.actor or {}), PAID_TIMEOUT_S + 300 if step["kind"] == "paid" else STEP_TIMEOUT_S)
                     except asyncio.CancelledError:
                         await db.rollback()
                         run = await db.get(AgentRun, run_id)
@@ -334,7 +496,7 @@ async def _drive(run_id: str, org_id: str, gen: int = 0, before: Optional[asynci
                         logger.warning("agent run %s step %s failed: %s", run_id, step["tool"], err)
                         await db.rollback()
                         run = await db.get(AgentRun, run_id)
-                        outcome, failed = f"This step did not finish ({type(err).__name__}).", True
+                        outcome, failed = (str(err) if isinstance(err, StepStopped) else f"This step did not finish ({type(err).__name__})."), True
                     # new lists each time: a list that was already saved and is then changed in place looks unchanged to the database layer
                     run.steps = _with(run.steps, idx, state="failed" if failed else "done", result=outcome, ms=int((time.time() - t0) * 1000))
                     await db.refresh(run, attribute_names=["status"])
@@ -383,6 +545,8 @@ async def cancel(db: AsyncSession, run: AgentRun) -> None:
         return
     run.status = "cancelled"
     run.finished_at = datetime.utcnow()
+    # A step that was waiting for the person's approval will never be answered now: it must not keep offering Approve.
+    run.steps = [({**s, "state": "skipped", "result": "Cancelled before it was approved, so nothing was spent."} if s.get("state") == "approval" else s) for s in run.steps or []]
     await db.commit()
     task = _tasks.get(run.id)
     if task and not task.done():

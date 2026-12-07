@@ -45,6 +45,7 @@ export function ruleName(r) {
   if (r.kind === "status_only") return "Active companies only";
   if (r.kind === "ch_number_only") return "Companies House companies only";
   if (r.kind === "register_listed") return "Sole traders on an official register";
+  if (r.kind === "size_band") return r.value === "medium_large" ? "Large companies" : `${String(r.value).replace(/^./, (c) => c.toUpperCase())} companies`;
   if (r.kind === "sic") return `SIC ${r.value}`;
   return r.value || r.kindLabel || "rule";
 }

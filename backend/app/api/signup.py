@@ -234,6 +234,8 @@ async def _seed_company(org_id: str, company: str) -> None:
 async def _send_verification(op: Operator, ret: str = "", partner_name: str = "") -> bool:
     from app.core.mailer import render, send_account_email as send_system_email
 
+    if not G.allow("resend_to", (op.email or "").strip().lower()):
+        return False  # every path that sends this e-mail (sign-up, resend, partner API) shares one limit per address per hour
     claims = {"typ": "verify_email", "sub": op.id, "email": (op.email or "").lower()}
     if ret:
         claims["ret"] = ret  # the partner address to send the user back to; it was checked when the sign-up came in
@@ -409,8 +411,6 @@ class ResendBody(BaseModel):
 async def resend_verification(body: ResendBody, request: Request, db: AsyncSession = Depends(get_db)):
     _limit("resend", request)
     e = body.email.strip().lower()
-    if not G.allow("resend_to", e):
-        return {"ok": True}  # the same answer, so it doesn't say the address was already sent a few
     op = (await db.execute(select(Operator).where(func.lower(Operator.email) == e))).scalars().first()
     if op and not op.email_verified:
         org = (await db.execute(select(Organization).where(Organization.id == op.org_id))).scalars().first()
