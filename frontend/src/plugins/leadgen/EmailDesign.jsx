@@ -26,9 +26,11 @@ export function useEmailDesign() {
 }
 
 // The email as it will arrive, drawn by the server with the same code that sends it. The frame has no permissions at all.
-export function DesignPreview({ subject, body, brand, mailboxId, sample, height = 560 }) {
+// `bare` leaves out the heading and the Computer / Phone buttons, for a page that has its own; `phoneView` then sets the width.
+export function DesignPreview({ subject, body, brand, mailboxId, sample, height = 560, bare = false, phoneView = false }) {
   const [page, setPage] = useState({ html: "", warnings: [], subject: "" });
-  const [phone, setPhone] = useState(false);
+  const [phoneOwn, setPhone] = useState(false);
+  const phone = bare ? phoneView : phoneOwn;
   const [error, setError] = useState("");
   const run = useRef(0);
   useEffect(() => {
@@ -42,12 +44,12 @@ export function DesignPreview({ subject, body, brand, mailboxId, sample, height 
   }, [subject, body, brand, mailboxId, sample]);
   return (
     <div style={{ display: "grid", gap: 8 }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      {bare ? null : <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <h3 style={{ ...text, fontSize: 15, fontWeight: 700, color: C.ink, margin: 0 }}>Preview</h3>
         <span style={{ flex: 1 }} />
         <button type="button" className={`ui-btn ui-btn--sm ${phone ? "ui-btn--ghost" : "ui-btn--secondary"}`} aria-pressed={!phone} onClick={() => setPhone(false)}><Monitor size={13} /> Computer</button>
         <button type="button" className={`ui-btn ui-btn--sm ${phone ? "ui-btn--secondary" : "ui-btn--ghost"}`} aria-pressed={phone} onClick={() => setPhone(true)}><Smartphone size={13} /> Phone</button>
-      </div>
+      </div>}
       {page.subject ? <div style={{ ...muted, fontSize: 12.5 }}>Subject: <strong style={{ color: C.ink }}>{page.subject}</strong></div> : null}
       <div style={{ border: `1px solid ${C.border}`, borderRadius: 10, background: "#fff", overflow: "auto", maxHeight: height }}>
         <iframe title="Email preview" sandbox="" srcDoc={page.html} style={{ border: 0, display: "block", width: phone ? 360 : "100%", maxWidth: "100%", height, margin: "0 auto" }} />

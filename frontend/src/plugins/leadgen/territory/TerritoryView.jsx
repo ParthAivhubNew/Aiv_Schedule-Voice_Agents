@@ -9,7 +9,7 @@ import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
 import { saveBlob } from "../importMatchLogic";
 import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, VIEW_DEFAULT, VIEW_SIZES, LIST_DEFAULT, clampNewSize, clampListSize, LIST_SIZES, readListSize, writeListSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
-  savePendingCall, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
+  savePendingCall, TODAY_EMPTY, doneLine, reportLine, todayLine, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
 
@@ -62,6 +62,8 @@ function Row({ row, onOpen, canEdit, onAction }) {
         </span>
         {row.dnc ? <span style={{ display: "block", ...muted, color: C.textInk }}>Asked not to be contacted</span>
           : row.reason ? <span style={{ display: "block", ...muted, color: C.textInk }}>{row.reason}</span> : null}
+        {row.tags?.length ? <span style={{ display: "block", ...muted, color: C.textInk, fontWeight: 600 }}>{row.tags.join(" · ")}</span> : null}
+        {row.contacted ? <span style={{ display: "block", ...muted, color: C.textInk, fontWeight: 600 }}>{doneLine(row)}</span> : null}
         {last ? <span style={{ display: "block", ...muted }}>{last}</span> : null}
         {row.recent_other ? <span style={{ display: "block", ...muted, color: C.amber, fontWeight: 600 }}>{recentLine(row.recent_other)}</span> : null}
         {row.follow_up_due ? <span style={{ display: "block", ...muted, color: C.amber, fontWeight: 600 }}>{dueLine(row.follow_up_due)}</span> : null}
@@ -188,6 +190,9 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
   const [pending, setPending] = useState(null); // a call started from here, waiting for its outcome
   const [fresh, setFresh] = useState(null); // the panel's business as the last save returned it
   const [acting, setActing] = useState(false);
+  const [view, setView] = useSessionState(`${keep}.view`, "today"); // "today" (ten to contact first) or "all"
+  const [today, setToday] = useState(null);
+  const [report, setReport] = useState(null);
   const asked = useRef(0);
   const picking = isAdmin && !viewFor; // an administrator chooses whose territory
   const who = viewFor ? viewFor.id : (isAdmin ? forId : "");
@@ -231,6 +236,16 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
 
   useEffect(() => { load(1); }, [load]);
 
+  const loadToday = useCallback(async () => {
+    if (picking && !forId) { setToday(null); return; }
+    try { setToday(await api.getTerritoryToday(forParam(who))); } catch (e) { setErr(errorText(e, "Couldn't load today's list. Try again.")); }
+  }, [picking, forId, who]);
+  useEffect(() => { if (view === "today") loadToday(); }, [view, loadToday]);
+  useEffect(() => {
+    if (!isAdmin || viewFor) return;
+    api.getTerritoryTodayReport(7).then(setReport).catch(() => setReport(null));
+  }, [isAdmin, viewFor]);
+
   // The first open of a territory is worked out in the background (about half a minute): ask again until it is ready. A day-old territory
   // is shown at once while it is refreshed, and checked again a little later.
   const building = Boolean(data && data.building);
@@ -247,8 +262,9 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
     try {
       const r = await api.getTerritory(territoryQuery({ tile, q, page, size, forId: who }));
       setData((prev) => (r.new_in_area == null && prev ? { ...r, new_in_area: prev.new_in_area } : r)); setRows(r.rows || []);
+      if (view === "today") loadToday();
     } catch (_) { /* the panel already showed what happened */ }
-  }, [picking, forId, who, tile, q, page, size]);
+  }, [picking, forId, who, tile, q, page, size, view, loadToday]);
 
   // Plan 17, C2: back from the dialler (the tab shows again, or the window gets focus) within two hours, the outcome sheet opens with the
   // time the call started. A banner keeps the way back for a desktop with no dialler.
@@ -353,15 +369,33 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
 
       {data?.counts && data.new_in_area && !q ? <NewInArea key={`${who}:${data.built_at || ""}`} info={data.new_in_area} forQ={forQ} onOpen={setOpenId} /> : null}
 
-      {data?.counts ? <FilterCards cards={tileCards(data.counts)} active={tile} onPick={(id) => setTile(id)} /> : null}
-      {viewFor && data?.counts ? (
+      {data?.counts ? (
+        <div role="tablist" aria-label="My territory" style={{ display: "flex", gap: 6 }}>
+          {[["today", "Today"], ["all", "All businesses"]].map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? "ui-btn ui-btn--primary ui-btn--sm" : "ui-btn ui-btn--ghost ui-btn--sm"}
+              style={{ minHeight: 40 }} onClick={() => setView(id)}>{label}</button>
+          ))}
+        </div>
+      ) : null}
+      {data?.counts && view === "today" ? (
+        <div style={{ display: "grid", gap: 8 }}>
+          <div role="status" style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{todayLine(today)}</div>
+          {report && reportLine(report) ? <div style={muted}>{reportLine(report)}</div> : null}
+          {today && !today.rows?.length ? <div style={muted}>{TODAY_EMPTY}</div> : null}
+          <div className="tr-list">
+            {(today?.rows || []).map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} />)}
+          </div>
+        </div>
+      ) : null}
+      {view === "all" && data?.counts ? <FilterCards cards={tileCards(data.counts)} active={tile} onPick={(id) => setTile(id)} /> : null}
+      {view === "all" && viewFor && data?.counts ? (
         <div style={{ display: "grid", gap: 6 }}>
           <div style={{ ...muted, color: C.textInk, fontWeight: 600 }}>What has been done</div>
           <FilterCards cards={activityCards(data.counts)} active={tile} onPick={(id) => setTile(id)} />
         </div>
       ) : null}
 
-      {data?.counts || q ? (
+      {view === "all" && (data?.counts || q) ? (
         <label style={{ position: "relative", display: "block", width: "100%", maxWidth: 320 }}>
           <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Find a business by name or postcode</span>
           <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
@@ -385,7 +419,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
       {err ? <div role="alert" style={{ ...muted, color: C.dangerInk }}>{err}</div> : null}
 
       {data?.counts && !rows.length && !loading ? <div style={muted}>{q ? "No business matches that." : "No business in this view."}</div> : null}
-      <div className="tr-scroll" aria-busy={loading ? "true" : "false"}>
+      <div className="tr-scroll" hidden={view !== "all" && Boolean(data?.counts)} aria-busy={loading ? "true" : "false"}>
         {waiting || (loading && !(picking && !forId)) ? (
           // The app's one loading look, centred in the space the list will fill (when a person is picked, a filter changes, or the territory is being built).
           <div style={{ minHeight: "52vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -397,7 +431,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }
         </div>
         )}
       </div>
-      {total > 0 ? (
+      {total > 0 && (view === "all" || !data?.counts) ? (
         <div style={{ flex: "0 0 auto" }}>
           <Pager page={page} size={size} total={total} shown={rows.length} onPage={load} busy={loading} sizes={withSize(viewFor ? VIEW_SIZES : LIST_SIZES, size)} onSize={pickSize} />
         </div>

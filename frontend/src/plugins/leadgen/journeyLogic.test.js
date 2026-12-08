@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addedText, blankStep, blockers, dayLabels, routeIssues, headline, moveStep, opensNote, planWords, rateText, resultsBar, stepLine, stepTable, stepsForSave, waitText, withTag, placeAfterGreeting, sourceState, sourceTagEnd, SOURCE_EXAMPLES } from "./journeyLogic";
+import { addedText, blankStep, blockers, dayLabels, routeIssues, headline, moveStep, opensNote, planWords, rateText, resultsBar, stepLine, stepTable, stepsForSave, waitText, withTag, placeAfterGreeting, sourceState, sourceTagEnd, SOURCE_EXAMPLES, waitConnector, stepStats, sendDays, weekStrip, safetyLines, personRow, filterPeople, builderChecks } from "./journeyLogic";
 
 describe("what an email campaign's steps say", () => {
   it("describes the wait before each step", () => {
@@ -173,5 +173,74 @@ describe("where each setup check shows", () => {
   });
   it("labels the days from the first step", () => {
     expect(dayLabels([{}, { delay_days: 2 }, { delay_days: 2 }, { delay_hours: 5 }])).toEqual(["Day 0", "Day 2", "Day 4", "Day 4 + 5h"]);
+  });
+});
+
+describe("the running campaign's tabs", () => {
+  it("says how long each step waits, if there is no reply", () => {
+    expect(waitConnector({}, 0)).toBe("");
+    expect(waitConnector({ delay_days: 3 }, 1)).toBe("Wait 3 days if no reply");
+    expect(waitConnector({ delay_days: 1, delay_hours: 4 }, 2)).toBe("Wait 1 day 4 hours if no reply");
+    expect(waitConnector({}, 1)).toBe("Straight after, if no reply");
+  });
+  it("matches a step's numbers by key, then by number, and hides opens when they are not counted", () => {
+    const results = { people: 10, by_step: [{ step: 1, step_key: "a", sent: 8, opened: 4, replied: 1, open_rate: 50 }, { step: 2, step_key: "x", sent: 2, open_rate: 0 }] };
+    expect(stepStats(results, { key: "a" }, 0)).toEqual({ sent: 8, opened: 4, replied: 1, openRate: 50, share: 80 });
+    expect(stepStats(results, { key: "" }, 1).sent).toBe(2);
+    expect(stepStats({ ...results, opens_tracked: false }, { key: "a" }, 0).openRate).toBe(null);
+    expect(stepStats({}, { key: "z" }, 4)).toEqual({ sent: 0, opened: 0, replied: 0, openRate: null, share: 0 });
+  });
+  it("writes the sending days and falls back to Monday to Friday", () => {
+    expect(sendDays([])).toBe("Mon to Fri");
+    expect(sendDays([1, 2, 3, 4, 5, 6, 7])).toBe("Every day");
+    expect(sendDays([5, 1, 3])).toBe("Mon, Wed, Fri");
+  });
+  it("draws the week with hours on the sending days", () => {
+    const w = weekStrip({ days_of_week: [1, 2], sending_window_start: "08:00", sending_window_end: "12:00" });
+    expect(w).toHaveLength(7);
+    expect(w[0]).toEqual({ n: 1, label: "Mon", on: true, hours: "08:00–12:00" });
+    expect(w[6].on).toBe(false);
+    expect(weekStrip({}).filter((d) => d.on)).toHaveLength(5);
+  });
+  it("lists the safety rules that are on", () => {
+    expect(safetyLines({ rules: { on_not_interested: false, on_form: false } })).toEqual(["Stops for anyone who replies, books a meeting or opts out."]);
+    const all = safetyLines({ approval_required: true, one_at_a_time: true, rules: { unresponsive_days: 14, skip_stages: ["won"] } });
+    expect(all[0]).toContain("says they are not interested or sends back a form");
+    expect(all).toHaveLength(5);
+  });
+  it("gives each person a status, a step and what happens next", () => {
+    const j = { status: "running", steps: [{}, {}, {}] };
+    const now = new Date("2026-12-08T10:00:00Z");
+    expect(personRow({ status: "active", step: 2, next_at: "2026-12-09T09:00:00Z" }, j, () => "tomorrow", now)).toEqual({ word: "In progress", tone: "blue", step: "Step 2 of 3", next: "tomorrow" });
+    expect(personRow({ status: "active", step: 1, next_at: "2026-12-01T09:00:00Z" }, j, String, now).next).toBe("Next sending window");
+    expect(personRow({ status: "active", step: 1 }, { ...j, status: "draft" }).word).toBe("Queued");
+    expect(personRow({ status: "replied", step: 1, finish_reason: "replied" }, j)).toEqual({ word: "Replied", tone: "green", step: "Stopped at step 1", next: "Stopped: replied" });
+    expect(personRow({ status: "active", bad_address: true }, j).word).toBe("Invalid address");
+  });
+  it("filters people by who answered and by search words", () => {
+    const ppl = [{ status: "active", name: "Ann Lee", company: "Acme" }, { status: "booked", name: "Bo", email: "bo@x.test" }, { status: "replied", company: "Acme Dental" }];
+    expect(filterPeople(ppl, "replied", "")).toHaveLength(2);
+    expect(filterPeople(ppl, "all", "acme")).toHaveLength(2);
+    expect(filterPeople(ppl, "active", "")).toHaveLength(1);
+  });
+});
+
+describe("the new campaign's launch checklist", () => {
+  const box = { email: "sales@x.test", status: "active" };
+  it("asks for a written first email and a mailbox, and never blocks on people", () => {
+    const r = builderChecks({ steps: [{ channel: "email", subject: "", body: "Hi {{first_name}},\n\n" }], mailboxes: [] });
+    expect(r.items.map((x) => [x.id, x.level])).toEqual([["people", "ok"], ["step1", "must"], ["source", "should"], ["mailbox", "must"]]);
+    expect(r).toMatchObject({ ready: 1, total: 4, must: 2 });
+  });
+  it("is all ready with a written email that names the source and a sending mailbox", () => {
+    const r = builderChecks({ steps: [{ channel: "email", subject: "Hi", body: "Hi,\n\n{{source_line}} We help." }], listName: "Leeds", listCount: 24, mailboxes: [box, { email: "b@x.test", status: "warming" }] });
+    expect(r.must).toBe(0);
+    expect(r.ready).toBe(r.total);
+    expect(r.items[0].text).toBe("24 people from Leeds");
+    expect(r.items.at(-1).text).toBe("Sending from sales@x.test and 1 more");
+  });
+  it("points at a later email with no message", () => {
+    const r = builderChecks({ steps: [{ channel: "email", subject: "A", body: "B {{source_line}}" }, { channel: "email", body: "" }], mailboxes: [box] });
+    expect(r.items.find((x) => x.id === "empty")).toMatchObject({ level: "must", step: 1, text: "Step 2 has no message" });
   });
 });

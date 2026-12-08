@@ -759,6 +759,10 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     { id: "reset", label: "Clear and start again", icon: RotateCcw, title: "Clear every filter, the drawn area and the results", onClick: resetSearch },
   ];
 
+  // The page keeps its search (every state and timer above) while another view is open, but draws nothing: the results table, the map and the
+  // drawers are not in the page then, so a hidden Find Leads no longer adds over a thousand elements to every other screen.
+  if (!shown) return null;
+
   return (
     <div className="pane-root fl-root" data-active={pane} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {call.dialog}
@@ -895,7 +899,7 @@ export function FindLeadsView({ access, store, listsStore, onGo, incoming, onAsk
           <ArrowLeft size={14} /> Back to Find Leads
         </button>
       ) : null}
-      <div style={sub === "search" ? { display: "contents" } : { display: "none" }}><FindLeadsSearch shown={shown} access={access} isAdmin={isAdmin} store={store} listsStore={listsStore} incoming={incoming} onAskAssistant={onAskAssistant} onOpenCompany={onOpenCompany} onSetIcp={onGo ? () => onGo("business") : undefined} onImport={() => setSub("import")} /></div>
+      <div style={sub === "search" ? { display: "contents" } : { display: "none" }}><FindLeadsSearch shown={shown && sub === "search"} access={access} isAdmin={isAdmin} store={store} listsStore={listsStore} incoming={incoming} onAskAssistant={onAskAssistant} onOpenCompany={onOpenCompany} onSetIcp={onGo ? () => onGo("business") : undefined} onImport={() => setSub("import")} /></div>
       {sub === "import" && <ImportView store={store} onGo={onGo} onAskAi={() => setSub("search")} />}
     </div>
   );

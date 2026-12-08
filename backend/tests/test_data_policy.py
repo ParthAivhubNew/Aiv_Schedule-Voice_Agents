@@ -4,18 +4,18 @@ from types import SimpleNamespace
 from app.services import contact_points as CP, data_policy as DP
 
 
-def test_google_is_not_exportable_and_everything_else_is_apollo_included():
-    assert DP.NON_EXPORTABLE == frozenset({"google_places"})
-    for s in ("google_places", "Google_Places"):
+def test_google_and_apollo_are_view_only_and_everything_else_may_be_exported():
+    assert DP.NON_EXPORTABLE == frozenset({"google_places", "apollo"})  # Apollo until its terms are confirmed (providers/company/apollo.EXPORT_TERMS_CONFIRMED)
+    for s in ("google_places", "Google_Places", "apollo", "apollo:123"):
         assert DP.is_restricted(s) and not DP.exportable(s)
-    for s in ("apollo", "apollo:123", "website", "register", "user", "import", "", None):
+    for s in ("website", "register", "user", "import", "", None):
         assert DP.exportable(s) and not DP.is_restricted(s)
 
 
 def test_wording_is_plain_and_only_google_says_it_cannot_be_downloaded():
     assert DP.tooltip("google_places") == "From Google. You can see and use it in Outreach, but it can't be downloaded."
-    assert DP.tooltip("apollo") == "" and DP.tooltip("website") == ""
-    assert DP.EXPORT_POPUP.startswith("Some of this data came from Google's API.")
+    assert DP.tooltip("apollo") == "From Apollo. You can see and use it in Outreach, but it can't be downloaded." and DP.tooltip("website") == ""
+    assert DP.EXPORT_POPUP.startswith("Some of this data came from Google's API or from Apollo.")
 
 
 def test_source_of_value_reads_the_field_or_says_nothing():
@@ -32,7 +32,7 @@ def _acc(**kw):
 def test_a_recorded_source_decides_what_is_restricted():
     a = _acc(phone="0113 496 0101", website="https://own.example", field_sources={"phone": "google_places", "website": "website"})
     assert DP.restricted_fields(a) == {"phone"}
-    assert DP.restricted_fields(_acc(phone="0113 496 0101", field_sources={"phone": "apollo"})) == set()  # Apollo's may be downloaded
+    assert DP.restricted_fields(_acc(phone="0113 496 0101", field_sources={"phone": "apollo"})) == {"phone"}  # Apollo's are view-only until its terms are confirmed
 
 
 def test_a_value_with_no_source_is_matched_against_what_google_listed():
@@ -57,9 +57,9 @@ def test_a_value_the_company_own_site_also_shows_is_not_restricted():
     assert DP.restricted_fields(_acc(phone="0113 496 0101"), _acc(raw_data=raw)) == set()
 
 
-def test_apollo_contacts_web_is_open_but_labelled_apollo_not_web():
+def test_apollo_contacts_web_is_view_only_and_labelled_apollo_not_web():
     raw = {"contacts_web": {"phones": ["0113 496 0101"], "source": "apollo", "guardrail": True}}
-    assert DP.restricted_fields(_acc(phone="0113 496 0101"), _acc(raw_data=raw)) == set()
+    assert DP.restricted_fields(_acc(phone="0113 496 0101"), _acc(raw_data=raw)) == {"phone"}
     biz = SimpleNamespace(id="x", website="", domain="", phone="", email="", confidence_tier="", raw_data=raw, shared_research=None)
     assert [(p["kind"], p["source"]) for p in CP.points_of(biz)] == [("phone", "apollo")]
     raw["contacts_web"]["source"] = "web"

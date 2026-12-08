@@ -95,7 +95,7 @@ def _seed_conditions():
 
 def test_seeded_rows_say_what_the_hard_coded_fsb_list_said():
     rows = FR.seed_rules()
-    assert len([r for r in rows if r["kind"] == "sic"]) == 53 and len([r for r in rows if r["kind"] == "company_type"]) == 5
+    assert len([r for r in rows if r["kind"] == "sic"]) == 56 and len([r for r in rows if r["kind"] == "company_type"]) == 5
     assert {r["kind"] for r in rows if r["value"] == ""} == {"status_only", "ch_number_only", "charity_register"}
     words = [r["value"] for r in rows if r["kind"] == "name_word" and r["mode"] == "exclude"]
     keeps = [r["value"] for r in rows if r["mode"] == "keep"]

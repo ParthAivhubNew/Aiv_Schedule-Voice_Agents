@@ -94,6 +94,10 @@ async def test_mailboxes_report_seven_day_complaints(client, db):
 async def test_lia_is_prefilled_then_saved_and_downloadable(client):
     first = (await client.get("/api/leads/lia")).json()
     assert first["saved"] is False and "unsubscribe" in first["safeguards"] and first["purpose"]
+    for source in ("public registers", "licensed business data", "Google", "Apollo", "web search"):
+        assert source in first["necessity"]
+    assert all(w in first["purpose"] for w in ("email", "phone", "post", "in person"))
+    assert "Phone numbers are screened against TPS and CTPS before any call." in first["safeguards"]
     put = (await client.put("/api/leads/lia", json={"purpose": "We help accountants.", "necessity": "n", "balance": "b", "safeguards": "s"})).json()
     assert put["saved"] is True and put["purpose"] == "We help accountants."
     again = (await client.get("/api/leads/lia")).json()

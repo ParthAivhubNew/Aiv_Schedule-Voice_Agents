@@ -1,5 +1,6 @@
 """Apollo: company data and people search. Its key is saved under Business Discovery and shared with the backup keys of
-services/apollo_pool.py, which also logs every call. Its data may be exported; Google Places data may not."""
+services/apollo_pool.py, which also logs every call. Like Google Places, its values are view-only (seen and used in the app, never exported)
+until Apollo's terms are confirmed to allow export for the customer: set EXPORT_TERMS_CONFIRMED to True then, and nothing else changes."""
 from __future__ import annotations
 
 from typing import Any, Dict, Tuple
@@ -9,12 +10,16 @@ import httpx
 from app.providers.base import EmailFinder, Licence, Manifest, Pricing, ProviderError, TestResult, check_response, rejected
 
 
+# Apollo's person-level data is sourced outside the UK. False until someone has confirmed in writing that its terms allow use and export.
+EXPORT_TERMS_CONFIRMED = False
+
+
 class Apollo(EmailFinder):
     manifest = Manifest(
         id="apollo", name="Apollo", category="company_data", capabilities=("company_data", "email_finder"),
         provides=("email", "company", "people", "phone"), key_group="Business Discovery",
         pricing=Pricing(usd=0.0, unit="credit", billing="per_find"),  # a monthly plan with credits: staff set the price per credit
-        licence=Licence(exportable=True, client_label="Licensed business data"), credit_item="lead_lookup", default_order=40,
+        licence=Licence(exportable=EXPORT_TERMS_CONFIRMED, client_label="Licensed business data"), credit_item="lead_lookup", default_order=40,
         docs_url="https://docs.apollo.io", note="Its people database is large, so it comes before the last two e-mail finders.")
 
     async def find_email(self, client: httpx.AsyncClient, key: str, p: Dict[str, str]) -> Tuple[str, str]:

@@ -237,3 +237,103 @@ export function withSourceLine(body) {
   const cut = text.indexOf("\n\n");
   return cut < 0 ? "{{source_line}}\n\n" + text : text.slice(0, cut + 2) + "{{source_line}} " + text.slice(cut + 2);
 }
+
+// Must fix is orange everywhere on the email campaign pages (it blocks Start); never red.
+export const ORANGE = { bg: "#FFF7ED", line: "#FDBA74", ink: "#9A3412", solid: "#C2410C" };
+
+// The pill between two steps: how long the next one waits. Anyone who replies stops, so the wait only runs when there is no reply.
+export function waitConnector(step, index) {
+  if (!index) return "";
+  const d = Number(step.delay_days) || 0;
+  const h = Number(step.delay_hours) || 0;
+  if (!d && !h) return "Straight after, if no reply";
+  return `Wait ${[d ? `${d} day${d === 1 ? "" : "s"}` : "", h ? `${h} hour${h === 1 ? "" : "s"}` : ""].filter(Boolean).join(" ")} if no reply`;
+}
+
+// One step's numbers from the results: matched on the step's key, else on its number. `share` is how many of everyone in it this step reached.
+export function stepStats(results, step, index) {
+  const rows = (results && results.by_step) || [];
+  const r = rows.find((x) => step.key && x.step_key === step.key) || rows.find((x) => x.step === index + 1);
+  const people = Number(results && results.people) || 0;
+  const sent = r ? Number(r.sent) || 0 : 0;
+  return {
+    sent, opened: r ? Number(r.opened) || 0 : 0, replied: r ? Number(r.replied) || 0 : 0,
+    openRate: r && r.open_rate != null && results.opens_tracked !== false ? r.open_rate : null,
+    share: people ? Math.min(100, Math.round((100 * sent) / people)) : 0,
+  };
+}
+
+// The sending days as words: "Mon to Fri", "every day", "Mon, Wed, Fri". No days saved means the sender's default, Monday to Friday.
+export function sendDays(days) {
+  const on = [...new Set((days && days.length ? days : [1, 2, 3, 4, 5]).map(Number))].sort((a, b) => a - b);
+  if (on.length === 7) return "Every day";
+  if (on.join() === "1,2,3,4,5") return "Mon to Fri";
+  return on.map((d) => (WEEKDAYS.find(([n]) => n === d) || [0, ""])[1]).join(", ");
+}
+
+// The week strip: seven days, each on (with its hours) or off.
+export function weekStrip(settings) {
+  const s = settings || {};
+  const days = s.days_of_week && s.days_of_week.length ? s.days_of_week.map(Number) : [1, 2, 3, 4, 5];
+  const hours = `${s.sending_window_start || "09:00"}–${s.sending_window_end || "17:00"}`;
+  return WEEKDAYS.map(([n, label]) => ({ n, label, on: days.includes(n), hours: days.includes(n) ? hours : "" }));
+}
+
+// The safety rules that are switched on, in plain words.
+export function safetyLines(settings) {
+  const s = settings || {};
+  const r = s.rules || {};
+  const also = [r.on_not_interested !== false ? "says they are not interested" : "", r.on_form !== false ? "sends back a form" : ""].filter(Boolean);
+  const lines = [`Stops for anyone who replies, books a meeting or opts out${also.length ? `, or ${also.join(" or ")}` : ""}.`];
+  if (s.approval_required) lines.push("You read and approve each email before it goes.");
+  if (s.one_at_a_time) lines.push("Leaves out people already in another running email campaign.");
+  if (Number(r.unresponsive_days)) lines.push(`Marks people as no answer after ${r.unresponsive_days} days of silence after the last step.`);
+  if ((r.skip_stages || []).length) lines.push(`Leaves out anyone whose stage is ${(r.skip_stages || []).map((k) => (STAGES.find(([v]) => v === k) || [k, k])[1].toLowerCase()).join(", ")}.`);
+  return lines;
+}
+
+// One person in the People table: the status word and its colour, which step they are on and what happens next.
+// `fmt` turns a date into words (the screen passes its own), `now` is for tests.
+export function personRow(p, journey, fmt = (x) => x, now = new Date()) {
+  const j = journey || {};
+  const started = j.status === "running" || j.status === "paused";
+  const n = (j.steps || []).length;
+  const good = ["replied", "booked", "form_returned"];
+  if (p.status === "active") {
+    if (p.bad_address) return { word: "Invalid address", tone: "amber", step: "", next: "Not emailed" };
+    if (p.on_hold) return { word: "On hold", tone: "amber", step: "", next: "Waiting for your choice" };
+    if (!started) return { word: "Queued", tone: "slate", step: n ? `Step 1 of ${n}` : "", next: "When you press Start" };
+    const next = p.waiting ? "Waiting on a task or call" : p.next_at ? (new Date(p.next_at) < now ? "Next sending window" : fmt(p.next_at)) : "";
+    return { word: "In progress", tone: "blue", step: `Step ${p.step} of ${n}`, next };
+  }
+  const why = p.finish_reason ? FINISH_WORDS[p.finish_reason] || p.finish_reason : "";
+  return { word: PERSON_WORDS[p.status] || p.status, tone: good.includes(p.status) ? "green" : "slate", step: p.step ? `Stopped at step ${p.step}` : "", next: why ? `Stopped: ${why}` : "Stopped" };
+}
+
+// The People table's filter and search. "replied" keeps everyone who answered (replied, booked, sent the form back).
+export function filterPeople(people, show, q) {
+  const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
+  return (people || []).filter((p) => {
+    if (show === "replied" && !["replied", "booked", "form_returned"].includes(p.status)) return false;
+    if (show === "active" && p.status !== "active") return false;
+    const hay = [p.name, p.email, p.company].join(" ").toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+// The new campaign's launch checklist, worked out from what is on screen. "must" items block Start later (orange), "should" never do.
+export function builderChecks({ steps = [], listName = "", listCount = 0, mailboxes = [] } = {}) {
+  const out = [];
+  out.push(listName ? { id: "people", level: "ok", text: `${listCount} ${listCount === 1 ? "person" : "people"} from ${listName}` } : { id: "people", level: "ok", text: "People: add them now or after saving" });
+  const first = steps[0];
+  const firstEmail = first && (first.channel === "email" || first.channel === "manual_email");
+  if (!steps.length) out.push({ id: "steps", level: "must", text: "Add a first step" });
+  else if (firstEmail && (!String(first.subject || "").trim() || !String(first.body || "").replace(/^\s*(hi|hello|dear)\s*\{\{\s*first_name\s*\}\},?\s*$/i, "").trim())) out.push({ id: "step1", level: "must", text: "Step 1 needs a subject and a message" });
+  else out.push({ id: "steps", level: "ok", text: `First email written · ${steps.length} ${steps.length === 1 ? "step" : "steps"}` });
+  const empty = steps.findIndex((s, i) => i > 0 && s.channel === "email" && !String(s.body || "").trim());
+  if (empty > 0) out.push({ id: "empty", level: "must", text: `Step ${empty + 1} has no message`, step: empty });
+  if (first && first.channel === "email") out.push(sourceState(first.body) === "none" ? { id: "source", level: "should", text: "Step 1 does not say where you found them" } : { id: "source", level: "ok", text: "Step 1 says where you found them" });
+  const ready = (mailboxes || []).filter((m) => ["warming", "active", "graduated"].includes(m.status));
+  out.push(ready.length ? { id: "mailbox", level: "ok", text: `Sending from ${ready[0].email}${ready.length > 1 ? ` and ${ready.length - 1} more` : ""}` } : { id: "mailbox", level: "must", text: (mailboxes || []).length ? "No mailbox is ready to send yet" : "Connect a mailbox to send from" });
+  return { items: out, ready: out.filter((x) => x.level === "ok").length, total: out.length, must: out.filter((x) => x.level === "must").length };
+}

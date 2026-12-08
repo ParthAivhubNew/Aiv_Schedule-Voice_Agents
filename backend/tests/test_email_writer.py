@@ -113,8 +113,8 @@ async def test_the_full_flow_profile_sequence_lines_charge_and_send(db, monkeypa
         by_name = {line["name"]: line for line in res["lines"]}
         assert by_name["Kirkgate Dental"]["line"].startswith("Running a dental practice") and by_name["Kirkgate Dental"]["facts"]
         assert by_name["Bare Co"]["line"] == "" and by_name["Bare Co"]["reason"]  # nothing known, nothing written
-        assert res["written"] == 1 and res["charged"] == 1 and calls["n"] == 1  # only the company with facts was asked, and paid for
-        assert (await c.get("/api/credits/leads")).json()["balance"] == before - 1
+        assert res["written"] == 1 and res["charged"] == 0.2 and calls["n"] == 1  # only the company with facts was asked, and paid for
+        assert round((await c.get("/api/credits/leads")).json()["balance"], 2) == round(before - 0.2, 2)  # one line is a fifth of a credit, charged exactly
 
         camp = (await c.post("/api/email/campaigns", json={"name": "Smart", "mailbox_ids": [], "steps": [{"subject": "Quick idea", "body": seq["steps"][0]["body"]}]})).json()["campaign"]
         await c.post(f"/api/email/campaigns/{camp['id']}/leads", json={"leads": [
@@ -179,3 +179,21 @@ async def test_the_brief_comes_before_the_sender_profile_in_the_prompt(monkeypat
     await W.draft_sequence(None, {"company": "Acme", "sells": "enterprise BI platform"}, "UK accountants", count=1, instruction="introduce our bookkeeping service")
     p = seen["prompt"]
     assert p.startswith("THE BRIEF") and p.index("bookkeeping") < p.index("BACKGROUND ABOUT THE SENDER") < p.index("enterprise BI platform")
+
+
+async def test_each_advisor_signs_with_their_own_name_and_title_not_one_name_for_the_company(db):
+    from app.models.models import Operator
+
+    a_op, admin = await make_user(db, "wr4a", "Admin", org_id="org_writer4")
+    b_op, member = await make_user(db, "wr4b", "Operator", org_id="org_writer4")
+    from app.core.tenancy import org_scope
+    with org_scope("org_writer4"):
+        (await db.get(Operator, b_op.id)).profile = {"first_name": "Dee", "last_name": "Patel", "job_title": "Membership advisor"}
+        await db.commit()
+    async with _client(admin) as a, _client(member) as m:
+        # the admin saves a sign-off: it is theirs, and it must not become everyone's
+        assert (await a.put("/api/email/ai/profile", json={**PROFILE, "sender_name": "FSB Demo Outreach", "sender_title": "Team"})).status_code == 200
+        mine = (await a.get("/api/email/ai/profile")).json()["profile"]
+        theirs = (await m.get("/api/email/ai/profile")).json()["profile"]
+    assert (mine["sender_name"], mine["sender_title"]) == ("FSB Demo Outreach", "Team")
+    assert (theirs["sender_name"], theirs["sender_title"]) == ("Dee Patel", "Membership advisor")

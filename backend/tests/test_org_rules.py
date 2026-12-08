@@ -342,3 +342,38 @@ async def test_saved_by_shows_the_email_the_person_has_today_not_the_one_on_the_
         await db.flush()
         assert (await OE.list_rules(req(), db))["rules"][0]["createdBy"] == "fsbadmin@aivhub.com"
         assert (await OE.history(req(), db))["changes"][0]["actor_name"] == "fsbadmin@aivhub.com"
+
+
+@db_only
+async def test_the_freeholder_step_adds_the_new_rules_once_to_an_old_starting_list_and_keeps_admin_choices(db):
+    from sqlalchemy import text
+
+    from app.core import migrations as M
+    from app.database import engine
+
+    await _org(db, "org_old")
+    async with engine.begin() as conn:  # an organisation whose starting list pre-dates the new rules; an admin had already added "freehold*" and switched the list off
+        for kind, value in (("sic", "84110"), ("name_word", "church"), ("name_word", "freehold*")):
+            await conn.execute(text("INSERT INTO org_exclusion_rules (id, org_id, kind, value, mode, label, enabled, created_by) "
+                                    "VALUES (:i, 'org_old', :k, :v, 'exclude', 'FSB starting list', false, 'system')"), {"i": f"exr_old_{kind}_{value}", "k": kind, "v": value})
+    for _ in range(2):
+        async with engine.begin() as conn:
+            await M._fsb_freeholder_rules(conn)
+    async with engine.begin() as conn:
+        rows = (await conn.execute(text("SELECT kind, value, enabled FROM org_exclusion_rules WHERE org_id = 'org_old'"))).all()
+    got = {(k, v) for k, v, _ in rows}
+    assert {("sic", "98000"), ("sic", "64209"), ("sic", "64205")} <= got
+    assert {("name_word", w) for w in ("rtm", "management company", "bidco", "holdco")} <= got
+    assert len(rows) == 3 + 7  # three existing, plus seven new: "freehold*" was already there and nothing is added twice
+    assert not any(e for _, _, e in rows)  # a list that was switched off stays off
+
+
+def test_the_new_rules_leave_out_freeholders_and_holding_companies():
+    import re
+    from app.services import fsb_rules as FR
+
+    pattern = re.compile(FR.NAME_WORDS_RX.replace(r"\m", r"\b").replace(r"\M", r"\b"), re.I)
+    for name in ("Albion Court RTM Company Ltd", "Elm Management Company Ltd", "Park Freehold Ltd", "Acme Bidco Ltd", "Acme Holdco 1 Ltd", "Freeholders of Oak House"):
+        assert pattern.search(name), name
+    assert not pattern.search("Rtmark Plumbing Ltd")
+    assert {"98000", "64209", "64205"} <= set(FR.SIC)

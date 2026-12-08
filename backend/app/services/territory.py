@@ -24,18 +24,17 @@ import copy
 import hashlib
 import json
 import logging
-import bisect
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import and_, delete, exists, func, insert, literal_column, or_, select, text, update
+from sqlalchemy import and_, case, collate, delete, exists, func, insert, literal_column, or_, select, text, update
 
 from app.models.models import (BusinessActivity, BusinessActivityVersion, BusinessRecord, ContactPermission, DoNotContact, EmailSuppression, FsbImportRow,
                                Operator, OperatorDataScope, PhoneScreening, PlatformOptOut, SuppressedCompany, TerritoryFact,
-                               TerritorySnapshot)
+                               TerritorySnapshot, ContactStatus)
 from app.services import contact_rules as CR
 from app.services import data_policy as DP
 
@@ -51,10 +50,6 @@ UNUSED_DAYS = 3  # a snapshot nobody's territory has needed for this long is del
 SNAPSHOT_VERSION = 3  # raise when facts_of changes, so every snapshot is rebuilt (2: registration and newest director dates; 3: fit order counts new directors and late accounts)
 BUILD_INLINE = False  # tests: build in the request instead of in the background
 _TASKS: set = set()
-LIST_TTL = 60.0  # how long the worked-out order and tiles of a territory are reused (cleared at once by any action in the organisation)
-LIST_MAX = 8
-STALE_MAX = 900.0  # an older list than LIST_TTL is still shown at once, up to this age, while a new one is worked out behind it
-_LISTS: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}  # (org, snapshot id) -> {"order": [ids], "tiles": {id: set}, "counts": {}}
 
 NEW_DAYS = 30  # "New in your areas": registered, or a new director appointed, in this many days (plan 16, step 1.3)
 NEW_PAGE = 5  # New in your areas is read this many at a time (5, so the tiles and list below show without scrolling, unless the person chose 10, 25, 50 or their own number up to NEW_MAX), newest first
@@ -400,6 +395,12 @@ async def build_snapshot(org: str, snap_id: str, districts: Sequence[str]) -> No
                     await wr.execute(delete(TerritorySnapshot).where(TerritorySnapshot.id.in_(old_ids)))
                 await wr.commit()
                 logger.info(f"[territory] {org} {snap.districts_key}: {n} businesses in {time.monotonic() - t0:.1f}s")
+                try:  # the contact-status table gets this territory's rows (services/contact_status.py)
+                    from app.services import contact_status as CS
+
+                    await CS.fill_snapshot(rd, org, snap_id)
+                except Exception as err:  # the snapshot is usable without it; the next rebuild or a change fills the rows
+                    logger.warning(f"[territory] contact status fill failed: {type(err).__name__}: {err}")
             except Exception as err:
                 logger.warning(f"[territory] build {snap_id} failed: {type(err).__name__}: {err}")
                 await rd.rollback()
@@ -492,12 +493,6 @@ async def refresh_loop() -> None:
         except Exception as err:
             logger.warning(f"[territory] refresh failed: {type(err).__name__}: {err}")
         await asyncio.sleep(3600)
-
-
-def forget(org: Optional[str] = None) -> None:
-    """Drop the worked-out lists of an organisation (or all): called after every action that changes who may be contacted."""
-    for k in [k for k in _LISTS if org is None or k[0] == org]:
-        _LISTS.pop(k, None)
 
 
 # -- this organisation's own state --------------------------------------------------------------------------------------
@@ -765,14 +760,31 @@ def _like(q: str) -> str:
     return q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-async def _org_state(db) -> Dict[str, Any]:
-    """This organisation's do-not-contact entries, permissions and last touches, read whole (they are small and row-level secured)."""
+async def _org_state(db, ids: Optional[Sequence[str]] = None, phones: Sequence[str] = (), emails: Sequence[str] = (), domains: Sequence[str] = ()) -> Dict[str, Any]:
+    """This organisation's do-not-contact entries, permissions and last touches (they are row-level secured). Read whole, or - with `ids` - only
+    what can matter to those businesses: their own entries, permissions and activities, and the do-not-contact entries naming their number,
+    address or domain (phones as digits, emails lowercased)."""
+    D = DoNotContact
+    dnc_q = select(D.business_id, D.phone, D.email, D.domain, D.channels)
+    perm_q = select(ContactPermission)
+    act_q = select(BusinessActivity).where(BusinessActivity.deleted_at.is_(None))
+    if ids is not None:
+        keys = list(ids) or [""]
+        match = [D.business_id.in_(keys)]
+        if phones:
+            match.append(D.phone.in_(list(phones)))
+        if emails:
+            match.append(func.lower(D.email).in_(list(emails)))
+        if domains:
+            match.append(func.lower(D.domain).in_(list(domains)))
+        dnc_q = dnc_q.where(or_(*match))
+        perm_q = perm_q.where(ContactPermission.business_id.in_(keys))
+        act_q = act_q.where(BusinessActivity.business_id.in_(keys))
     by_biz: Dict[str, set] = {}
     by_phone: Dict[str, set] = {}
     by_email: Dict[str, set] = {}
     by_domain: Dict[str, set] = {}
-    for biz_id, ph, em, dom, chans in (await db.execute(select(DoNotContact.business_id, DoNotContact.phone, DoNotContact.email,
-                                                               DoNotContact.domain, DoNotContact.channels))).all():
+    for biz_id, ph, em, dom, chans in (await db.execute(dnc_q)).all():
         chans = set(chans or ["call", "email", "social"])
         if biz_id:
             by_biz.setdefault(biz_id, set()).update(chans)
@@ -783,9 +795,9 @@ async def _org_state(db) -> Dict[str, Any]:
         elif dom:
             by_domain.setdefault(dom.lower(), set()).update(chans)
     perms: Dict[str, List[Dict[str, Any]]] = {}
-    for r in (await db.execute(select(ContactPermission))).scalars().all():
+    for r in (await db.execute(perm_q)).scalars().all():
         perms.setdefault(r.business_id, []).append(permission_dict(r))
-    folded = fold_activities((await db.execute(select(BusinessActivity).where(BusinessActivity.deleted_at.is_(None)))).scalars().all())
+    folded = fold_activities((await db.execute(act_q)).scalars().all())
     given = {i: permission_email(CR.latest_permissions(p)) for i, p in perms.items()}
     given = {i: e for i, e in given.items() if e}
     from app.core.tenancy import current_org
@@ -829,7 +841,12 @@ async def snapshot_rows(db, org: str, snap_id: str, q: str = "", ids: Optional[L
         like = _like(q)
         query = query.where(or_(F.name.ilike(f"%{like}%", escape="\\"), F.postcode.ilike(f"{like}%", escape="\\"), F.region.ilike(f"%{like}%", escape="\\")))
     rows = (await db.execute(query)).all()
-    state = await _org_state(db)
+    if ids is not None:  # a page: only what matters to these businesses (the whole organisation's state is read only to build every row)
+        given = {x for x in (r.email_norm for r in rows) if x}
+        state = await _org_state(db, ids=[r.business_id for r in rows], phones=[r.phone_digits for r in rows if r.phone_digits], emails=sorted(given),
+                                 domains=sorted({r.email_domain for r in rows if r.email_domain}))
+    else:
+        state = await _org_state(db)
     google_ok = await google_offered(db, org)
     from app.services import call_permission as CP
 
@@ -882,121 +899,99 @@ def reason_rank(f: Dict[str, Any], today: date) -> int:
     return 2
 
 
-def _entry(f: Dict[str, Any], o: Dict[str, Any], owner: str, today: date, checks: bool):
-    """One business decided: the tiles it counts in, its follow-up date for this owner (or None), and its place in the order (a sort key)."""
-    ch = decide_one(f, o)
-    ts = set(CR.tile_of(ch))
-    when = (o.get("follow_ups") or {}).get(owner) if owner else None
-    due = when if when and when <= today else None
+async def _open_follow_ups(db, owner: str, today: date) -> Dict[str, date]:
+    """{business id: day due} for the owner's open follow-ups that are due today or earlier: per business the newest open follow-up the owner left."""
+    A = BusinessActivity
+    rows = (await db.execute(
+        select(A.business_id, A.follow_up_due).where(A.by_id == owner, A.deleted_at.is_(None), A.follow_up_due.isnot(None), A.follow_up_done_at.is_(None))
+        .distinct(A.business_id).order_by(A.business_id, func.coalesce(A.occurred_at, A.at).desc()))).all()
+    return {b: d for b, d in rows if d <= today}
+
+
+async def _flagged_calls(db, owner: str) -> set:
+    """The businesses where the owner logged a call that was against the rules when it was made."""
+    A = BusinessActivity
+    return set((await db.execute(select(A.business_id).where(A.by_id == owner, A.kind == "call", A.flag != "", A.deleted_at.is_(None)).distinct())).scalars().all())
+
+
+def _order_by(today: date):
+    """The list's order in SQL: those you can act on first (do-not-contact last), best fit first, then a director appointed in the last 90 days,
+    a company under a year old, then by name (leading punctuation ignored) - the same order the page always had."""
+    from app.services import fit_score as FS
+
+    F = TerritoryFact
+    recent_dir = and_(F.new_director_on != "", func.substr(F.new_director_on, 1, 10) >= (today - timedelta(days=FS.NEW_DIRECTOR_DAYS)).isoformat(),
+                      func.substr(F.new_director_on, 1, 10) <= today.isoformat())
+    young = and_(F.incorporated_on.isnot(None), F.incorporated_on <= today, F.incorporated_on > today - timedelta(days=FS.NEW_COMPANY_DAYS))
+    rank = case((recent_dir, 0), (young, 1), else_=2)
+    name = func.lower(func.coalesce(func.nullif(func.regexp_replace(F.name, r"^[^0-9A-Za-z]+", ""), ""), F.name, ""))
+    return [ContactStatus.dnc.asc(), F.fit_raw.desc(), rank.asc(), collate(name, "C"), F.business_id.asc()]
+
+
+def _snapshot_filter(snap_id: str, org: str, q: str) -> list:
+    F = TerritoryFact
+    cond = [F.snapshot_id == snap_id, ContactStatus.org_id == org]
+    q = (q or "").strip()
+    if q:
+        like = _like(q)
+        cond.append(or_(F.name.ilike(f"%{like}%", escape="\\"), F.postcode.ilike(f"{like}%", escape="\\"), F.region.ilike(f"%{like}%", escape="\\")))
+    return cond
+
+
+def _joined(*cols):
+    """territory_facts joined to the organisation's contact_status rows: the territory's businesses and what may be done about each."""
+    return select(*cols).select_from(TerritoryFact.__table__.join(ContactStatus.__table__, and_(ContactStatus.business_id == TerritoryFact.business_id,
+                                                                                               ContactStatus.org_id == TerritoryFact.org_id)))
+
+
+async def _table_list(db, org: str, snap, q: str, tile: str, owner: str, today: date, checks: bool, page: int, size: int) -> Dict[str, Any]:
+    """The tile counts and one page of ids, read from contact_status (services/contact_status.py) joined to the snapshot: counts and filters are
+    plain queries, so a territory of 70,000 opens in well under two seconds, and every page reads the same rows."""
+    from app.services import contact_status as CS
+
+    F, C = TerritoryFact, ContactStatus
+    where = _snapshot_filter(snap.id, org, q)
+    row = (await db.execute(_joined(*CS.count_columns()).where(*where))).one()
+    counts = {k: int(v or 0) for k, v in row._mapping.items()}
+    if not q and counts["all"] < (snap.row_count or 0):  # a snapshot whose rows were not stored yet (first run, or a failed fill): store them, count again
+        await CS.fill_snapshot(db, org, snap.id)
+        row = (await db.execute(_joined(*CS.count_columns()).where(*where))).one()
+        counts = {k: int(v or 0) for k, v in row._mapping.items()}
+    due = await _open_follow_ups(db, owner, today) if owner else {}
+    flagged = await _flagged_calls(db, owner) if owner and checks else set()
+    due_ids: List[str] = []
     if due:
-        ts.add("follow_up")
-    if checks and owner and owner in (o.get("flagged_by") or ()):
-        ts.add("flagged")
-    ts |= activity_tiles(o)
-    return ts, due, (CR.is_dnc(ch), -f["fit_raw"], reason_rank(f, today), name_key(f["name"]), f["id"])
-
-
-async def _compute(db, org: str, snap_id: str, q: str, owner: str, today: date, checks: bool) -> Dict[str, Any]:
-    counts = {t: 0 for t in TILES + ACTIVITY_TILES if checks or t != "flagged"}
-    tiles: Dict[str, set] = {}
-    due: Dict[str, date] = {}
-    keys: Dict[str, tuple] = {}
-    for n, (f, o) in enumerate(await snapshot_rows(db, org, snap_id, q)):
-        ts, when, key = _entry(f, o, owner, today, checks)
-        if when:
-            due[f["id"]] = when
-        for t in ts:
-            counts[t] += 1
-        tiles[f["id"]] = ts
-        keys[f["id"]] = key
-        if n % 2000 == 1999:
-            await asyncio.sleep(0)  # a big territory must not hold up everyone else's requests
-    order = sorted(keys, key=keys.__getitem__)
-    return {"order": order, "keys": keys, "tiles": tiles, "counts": counts, "due": due,
-            "due_order": sorted(due, key=lambda i: (due[i], keys[i])), "p": (snap_id, owner, today, checks)}
-
-
-_REFRESHING: set = set()
-_TASKS: set = set()
-
-
-async def _refresh(key: Tuple[str, str], org: str, snap_id: str, owner: str, today: date, checks: bool) -> None:
-    from app.core.tenancy import org_scope
-    from app.database import AsyncSessionLocal
-
-    try:
-        with org_scope(org):
-            async with AsyncSessionLocal() as db:
-                out = await _compute(db, org, snap_id, "", owner, today, checks)
-        _LISTS[key] = (time.monotonic(), out)
-    except Exception as err:  # the old list keeps serving until it is too old
-        logger.warning(f"[territory] refresh of the worked-out list failed: {type(err).__name__}: {err}")
-    finally:
-        _REFRESHING.discard(key)
-
-
-async def _worked_out(db, org: str, snap_id: str, q: str = "", owner: str = "", today: Optional[date] = None, checks: bool = False) -> Dict[str, Any]:
-    """Every business of the snapshot decided once: its order (those you can act on first, best fit first, do-not-contact last), the tiles it
-    counts in, and the tile counts. "Follow-ups due" holds the businesses where the territory's owner has an open follow-up due today or
-    earlier, oldest first. Kept per snapshot and owner when there is no search. Younger than LIST_TTL it is used as it is. Older (up to STALE_MAX)
-    it is still used at once while a fresh one is worked out in the background, so a click never waits for the whole territory. An action on one
-    business changes just that business in the kept list (patch())."""
-    today = today or datetime.utcnow().date()
-    key = (org, f"{snap_id}:{owner}:{today.isoformat()}:{int(checks)}")
-    hit = _LISTS.get(key) if not q else None
-    if hit:
-        age = time.monotonic() - hit[0]
-        if age < LIST_TTL:
-            return hit[1]
-        if age < STALE_MAX:
-            if key not in _REFRESHING:
-                _REFRESHING.add(key)
-                task = asyncio.create_task(_refresh(key, org, snap_id, owner, today, checks))
-                _TASKS.add(task)
-                task.add_done_callback(_TASKS.discard)
-            return hit[1]
-    t0 = time.monotonic()
-    out = await _compute(db, org, snap_id, q, owner, today, checks)
-    logger.info(f"[territory] worked out {len(out['order'])} businesses in {time.monotonic() - t0:.1f}s")
-    if not q:
-        if len(_LISTS) >= LIST_MAX:
-            _LISTS.pop(min(_LISTS, key=lambda k: _LISTS[k][0]), None)
-        _LISTS[key] = (time.monotonic(), out)
-    return out
+        have = set((await db.execute(_joined(F.business_id).where(*where, F.business_id.in_(list(due))))).scalars().all())
+        due_ids = [i for i in due if i in have]
+    counts["follow_up"] = len(due_ids)
+    flag_ids: List[str] = []
+    if flagged:
+        flag_ids = list((await db.execute(_joined(F.business_id).where(*where, F.business_id.in_(list(flagged))))).scalars().all())
+    if checks:
+        counts["flagged"] = len(flag_ids)
+    order = _order_by(today)
+    if tile == "follow_up" or tile == "flagged":
+        ids = due_ids if tile == "follow_up" else flag_ids
+        rows = (await db.execute(_joined(F.business_id).where(*where, F.business_id.in_(ids or [""])).order_by(*order))).scalars().all() if ids else []
+        if tile == "follow_up":  # oldest due first, then the usual order
+            place = {i: n for n, i in enumerate(rows)}
+            rows = sorted(rows, key=lambda i: (due[i], place[i]))
+        total, page_ids = len(rows), list(rows)[(page - 1) * size: page * size]
+    else:
+        cond = CS.tile_condition(tile)
+        total = counts.get(tile, counts["all"]) if tile in counts else counts["all"]
+        q_ids = _joined(F.business_id).where(*where, *([cond] if cond is not None else [])).order_by(*order).limit(size).offset((page - 1) * size)
+        page_ids = list((await db.execute(q_ids)).scalars().all())
+    return {"counts": counts, "total": total, "page_ids": page_ids, "follow_ups": due}
 
 
 async def patch(db, org: str, business_ids: Sequence[str]) -> None:
-    """After an action on these businesses, change just them in every kept list of the organisation (their tiles, the counts and their place in
-    the order), instead of dropping the lists and working out the whole territory again on the next click."""
-    ids = [i for i in business_ids if i]
-    for key, (stamp, out) in list(_LISTS.items()):
-        if key[0] != org:
-            continue
-        snap_id, owner, today, checks = out["p"]
-        try:
-            rows = await snapshot_rows(db, org, snap_id, ids=ids)
-        except Exception:
-            _LISTS.pop(key, None)  # cannot patch: drop it, the next click works it out again
-            continue
-        order, keys, tiles, counts, due = out["order"], out["keys"], out["tiles"], out["counts"], out["due"]
-        for f, o in rows:
-            i = f["id"]
-            if i in keys:
-                at = bisect.bisect_left(order, keys[i], key=keys.__getitem__)
-                if at < len(order) and order[at] == i:
-                    order.pop(at)
-                for t in tiles[i]:
-                    counts[t] -= 1
-                due.pop(i, None)
-            ts, when, new_key = _entry(f, o, owner, today, checks)
-            keys[i] = new_key
-            order.insert(bisect.bisect_left(order, new_key, key=keys.__getitem__), i)
-            tiles[i] = ts
-            for t in ts:
-                counts[t] += 1
-            if when:
-                due[i] = when
-        out["due_order"] = sorted(due, key=lambda i: (due[i], keys[i]))
+    """After an action on these businesses, work their contact_status rows out again now (so the counts and the list show it at once) and save.
+    Every change also queues itself through the session hook (services/contact_status.py), so a change made anywhere else is caught too."""
+    from app.services import contact_status as CS
+
+    await CS.recalc(db, org, [i for i in business_ids if i])
+    await db.commit()
 
 
 def activity_tiles(o: Dict[str, Any]) -> set:
@@ -1083,24 +1078,23 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
             **choices()}
     if snap is None:
         return {**base, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [], "built_at": None, "new_in_area": None}
-    worked = await _worked_out(db, org, snap.id, q, owner=owner, checks=checks)
-    order = worked["due_order"] if tile == "follow_up" else [i for i in worked["order"] if tile in worked["tiles"][i]]
-    page_ids = order[(page - 1) * size: page * size]
-    # The page itself is read fresh, so what is shown is always exact even inside the reuse window.
+    today = datetime.utcnow().date()
+    got = await _table_list(db, org, snap, q, tile, owner, today, checks, page, size)
+    page_ids = got["page_ids"]
+    # The page itself is read fresh, so what is shown is always exact.
     fresh = {f["id"]: (f, o) for f, o in await snapshot_rows(db, org, snap.id, ids=page_ids)} if page_ids else {}
     chunk = []
     for i in page_ids:
         if i in fresh:
             f, o = fresh[i]
             chunk.append((f, decide_one(f, o), o))
-    counts = worked["counts"]
-    rows = order
+    counts = got["counts"]
     ctx = await ICP.context(db)
     fits: Dict[str, Any] = {}
     if ctx and chunk:
         scored = await ICP.attach_to_cards(db, [{"id": f["id"]} for f, _, _ in chunk], ctx)
         fits = {c["id"]: (c.get("fit") or {}).get("score") for c in scored}
-    return {**base, "counts": counts, "total": len(rows), "capped": bool(snap.capped), "notice": TOO_BIG.format(n=CAP) if snap.capped else "",
+    return {**base, "counts": counts, "total": got["total"], "capped": bool(snap.capped), "notice": TOO_BIG.format(n=CAP) if snap.capped else "",
             "fit_on": bool(ctx), "built_at": snap.built_at.isoformat() + "Z" if snap.built_at else None,
             "new_in_area": await new_in_area(db, snap.id) if page == 1 else None,
             "rows": [row_view(f, ch, o, fits.get(f["id"]), owner=owner, viewer=viewer) for f, ch, o in chunk]}

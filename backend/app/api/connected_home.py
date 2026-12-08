@@ -124,6 +124,9 @@ async def leads_with_connections(db: AsyncSession = Depends(get_db)) -> Dict[str
     rows = (await db.execute(select(LeadAccount))).scalars().all()
     rules = await C.get_rules(db)
     sig = await lead_signals(db, rows)
+    from app.services import contact_status as CS
+
+    status = await CS.for_businesses(db, [a.business_record_id for a in rows if a.business_record_id])  # the one stored answer, shown beside the old fields
     out = {}
     for a in rows:
         s = sig[a.id]
@@ -132,6 +135,7 @@ async def leads_with_connections(db: AsyncSession = Depends(get_db)) -> Dict[str
         f.update(history=history_bucket(a, int(rules["recontact_days"])), opens=s["opens"], engagements=s["engagements"],
                  score=C.score_lead(a, opens=s["opens"], engagements=s["engagements"], replies=s["replies"]),
                  warm=bool(rules["warm_lead_prompt"]) and (C.is_warm(a, s["opens"], int(rules["warm_opens"])) or (s["engagements"] > 0 and (a.stage or "new") in ("new", "contacted"))))
+        f["contact"] = status.get(a.business_record_id) if a.business_record_id else None
         out[a.id] = f
     return {"leads": out}
 
@@ -227,7 +231,7 @@ async def today(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
         out["links"].update(posts_to_approve="#/scheduler/plan", posts_scheduled="#/scheduler/plan")
     used = (await db.execute(select(func.coalesce(func.sum(CreditEntry.amount), 0)).where(CreditEntry.amount < 0, CreditEntry.created_at >= now - timedelta(days=7)))).scalar() or 0
     out["credits_used_7d"] = abs(int(used))
-    out["credits_left"] = round(float(await CR.balance(db)), 2)
+    out["credits_left"] = CR.C(await CR.balance(db))
     out["links"]["credits"] = TODAY_LINKS["credits"]
     return out
 

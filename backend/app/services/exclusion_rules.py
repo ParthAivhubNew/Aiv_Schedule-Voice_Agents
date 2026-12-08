@@ -28,10 +28,12 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "sic_codes": ["84110", "84120", "84130", "84210", "84220", "84230", "84240", "84250", "84300", "85100", "85200", "85310", "85320", "85410",
                       "85421", "85422", "85510", "85520", "85590", "85600", "86101", "86102", "86210", "86220", "86230", "86900", "64110", "64191",
                       "64192", "64910", "64921", "64922", "64929", "82911", "94110", "94120", "94200", "94910", "94920", "94990", "88910", "91011",
-                      "52230", "49100", "52212", "50100", "50300", "36000", "37000", "19201", "06100", "53100", "99000"],
+                      "52230", "49100", "52212", "50100", "50300", "36000", "37000", "19201", "06100", "53100", "99000",
+                      "98000", "64209", "64205"],  # residents' property management; holding companies (added 2026-12-08)
         # Regex fragments (whole words, case-insensitive); the ones ending [a-z]* also match longer forms: charity, charitable, casinos.
         "name_words": ["charit[a-z]*", "church", "parish", "mosque", "synagogue", "temple", "casino[a-z]*", "credit union", "nhs", "hospital", "school",
-                       "college", "university", "academy trust", "shopping centre", "bureau de change", "tourist information", "weighbridge[a-z]*"],
+                       "college", "university", "academy trust", "shopping centre", "bureau de change", "tourist information", "weighbridge[a-z]*",
+                       "rtm", "management company", "freehold[a-z]*", "bidco", "holdco"],
         "name_keep": ["driving school", "dance school"],
         "exclude_charity_register": True,
     },

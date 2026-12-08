@@ -209,7 +209,8 @@ export function PluginHeader({ nav, title, sub, children, accountBar, assistant 
       {slot && !workflows ? null : <div className="hide-mobile" style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.slate, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</div>}
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
         {workflows ? null : children}
-        {assistant ? <GlobalAssistant plugin={assistantPlugin} /> : null}
+        {/* The page's own assistant button is one of its children, which Workflows hides: the shared one stands in, so the button never disappears. */}
+        {assistant || workflows ? <GlobalAssistant plugin={assistantPlugin} /> : null}
         {accountBar}
       </div>
     </div>

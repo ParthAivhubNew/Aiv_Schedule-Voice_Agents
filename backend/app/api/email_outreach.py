@@ -1261,6 +1261,20 @@ async def _company_profile(db: AsyncSession):
     return (await db.execute(select(CompanyProfile).where(CompanyProfile.id == "default"))).scalars().first()
 
 
+async def _signoff(db: AsyncSession, ctx: Dict[str, Any]) -> Dict[str, str]:
+    """Who the emails are signed by: the signed-in advisor's own details, never one name shared by the whole company.
+    A sign-off they saved themselves comes first, then their account profile (first and last name, job title), then their account name."""
+    from app.models.models import Operator
+    from app.services import credits as credit
+
+    mine = await credit._get_doc(db, f"{_profile_key(ctx)}:{ctx.get('operator_id', '')}")
+    op = await db.get(Operator, ctx.get("operator_id")) if ctx.get("operator_id") else None
+    own = (op.profile or {}) if op and isinstance(op.profile, dict) else {}
+    full = " ".join(x for x in (str(own.get("first_name") or "").strip(), str(own.get("last_name") or "").strip()) if x)
+    return {"sender_name": mine.get("sender_name") or full or (op.name if op else "") or ctx.get("name") or "",
+            "sender_title": mine.get("sender_title") or str(own.get("job_title") or "").strip()}
+
+
 async def _profile(db: AsyncSession, ctx: Dict[str, Any], need: bool = True) -> Dict[str, Any]:
     """What the writer may say about the sender: the organisation's shared company profile (the same one the
     other tools use) and its services, plus what only email needs (proof, offer, sign-off)."""
@@ -1271,6 +1285,7 @@ async def _profile(db: AsyncSession, ctx: Dict[str, Any], need: bool = True) -> 
     cp = await _company_profile(db)
     services = list((await db.execute(select(Service))).scalars().all())
     extra = await credit._get_doc(db, _profile_key(ctx))
+    me = await _signoff(db, ctx)
     sells = _filled("pitch", getattr(cp, "pitch", ""))
     if services:
         sells = (sells + " " if sells else "") + "Services: " + "; ".join(f"{s.name}: {s.desc}" for s in services[:6])
@@ -1278,8 +1293,8 @@ async def _profile(db: AsyncSession, ctx: Dict[str, Any], need: bool = True) -> 
     p = W.clean_profile({
         "company": _filled("name", getattr(cp, "name", "")), "website": _filled("website", getattr(cp, "website", "")),
         "sells": sells[:700], "audience": extra.get("audience") or ideal, "offer": extra.get("offer", ""),
-        "tone": getattr(cp, "tone", "") or "", "sender_name": extra.get("sender_name") or ctx.get("name") or "",
-        "sender_title": extra.get("sender_title", ""), "proof": extra.get("proof") or [],
+        "tone": getattr(cp, "tone", "") or "", "sender_name": me["sender_name"],
+        "sender_title": me["sender_title"], "proof": extra.get("proof") or [],
     })
     missing = W.profile_missing(p)
     if need and missing:
@@ -1305,11 +1320,12 @@ async def get_writing_profile(request: Request, db: AsyncSession = Depends(get_d
     cp = await _company_profile(db)
     extra = await credit._get_doc(db, _profile_key(ctx))
     n = len((await db.execute(select(Service))).scalars().all())
+    me = await _signoff(db, ctx)
     # `edit` is what the form shows and saves back; `profile` is what the writer reads (it also folds in services).
     edit = {"company": _filled("name", getattr(cp, "name", "")), "website": _filled("website", getattr(cp, "website", "")),
             "sells": _filled("pitch", getattr(cp, "pitch", "")), "tone": getattr(cp, "tone", "") or "",
-            "audience": extra.get("audience", ""), "offer": extra.get("offer", ""), "sender_name": extra.get("sender_name") or ctx.get("name") or "",
-            "sender_title": extra.get("sender_title", ""), "proof": extra.get("proof") or [],
+            "audience": extra.get("audience", ""), "offer": extra.get("offer", ""), "sender_name": me["sender_name"],
+            "sender_title": me["sender_title"], "proof": extra.get("proof") or [],
             "legal_name": getattr(cp, "legal_name", "") or "", "postal_address": getattr(cp, "postal_address", "") or ""}
     return {"profile": p, "edit": edit, "missing": W.profile_missing(p), "services": n, "can_edit": _can_edit_company(ctx)}
 
@@ -1340,7 +1356,9 @@ async def save_writing_profile(body: ProfileBody, request: Request, db: AsyncSes
         cp.legal_name = " ".join(body.legal_name.split())[:160]
     if body.postal_address is not None:
         cp.postal_address = body.postal_address.strip()[:400]
-    await credit._put_doc(db, _profile_key(ctx), {k: p[k] for k in ("audience", "offer", "sender_name", "sender_title", "proof")})
+    await credit._put_doc(db, _profile_key(ctx), {k: p[k] for k in ("audience", "offer", "proof")})
+    # the sign-off belongs to the person who typed it: other advisors keep signing with their own name
+    await credit._put_doc(db, f"{_profile_key(ctx)}:{ctx.get('operator_id', '')}", {k: p[k] for k in ("sender_name", "sender_title")})
     await db.commit()
     return await get_writing_profile(request, db)
 

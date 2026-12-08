@@ -1,4 +1,4 @@
-"""The legitimate interests assessment (LIA) a customer keeps on file for emailing companies.
+"""The legitimate interests assessment (LIA) a customer keeps on file for contacting companies (email, phone, post, visits).
 
 One document per organisation, prefilled with plain wording the customer edits. We store it and print it;
 we do not judge it. The doc lives in the settings table like the lists do (key `lia:{org}`).
@@ -33,10 +33,10 @@ def prefill(name: str, pitch: str, industry: str) -> Dict[str, str]:
     who = (name or "our company").strip()
     what = (pitch or f"{industry or 'our services'}").strip().rstrip(".")
     return {
-        "purpose": f"{who} wants to tell other businesses about {what}. We write to the business address of a company or a named person at it, because they may find it useful.",
-        "necessity": "A short email to a business address is a small step compared with ads or cold calls. We write only to companies that look like the kind we help, chosen from public registers and the company's own website.",
-        "balance": "The people we write to are acting for their company, not for themselves. They would reasonably expect an offer like this from a supplier. Each email says who we are and why we wrote, and takes one click to stop.",
-        "safeguards": "Every email has a working unsubscribe link and our postal address. Anyone who opts out goes on our do-not-email list and is never written to again. We write only to company addresses, we do not email sole traders or partnerships without their agreement, and we stop at once if someone objects.",
+        "purpose": f"{who} wants to tell other businesses about {what}. We contact the business address or business phone number of a company, or a named person at it, by email, phone, post or in person, because they may find it useful.",
+        "necessity": "A short email, call or visit to a business is a small step compared with ads. We contact only companies that look like the kind we help. We choose them from public registers, the company's own website, licensed business data, Google, Apollo and web search, and we use these sources only for business details such as a company's name, address, phone number and email address, and the role of the person we write to.",
+        "balance": "The people we contact are acting for their company, not for themselves. They would reasonably expect an offer like this from a supplier, whether it arrives by email, phone or letter, or from an advisor who visits. Each message or call says who we are and why we got in touch, and it takes one step to stop.",
+        "safeguards": "Every email has a working unsubscribe link and our postal address. Anyone who opts out of any channel goes on our do-not-contact list and is never contacted again. Phone numbers are screened against TPS and CTPS before any call. We contact only company addresses and company numbers, we do not contact sole traders or partnerships without their agreement, and we stop at once if someone objects.",
     }
 
 

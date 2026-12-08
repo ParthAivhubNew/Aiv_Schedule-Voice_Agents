@@ -1067,6 +1067,10 @@ async def lifespan(app: FastAPI):
     find_leads_warm_task = job("find_leads_warm", _find_leads_warm_loop)
     from app.services.territory import refresh_loop as territory_refresh_loop
     territory_task = job("territory_snapshots", territory_refresh_loop)  # My territory: each advisor's businesses worked out ahead of time
+    from app.services.contact_status import worker_loop as contact_status_loop
+    contact_status_task = job("contact_status", contact_status_loop)  # the contact-status table: works its recalculation queue off
+    from app.services.today_list import today_loop
+    today_task = job("territory_today", today_loop)  # each morning's "Today" list of ten businesses per advisor
     registry_feeds_task = job("registry_feeds", _registry_feeds_start)
     from app.services.change_report import monthly_loop as change_report_loop
     change_report_task = job("change_report", change_report_loop)
@@ -1095,6 +1099,8 @@ async def lifespan(app: FastAPI):
     human_calls_task.cancel()
     find_leads_warm_task.cancel()
     territory_task.cancel()
+    contact_status_task.cancel()
+    today_task.cancel()
     registry_feeds_task.cancel()
     change_report_task.cancel()
     social_results_task.cancel()

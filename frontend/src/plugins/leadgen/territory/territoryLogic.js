@@ -361,3 +361,23 @@ export const PRIVACY_NOTE = {
     "You can change or delete an entry of your own for 24 hours after saving it.",
   ],
 };
+
+// The Today tab (services/today_list.py): ten businesses to contact first. Plain words for its summary and for the manager's report.
+export const TODAY_TITLE = "Today";
+export const TODAY_EMPTY = "Nothing to contact first today. Every business in your territory has been contacted lately, or has no phone number or email we may use.";
+export const TODAY_WAITING = "Your Today list is being made. It appears here by itself.";
+
+export function todayLine(data) {
+  const total = Number(data?.total || 0);
+  if (!total) return "";
+  const done = Number(data?.contacted || 0);
+  return done >= total ? `All ${total} contacted today. Well done.` : `${done} of ${total} contacted today.`;
+}
+
+const KIND_DONE = { call: "Called", visit: "Visited", letter: "Wrote" };
+export const doneLine = (row) => (row?.contacted ? `${KIND_DONE[row.contacted_kind] || "Contacted"} today` : "");
+
+export function reportLine(rep) {
+  if (!rep || !rep.listed) return "";
+  return `Last 7 days: ${rep.contacted} of ${rep.listed} listed businesses contacted (${Math.round((rep.rate || 0) * 100)}%).`;
+}

@@ -1367,6 +1367,46 @@ async def _seed_fsb_rules(conn: AsyncConnection) -> None:
             logger.warning(f"FSB exclusion rules were not moved for {org_id}: {err}")
 
 
+async def _fsb_freeholder_rules(conn: AsyncConnection) -> None:
+    """The FSB starting list gained rules for residents' property management (SIC 98000), holding companies (SIC 64209, 64205) and the names
+    RTM, management company, freehold, bidco and holdco. An organisation that already holds the starting list gets the missing rows now, switched
+    the same way as its other starting-list rows. Rows an admin already has (or removed on purpose before this ran) are never duplicated, and a
+    row is added once: the step is recorded. Savepointed per organisation."""
+    import uuid
+
+    from app.services import fsb_rules
+
+    wanted = [r for r in fsb_rules.seed_rules(True) if (r["kind"], r["value"]) in (
+        [("sic", c) for c in ("98000", "64209", "64205")] + [("name_word", w) for w in ("rtm", "management company", "freehold*", "bidco", "holdco")])]
+    orgs = (await conn.execute(text(
+        "SELECT org_id, bool_or(enabled) FROM org_exclusion_rules WHERE label = 'FSB starting list' GROUP BY org_id"))).all()
+    for org_id, on in orgs:
+        try:
+            async with conn.begin_nested():
+                have = {(r[0], r[1], r[2]) for r in (await conn.execute(text(
+                    "SELECT kind, value, mode FROM org_exclusion_rules WHERE org_id = :o"), {"o": org_id})).all()}
+                batch = [{"i": f"exr_{uuid.uuid4().hex[:16]}", "o": org_id, "k": r["kind"], "v": r["value"], "m": r["mode"], "e": bool(on)}
+                         for r in wanted if (r["kind"], r["value"], r["mode"]) not in have]
+                if batch:
+                    await conn.execute(text(
+                        "INSERT INTO org_exclusion_rules (id, org_id, kind, value, mode, label, enabled, created_by, created_at, updated_at) "
+                        "VALUES (:i, :o, :k, :v, :m, 'FSB starting list', :e, 'system', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"), batch)
+        except Exception as err:
+            logger.warning(f"FSB freeholder rules were not added for {org_id}: {err}")
+
+
+async def _territory_today(conn: AsyncConnection) -> None:
+    """The "Today" lists (services/today_list.py). create_all makes the table on a fresh database; this covers one that predates it.
+    Row-level security is added by ensure_tenancy (the table is in TENANT_TABLES)."""
+    await conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS territory_today ("
+        "id VARCHAR PRIMARY KEY, org_id VARCHAR, day DATE NOT NULL, advisor_id VARCHAR NOT NULL, business_id VARCHAR NOT NULL, rank INTEGER DEFAULT 0, "
+        "score DOUBLE PRECISION DEFAULT 0, name VARCHAR DEFAULT '', tags JSON, parts JSON, created_at TIMESTAMP)"))
+    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_territory_today_biz ON territory_today (org_id, day, business_id)"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_territory_today_advisor ON territory_today (org_id, day, advisor_id)"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_territory_today_org_id ON territory_today (org_id)"))
+
+
 async def _company_extra_to_rules(conn: AsyncConnection) -> None:
     """A company's own extra exclusions, typed on the Company rules screen (Organization.policy exclusions.extra), become rows of its own
     list (org_exclusion_rules, Administration > Exclusions), where its admins now keep them. Rule sets and "locked" stay in the company's
@@ -1697,4 +1737,6 @@ async def _fractional_credits(conn: AsyncConnection) -> None:
 
 STEPS += [
     ("2026_12_30_fractional_credits", _fractional_credits),
+    ("2026_12_31_fsb_freeholder_rules", _fsb_freeholder_rules),
+    ("2027_01_02_territory_today", _territory_today),
 ]

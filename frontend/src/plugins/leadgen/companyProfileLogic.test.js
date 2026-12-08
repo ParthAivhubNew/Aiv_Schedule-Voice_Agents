@@ -42,6 +42,14 @@ describe("the live examples", () => {
     expect(full.tone).toBe("friendly");
   });
 
+  it("lowers the first letter of who it is for when it sits mid-sentence, but not a name or an acronym", () => {
+    const line = (audience) => introLines({ audience }).lines[2];
+    expect(line("Owner-run small businesses")).toBe("We work with owner-run small businesses.");
+    expect(line("UK accountancy firms")).toBe("We work with UK accountancy firms.");
+    expect(line("SMEs in Leeds")).toBe("We work with SMEs in Leeds.");
+    expect(line("British manufacturers")).toBe("We work with British manufacturers.");
+  });
+
   it("shows the sender line printed at the bottom of every email", () => {
     expect(footerLines({}).sender).toContain("[registered company name");
     expect(footerLines({ legal_name: "Acme Ltd", postal_address: "1 High St\nReading RG1" }).sender).toBe("Acme Ltd · 1 High St, Reading RG1");

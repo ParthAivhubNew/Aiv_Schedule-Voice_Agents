@@ -53,8 +53,9 @@ TENANT_TABLES: List[str] = [
     "call_consents",  # Phase 7a
     "audit_log", "suppressed_companies", "operator_data_scope", "org_exclusion_rules",
     "fsb_imports", "fsb_import_rows", "change_reports",  # FSB import, review queue, monthly change report
-    "contact_permissions", "business_activities", "territory_snapshots", "territory_facts",  # My territory: recorded permissions and logged visits, calls and letters
+    "contact_permissions", "business_activities", "territory_snapshots", "territory_facts", "territory_today",  # My territory: recorded permissions and logged visits, calls and letters
     "business_activity_versions",  # plan 17, C7: an entry as it was before its maker edited it
+    "contact_status", "contact_status_dirty",  # the one contact-status engine (services/contact_status.py)
     "assistant_flags",  # plan 18: assistant messages held back as attempts to change its rules, or over a limit
 ]
 # Tables that keep one row per organisation under a fixed id (e.g. id "default").

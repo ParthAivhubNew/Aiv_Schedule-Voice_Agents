@@ -2,6 +2,8 @@
 
 GET  /territory                                   tile counts and one page of businesses (?tile=all|call|email|visit|follow_up|flagged &q= &page= &for=)
 GET  /territory/people                            admins: the advisors who have a territory
+GET  /territory/today                             the advisor's Today list: ten businesses to contact first, made each morning
+GET  /territory/today/report                      how many of the Today lists' businesses were contacted (?days=7), per advisor
 GET  /territory/business/{id}                     the side panel: channels with reasons, contact details only for allowed channels
 POST /territory/business/{id}/google              read Google's number live (never stored) and decide the call on it
 POST /territory/business/{id}/check-tps           screen the business's number against TPS/CTPS (paid, like every TPS check)
@@ -17,6 +19,7 @@ territory; everyone else always gets their own. Every decision comes from servic
 """
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -104,6 +107,35 @@ async def people(request: Request, db: AsyncSession = Depends(get_db)):
     if await T._manages(db, me):  # plan 17, D4: a regional manager picks from the advisors they manage
         return {"people": await T.people(db, ctx["org_id"], manager=me)}
     raise HTTPException(status_code=403, detail="Only administrators can look at other advisors' territories.")
+
+
+@router.get("/today")
+async def today(request: Request, db: AsyncSession = Depends(get_db)):
+    """The advisor's Today list: ten businesses to contact first, made each morning (UK time) and the same all day."""
+    from app.services import today_list as TL
+
+    ctx = _ctx(request)
+    terr = await _territory(db, ctx, request.query_params.get("for", ""))
+    return {**await TL.today_view(db, ctx["org_id"], terr, viewer=str(ctx.get("operator_id") or "")),
+            "person": {"id": terr["operator_id"], "name": terr["name"], "own": terr["own"], "read_only": terr.get("read_only", False)}}
+
+
+@router.get("/today/report")
+async def today_report(request: Request, days: int = 7, db: AsyncSession = Depends(get_db)):
+    """How many of the businesses on the Today lists were contacted, per advisor, for the last `days` days (an administrator sees everyone, a
+    regional manager the advisors they manage, an advisor only themselves)."""
+    from app.services import today_list as TL
+
+    ctx = _ctx(request)
+    me = str(ctx.get("operator_id") or "")
+    if ctx.get("is_admin"):
+        scope = None
+    elif await T._manages(db, me):
+        scope = [p["id"] for p in await T.people(db, ctx["org_id"], manager=me)]
+    else:
+        scope = [me]
+    end = TL.uk_today()
+    return await TL.report(db, ctx["org_id"], end - timedelta(days=max(1, min(int(days), 90)) - 1), end, scope)
 
 
 @router.get("/new")

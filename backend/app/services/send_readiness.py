@@ -7,6 +7,7 @@ Every saved company falls in one of three groups, worked out from our own copy o
 - reach_other_way: a sole trader, an individual or an ordinary partnership. Under PECR these need consent before a marketing
   email, so the journey reaches them another way (a call, a letter or LinkedIn) and carries on.
 
+An email found by Apollo counts as person-level data: unless the company is confirmed on the register, it needs consent like a sole trader's.
 A recorded consent makes anyone emailable. A company the register shows as closed, a number that belongs to another company,
 or an address that cannot receive mail is never sent to: nothing is gained by it.
 """
@@ -50,6 +51,12 @@ def pecr_corporate(category: Any, number: Any = "") -> bool:
     return normalise.is_corporate(s) or any(k in s for k in _MORE_CORPORATE)
 
 
+def from_apollo(account: Any) -> bool:
+    """Its email came from Apollo's people data, which is sourced outside the UK and is person-level, not a company's published address."""
+    fs = getattr(account, "field_sources", None)
+    return isinstance(fs, dict) and str(fs.get("email") or "").strip().lower().split(":")[0] == "apollo"
+
+
 def has_consent(account: Any) -> bool:
     """Any recorded basis except "not sure" (older rows hold the customer's own words, not one of CONSENT_BASES)."""
     basis = str(getattr(account, "consent_basis", "") or "").strip()
@@ -79,10 +86,13 @@ def group_of(account: Any, biz: Optional[Any] = None) -> Tuple[str, str]:
     if verdict == "verified" and any(str(r).startswith("Company register") for r in reasons):  # a stored "Our records: Active" is not a register answer
         return READY, "Confirmed on the company register"
     email = str(getattr(account, "email", "") or "").strip()
-    if "@" in email and not is_webmail(email):
+    apollo = "@" in email and from_apollo(account)  # nothing here shows it is a registered company, so an Apollo address may belong to a sole trader
+    if "@" in email and not is_webmail(email) and not apollo:
         return READY, "A work email at a company's own domain, and not an individual"
-    if stored in GROUPS and stored != QUICK:
+    if stored in GROUPS and stored != QUICK and not (apollo and stored == READY):  # an old "ready" that rested on the work-email rule is judged again
         return stored, str(note.get("reason") or "")
+    if apollo:
+        return QUICK, "Its email came from Apollo and the company isn't confirmed on the register yet: confirm the company, or it needs consent"
     return QUICK, "Not matched to the company register yet"
 
 

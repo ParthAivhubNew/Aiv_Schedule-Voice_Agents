@@ -1,6 +1,7 @@
 """Which data may leave the app.
 
-Google-sourced values can be seen and used inside Outreach but are never exported or returned to API callers. Apollo's may be exported.
+Google-sourced values can be seen and used inside Outreach but are never exported or returned to API callers. Apollo's are the same until its
+terms are confirmed for the customer (providers/company/apollo.EXPORT_TERMS_CONFIRMED).
 Only a phone number or website read from the company's own site (source "website") is ours to hand over.
 
 A LeadAccount carries `field_sources` ({"phone": "website", ...}). Values saved before that column existed have none, so
@@ -25,15 +26,15 @@ def _non_exportable() -> frozenset:
 
 
 NON_EXPORTABLE = _non_exportable()
-NAMED = NON_EXPORTABLE | {"apollo"}  # sources a value is recorded under by name, so it is labelled with it (Apollo's may be exported)
+NAMED = NON_EXPORTABLE | {"apollo"}  # sources a value is recorded under by name, so it is labelled with it
 FIELDS = ("phone", "website", "email")
 # Recorded sources that only say "copied from the shared company record": the record is checked again, because an older copy may
 # have called a value from a bulk dataset's Google fields "register".
 COPIED = frozenset({"register", "record"})
 
 TOOLTIP = "From Google. You can see and use it in Outreach, but it can't be downloaded."
-TOOLTIP_APOLLO = ""  # Apollo's data may be downloaded
-EXPORT_POPUP = ("Some of this data came from Google's API. Google's rules don't allow us to let you download it. "
+TOOLTIP_APOLLO = "From Apollo. You can see and use it in Outreach, but it can't be downloaded."
+EXPORT_POPUP = ("Some of this data came from Google's API or from Apollo. Their rules don't allow us to let you download it. "
                 "You can see it and use it inside Outreach, but it is left out of the file.")
 
 
@@ -56,6 +57,8 @@ def exportable(source: Any) -> bool:
 
 def tooltip(source: Any) -> str:
     key = _key(source)
+    if key == "apollo" and key in NON_EXPORTABLE:
+        return TOOLTIP_APOLLO
     return TOOLTIP if key in NON_EXPORTABLE else ""
 
 
@@ -121,7 +124,7 @@ _RANK = {"register": 0, "website": 1, "licensed": 2, "scrape": 2, "research": 2,
 def _claims(raw: Dict[str, Any]) -> List[Tuple[str, Dict[str, Set[str]]]]:
     """(provenance key, {field: values}) for every place a company record's raw_data lists phones, websites and e-mails. The keys are
     source_catalog's: "register:<x>" (or "register" for a register not named there), "website" (the company's own site), "licensed",
-    "scrape" or "research" (a bulk dataset), "web" (a web search, and anything else), and the view-only "google_places" (Apollo is exportable).
+    "scrape" or "research" (a bulk dataset), "web" (a web search, and anything else), and the view-only "google_places" (and "apollo" while its export terms are unconfirmed).
     A dataset whose phones came from Google gives a "google_places" claim for them and its own claim for the rest."""
     from app.services import source_catalog as SC
 

@@ -154,8 +154,8 @@ export default function LeadGenerationPlugin({
   const askAbout = (message) => { setAssistantSeed({ id: Date.now(), text: message }); setAssistantOpen(true); };
   const nav = useMobileNav(view);
   const embedViews = useEmbedViews(); // set when this app is shown inside a partner's page: only those pages
-  // Find Leads stays alive (just hidden) once opened, so a search, its results and a drawn map area are
-  // still there when the user comes back from another tab.
+  // Find Leads keeps its search once opened (its results and a drawn map area are still there when the user comes back from another tab),
+  // but it draws nothing while another page is open (see `shown` in find/FindLeadsSearch).
   const [findOpened, setFindOpened] = useState(view === "find_leads");
   useEffect(() => { if (view === "find_leads") setFindOpened(true); }, [view]);
 

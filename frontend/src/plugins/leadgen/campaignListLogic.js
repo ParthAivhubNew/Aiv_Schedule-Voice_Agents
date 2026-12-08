@@ -5,12 +5,13 @@ const n = (v) => Number(v) || 0;
 // Totals across the campaigns in the view the person is looking at (the same list the table pages through, so the tiles and the Sent and
 // Replied columns add up). Replies and meetings are counted where the campaign counts them.
 export function listTotals(journeys) {
-  const t = { sent: 0, replied: 0, booked: 0, approval: 0 };
+  const t = { sent: 0, opened: 0, replied: 0, booked: 0, approval: 0 };
   (journeys || []).forEach((j) => {
     const r = j.results || {};
-    t.sent += n(r.sent); t.replied += n(r.replied); t.booked += n((r.by_status || {}).booked); t.approval += n(r.waiting_for_approval);
+    t.sent += n(r.sent); t.opened += n(r.opened); t.replied += n(r.replied); t.booked += n((r.by_status || {}).booked); t.approval += n(r.waiting_for_approval);
   });
   t.replyRate = t.sent ? Math.round((1000 * t.replied) / t.sent) / 10 : 0;
+  t.openRate = t.sent ? Math.round((1000 * t.opened) / t.sent) / 10 : 0;
   return t;
 }
 
@@ -58,4 +59,48 @@ export function lastColumn(j) {
   if (n(j.tasks_open) > 0) return `${n(j.tasks_open)} task${n(j.tasks_open) === 1 ? "" : "s"} for you`;
   if (j.status === "draft") return "Not started";
   return j.status === "completed" ? (endedEmpty(j) ? "Nothing sent" : "Finished") : `${n(r.in_progress)} in progress`;
+}
+
+// The search box: a campaign whose name holds every word typed, in any order, any case.
+export function searchList(journeys, q) {
+  const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return journeys || [];
+  return (journeys || []).filter((j) => { const name = String(j.name || "").toLowerCase(); return words.every((w) => name.includes(w)); });
+}
+
+// How many campaigns each filter tab holds, for the counts on the tabs.
+export function filterCounts(journeys) {
+  const out = {};
+  LIST_FILTERS.forEach(([k]) => { out[k] = (journeys || []).filter((j) => inListFilter(j, k)).length; });
+  return out;
+}
+
+// Which of the ticked campaigns each bulk button acts on: Pause only stops running ones, Resume only restarts paused ones.
+export function bulkTargets(chosen) {
+  const list = chosen || [];
+  return { pause: list.filter((j) => j.status === "running"), resume: list.filter((j) => j.status === "paused") };
+}
+
+// The "Sending now" card: what the running campaigns hold. The list carries no send times, so it says how many, not when.
+export function sendingNow(journeys) {
+  const live = (journeys || []).filter((j) => !j.archived && j.status === "running");
+  const all = (journeys || []).filter((j) => !j.archived);
+  return {
+    running: live.length,
+    inProgress: live.reduce((s, j) => s + n((j.results || {}).in_progress), 0),
+    approval: all.reduce((s, j) => s + n((j.results || {}).waiting_for_approval), 0),
+    tasks: all.reduce((s, j) => s + n(j.tasks_open), 0),
+    firstApproval: (all.find((j) => n((j.results || {}).waiting_for_approval) > 0) || {}).id || "",
+  };
+}
+
+// Funnel bars: each is a share of the emails sent. Opens are left out when no campaign counts them.
+export function funnel(t, opensTracked = true) {
+  const pct = (v) => (t.sent ? Math.min(100, Math.round((100 * v) / t.sent)) : 0);
+  return [
+    { key: "sent", label: "Sent", value: t.sent, pct: t.sent ? 100 : 0 },
+    ...(opensTracked ? [{ key: "opened", label: "Opened", value: t.opened, pct: pct(t.opened) }] : []),
+    { key: "replied", label: "Replied", value: t.replied, pct: pct(t.replied), good: true },
+    { key: "booked", label: "Booked", value: t.booked, pct: pct(t.booked), good: true },
+  ];
 }

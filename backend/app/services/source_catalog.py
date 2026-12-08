@@ -66,7 +66,7 @@ PROVENANCE: Dict[str, Dict[str, Any]] = {
     "scrape": {"label": "Web scrape", "kind": "scrape", "exportable": True},
     "licensed": {"label": "Licensed business data", "kind": "licensed", "exportable": True},
     "email_finder": {"label": "E-mail finder", "kind": "email_finder", "exportable": True},
-    "apollo": {"label": "Apollo", "kind": "licensed", "exportable": True},
+    "apollo": {"label": "Apollo", "kind": "licensed", "exportable": False},  # data_policy decides: view-only until its terms are confirmed
     "google_places": {"label": "Google", "kind": "google", "exportable": False},
     "import": {"label": "Your file", "kind": "user", "exportable": True},
     "user": {"label": "You", "kind": "user", "exportable": True},

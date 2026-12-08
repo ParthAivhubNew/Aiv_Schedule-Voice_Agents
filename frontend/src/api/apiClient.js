@@ -489,6 +489,9 @@ export const api = {
   // My territory (api/territory.py). `forQ` is "" or "?for=<advisor id>" (admins looking at one advisor's territory).
   getTerritory: (query = '') => apiRequest(`/territory${query}`, { timeoutMs: 90000 }),
   getTerritoryPeople: () => apiRequest('/territory/people'),
+  // The "Today" tab: ten businesses to contact first, made each morning; and how many of them were contacted.
+  getTerritoryToday: (forQ = '') => apiRequest(`/territory/today${forQ}`, { timeoutMs: 120000, cache: 'no-store' }),
+  getTerritoryTodayReport: (days = 7) => apiRequest(`/territory/today/report?days=${days}`),
   getTerritoryNew: (page = 1, forQ = '', size = 10) => apiRequest(`/territory/new${forQ ? forQ + '&' : '?'}page=${page}&size=${size}`),
   getTerritoryBusiness: (id, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}${forQ}`, { cache: 'no-store' }),
   territoryGoogle: (id, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/google${forQ}`, { method: 'POST', timeoutMs: 30000 }),

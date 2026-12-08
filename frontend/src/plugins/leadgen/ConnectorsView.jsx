@@ -61,24 +61,25 @@ function Card({ c, onOpen }) {
   return (
     <button type="button" onClick={() => onOpen(c.id)} className="connector-card" aria-label={`${c.name}: ${c.statusLabel}`}
       style={{ ...text, textAlign: "left", background: C.surface, border: `1px solid ${c.status === "connected" ? t.border : C.border}`, borderRadius: 8,
-        padding: "20px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, cursor: "pointer", minHeight: 108, boxSizing: "border-box",
+        padding: "16px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12, cursor: "pointer", minHeight: 108, boxSizing: "border-box",
         boxShadow: "0 1px 2px rgba(0,0,0,0.03)" }}>
-      <span style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-        <span style={{ flexShrink: 0, display: "flex" }}><Logo name={c.logo} size={40} /></span>
-        <span style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
+      <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minWidth: 0, width: "100%" }}>
+        <span style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+          <span style={{ flexShrink: 0, display: "flex" }}><Logo name={c.logo} size={40} /></span>
           <span style={{ ...head, fontSize: 13, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.name}>{c.name}</span>
-          <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-            <StatusPill c={c} />
-            {counts ? <span style={{ fontSize: 11, color: C.slate, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={counts}>{counts}</span> : null}
-          </span>
-          {Array.isArray(c.via) && c.via.length ? (
-            <span style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 2 }} aria-label={`Running through ${c.via.map((v) => v.name).join(", ")}`}>
-              {c.via.map((v) => { const L = FINDER_LOGOS[v.id] || BLANK_LOGO; return <span key={v.id} title={v.name} style={{ display: "inline-flex" }}><L size={20} /></span>; })}
-            </span>
-          ) : null}
         </span>
+        <ArrowRight size={14} aria-hidden="true" style={{ color: C.slateLight, flexShrink: 0 }} />
       </span>
-      <ArrowRight size={14} aria-hidden="true" style={{ color: C.slateLight, flexShrink: 0 }} />
+      {Array.isArray(c.via) && c.via.length ? (
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }} aria-label={`Running through ${c.via.map((v) => v.name).join(", ")}`}>
+          {c.via.map((v) => { const L = FINDER_LOGOS[v.id] || BLANK_LOGO; return <span key={v.id} title={v.name} style={{ display: "inline-flex" }}><L size={20} /></span>; })}
+        </span>
+      ) : null}
+      <span style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 8px", minWidth: 0 }}>
+        <StatusPill c={c} />
+        {c.updatedText && c.status !== "connected" ? <span style={{ fontSize: 11, color: C.slate, whiteSpace: "nowrap" }}>{c.updatedText}</span> : null}
+        {counts ? <span style={{ fontSize: 11, color: C.slate, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }} title={counts}>{counts}</span> : null}
+      </span>
     </button>
   );
 }

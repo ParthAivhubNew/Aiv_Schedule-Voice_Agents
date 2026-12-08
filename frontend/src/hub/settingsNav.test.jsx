@@ -21,3 +21,13 @@ describe("the shared menu (plan 13)", () => {
     expect(shell).toContain('{shown.length > 1 ? <div className="ui-nav-label">{group.label}</div> : null}');
   });
 });
+
+describe("the header while Workflows is open", () => {
+  it("keeps the AI Assistant button: the shared header stands in for a page's own button, which Workflows hides", () => {
+    const shell = readFileSync(new URL("./PluginShell.jsx", import.meta.url), "utf8");
+    expect(shell).toContain("{workflows ? null : children}");
+    expect(shell).toContain("{assistant || workflows ? <GlobalAssistant plugin={assistantPlugin} /> : null}");
+    const social = readFileSync(new URL("../plugins/scheduler/SocialWorkspace.jsx", import.meta.url), "utf8");
+    expect(social).toContain('<PluginHeader assistant={false} assistantPlugin="social"'); // Social's button opens the Social assistant, not the Leads one
+  });
+});

@@ -49,6 +49,39 @@ OK_VISIT = "No objection recorded"
 ASK_FIRST = {"sole_trader": "Sole trader: ask permission first", "partnership": "Partnership: ask permission first",
              "unknown": "Type not known: ask permission first"}
 
+# A stable code for every reason, so the stored contact_status row says why without keeping the sentence. decide() keeps returning the words.
+REASON_CODES = {DNC: "dnc", NO_PHONE: "no_phone", NO_EMAIL: "no_email", NO_ADDRESS: "no_address", ON_CTPS: "on_ctps", ON_TPS: "on_tps",
+                CHECK_TPS: "check_tps", GOOGLE_NUMBER: "google_number", UNSUBSCRIBED: "unsubscribed", WITHDREW_EMAIL: "withdrew_email",
+                CALL_PERMISSION: "call_permission", EMAIL_PERMISSION: "email_permission", SOFT_OPT_IN: "soft_opt_in",
+                CORPORATE_EMAIL: "corporate_email", CORPORATE_CALL: "corporate_call", PERSON_CALL: "person_call", OK_VISIT: "ok_visit"}
+REASON_CODES.update({text: f"ask_first_{kind}" for kind, text in ASK_FIRST.items()})
+REASON_WORDS = {code: text for text, code in REASON_CODES.items()}
+
+
+def reason_code(reason: str) -> str:
+    return REASON_CODES.get(reason, "")
+
+
+def reason_words(code: str) -> str:
+    return REASON_WORDS.get(code, "")
+
+
+def channels_from_codes(states: Dict[str, str], codes: Dict[str, str], corporate: bool) -> Dict[str, Dict[str, Any]]:
+    """The decide() shape rebuilt from a stored row: {channel: {state, reason, [action]}}. The action follows from the state and the code."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for ch in CHANNELS:
+        state, code = states.get(ch) or NO, codes.get(ch) or ""
+        one: Dict[str, Any] = _one(state, reason_words(code))
+        if code == "check_tps":
+            one["action"] = "check_tps"
+        elif state == GOOGLE:
+            one["action"] = "google"
+        elif ch == "email" and (state == ASK or (code == "no_email" and not corporate)):
+            one["action"] = "record_permission"
+        out[ch] = one
+    return out
+
+
 KIND_LABELS = {"company": "Limited company", "llp": "LLP", "partnership": "Partnership", "sole_trader": "Sole trader", "unknown": "Type not known"}
 
 _COMPANY_WORDS = ("limited company", "limited by guarantee", "ltd by guar", "lbg", "public limited", "unlimited company", "community interest",

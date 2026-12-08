@@ -1857,6 +1857,80 @@ class TerritoryFact(Base):
     new_director_on = Column(String, default="")
 
 
+class ContactStatus(Base):
+    """The one answer, per organisation, to "what may we do about this business and where is it": the four channels (yes / ask / no, or google
+    for a call whose only number is Google's) with a reason code each, the lead status and the last activity. Written by
+    services/contact_status.py from contact_rules.decide, recalculated only when something changes (the dirty queue below); My territory,
+    Lists, Team activity, campaigns, exports and the assistant all read it, so their counts cannot disagree."""
+    __tablename__ = "contact_status"
+    __table_args__ = (Index("ix_contact_status_district_status", "org_id", "district", "status"),
+                      Index("ix_contact_status_tps", "org_id", "tps_checked_at"))
+    org_id = Column(String, primary_key=True, server_default=FetchedValue())
+    business_id = Column(String, primary_key=True)
+    district = Column(String, default="", index=True)  # postcode district of the business ("BN1")
+    corporate = Column(Boolean, default=False)
+    can_visit = Column(String, default="no")  # yes | ask | no | google (call only)
+    can_post = Column(String, default="no")
+    can_call = Column(String, default="no")
+    can_email = Column(String, default="no")
+    visit_reason = Column(String, default="")  # contact_rules.REASON_CODES
+    post_reason = Column(String, default="")
+    call_reason = Column(String, default="")
+    email_reason = Column(String, default="")
+    dnc = Column(Boolean, default=False)  # every channel closed by a do-not-contact entry
+    status = Column(String, default="new")  # new | contacted | interested | not_now | joined | do_not_contact | ended
+    contacted = Column(Boolean, default=False)  # the activity filters of My territory: what was ever logged (notes left out)
+    was_interested = Column(Boolean, default=False)  # an "interested" outcome was ever logged
+    has_visit = Column(Boolean, default=False)
+    has_call = Column(Boolean, default=False)
+    has_letter = Column(Boolean, default=False)
+    has_permission = Column(Boolean, default=False)  # an email permission is on record and granted
+    last_activity_at = Column(DateTime, nullable=True)
+    tps_checked_at = Column(DateTime, nullable=True)  # when the phone's TPS/CTPS result was taken; a "yes" call is rechecked 14 days after
+    phone_norm = Column(String, default="", index=True)  # so a shared TPS result or opt-out finds the rows it changes
+    email_norm = Column(String, default="", index=True)
+    calc_at = Column(DateTime, default=datetime.utcnow)
+    calc_version = Column(Integer, default=1)
+
+
+class ContactStatusDirty(Base):
+    """The recalculation queue of contact_status: a business whose row must be worked out again. Filled by the places that change what the
+    row depends on (a new phone, a TPS result, a permission, a suppression, a logged activity); drained by contact_status.drain."""
+    __tablename__ = "contact_status_dirty"
+    org_id = Column(String, primary_key=True, server_default=FetchedValue())
+    business_id = Column(String, primary_key=True)
+    why = Column(String, default="")
+    at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class TerritoryToday(Base):
+    """One business on one advisor's "Today" list for one UK day (services/today_list.py). A business is listed for one advisor only on a day.
+    The rows are kept, so the day's list stays the same and "how many were contacted" can be reported afterwards."""
+    __tablename__ = "territory_today"
+    __table_args__ = (Index("uq_territory_today_biz", "org_id", "day", "business_id", unique=True),
+                      Index("ix_territory_today_advisor", "org_id", "day", "advisor_id"))
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    id = Column(String, primary_key=True, default=lambda: f"tt_{uuid.uuid4().hex[:16]}")
+    day = Column(Date, nullable=False)
+    advisor_id = Column(String, nullable=False)
+    business_id = Column(String, nullable=False)
+    rank = Column(Integer, default=0)
+    score = Column(Float, default=0)
+    name = Column(String, default="")
+    tags = Column(JSON, default=list)  # why now: ["New director", "Follow-up due", ...]
+    parts = Column(JSON, default=dict)  # the four factors that made the score
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ContactStatusSharedDirty(Base):
+    """A change to shared data (a TPS result, a platform opt-out, a company record) that every organisation's contact_status may depend on.
+    No org_id and no row-level security, so any session can queue one; contact_status.drain turns each into the per-organisation queue."""
+    __tablename__ = "contact_status_shared_dirty"
+    kind = Column(String, primary_key=True)  # phone (E.164) | phone_key (last ten digits) | email | business
+    key = Column(String, primary_key=True)
+    at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
 class BusinessActivity(Base):
     """A visit, call, letter or note an advisor logged against a business, so two advisors (or two channels) don't contact it twice, with what
     came of it (plan 17, C1). The business's lead status is worked out from the newest one with an outcome; it is never stored. A row is never

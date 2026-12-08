@@ -124,7 +124,7 @@ STATUS_TEXT = {
 
 
 def _entry(id_: str, name: str, group: str, status: str, desc: str, **kw: Any) -> Dict[str, Any]:
-    out = {"id": id_, "name": name, "group": group, "status": status, "statusLabel": STATUS_TEXT[status], "statusText": "", "desc": desc,
+    out = {"id": id_, "name": name, "group": group, "status": status, "statusLabel": STATUS_TEXT[status], "statusText": "", "updatedText": "", "desc": desc,
            "provides": [], "logo": "", "pricing": "", "records": None, "leads": None, "uses30d": None, "lastSyncedAt": None,
            "testable": False, "askable": status in ("coming_soon", "not_connected", "not_in_plan")}
     out.update({k: v for k, v in kw.items() if v is not None})
@@ -296,7 +296,7 @@ async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: 
         shown = {"statusLabel": f"Updated {_when(synced)}"} if status == "connected" and synced else {}
         e = _entry(ds.id, ds.name, "registers", status, info.get("desc") or f"Records from {ds.name}.", statusText=why, provides=provides,
                    logo=info.get("logo") or "register", records=records.get(ds.id), leads=leads.get(ds.id, 0),
-                   lastSyncedAt=_iso(synced), **shown)
+                   lastSyncedAt=_iso(synced), updatedText=(f"Last data {_when(synced)}" if synced else None), **shown)
         if staff:
             e["late"] = late
             e["lastError"] = (latest[2] if latest is not None and latest[1] in ("error", "stuck") else "") or ds.last_error or ""
@@ -339,7 +339,7 @@ def _people_entry(ds: Any, runs: List[Any], people: Optional[int], staff: bool, 
         status, why = "connected", "Provided by Outreach." + loaded
     e = _entry(PEOPLE_ID, "Companies House (UK): directors and owners", "registers", status,
                "Each company's directors and owners, downloaded through the Companies House API. The count is companies read so far, out of every registered company.",
-               statusText=why, provides=["people"], logo="companies_house", records=people, lastSyncedAt=_iso(synced), keySource=key_source)
+               statusText=why, provides=["people"], logo="companies_house", records=people, lastSyncedAt=_iso(synced), updatedText=(f"Last data {_when(synced)}" if synced else None), keySource=key_source)
     if staff and latest is not None:
         e["lastError"] = (latest[2] if latest[1] in ("error", "stuck") else "") or ""
         e["runState"] = ds.run_state

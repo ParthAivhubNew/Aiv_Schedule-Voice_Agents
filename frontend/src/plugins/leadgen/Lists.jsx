@@ -125,9 +125,16 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   const [reach, setReach] = useState({}); // per company: has it been called, is it interested (from the connections view)
   useEffect(() => {
     let live = true;
-    if (canCall) api.getConnectionLeads().then((r) => { if (live) setReach(r.leads || {}); }).catch(() => {});
+    api.getConnectionLeads().then((r) => { if (live) setReach(r.leads || {}); }).catch(() => {});
     return () => { live = false; };
-  }, [canCall, store.accounts, lists]);
+  }, [store.accounts, lists]);
+  // "18 can be called now · 22 can be emailed now": the stored contact status (the same answer My territory shows), counted over the list's companies.
+  const contactLine = (ids) => {
+    const known = ids.filter((i) => reach[i]?.contact);
+    if (!known.length) return "";
+    const n = (ch) => known.filter((i) => reach[i].contact[ch].state === "yes").length;
+    return ` · ${n("call").toLocaleString()} can be called now · ${n("email").toLocaleString()} can be emailed now`;
+  };
   // "Called 29 of 42 · 6 interested", only once calling is part of the plan.
   const progress = (ids) => {
     if (!canCall) return "";
@@ -220,7 +227,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
           <button title="Back to all your lists" type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setOpenId("")}>← All lists</button>
           {open ? <ListName list={open} size={17} editing={renaming === open.id} onEdit={() => setRenaming(open.id)} onStop={() => setRenaming("")} onSave={(n) => rename(open.id, n)} />
             : <div style={{ ...text, fontSize: 17, fontWeight: 600, color: C.ink }}>All companies</div>}
-          <span style={muted}>{members.length.toLocaleString()} companies · {withEmail.length.toLocaleString()} with an email{progress(members.map((m) => m.id))}</span>
+          <span style={muted}>{members.length.toLocaleString()} companies · {withEmail.length.toLocaleString()} with an email{contactLine(members.map((m) => m.id))}{progress(members.map((m) => m.id))}</span>
           <span style={{ flex: 1 }} />
           {open ? (
             <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!withEmail.length} onClick={() => onCampaign(open.id)}
@@ -402,7 +409,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
             <td>
               <ListName list={l} editing={renaming === l.id} onEdit={() => setRenaming(l.id)} onStop={() => setRenaming("")} onSave={(n) => rename(l.id, n)} size={14} />
               {l.stats.held ? <div style={{ ...muted, fontSize: 12 }}>{l.stats.held.toLocaleString()} moved to Choose Contact Details after the register check</div> : null}
-              {progress(l.members.map((m) => m.id)) ? <div style={{ ...muted, fontSize: 12 }}>{progress(l.members.map((m) => m.id)).replace(/^ · /, "")}</div> : null}
+              {(contactLine(l.members.map((m) => m.id)) + progress(l.members.map((m) => m.id))) ? <div style={{ ...muted, fontSize: 12 }}>{(contactLine(l.members.map((m) => m.id)) + progress(l.members.map((m) => m.id))).replace(/^ · /, "")}</div> : null}
             </td>
             <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{l.members.length.toLocaleString()}</td>
             <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{l.stats.ready.toLocaleString()}</td>

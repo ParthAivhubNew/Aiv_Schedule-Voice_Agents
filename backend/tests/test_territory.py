@@ -23,7 +23,6 @@ ORG = "org_tt"
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     TP.invalidate()
-    T.forget()
     monkeypatch.setattr(T, "BUILD_INLINE", True)  # the snapshot is built inside the request, so each test reads a ready territory
     yield
     TP.invalidate()
@@ -272,7 +271,7 @@ async def test_the_hourly_refresh_builds_every_advisors_territory_once(db):
 
 
 
-async def test_the_worked_out_list_is_reused_and_an_action_clears_it(db, monkeypatch):
+async def test_the_counts_are_read_from_the_stored_rows_and_an_action_changes_them_at_once(db, monkeypatch):
     w = await world(db)
     calls = []
     real = T.snapshot_rows
@@ -281,14 +280,15 @@ async def test_the_worked_out_list_is_reused_and_an_action_clears_it(db, monkeyp
         calls.append(ids is None)
         return await real(db_, org, snap_id, q, ids)
 
-    monkeypatch.setattr(T, "snapshot_rows", counting)
     async with client(w["t1"]) as c:
-        await page(c)
-        await page(c, tile="call")
-        assert calls.count(True) == 1  # the whole territory was decided once; the second page reused it
+        await page(c)  # the first open of a territory stores its rows
+        monkeypatch.setattr(T, "snapshot_rows", counting)
+        before = await page(c, tile="call")
+        assert calls.count(True) == 0  # counts and the filter are queries on the table: the whole territory is not decided again
+        assert before["counts"]["call"] == 1
         await c.post("/api/territory/business/b1/do-not-contact", json={})
         after = await page(c)
-        assert calls.count(True) == 2 and after["counts"]["call"] == 0
+        assert after["counts"]["call"] == 0 and after["counts"]["all"] == before["counts"]["all"]
 
 
 async def test_new_in_your_areas_lists_new_companies_and_new_directors_newest_first(db):
@@ -452,7 +452,6 @@ async def test_follow_ups_due_have_their_own_tile_oldest_first_and_close_on_the_
             await db.execute(update(BusinessActivity).where(BusinessActivity.business_id == "b1").values(follow_up_due=today))
             await db.execute(update(BusinessActivity).where(BusinessActivity.business_id == "b2").values(follow_up_due=today - timedelta(days=2)))
             await db.commit()
-        T.forget()
         due = await page(c, tile="follow_up")
         assert [r["id"] for r in due["rows"]] == ["b2", "b1"] and due["counts"]["follow_up"] == 2 == due["total"]
         assert due["rows"][0]["follow_up_due"] == (today - timedelta(days=2)).isoformat()
@@ -478,7 +477,6 @@ async def test_another_advisor_sees_a_recent_contact_for_thirty_days(db):
     with org_scope(ORG):
         await db.execute(update(OperatorDataScope).where(OperatorDataScope.operator_id == w["u2"].id).values(districts=["BN1", "BN2"]))
         await db.commit()
-    T.forget()
     async with client(w["t1"]) as c:
         await log(c, "b1", kind="call", outcome="no_answer")
         await log(c, "b2", kind="note", note="A note isn't a contact")
@@ -491,7 +489,6 @@ async def test_another_advisor_sees_a_recent_contact_for_thirty_days(db):
     with org_scope(ORG):
         await db.execute(update(BusinessActivity).values(occurred_at=datetime.utcnow() - timedelta(days=31)))
         await db.commit()
-    T.forget()
     async with client(w["t2"]) as c:
         assert (await row_of(c, "b1"))["recent_other"] is None
 
@@ -635,7 +632,6 @@ async def test_an_advisor_exports_only_their_own_activity_and_only_with_export_o
     with org_scope(ORG):
         await db.execute(update(OperatorDataScope).where(OperatorDataScope.operator_id == w["u2"].id).values(districts=["BN1", "BN2"]))
         await db.commit()
-    T.forget()
     async with client(w["t1"]) as c:
         await log(c, "b1", kind="visit", outcome="interested", spoke_to="owner", note="=HYPERLINK(1)", follow_up="1w")
         await log(c, "b2", kind="letter")
