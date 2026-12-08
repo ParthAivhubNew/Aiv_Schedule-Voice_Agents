@@ -48,7 +48,7 @@ BATCH = 2000  # facts written per insert while a snapshot is built
 FRESH_HOURS = 20  # a snapshot older than this is rebuilt (the old one is served meanwhile)
 BUILD_DEAD_S = 900  # a build still "building" after this is taken as lost (a restart) and started again
 UNUSED_DAYS = 3  # a snapshot nobody's territory has needed for this long is deleted
-SNAPSHOT_VERSION = 2  # raise when facts_of changes, so every snapshot is rebuilt (2: registration and newest director dates)
+SNAPSHOT_VERSION = 3  # raise when facts_of changes, so every snapshot is rebuilt (2: registration and newest director dates; 3: fit order counts new directors and late accounts)
 BUILD_INLINE = False  # tests: build in the request instead of in the background
 _TASKS: set = set()
 LIST_TTL = 60.0  # how long the worked-out order and tiles of a territory are reused (cleared at once by any action in the organisation)
@@ -323,6 +323,29 @@ async def _claim(db, org: str, key: str, dk: str) -> Optional[str]:
     return snap_id
 
 
+EXACT_FIT_TOP = 5000  # the best of the SQL order get the exact score the list shows, so the first page is in true fit order
+
+
+async def _exact_fit_for_best(rd, wr, snap_id: str, ctx: tuple) -> None:
+    """The SQL fit order cannot see everything the shown score counts (a checked email, signals read from a website, a closed company), so
+    companies tied at the top could open in name order while their shown scores differ. The best EXACT_FIT_TOP get the shown score itself."""
+    from app.services import icp as ICP
+
+    ids = list((await wr.execute(select(TerritoryFact.business_id).where(TerritoryFact.snapshot_id == snap_id)
+                                 .order_by(TerritoryFact.fit_raw.desc()).limit(EXACT_FIT_TOP))).scalars().all())
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        scored = await ICP.attach_to_cards(rd, [{"id": b} for b in chunk], ctx)
+        for c in scored:
+            score = (c.get("fit") or {}).get("score")
+            if score is not None:
+                await wr.execute(update(TerritoryFact).where(TerritoryFact.snapshot_id == snap_id, TerritoryFact.business_id == c["id"])
+                                 .values(fit_raw=float(score)))
+        await wr.commit()
+        await rd.rollback()
+        await asyncio.sleep(0)
+
+
 async def build_snapshot(org: str, snap_id: str, districts: Sequence[str]) -> None:
     """Read the territory's businesses once (streamed, so memory stays small), store their facts, then mark the snapshot ready and drop the
     older ones of the same area. A failure marks it failed; the next request tries again."""
@@ -345,12 +368,17 @@ async def build_snapshot(org: str, snap_id: str, districts: Sequence[str]) -> No
                 await rd.execute(text("SET LOCAL statement_timeout = '600s'"))
                 stream = await rd.stream(select(*cols).where(where).limit(CAP + 1).execution_options(yield_per=BATCH))
                 n, capped, batch = 0, False, []
+                from app.services import fit_score as FS
+
+                scale = 100.0 / (FS.max_points(ctx[0], ctx[1]) or 1.0) if ctx else 1.0  # points -> the 0-100 score people see
                 async for row in stream:
                     if n >= CAP:
                         capped = True
                         break
                     n += 1
-                    batch.append(_fact_row(org, snap_id, facts_of(row)))
+                    facts = facts_of(row)
+                    facts["fit_raw"] = facts["fit_raw"] * scale
+                    batch.append(_fact_row(org, snap_id, facts))
                     if len(batch) >= BATCH:
                         await wr.execute(insert(TerritoryFact), batch)
                         await wr.commit()
@@ -359,6 +387,9 @@ async def build_snapshot(org: str, snap_id: str, districts: Sequence[str]) -> No
                 await rd.rollback()
                 if batch:
                     await wr.execute(insert(TerritoryFact), batch)
+                if ctx:
+                    await wr.commit()
+                    await _exact_fit_for_best(rd, wr, snap_id, ctx)
                 snap = await wr.get(TerritorySnapshot, snap_id)
                 snap.status, snap.row_count, snap.capped, snap.built_at = "ready", n, capped, datetime.utcnow()
                 old = select(TerritorySnapshot.id).where(TerritorySnapshot.districts_key == snap.districts_key, TerritorySnapshot.id != snap_id,
@@ -620,6 +651,65 @@ def activity_dict(r: BusinessActivity) -> Dict[str, Any]:
             "saved_at": _iso(r.at), "outcome": outcome, "outcome_label": OUTCOMES[outcome][0] if outcome in OUTCOMES else "",
             "spoke_to": r.spoke_to or "", "follow_up_due": r.follow_up_due.isoformat() if r.follow_up_due else "",
             "follow_up_done": bool(r.follow_up_done_at), "flag": r.flag or "", "edited": bool(r.edited_at)}
+
+
+# The business's one status. My territory works it out from the logged activities (lead_status); the saved company (LeadAccount.stage), which Lists,
+# the assistant and Home read, is moved to match by every logged activity, so the two never disagree. The stage only moves forward, as after a call.
+STAGE_OF_STATUS = {"new": "new", "contacted": "contacted", "not_now": "contacted", "interested": "interested", "joined": "won",
+                   "do_not_contact": "do_not_contact", "ended": "lost"}
+
+
+def stage_after(current: str, status_code: str) -> str:
+    """The saved company's stage once its activities say `status_code` (a lead_status code): never backwards; do-not-contact always applies."""
+    from app.services import connections as CN
+
+    target = STAGE_OF_STATUS.get(status_code, "new")
+    current = current or "new"
+    if target == "new" or target == current:
+        return current
+    if target == "do_not_contact":
+        return target
+    if target == "lost":
+        return current if current in ("won", "meeting", "do_not_contact") else target
+    if current in CN.FINAL_STAGES:
+        return current
+    if current in CN.STAGE_ORDER and CN.STAGE_ORDER.index(target) < CN.STAGE_ORDER.index(current):
+        return current
+    return target
+
+
+async def sync_stage(db, business_id: str, status_code: str, when: Optional[datetime] = None) -> int:
+    """Moves every saved company of this organisation that points at the business to the stage its logged activity gives. Returns how many moved."""
+    from app.models.models import LeadAccount
+
+    moved = 0
+    for acct in (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == business_id))).scalars().all():
+        new = stage_after(acct.stage or "new", status_code)
+        if new != (acct.stage or "new"):
+            acct.stage = new
+            moved += 1
+        if status_code != "new" and when and (acct.last_contact_at is None or acct.last_contact_at < when):
+            acct.last_contact_at = when
+    return moved
+
+
+async def backfill_stages(db) -> int:
+    """One pass over every saved company that points at a business with logged activity (all organisations): their stage is brought into line.
+    Safe to run again; it only moves stages forward. The caller commits."""
+    from app.models.models import LeadAccount
+
+    rows = (await db.execute(
+        select(BusinessActivity.business_id, BusinessActivity.kind, BusinessActivity.outcome, BusinessActivity.at, BusinessActivity.occurred_at)
+        .where(BusinessActivity.deleted_at.is_(None), BusinessActivity.business_id.in_(
+            select(LeadAccount.business_record_id).where(LeadAccount.business_record_id.isnot(None))))
+        .order_by(func.coalesce(BusinessActivity.occurred_at, BusinessActivity.at).desc()))).all()
+    by_biz: Dict[str, List[Any]] = {}
+    for r in rows:
+        by_biz.setdefault(r[0], []).append(SimpleNamespace(kind=r[1], outcome=r[2], when=r[4] or r[3]))
+    moved = 0
+    for biz_id, acts in by_biz.items():
+        moved += await sync_stage(db, biz_id, lead_status(acts)["code"], acts[0].when)
+    return moved
 
 
 def lead_status(acts: Sequence[BusinessActivity]) -> Dict[str, str]:
@@ -1275,6 +1365,8 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
     now = now or datetime.utcnow()
     # The same person saving the same entry on the same business within DUPLICATE_SECONDS is one tap counted twice (a double tap, a slow
     # connection, a button pressed again): the entry already saved is returned and nothing new is written.
+    # Two taps that arrive at the same moment would both find no twin: one lock per person, business and kind makes the second wait for the first to commit.
+    await db.execute(text("select pg_advisory_xact_lock(hashtext(:k))"), {"k": f"activity:{biz.id}:{by_id}:{kind}"})
     twin = (await db.execute(select(BusinessActivity).where(
         BusinessActivity.business_id == biz.id, BusinessActivity.by_id == by_id, BusinessActivity.kind == kind,
         BusinessActivity.outcome == outcome, BusinessActivity.note == CR.clean_wording(note, NOTE_MAX),
@@ -1309,6 +1401,10 @@ async def log_activity(db, biz: BusinessRecord, *, kind: str, note: str, by_id: 
                                 wording=email_permission.get("wording") or default_wording, person_name=email_permission.get("person_name") or "",
                                 email=email_permission.get("email") or "", by_id=by_id, by_name=by_name)
     await db.flush()
+    if kind != "note":  # a note is not a contact; any other entry moves the saved company's stage (Lists, the assistant and Home read it)
+        recent = (await db.execute(select(BusinessActivity).where(BusinessActivity.business_id == biz.id, BusinessActivity.deleted_at.is_(None))
+                                   .order_by(func.coalesce(BusinessActivity.occurred_at, BusinessActivity.at).desc()))).scalars().all()
+        await sync_stage(db, biz.id, lead_status(recent)["code"], when)
     return row
 
 
@@ -1379,6 +1475,10 @@ async def edit_activity(db, activity_id: str, *, me: str, by_name: str, outcome:
             else:
                 await mark_dnc(db, biz, reason=CR.DNC if new_outcome == "do_not_contact" else CEASED, by_id=me, by_name=by_name)
     await db.flush()
+    if changed_outcome and row.kind != "note":
+        recent = (await db.execute(select(BusinessActivity).where(BusinessActivity.business_id == row.business_id, BusinessActivity.deleted_at.is_(None))
+                                   .order_by(func.coalesce(BusinessActivity.occurred_at, BusinessActivity.at).desc()))).scalars().all()
+        await sync_stage(db, row.business_id, lead_status(recent)["code"], new_when)
     return row
 
 

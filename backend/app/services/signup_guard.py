@@ -24,6 +24,7 @@ LIMITS: Dict[str, List[Tuple[int, int]]] = {
     "signup_partner": [(60, 3600)],          # new companies one partner's server creates through the API
     "resend": [(5, 3600)],                   # verification e-mails asked for from one address
     "resend_to": [(3, 3600)],                # ... sent to one e-mail address, from anywhere
+    "system_mail": [(3, 3600)],              # the same system e-mail (code, confirmation, reset) to one address
     "forgot": [(5, 3600)],
     "forgot_to": [(3, 3600)],
     "platform": [(10 ** 9, 3600)],           # every sign-up, counted for the hourly alert and cap below

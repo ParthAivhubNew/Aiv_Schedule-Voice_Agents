@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth_middleware import current
 from app.database import get_db
 from app.models.models import OrgExclusionRule
-from app.services import audit, org_rules
+from app.services import audit, org_rules, people
 from app.services import tenant_policy as TP
 
 router = APIRouter(prefix="/org/exclusions", tags=["Exclusions"])
@@ -77,10 +77,15 @@ def _iso(d) -> Optional[str]:
     return d.isoformat() + "Z" if d else None
 
 
-def _row(r: OrgExclusionRule) -> Dict[str, Any]:
+def _row(r: OrgExclusionRule, names: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     return {"id": r.id, "kind": r.kind, "kindLabel": org_rules.KIND_LABELS.get(r.kind, r.kind), "value": r.value or "", "mode": r.mode,
             "enabled": r.enabled is not False, "label": r.label or "", "meaning": org_rules.meaning(r.kind, r.value or "", r.mode),
-            "createdBy": r.created_by or "", "createdAt": _iso(r.created_at), "updatedAt": _iso(r.updated_at)}
+            "createdBy": (names or {}).get(r.created_by or "") or r.created_by or "", "createdAt": _iso(r.created_at), "updatedAt": _iso(r.updated_at)}
+
+
+async def _rows(db: AsyncSession, rows: List[OrgExclusionRule]) -> List[Dict[str, Any]]:
+    names = await people.current_labels(db, {r.created_by for r in rows})
+    return [_row(r, names) for r in rows]
 
 
 async def _all(db: AsyncSession, org_id: str) -> List[OrgExclusionRule]:
@@ -98,7 +103,7 @@ def _bad(message: str, rejected: List[Dict[str, str]]) -> JSONResponse:
 async def list_rules(request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     ctx = _admin(request)
     rows = await _all(db, ctx["org_id"])
-    return {"rules": [_row(r) for r in rows], "max": org_rules.MAX_RULES, "enabled": sum(1 for r in rows if r.enabled is not False)}
+    return {"rules": await _rows(db, rows), "max": org_rules.MAX_RULES, "enabled": sum(1 for r in rows if r.enabled is not False)}
 
 
 @router.post("")
@@ -129,10 +134,11 @@ async def add_rules(body: AddIn, request: Request, db: AsyncSession = Depends(ge
         raise HTTPException(status_code=413, detail=f"An organisation can keep up to {org_rules.MAX_RULES} rules. Remove some first.")
     if fresh:
         by = _who(ctx)
+        saved_by = str(ctx.get("operator_id") or by)[:120]  # the user's id: the screen shows their email as it is today
         now = datetime.utcnow()
         await db.execute(pg_insert(OrgExclusionRule).values([
             {"id": f"exr_{uuid.uuid4().hex[:16]}", "org_id": org, "kind": w["kind"], "value": w["value"], "mode": w["mode"],
-             "label": labels.get((w["kind"], w["value"], w["mode"]), ""), "enabled": True, "created_by": by, "created_at": now, "updated_at": now}
+             "label": labels.get((w["kind"], w["value"], w["mode"]), ""), "enabled": True, "created_by": saved_by, "created_at": now, "updated_at": now}
             for w in fresh]).on_conflict_do_nothing(index_elements=["org_id", "kind", "value", "mode"]))
         await audit.record(db, "org_exclusion.added", target="exclusion list",
                            detail={"added": len(fresh), "items": ", ".join(f"{w['kind']}:{w['value'] or 'on'}" + (" (keep)" if w["mode"] == "keep" else "") for w in fresh[:20])},
@@ -140,7 +146,7 @@ async def add_rules(body: AddIn, request: Request, db: AsyncSession = Depends(ge
     await db.commit()
     TP.invalidate(org)
     rows = await _all(db, org)
-    return {"added": len(fresh), "skipped": len(wanted) - len(fresh), "rules": [_row(r) for r in rows],
+    return {"added": len(fresh), "skipped": len(wanted) - len(fresh), "rules": await _rows(db, rows),
             "max": org_rules.MAX_RULES, "enabled": sum(1 for r in rows if r.enabled is not False)}
 
 
@@ -181,7 +187,7 @@ async def change_rule(rule_id: str, body: PatchIn, request: Request, db: AsyncSe
                        actor_id=ctx.get("operator_id", ""), actor_name=_who(ctx))
     await db.commit()
     TP.invalidate(org)
-    return _row(r)
+    return (await _rows(db, [r]))[0]
 
 
 @router.delete("/{rule_id}")

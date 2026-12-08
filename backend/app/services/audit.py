@@ -41,5 +41,9 @@ async def recent(db, *, action: str = "", limit: int = 100) -> List[Dict[str, An
     q = select(AuditLog).order_by(AuditLog.created_at.desc()).limit(max(1, min(int(limit), 500)))
     if action:
         q = q.where(AuditLog.action.like(f"{action}%"))
-    return [{"id": r.id, "action": r.action, "target": r.target, "detail": r.detail or {}, "actor_id": r.actor_id, "actor_name": r.actor_name,
-             "at": r.created_at.isoformat() + "Z" if r.created_at else None} for r in (await db.execute(q)).scalars().all()]
+    rows = (await db.execute(q)).scalars().all()
+    from app.services import people
+    now = await people.current_labels(db, {r.actor_id for r in rows})  # the person's email today, not the one typed on the day
+    return [{"id": r.id, "action": r.action, "target": r.target, "detail": r.detail or {}, "actor_id": r.actor_id,
+             "actor_name": now.get(r.actor_id) or r.actor_name,
+             "at": r.created_at.isoformat() + "Z" if r.created_at else None} for r in rows]

@@ -46,6 +46,13 @@ export const editorCss = canvasCss + `
 .wb-tl>div::before{content:"";position:absolute;left:-20px;top:11px;width:8px;height:8px;border-radius:50%;background:var(--ui-accent,#3457D5)}
 .wb-tl i{font-style:normal;color:var(--ui-muted,#6B7280);font-size:12px;display:block}
 .wb-result{background:var(--ui-accent-soft,#EEF2FE);border-radius:12px;padding:14px;display:grid;gap:8px}
+.wb-end{margin-top:4px;padding:10px 12px;border-radius:10px;background:var(--ui-accent-soft,#EEF2FE);display:grid;gap:2px;font-size:13px}.wb-end span{color:var(--ui-ink-2,#374151)}
+.wb-check{display:flex;gap:9px;align-items:flex-start;font-size:13px;font-weight:600;cursor:pointer}.wb-check input{margin-top:3px}.wb-check small{display:block;font-weight:400;color:var(--ui-muted,#6B7280);margin-top:1px}
+.wb-paths{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.wb-path{all:unset;box-sizing:border-box;cursor:pointer;flex:1 1 140px;min-width:0;padding:7px 10px;border:1px solid var(--ui-line,#E3E6EB);border-radius:9px;font-size:12px;background:var(--ui-surface,#fff)}
+.wb-path b{display:block;font-size:12.5px}.wb-path span{display:block;color:var(--ui-muted,#6B7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-path:hover{border-color:var(--ui-line-strong,#CBD1D9)}.wb-path:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
+.wb-path[aria-selected="true"]{border-color:var(--ui-accent,#3457D5);background:var(--ui-accent-soft,#EEF2FE)}
 .wb-hint{font-size:13px;color:var(--ui-muted,#6B7280)}
 .wb-day{font-size:12px;font-weight:700;color:var(--ui-muted,#6B7280);margin:6px 0 4px}
 .wb-log{all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer;padding:9px 11px;border:1px solid var(--ui-line,#E3E6EB);border-radius:9px;background:var(--ui-surface,#fff);font-size:13px;line-height:1.4;margin-bottom:6px;overflow-wrap:anywhere}
@@ -164,7 +171,9 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   const [w, setW] = useState(initial);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [trial, setTrial] = useState(null); // {lead, sample, entries, skipped}: the last run of the steps
+  const [trial, setTrial] = useState(null); // {lead, sample, scenarios: [{label, entries, skipped}]}: the last run, one scenario per path through the ifs
+  const [sc, setSc] = useState(0); // which scenario the canvas is showing
+  const [both, setBoth] = useState(true); // run every path of each if, one after the other
   const [cursor, setCursor] = useState(-1); // which line of the run the canvas is showing
   const [playing, setPlaying] = useState(false);
   const [people, setPeople] = useState([]);
@@ -181,10 +190,15 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   // The run plays one line at a time so the canvas shows where the company is; "Show all" or reduced motion jumps to the end.
   useEffect(() => {
     if (!playing || !trial) return undefined;
-    if (cursor >= trial.entries.length - 1) { setPlaying(false); return undefined; }
+    const shown = trial.scenarios[sc];
+    if (cursor >= shown.entries.length - 1) {
+      if (sc >= trial.scenarios.length - 1) { setPlaying(false); return undefined; }
+      const t = setTimeout(() => { setSc(sc + 1); setCursor(-1); }, 1500); // on to the next path
+      return () => clearTimeout(t);
+    }
     const t = setTimeout(() => setCursor((c) => c + 1), 750);
     return () => clearTimeout(t);
-  }, [playing, cursor, trial]);
+  }, [playing, cursor, trial, sc]);
   const info = meta.event_info[w.event];
 
   // Undo steps back through the workflow; typing in one box counts as one step, not one per letter.
@@ -196,7 +210,7 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
     setFuture([]); setError(""); clearTrial();
     setW(next);
   };
-  const clearTrial = () => { setTrial(null); setCursor(-1); setPlaying(false); };
+  const clearTrial = () => { setTrial(null); setCursor(-1); setPlaying(false); setSc(0); };
   const set = (patch) => change((x) => ({ ...x, ...patch }));
   const keep = (x, id) => (id === "trigger" || blockAt(x.do, id) ? id : "trigger");
   const undo = () => { if (!past.length) return; const prev = past[past.length - 1]; setPast(past.slice(0, -1)); setFuture((f) => [w, ...f]); setW(prev); setSel((s) => keep(prev, s)); clearTrial(); lastPush.current = 0; };
@@ -210,30 +224,52 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   const issueMap = new Map(issues);
   const firstIssue = () => { if (issues[0]) { setSel(issues[0][0]); setPanel("edit"); } };
 
+  const hasIf = JSON.stringify(w.do).includes('"type":"if"');
+  // Runs the workflow on the company. With "both paths", each if is sent down yes and down no (up to 8 paths in all), so every route can be shown.
   const tryIt = async () => {
-    const run = named(w);
+    const wf = named(w);
     setPanel("test"); setBusy("try"); setError(""); clearTrial();
     try {
-      const r = await api.testWorkflow(run, leadId);
-      const sim = simulate(run, r.log);
+      const raw = [];
+      const queue = [[]];
+      let who = null;
+      let capped = false;
+      while (queue.length) {
+        const f = queue.shift();
+        const r = await api.testWorkflow(wf, leadId, f);
+        who = r;
+        if (both && r.decisions.length > f.length) {
+          if (raw.length + queue.length + 2 <= 8) { queue.push([...f, true], [...f, false]); continue; }
+          capped = true;
+        }
+        raw.push(r.log);
+      }
+      const scenarios = raw.map((log) => {
+        const s1 = simulate(wf, log);
+        const label = s1.entries.filter((e) => e.kind === "if").map((e) => `${e.label.replace(/^If /, "")}: ${e.branch === "then" ? "Yes" : "Otherwise"}`).join(" · ") || "The steps";
+        return { label, ...s1 };
+      });
       const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      setTrial({ lead: r.lead, sample: !!r.sample, ...sim });
-      setCursor(still ? sim.entries.length - 1 : -1);
+      setTrial({ lead: who.lead, sample: !!who.sample, scenarios, capped });
+      setSc(0);
+      setCursor(still ? scenarios[0].entries.length - 1 : -1);
       setPlaying(!still);
     } catch (err) { setError(err.message || "I could not try that."); }
     setBusy("");
   };
-  const showAll = () => { setPlaying(false); if (trial) setCursor(trial.entries.length - 1); };
+  const run = trial ? trial.scenarios[sc] : null;
+  const showAll = () => { setPlaying(false); if (run) setCursor(run.entries.length - 1); };
+  const showPath = (i) => { setPlaying(false); setSc(i); setCursor(trial.scenarios[i].entries.length - 1); };
 
   // How a step looks while a run is on show: the line the company is at, the ones it has passed, and the paths it will not take.
   const sim = (id) => {
-    if (!trial) return null;
-    const at = trial.entries[cursor];
-    const hits = trial.entries.slice(0, cursor + 1).filter((e) => e.id === id);
+    if (!run) return null;
+    const at = run.entries[cursor];
+    const hits = run.entries.slice(0, cursor + 1).filter((e) => e.id === id);
     if (at && at.id === id) return { state: at.ok ? "active" : "failed", badge: `Day ${at.day} · ${playing ? "Running" : at.ok ? "Ran" : "Problem"}` };
     if (hits.length) { const last = hits[hits.length - 1]; return { state: last.ok ? "passed" : "failed", badge: `Ran · Day ${last.day}` }; }
     if (id === "trigger") return cursor < 0 ? { state: "active", badge: "Starts" } : { state: "passed", badge: "Started" };
-    if (trial.skipped.includes(id) && cursor >= trial.entries.length - 1) return { state: "skipped", badge: "Skipped" };
+    if (run.skipped.includes(id) && cursor >= run.entries.length - 1) return { state: "skipped", badge: "Skipped" };
     return { state: "idle", badge: "" };
   };
   const save = async () => {
@@ -290,25 +326,41 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
             </Select>
           </Field>
         )}
+        {hasIf ? <label className="wb-check"><input type="checkbox" checked={both} onChange={(e) => { setBoth(e.target.checked); clearTrial(); }} /><span>Show both paths of every If<small>Plays the Yes path, then the Otherwise path, whatever this company would do.</small></span></label> : null}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="ui-btn ui-btn--primary" style={{ flex: 1 }} disabled={!!busy || !!why} title={why || ""} onClick={tryIt}>{busy === "try" ? <Spinner size={13} /> : <><Play size={13} aria-hidden="true" /> {trial ? "Run it again" : "Run the test"}</>}</button>
-          {trial && cursor < trial.entries.length - 1 ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={showAll}>Show all</button> : null}
+          {run && cursor < run.entries.length - 1 ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={showAll}>Show all</button> : null}
           {trial ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={clearTrial}>Clear</button> : null}
         </div>
         {why ? <span className="wb-fh" style={{ color: C.red }}>{why}</span> : null}
         {trial ? (
           <div ref={resultRef} role="status" aria-label="What would happen">
             <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 6 }}>{trial.lead.name} <span style={{ ...muted, fontWeight: 400 }}>{trial.sample ? "(sample company, nothing saved)" : "(nothing was changed or sent)"}</span></div>
-            {trial.entries.map((e, i) => (
+            {trial.scenarios.length > 1 ? (
+              <div className="wb-paths" role="tablist" aria-label="Paths through the workflow">
+                {trial.scenarios.map((x, i) => <button key={i} type="button" role="tab" aria-selected={i === sc} className="wb-path" onClick={() => showPath(i)}><b>Path {i + 1}</b><span>{x.label}</span></button>)}
+              </div>
+            ) : null}
+            {trial.capped ? <span className="wb-fh">There are more paths than can be shown at once. The first {trial.scenarios.length} are here.</span> : null}
+            {run.entries.map((e, i) => (
               <React.Fragment key={i}>
-                {i === 0 || trial.entries[i - 1].day !== e.day ? <div className="wb-day">{e.day ? `Day ${e.day}` : "Day 0, straight away"}</div> : null}
+                {i === 0 || run.entries[i - 1].day !== e.day ? <div className="wb-day">{e.day ? `Day ${e.day}` : "Day 0, straight away"}</div> : null}
                 <button type="button" className={`wb-log${i > cursor ? " wb-log--off" : ""}`} data-ok={e.ok ? "true" : "false"} aria-current={i === cursor ? "true" : undefined} onClick={() => { setPlaying(false); setCursor(i); }}>
                   <strong>{e.label}</strong>
                   <small>{e.result}</small>
                 </button>
               </React.Fragment>
             ))}
-            {trial.entries.length && trial.entries[trial.entries.length - 1].kind === "filter" && !trial.entries[trial.entries.length - 1].ok ? <span className="wb-fh">This company does not match the filter, so none of the steps would run for it. Pick another company to see the steps.</span> : null}
+            {(() => {
+              const last = run.entries[run.entries.length - 1];
+              if (!last) return null;
+              const failedFilter = last.kind === "filter" && !last.ok;
+              const skipped = run.skipped.length;
+              const text = failedFilter ? `${trial.lead.name} does not match the filter, so none of the steps would run. Pick another company to see the steps.`
+                : last.kind === "stop" ? `Stopped for ${trial.lead.name} on day ${last.day}: nothing after the Stop runs.`
+                  : `Finished all steps for ${trial.lead.name}. The last one lands on day ${last.day}.`;
+              return <div className="wb-end" role="status"><strong>{failedFilter ? "Would not run" : last.kind === "stop" ? "Stopped" : "Done"}</strong><span>{text}{!failedFilter && skipped ? ` ${skipped} ${skipped === 1 ? "step is" : "steps are"} on a path this company does not take, so ${skipped === 1 ? "it does" : "they do"} not run.` : ""}</span></div>;
+            })()}
           </div>
         ) : null}
       </div>
@@ -382,11 +434,11 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
         <input className="wb-name" aria-label="Workflow name" value={w.name} maxLength={80} placeholder={info?.label ? `Name this workflow (${info.label})` : "Name this workflow"} onChange={(e) => set({ name: e.target.value })} />
         {todo ? <button type="button" className="wb-state wb-state--todo" onClick={firstIssue}>{todo} to finish</button> : <span className="wb-state wb-state--ok">Ready</span>}
       </div>
-      <Canvas w={w} meta={meta} sel={sel} selected={panel === "edit"} issues={issueMap} sim={sim}
+      <Canvas w={w} meta={meta} sel={sel} selected={panel === "edit"} issues={issueMap} sim={sim} run={run ? { entries: run.entries, cursor, name: trial.lead.name } : null}
         trigger={{ icon: <TriggerIcon size={16} />, title: info?.label || "Choose what starts it", summary: info ? `${info.hint.replace(/^when /i, "When ")}${w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}${(w.conditions || []).length ? ` · ${(w.conditions || []).length} ${(w.conditions || []).length === 1 ? "filter" : "filters"}` : ""}` : "Not chosen yet" }}
-        banner={trial && trial.entries[cursor] ? (
+        banner={run && run.entries[cursor] ? (
           <div className="wb-banner" role="status" aria-live="polite">
-            <div><strong>{trial.lead.name} · Day {trial.entries[cursor].day} ({cursor + 1}/{trial.entries.length})</strong><span>{trial.entries[cursor].label}: {trial.entries[cursor].result}</span></div>
+            <div><strong>{trial.lead.name} · Day {run.entries[cursor].day} ({cursor + 1}/{run.entries.length}){trial.scenarios.length > 1 ? ` · Path ${sc + 1} of ${trial.scenarios.length}` : ""}</strong><span>{run.entries[cursor].label}: {run.entries[cursor].result}</span></div>
             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={clearTrial}>Clear</button>
           </div>
         ) : null}

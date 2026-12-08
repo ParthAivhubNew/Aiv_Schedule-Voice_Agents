@@ -75,6 +75,33 @@ export function blankStep(channel, index) {
 // What the person must still fix before Start: the red lines from the server, in order.
 export const blockers = (preflight) => (preflight || []).filter((p) => p.level === "red");
 
+// Which part of the page each setup check belongs to, so it shows where the problem is.
+// "must" blocks Start (the server's red), "should" does not (amber), "info" is plain good news (green).
+const WHERE = { people: "people", quick_choice: "people", step1: "step1", steps: "steps" };
+export function routeIssues(preflight, skipText = "") {
+  const out = { people: [], step1: [], steps: [], sending: [], must: [], should: [] };
+  (preflight || []).forEach((p, i) => {
+    if (skipText && p.text === skipText) return;
+    const level = p.level === "red" ? "must" : p.level === "amber" ? "should" : "info";
+    const item = { ...p, id: i, level };
+    out[WHERE[p.fix] || "sending"].push(item);
+    if (level === "must") out.must.push(item);
+    if (level === "should") out.should.push(item);
+  });
+  return out;
+}
+
+// "Day 0", "Day 2", "Day 4": when each step happens, counted from the first step. Under a day it adds the hours.
+export function dayLabels(steps) {
+  let hours = 0;
+  return (steps || []).map((s, i) => {
+    if (i > 0) hours += (Number(s.delay_days) || 0) * 24 + (Number(s.delay_hours) || 0);
+    const d = Math.floor(hours / 24);
+    const h = hours % 24;
+    return `Day ${d}${h ? ` + ${h}h` : ""}`;
+  });
+}
+
 // The steps as the server wants them: only the fields it reads, in order. Existing steps keep their key so nobody loses their place.
 export function stepsForSave(steps) {
   return (steps || []).map((s) => ({

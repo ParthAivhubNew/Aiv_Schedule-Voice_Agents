@@ -38,10 +38,10 @@ export function autoLayout(blocks) {
   let maxX = -Infinity;
   pos.forEach((p) => { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x + NODE.w); });
   const out = new Map();
-  pos.forEach((p, id) => out.set(id, { x: p.x - minX, y: p.y }));
+  pos.forEach((p, id) => out.set(id, { x: p.x - minX, y: p.y + NODE.pad / 2 }));
   const lane = new Map();
   lanes.forEach((cx, k) => lane.set(k, cx - minX));
-  return { pos: out, lanes: lane, width: maxX - minX, height: end };
+  return { pos: out, lanes: lane, width: maxX - minX, height: end + NODE.pad / 2 };
 }
 
 // The place a card is drawn at: the one it was dragged to, else its tidy place (moved right by `shift`).
@@ -68,7 +68,7 @@ export function buildGraph(w, at, auto, shift = 0) {
       const p = at(id);
       const top = { x: p.x + NODE.w / 2, y: p.y };
       if (anchors.length === 1) {
-        edges.push({ from: anchors[0], to: top, label: anchors[0].label });
+        edges.push({ from: anchors[0], to: top, label: anchors[0].label, tag: anchors[0].tag });
         slots.push({ container, index: i, ...mid(anchors[0], top) });
       } else if (anchors.length > 1) {
         const j = { x: top.x, y: top.y - NODE.join };
@@ -87,16 +87,16 @@ export function buildGraph(w, at, auto, shift = 0) {
         if (!items.length) {
           const dx = (auto.lanes.get(sub) ?? 0) + shift - ((own ? own.x : 0) + shift + NODE.w / 2);
           const s = { x: b0.x + dx, y: b0.y + NODE.vgap - 8 };
-          edges.push({ from: b0, to: s, label });
+          edges.push({ from: b0, to: s, label, tag: sub });
           slots.push({ container: sub, index: 0, x: s.x, y: s.y });
           ends.push(s);
-        } else ends.push(...build(items, sub, [{ ...b0, label }]));
+        } else ends.push(...build(items, sub, [{ ...b0, label, tag: sub }]));
       });
       anchors = ends;
     });
     if (anchors.length === 1) {
       const e = { x: anchors[0].x, y: anchors[0].y + NODE.join };
-      edges.push({ from: anchors[0], to: e, label: anchors[0].label });
+      edges.push({ from: anchors[0], to: e, label: anchors[0].label, tag: anchors[0].tag });
       slots.push({ container, index: list.length, ...e });
       return [e];
     }

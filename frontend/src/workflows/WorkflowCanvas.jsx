@@ -55,6 +55,12 @@ export const canvasCss = `
 .wb-tidy{position:sticky;top:10px;float:right;margin:10px 10px 0 0;z-index:10;display:flex;align-items:center;gap:6px}
 .wb-banner{position:sticky;top:0;z-index:11;margin:10px;padding:9px 12px;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13px;box-shadow:0 2px 8px rgba(16,24,40,.06)}
 .wb-banner div{min-width:0}.wb-banner strong{display:block}.wb-banner span{display:block;color:var(--ui-muted,#6B7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-trav{position:absolute;z-index:20;pointer-events:none;display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#14262D;color:#fff;border:2px solid #8CF0D0;box-shadow:0 10px 24px rgba(15,23,26,.28);font-size:12px;font-weight:600;white-space:nowrap;transform:translate(-50%,-100%);transition:left .55s cubic-bezier(.22,1,.36,1),top .55s cubic-bezier(.22,1,.36,1)}
+.wb-trav i{width:8px;height:8px;border-radius:50%;background:#8CF0D0;flex:none}
+.wb-lines path[data-lane="taken"]{stroke:#0F7B55;stroke-width:2.4}
+.wb-lines path[data-lane="dimmed"]{opacity:.25;stroke-dasharray:5 5}
+.wb-elabel[data-lane="taken"]{background:#0F7B55;color:#fff}
+.wb-elabel[data-lane="dimmed"]{opacity:.4}
 .wb-note{font-size:12.5px;color:var(--ui-muted,#6B7280);text-align:center;max-width:300px}
 @media (max-width:1000px){.wb-canvas{min-height:420px;max-height:70vh}}
 @media (prefers-reduced-motion:reduce){.wb-node{transition:none}}
@@ -118,7 +124,7 @@ function AddPoint({ slot, last, depth, near, onPick }) {
 
 const SNAP = 60; // how close a dropped card has to be to a "+" to run at that point
 
-export function Canvas({ w, meta, sel, selected, issues, sim, trigger, banner, onSelect, onInsert, onMove, onReorder, onTidy }) {
+export function Canvas({ w, meta, sel, selected, issues, sim, trigger, banner, run, onSelect, onInsert, onMove, onReorder, onTidy }) {
   const wrap = useRef(null);
   const press = useRef(null);
   const [vw, setVw] = useState(900);
@@ -140,6 +146,17 @@ export function Canvas({ w, meta, sel, selected, issues, sim, trigger, banner, o
   const shift = Math.max(NODE.pad, (vw - auto.width) / 2);
   const at = (id) => (live && live.id === id ? { x: live.x, y: live.y } : placeOf(w, id, auto, shift));
   const g = buildGraph(w, at, auto, shift);
+
+  // While a test plays: the card the company is at (it travels from card to card), and which path of each if it took.
+  const here = run ? (run.cursor < 0 ? { id: "trigger", day: 0 } : run.entries[run.cursor]) : null;
+  const chosen = {};
+  if (run) run.entries.slice(0, run.cursor + 1).forEach((e) => { if (e.kind === "if") chosen[e.id] = e.branch; });
+  const lane = (tag) => {
+    if (!tag) return undefined;
+    const cut = tag.lastIndexOf("/");
+    const mine = chosen[tag.slice(0, cut)];
+    return mine === undefined ? undefined : mine === tag.slice(cut + 1) ? "taken" : "dimmed";
+  };
 
   const list = [{ id: "trigger", kind: "trigger" }];
   const walk = (blocks, container) => blocks.forEach((b, i) => { const id = childId(container, i); list.push({ id, b }); if (b.type === "if") { walk(b.then || [], `${id}/then`); walk(b.else || [], `${id}/else`); } });
@@ -202,16 +219,16 @@ export function Canvas({ w, meta, sel, selected, issues, sim, trigger, banner, o
   return (
     <div className="wb-canvas" ref={wrap} role="region" aria-label="The steps of this workflow">
       {banner}
-      {hasOwnPlaces(w) ? <div className="wb-tidy"><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={onTidy} title="Put every card back in a neat column"><LayoutGrid size={13} aria-hidden="true" /> Tidy up</button></div> : null}
+      {hasOwnPlaces(w) ? <div className="wb-tidy"><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => { onTidy(); wrap.current?.scrollTo({ top: 0, left: 0 }); }} title="Put every card back in a neat column"><LayoutGrid size={13} aria-hidden="true" /> Tidy up</button></div> : null}
       <div className="wb-board" style={{ width: Math.max(g.width, vw - 2), height: Math.max(g.height, 520) }}>
         <svg className="wb-lines" width="100%" height="100%" aria-hidden="true">
           <defs><marker id="wb-arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path className="wb-arrow" d="M0 0 L8 4 L0 8 z" stroke="none" /></marker></defs>
           {g.edges.map((e, i) => {
             const d = Math.max(22, Math.abs(e.to.y - e.from.y) / 2);
-            return <path key={i} d={`M${e.from.x} ${e.from.y} C${e.from.x} ${e.from.y + d} ${e.to.x} ${e.to.y - d} ${e.to.x} ${e.to.y}`} markerEnd="url(#wb-arr)" />;
+            return <path key={i} data-lane={lane(e.tag)} d={`M${e.from.x} ${e.from.y} C${e.from.x} ${e.from.y + d} ${e.to.x} ${e.to.y - d} ${e.to.x} ${e.to.y}`} markerEnd="url(#wb-arr)" />;
           })}
         </svg>
-        {g.edges.filter((e) => e.label).map((e, i) => <span key={i} className={`wb-elabel${e.label === "Yes" ? " wb-elabel--y" : ""}`} style={{ left: e.from.x, top: e.from.y + 8 }}>{e.label}</span>)}
+        {g.edges.filter((e) => e.label).map((e, i) => <span key={i} className={`wb-elabel${e.label === "Yes" ? " wb-elabel--y" : ""}`} data-lane={lane(e.tag)} style={{ left: e.from.x + (e.to.x - e.from.x) * 0.3 + (e.to.x === e.from.x ? 0 : (e.to.x > e.from.x ? 22 : -22)), top: e.from.y + 10 }}>{e.label}</span>)}
         {list.map(({ id, b }) => {
           const p = at(id);
           const bad = issues.get(id);
@@ -231,6 +248,7 @@ export function Canvas({ w, meta, sel, selected, issues, sim, trigger, banner, o
             </div>
           );
         })}
+        {here ? (() => { const p = at(here.id); return <div className="wb-trav" aria-hidden="true" style={{ left: p.x + NODE.w / 2, top: p.y - 6 }}><i />{run.name} · Day {here.day}</div>; })() : null}
         {g.slots.map((s) => (
           <AddPoint key={`${s.container}#${s.index}`} slot={s} depth={depthOf(s.container)} last={s.index === lengthOf(s.container)} near={near && near.container === s.container && near.index === s.index} onPick={onInsert} />
         ))}

@@ -25,3 +25,16 @@ def test_property_company_names_are_recognised():
     assert T._RTM.search("27 ELM ROAD RTM COMPANY LIMITED")
     assert not T._RTM.search("ARTMAN PLUMBING LTD")
     assert "freehold" in T.PROPERTY_NAME_WORDS and T.PROPERTY_SIC == "98000"
+
+
+def test_max_points_is_what_the_shown_score_divides_by():
+    from types import SimpleNamespace
+
+    from app.services import fit_score as FS
+
+    icp = {"sic_codes": ["56102"], "postcode_areas": ["LS"]}
+    biz = SimpleNamespace(status="active", sources=[], company_category="", registration_number="", sic_codes="|56102|", sic_text="", postcode="LS1 1AA",
+                          officers=None, size_band="", raw_data=None)
+    got = FS.fit(biz, icp, [], {}, None)
+    assert FS.max_points(icp) == 30 + 10 + 10 + 15 + 20
+    assert round(100 * sum(got["parts"].values()) / FS.max_points(icp)) == got["score"]

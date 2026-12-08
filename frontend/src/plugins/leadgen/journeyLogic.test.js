@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addedText, blankStep, blockers, headline, moveStep, opensNote, planWords, rateText, resultsBar, stepLine, stepTable, stepsForSave, waitText, withTag, placeAfterGreeting, sourceState, sourceTagEnd, SOURCE_EXAMPLES } from "./journeyLogic";
+import { addedText, blankStep, blockers, dayLabels, routeIssues, headline, moveStep, opensNote, planWords, rateText, resultsBar, stepLine, stepTable, stepsForSave, waitText, withTag, placeAfterGreeting, sourceState, sourceTagEnd, SOURCE_EXAMPLES } from "./journeyLogic";
 
 describe("what an email campaign's steps say", () => {
   it("describes the wait before each step", () => {
@@ -149,5 +149,29 @@ describe("sourceState", () => {
     expect(sourceState("Hi,\n\nWe got your business contact details from Acme Data, a business data provider.")).toBe("written");
     expect(sourceState("Hi,\n\nI help firms.")).toBe("none");
     expect(sourceState("")).toBe("none");
+  });
+});
+
+describe("where each setup check shows", () => {
+  const list = [
+    { level: "red", text: "Nobody added", fix: "people" },
+    { level: "red", text: "No source line", fix: "step1" },
+    { level: "amber", text: "DKIM missing", fix: "", skip: { mailbox_id: 1, kind: "dkim" } },
+    { level: "red", text: "Connect a mailbox", fix: "mailboxes" },
+    { level: "green", text: "22 people will be emailed.", fix: "" },
+  ];
+  it("puts each check in its own part and counts what blocks Start", () => {
+    const r = routeIssues(list);
+    expect(r.people.map((x) => x.text)).toEqual(["Nobody added"]);
+    expect(r.step1.map((x) => x.text)).toEqual(["No source line"]);
+    expect(r.sending.map((x) => x.text)).toEqual(["DKIM missing", "Connect a mailbox", "22 people will be emailed."]);
+    expect(r.must).toHaveLength(2 + 0 + 1);
+    expect(r.should).toHaveLength(1);
+  });
+  it("leaves out the line another card already shows", () => {
+    expect(routeIssues(list, "22 people will be emailed.").sending).toHaveLength(2);
+  });
+  it("labels the days from the first step", () => {
+    expect(dayLabels([{}, { delay_days: 2 }, { delay_days: 2 }, { delay_hours: 5 }])).toEqual(["Day 0", "Day 2", "Day 4", "Day 4 + 5h"]);
   });
 });

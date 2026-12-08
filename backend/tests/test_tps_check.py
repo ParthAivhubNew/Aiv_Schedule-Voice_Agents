@@ -114,10 +114,10 @@ async def test_estimate_run_charge_and_free_repeat(client, db, monkeypatch):
     by = {r["number"]: r for r in out["rows"]}
     assert by["+447700900001"]["status"] == "listed" and by["+447700900002"]["ctps"] is True and by["+447700900003"]["status"] == "clear"
     assert by["+447700900005"]["status"] == "unknown" and by["+12125550101"]["status"] == "not_uk"
-    assert out["credits_charged"] == 2  # four answered numbers = 4/5 of a unit at 2 credits, rounded up once
+    assert out["credits_charged"] == 1.6  # four answered numbers = 4/5 of a unit at 2 credits, charged exactly
     with system_scope():
         used = (await db.execute(text("SELECT coalesce(sum(-amount), 0) FROM credit_ledger WHERE item = 'tps_check'"))).scalar()
-    assert used == 2
+    assert float(used) == 1.6
 
     again = (await client.post("/api/tps-check/estimate", json={"numbers": nums})).json()
     assert again["to_check"] == 1  # the four answered numbers are fresh for 14 days; only the one without an answer is still to do

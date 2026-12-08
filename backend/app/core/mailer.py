@@ -41,13 +41,22 @@ def _saved() -> Dict[str, Any]:
     return cached()
 
 
+def _noreply() -> bool:
+    """True when a no-reply sending service is set (NOREPLY_MAIL_HOST, _USER, _PASSWORD, _FROM). All system mail then goes
+    out through it, so bounces of one-time codes and other notices never land in the staff mailbox (hello@...)."""
+    return bool(os.getenv("NOREPLY_MAIL_HOST") and os.getenv("NOREPLY_MAIL_USER") and os.getenv("NOREPLY_MAIL_PASSWORD")
+                and os.getenv("NOREPLY_MAIL_FROM"))
+
+
 def configured() -> bool:
-    if _saved():
+    if _noreply() or _saved():
         return True
     return bool(os.getenv("SYSTEM_MAIL_HOST") and os.getenv("SYSTEM_MAIL_USER") and os.getenv("SYSTEM_MAIL_PASSWORD"))
 
 
 def _sender() -> tuple:
+    if _noreply():
+        return os.getenv("NOREPLY_MAIL_FROM_NAME", BRAND), os.getenv("NOREPLY_MAIL_FROM", "")
     saved = _saved()
     if saved:
         return saved.get("from_name") or BRAND, saved["email"]
@@ -55,19 +64,20 @@ def _sender() -> tuple:
 
 
 def _send_sync(msg: EmailMessage) -> None:
-    saved = _saved()
+    prefix = "NOREPLY_MAIL" if _noreply() else "SYSTEM_MAIL"
+    saved = {} if prefix == "NOREPLY_MAIL" else _saved()
     if saved:
         from app.services.mail_transport import _send_sync as send_with
 
         send_with(saved["settings"], msg)
         return
-    host = os.getenv("SYSTEM_MAIL_HOST", "")
-    port_env = os.getenv("SYSTEM_MAIL_PORT", "").strip()
+    host = os.getenv(f"{prefix}_HOST", "")
+    port_env = os.getenv(f"{prefix}_PORT", "").strip()
     # Port 465 means SSL from the first byte (e.g. one.com send.one.com:465); 587 means STARTTLS.
-    mode = (os.getenv("SYSTEM_MAIL_TLS") or ("ssl" if port_env == "465" else "starttls")).lower()
+    mode = (os.getenv(f"{prefix}_TLS") or ("ssl" if port_env == "465" else "starttls")).lower()
     port = int(port_env or ("465" if mode == "ssl" else "587"))
-    user = os.getenv("SYSTEM_MAIL_USER", "")
-    pw = os.getenv("SYSTEM_MAIL_PASSWORD", "")
+    user = os.getenv(f"{prefix}_USER", "")
+    pw = os.getenv(f"{prefix}_PASSWORD", "")
     ctx = ssl.create_default_context()
     if mode == "ssl":
         with smtplib.SMTP_SSL(host, port, timeout=20, context=ctx) as s:
@@ -228,6 +238,32 @@ async def _opted_out(email: str) -> bool:
         return False
 
 
+async def _hard_bounced(email: str) -> bool:
+    """True when mail to this address already bounced for good (a permanent 5.x.x failure): nothing more is sent to it."""
+    try:
+        from sqlalchemy import func, select
+
+        from app.core.tenancy import system_scope
+        from app.database import AsyncSessionLocal
+        from app.models.models import EmailSuppression
+
+        with system_scope():
+            async with AsyncSessionLocal() as db:
+                return (await db.execute(select(EmailSuppression.id).where(
+                    func.lower(EmailSuppression.email) == email.strip().lower(), EmailSuppression.org_id.is_(None),
+                    EmailSuppression.reason == "hard_bounce").limit(1))).first() is not None
+    except Exception as err:  # a failed check never stops a mail that should go
+        logger.warning(f"[mailer] Could not check the bounce list: {err}")
+        return False
+
+
+def _under_resend_limit(to: str, subject: str) -> bool:
+    """At most 3 of the same email to one address in an hour (counted here, so every path that sends it shares one limit)."""
+    from app.services import signup_guard as G
+
+    return G.allow("system_mail", f"{to.lower()}|{subject}")
+
+
 def _with_unsubscribe(html_body: str, text_body: str, url: str) -> tuple:
     link = f'<a href="{_html.escape(url, quote=True)}" style="color:#8A8F9C;text-decoration:underline">Unsubscribe</a>'
     if "<!--UNSUB-->" in html_body:
@@ -259,6 +295,12 @@ async def send_system_email(to: str, subject: str, html_body: str, text_body: st
     if not configured():
         logger.info(f"[mailer] System mailbox not configured; skipped '{subject}' to {to}.")
         return {"ok": False, "skipped": True, "error": "System mailbox is not configured yet."}
+    if await _hard_bounced(to):
+        logger.info(f"[mailer] {to} hard-bounced before; skipped '{subject}'.")
+        return {"ok": False, "skipped": True, "error": "This address bounced earlier, so nothing more is sent to it."}
+    if not _under_resend_limit(to, subject):
+        logger.info(f"[mailer] '{subject}' to {to} already sent 3 times this hour; skipped.")
+        return {"ok": False, "skipped": True, "error": "Too many of this email to this address in the last hour."}
     from_name, sender = _sender()
     msg = EmailMessage()
     msg["Subject"] = subject

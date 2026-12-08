@@ -40,6 +40,16 @@ from app.core.tenancy import actor_scope, current_actor
 
 logger = logging.getLogger("credits")
 
+
+def C(value: Any) -> Any:
+    """Credits as stored and shown: rounded to hundredths (0.01 credit). Half credits and the like are kept exactly, never rounded up to a
+    whole credit; a whole amount comes back as a whole number, so 3 shows as 3 and not 3.0."""
+    try:
+        r = round(float(value or 0), 2)
+    except (TypeError, ValueError):
+        return 0
+    return int(r) if r == int(r) else r
+
 WALLETS: Dict[str, str] = {
     "voice": "Voice",
     "leadgen": "Leads",
@@ -243,7 +253,7 @@ def _holds(doc: dict) -> Dict[str, dict]:
 
 async def held(db, wallet: str) -> int:
     doc = await _get_doc(db, _settings_id())
-    return sum(int(h.get("credits", 0)) for h in _holds(doc).values() if h.get("wallet") == wallet)
+    return C(sum(C(h.get("credits", 0)) for h in _holds(doc).values() if h.get("wallet") == wallet))
 
 
 # ── Wallet balances ─────────────────────────────────────────────────────────
@@ -265,8 +275,8 @@ async def _batches(db, wallet: str, now: Optional[datetime] = None) -> List[Any]
 async def wallet_balance(db, wallet: str, now: Optional[datetime] = None) -> int:
     """Credits left to spend: batches, less overdraw, less credits held by work in progress."""
     total = sum(g.remaining for g in await _batches(db, wallet, now))
-    debt = int((await org_settings(db))["debt"].get(wallet, 0))
-    return int(total - debt - await held(db, wallet))
+    debt = C((await org_settings(db))["debt"].get(wallet, 0))
+    return C(total - debt - await held(db, wallet))
 
 
 async def balance(db, wallet: Optional[str] = None) -> int:
@@ -326,7 +336,7 @@ async def wallets(db, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
         total = sum(g.remaining for g in batches)
         size = sum(g.amount for g in batches)
         on_hold = await held(db, key)
-        bal = int(total - int(s["debt"].get(key, 0)) - on_hold)
+        bal = C(total - C(s["debt"].get(key, 0)) - on_hold)
         soon = [b for b in batches if b.expires_at]
         out.append({
             "key": key, "label": label, "balance": bal, "held": on_hold,
@@ -345,7 +355,7 @@ def _entry(kind: str, amount: int, wallet: str, item: str = "", quantity: float 
     from app.models.models import CreditEntry
 
     return CreditEntry(id=f"cr_{uuid.uuid4().hex[:14]}", kind=kind, wallet=wallet, item=item, quantity=quantity,
-                       amount=int(amount), ref=ref, note=note[:300], by=by[:120])
+                       amount=C(amount), ref=ref, note=note[:300], by=by[:120])
 
 
 async def add_credits(db, wallet: str, amount: int, *, source: str = "grant", expires_at: Optional[datetime] = None,
@@ -362,15 +372,15 @@ async def add_credits(db, wallet: str, amount: int, *, source: str = "grant", ex
     if ref and (await db.execute(select(CreditGrant).where(CreditGrant.ref == ref, CreditGrant.wallet == wallet))).scalars().first():
         return await wallet_balance(db, wallet)
     s = await org_settings(db)
-    debt = int(s["debt"].get(wallet, 0))
-    paid = min(debt, amount)
+    debt = C(s["debt"].get(wallet, 0))
+    paid = C(min(debt, amount))
     if paid:
-        s["debt"][wallet] = debt - paid
+        s["debt"][wallet] = C(debt - paid)
     lows = s["low_notified"]
     lows.pop(wallet, None)
     await _patch_doc(db, {"debt": s["debt"], "low_notified": lows})
-    db.add(CreditGrant(id=f"cg_{uuid.uuid4().hex[:14]}", wallet=wallet, source=source, amount=amount,
-                       remaining=amount - paid, expires_at=expires_at, ref=ref, note=note[:200],
+    db.add(CreditGrant(id=f"cg_{uuid.uuid4().hex[:14]}", wallet=wallet, source=source, amount=C(amount),
+                       remaining=C(amount - paid), expires_at=expires_at, ref=ref, note=note[:200],
                        paid_cents=int(paid_cents or 0), paid_currency=(paid_currency or "").lower()))
     db.add(_entry("grant", amount, wallet, ref=ref or None, note=note or source, by=by))
     await db.flush()
@@ -379,16 +389,16 @@ async def add_credits(db, wallet: str, amount: int, *, source: str = "grant", ex
 
 async def _take(db, wallet: str, cost: int, now: Optional[datetime] = None) -> None:
     """Take credits from the batches closest to expiry; anything missing becomes overdraw."""
-    left = cost
+    left = C(cost)
     for g in await _batches(db, wallet, now):
         if left <= 0:
             break
-        used = min(g.remaining, left)
-        g.remaining -= used
-        left -= used
+        used = C(min(g.remaining, left))
+        g.remaining = C(g.remaining - used)
+        left = C(left - used)
     if left > 0:
         s = await org_settings(db)
-        s["debt"][wallet] = int(s["debt"].get(wallet, 0)) + left
+        s["debt"][wallet] = C(C(s["debt"].get(wallet, 0)) + left)
         await _patch_doc(db, {"debt": s["debt"]})
 
 
@@ -398,7 +408,7 @@ async def charge(db, item: str, quantity: float, ref: str, note: str = "") -> in
     rate = card.get(item)
     if not rate or quantity <= 0:
         return 0
-    cost = int(math.ceil(quantity * rate["credits"]))
+    cost = C(quantity * rate["credits"])  # exact: 4 numbers at 2 credits per 5 is 1.6, an email check at 2.5 is 2.5
     if cost <= 0:
         return 0
     return await _charge_cost(db, item, quantity, cost, ref, note)
@@ -442,7 +452,7 @@ async def person_month_used(db, user_id: str, now: Optional[datetime] = None) ->
 
     total = (await db.execute(select(func.coalesce(func.sum(CreditEntry.amount), 0)).where(
         CreditEntry.kind == "usage", CreditEntry.user_id == user_id, CreditEntry.created_at >= _month_start(now)))).scalar() or 0
-    return -int(total)
+    return -C(total)
 
 
 def limit_reached(cap: int, used: int, held: int) -> str:
@@ -460,7 +470,7 @@ async def cap_room(db, actor: str, holds: Dict[str, dict]) -> Optional[int]:
         cap = getattr(op, "monthly_cap", None) if op else None
         if cap is None:
             return None
-        held = sum(int(h.get("credits", 0)) for h in holds.values() if h.get("actor") == actor)
+        held = C(sum(C(h.get("credits", 0)) for h in holds.values() if h.get("actor") == actor))
         return max(0, int(cap) - await person_month_used(db, actor) - held)
     except Exception as err:
         logger.warning(f"[credits] limit room skipped: {err}")
@@ -484,7 +494,7 @@ async def _cap_check(db, actor: str, cost: int, holds: Dict[str, dict]) -> Tuple
         return True, ""
     try:
         used = await person_month_used(db, actor)
-        held = sum(int(h.get("credits", 0)) for h in holds.values() if h.get("actor") == actor)
+        held = C(sum(C(h.get("credits", 0)) for h in holds.values() if h.get("actor") == actor))
     except Exception as err:
         logger.warning(f"[credits] limit check failed, refusing: {err}")
         return False, "USR-02: Couldn't check your monthly credit limit just now. Try again in a moment."
@@ -511,7 +521,7 @@ async def hold(db, parts: List[Dict[str, Any]]) -> Tuple[bool, str]:
             item, qty = p["item"], float(p.get("quantity", 1))
             if p["ref"] in holds or item not in card or qty <= 0:
                 continue
-            cost = int(math.ceil(qty * card[item]["credits"]))
+            cost = C(qty * card[item]["credits"])
             if cost <= 0 or await _already_charged(db, p["ref"], item):
                 continue
             wallet = card[item]["wallet"]
@@ -557,7 +567,7 @@ CHECK_FAILED = "USR-07: Your credits couldn't be checked just now, so this large
 
 def _estimate(items: List[Tuple[str, float]]) -> int:
     """Credits these items cost at the standard prices: what the failure rule can still tell when the rate card can't be read."""
-    return sum(int(math.ceil(max(float(q or 0), 0) * float(DEFAULT_RATES.get(i, {}).get("credits", 0)))) for i, q in items)
+    return C(sum(max(float(q or 0), 0) * float(DEFAULT_RATES.get(i, {}).get("credits", 0)) for i, q in items))
 
 
 def _allowed_when_check_fails(items: List[Tuple[str, float]], what: str, err: Exception) -> Tuple[bool, str]:
@@ -588,7 +598,7 @@ async def confirm(db, ref: str, item: str, quantity: float = 1, note: str = "") 
     if h is not None:
         # A background job has no signed-in person: use the one who started the work.
         with actor_scope(h.get("actor") or current_actor()):
-            return await _charge_cost(db, h["item"], h["quantity"], int(h["credits"]), ref, note or h.get("note", ""))
+            return await _charge_cost(db, h["item"], h["quantity"], C(h["credits"]), ref, note or h.get("note", ""))
     return await charge(db, item, quantity, ref, note)
 
 
@@ -599,7 +609,7 @@ async def release(db, refs: List[str]) -> int:
         await _lock(db)
         doc = await _get_doc(db, _settings_id())
         holds = _holds(doc)
-        freed = sum(int(holds.pop(r, {}).get("credits", 0)) for r in refs)
+        freed = C(sum(C(holds.pop(r, {}).get("credits", 0)) for r in refs))
         if freed or any(r in _holds(doc) for r in refs):
             await _patch_doc(db, {"holds": holds})
         return freed
@@ -668,10 +678,10 @@ async def expire(db, now: Optional[datetime] = None) -> int:
     now = now or datetime.utcnow()
     rows = (await db.execute(select(CreditGrant).where(
         CreditGrant.remaining > 0, CreditGrant.expires_at.is_not(None), CreditGrant.expires_at <= now))).scalars().all()
-    total = 0
+    total = 0.0
     for g in rows:
         db.add(_entry("expire", -g.remaining, g.wallet, ref=g.id, note=f"{g.source.title()} credits expired"))
-        total += g.remaining
+        total = C(total + g.remaining)
         g.remaining = 0
     if rows:
         await db.flush()
@@ -700,7 +710,7 @@ async def can_start(db, item: str, quantity: float = 1, extra: Optional[List[Tup
         for it, qty in [(item, quantity), *(extra or [])]:
             rate = card.get(it, {})
             wallet = rate.get("wallet", "voice")
-            need[wallet] = need.get(wallet, 0) + int(math.ceil(qty * rate.get("credits", 0)))
+            need[wallet] = C(need.get(wallet, 0) + qty * rate.get("credits", 0))
         ok, why = await _cap_check(db, current_actor(), sum(need.values()), _holds(await _get_doc(db, _settings_id())))
         if not ok:
             return False, why
@@ -990,7 +1000,7 @@ async def settle_number_rent(db, now: datetime) -> int:
     if not numbers:
         return 0
     rate = (await rates(db)).get("phone_number_month")
-    per = int(math.ceil(rate["credits"])) if rate else 0
+    per = C(rate["credits"]) if rate else 0
     if per <= 0:
         return 0
     wallet = wallet_of("phone_number_month")
@@ -1094,6 +1104,68 @@ async def settle_all_orgs() -> None:
                 logger.info(f"[credits] {org_id}: charged {charged} credits")
         except Exception as err:
             logger.warning(f"[credits] settle {org_id} failed: {err}")
+    try:
+        await reconcile_monthly()
+    except Exception as err:
+        logger.warning(f"[credits] monthly reconcile failed: {err}")
+
+
+# ── Reconciliation: the ledger, the batches and the balance must say the same thing ───────────────────────────────────────────────────────
+RECONCILE_TOLERANCE = 0.01
+
+
+async def reconcile(db, wallet: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Per wallet, for this organisation: everything added, used, expired and adjusted since the start, and whether it adds up. Every ledger line
+    changes (credits left in the batches - overdraw) by exactly its amount, so the two sides are equal; `difference` is what is unexplained.
+    {wallet, added, used, expired, adjusted, ledger_net, in_batches, debt, held, balance, difference, ok}."""
+    from app.models.models import CreditEntry, CreditGrant
+
+    out = []
+    s = await org_settings(db)
+    for key in ([wallet] if wallet else list(WALLETS)):
+        sums = dict((await db.execute(select(CreditEntry.kind, func.coalesce(func.sum(CreditEntry.amount), 0))
+                                      .where(CreditEntry.wallet == key).group_by(CreditEntry.kind))).all())
+        in_batches = C((await db.execute(select(func.coalesce(func.sum(CreditGrant.remaining), 0)).where(CreditGrant.wallet == key))).scalar())
+        debt = C(s["debt"].get(key, 0))
+        net = C(sum(float(v or 0) for v in sums.values()))
+        diff = C(net - (in_batches - debt))
+        out.append({"wallet": key, "added": C(sums.get("grant", 0)), "used": -C(sums.get("usage", 0)), "expired": -C(sums.get("expire", 0)),
+                    "adjusted": C(sums.get("adjust", 0)), "ledger_net": net, "in_batches": in_batches, "debt": debt,
+                    "held": await held(db, key), "balance": await wallet_balance(db, key), "difference": diff,
+                    "ok": abs(diff) <= RECONCILE_TOLERANCE})
+    return out
+
+
+async def reconcile_monthly() -> int:
+    """Once a month, for every organisation: reconcile each wallet and tell staff about any that does not add up (code CRED-01). Returns the
+    wallets that did not. Each organisation is checked once per calendar month, whenever the server is next up."""
+    from app.core.orgs import active_org_ids
+    from app.core.tenancy import org_scope
+    from app.database import AsyncSessionLocal
+
+    month = datetime.utcnow().strftime("%Y-%m")
+    bad = 0
+    for org_id in await active_org_ids():
+        try:
+            with org_scope(org_id):
+                async with AsyncSessionLocal() as db:
+                    doc = await _get_doc(db, _settings_id())
+                    if doc.get("reconciled") == month:
+                        continue
+                    rows = await reconcile(db)
+                    await _patch_doc(db, {"reconciled": month})
+                    await db.commit()
+            for r in rows:
+                if not r["ok"]:
+                    bad += 1
+                    from app.services.ai_errors import alert_staff
+
+                    await alert_staff("CRED-01", f"{WALLETS[r['wallet']]} credits do not add up: added {r['added']}, used {r['used']}, expired {r['expired']}, "
+                                      f"adjusted {r['adjusted']}, left {r['in_batches']} (overdrawn {r['debt']}); {r['difference']} unexplained.",
+                                      ref=f"{r['wallet']}:{month}", org_id=org_id)
+        except Exception as err:
+            logger.warning(f"[credits] reconcile {org_id} failed: {err}")
+    return bad
 
 
 async def history(db, limit: int = 100) -> List[dict]:
@@ -1112,7 +1184,7 @@ async def usage_by_item(db, days: int = 30) -> Dict[str, dict]:
         select(CreditEntry.item, func.sum(CreditEntry.quantity), func.sum(CreditEntry.amount))
         .where(CreditEntry.kind == "usage", CreditEntry.created_at >= since).group_by(CreditEntry.item)
     )).all()
-    return {item: {"quantity": float(q or 0), "credits": -int(a or 0)} for item, q, a in rows}
+    return {item: {"quantity": float(q or 0), "credits": -C(a)} for item, q, a in rows}
 
 
 async def usage_month(db, month: str, wallet: str = "") -> Dict[str, Any]:
@@ -1121,6 +1193,7 @@ async def usage_month(db, month: str, wallet: str = "") -> Dict[str, Any]:
     from app.models.models import CreditEntry
     from app.services.revenue import month_range
 
+    card = await rates(db)  # the one price table: lines are named as the price list names them
     start, end = month_range(month)
     q = select(CreditEntry).where(CreditEntry.created_at >= start, CreditEntry.created_at < end)
     if wallet:
@@ -1132,25 +1205,25 @@ async def usage_month(db, month: str, wallet: str = "") -> Dict[str, Any]:
     for r in rows:
         if r.kind == "usage":
             it = items.setdefault(r.item or "other", {"item": r.item or "other", "wallet": r.wallet,
-                                                        "label": DEFAULT_RATES.get(r.item, {}).get("label", r.item or "Other"),
-                                                        "unit": DEFAULT_RATES.get(r.item, {}).get("unit", ""),
+                                                        "label": card.get(r.item, {}).get("label", r.item or "Other"),
+                                                        "unit": card.get(r.item, {}).get("unit", ""),
                                                         "units": 0.0, "credits": 0})
             it["units"] += float(r.quantity or 0)
-            it["credits"] -= int(r.amount)
-            totals["used"] -= int(r.amount)
+            it["credits"] -= C(r.amount)
+            totals["used"] -= C(r.amount)
             day = r.created_at.strftime("%Y-%m-%d") if r.created_at else ""
             days.setdefault(day, {}).setdefault(r.wallet, 0)
-            days[day][r.wallet] -= int(r.amount)
+            days[day][r.wallet] -= C(r.amount)
         elif r.kind == "grant":
-            totals["added"] += int(r.amount)
+            totals["added"] += C(r.amount)
         elif r.kind == "expire":
-            totals["expired"] -= int(r.amount)
+            totals["expired"] -= C(r.amount)
         else:
-            totals["adjusted"] += int(r.amount)
+            totals["adjusted"] += C(r.amount)
     return {
-        "month": month, "wallet": wallet or None, "totals": totals,
-        "items": sorted(({**v, "units": round(v["units"], 2)} for v in items.values()), key=lambda v: -v["credits"]),
-        "days": [{"day": d, "byWallet": w, "credits": sum(w.values())} for d, w in sorted(days.items())],
+        "month": month, "wallet": wallet or None, "totals": {k: C(v) for k, v in totals.items()},
+        "items": sorted(({**v, "units": round(v["units"], 2), "credits": C(v["credits"])} for v in items.values()), key=lambda v: -v["credits"]),
+        "days": [{"day": d, "byWallet": {k: C(x) for k, x in w.items()}, "credits": C(sum(w.values()))} for d, w in sorted(days.items())],
         "entries": [{"id": r.id, "kind": r.kind, "wallet": r.wallet, "item": r.item, "quantity": r.quantity, "amount": r.amount,
                      "note": r.note, "by": r.by, "at": r.created_at.isoformat() if r.created_at else None} for r in rows],
     }
@@ -1166,6 +1239,7 @@ async def people_usage(db, viewer: str, is_admin: bool, days: int = 30, user_id:
     screens caused in its clients (see api/partners.py): the caller has already checked those organisations are its active links."""
     from app.models.models import CreditEntry, Operator
 
+    card = await rates(db)
     since = datetime.utcnow() - timedelta(days=days)
     q = select(CreditEntry).where(CreditEntry.kind == "usage", CreditEntry.created_at >= since)
     if org_ids is not None:
@@ -1185,11 +1259,14 @@ async def people_usage(db, viewer: str, is_admin: bool, days: int = 30, user_id:
     for r in rows:
         uid = r.user_id or ""
         p = per.setdefault(uid, {"userId": uid, "name": label(uid), "used": 0, "lastAt": None, "byWallet": {}})
-        p["used"] -= int(r.amount)
-        p["byWallet"][r.wallet] = p["byWallet"].get(r.wallet, 0) - int(r.amount)
+        p["used"] -= C(r.amount)
+        p["byWallet"][r.wallet] = p["byWallet"].get(r.wallet, 0) - C(r.amount)
         if p["lastAt"] is None:
             p["lastAt"] = r.created_at.isoformat() if r.created_at else None
-    total = sum(p["used"] for p in per.values())
+    for p in per.values():
+        p["used"] = C(p["used"])
+        p["byWallet"] = {k: C(v) for k, v in p["byWallet"].items()}
+    total = C(sum(p["used"] for p in per.values()))
     out: Dict[str, Any] = {"days": days, "orgTotal": total, "wallets": WALLETS}
     me = per.get(viewer, {"userId": viewer, "name": label(viewer), "used": 0, "byWallet": {}})
     mine = ops.get(viewer)
@@ -1209,17 +1286,17 @@ async def people_usage(db, viewer: str, is_admin: bool, days: int = 30, user_id:
         items: Dict[str, Dict[str, Any]] = {}
         day: Dict[str, int] = {}
         for r in mine_rows:
-            it = items.setdefault(r.item or "other", {"item": r.item or "other", "wallet": r.wallet, "label": DEFAULT_RATES.get(r.item, {}).get("label", r.item or "Other"),
-                                                        "unit": DEFAULT_RATES.get(r.item, {}).get("unit", ""), "units": 0.0, "credits": 0})
+            it = items.setdefault(r.item or "other", {"item": r.item or "other", "wallet": r.wallet, "label": card.get(r.item, {}).get("label", r.item or "Other"),
+                                                        "unit": card.get(r.item, {}).get("unit", ""), "units": 0.0, "credits": 0})
             it["units"] += float(r.quantity or 0)
-            it["credits"] -= int(r.amount)
+            it["credits"] -= C(r.amount)
             d = r.created_at.strftime("%Y-%m-%d") if r.created_at else ""
-            day[d] = day.get(d, 0) - int(r.amount)
+            day[d] = day.get(d, 0) - C(r.amount)
         out["detail"] = {"userId": seen_by, "name": label(seen_by),
-                         "items": sorted(({**v, "units": round(v["units"], 2)} for v in items.values()), key=lambda v: -v["credits"]),
-                         "days": [{"day": d, "credits": c} for d, c in sorted(day.items())],
-                         "lines": [{"id": r.id, "item": r.item, "label": DEFAULT_RATES.get(r.item, {}).get("label", r.item or "Other"), "wallet": r.wallet,
-                                    "quantity": r.quantity, "credits": -int(r.amount), "note": r.note,
+                         "items": sorted(({**v, "units": round(v["units"], 2), "credits": C(v["credits"])} for v in items.values()), key=lambda v: -v["credits"]),
+                         "days": [{"day": d, "credits": C(c)} for d, c in sorted(day.items())],
+                         "lines": [{"id": r.id, "item": r.item, "label": card.get(r.item, {}).get("label", r.item or "Other"), "wallet": r.wallet,
+                                    "quantity": r.quantity, "credits": -C(r.amount), "note": r.note,
                                     "at": r.created_at.isoformat() if r.created_at else None} for r in mine_rows[:200]]}
     return out
 

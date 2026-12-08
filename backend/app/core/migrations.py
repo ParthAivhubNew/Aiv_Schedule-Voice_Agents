@@ -1686,3 +1686,15 @@ async def _ai_usage_person_and_cache(conn: AsyncConnection) -> None:
 STEPS += [
     ("2026_12_26_ai_usage_person_and_cache", _ai_usage_person_and_cache),
 ]
+
+
+# -- Credits are kept to hundredths, so a half credit, or 4 numbers at 2 credits per 5, is charged as it is (error 45) ------------------------
+async def _fractional_credits(conn: AsyncConnection) -> None:
+    """Widens the three credit columns from whole numbers to numeric(12,2). Every existing value is kept as it was."""
+    for table, column in (("credit_ledger", "amount"), ("credit_grants", "amount"), ("credit_grants", "remaining")):
+        await conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE numeric(12,2) USING {column}::numeric"))
+
+
+STEPS += [
+    ("2026_12_30_fractional_credits", _fractional_credits),
+]

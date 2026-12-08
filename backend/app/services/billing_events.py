@@ -63,8 +63,8 @@ async def credits_summary(db, wallet: str) -> Dict[str, int]:
     from app.services import credits as K
 
     w = next((x for x in await K.wallets(db) if x["key"] == wallet), None) or {"batches": []}
-    plan = sum(int(b["remaining"]) for b in w.get("batches", []) if b.get("expiresAt"))
-    keep = sum(int(b["remaining"]) for b in w.get("batches", []) if not b.get("expiresAt"))
+    plan = round(sum(float(b["remaining"]) for b in w.get("batches", []) if b.get("expiresAt")), 2)
+    keep = round(sum(float(b["remaining"]) for b in w.get("batches", []) if not b.get("expiresAt")), 2)
     return {"plan": plan, "keep": keep}
 
 

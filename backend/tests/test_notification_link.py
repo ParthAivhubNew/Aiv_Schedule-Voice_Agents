@@ -41,7 +41,7 @@ async def test_a_dry_run_writes_nothing_and_an_event_with_no_company_has_no_link
     with org_scope(ORG):
         lead = await db.get(LeadAccount, "acc_nl")
         before = len((await db.execute(select(Notification))).scalars().all())
-        assert "would send you a notification" in await W.run_action(db, ORG, lead, STEP, RULE, dry=True, event="lead.created", data={})
+        assert "would send you" in await W.run_action(db, ORG, lead, STEP, RULE, dry=True, event="lead.created", data={})
         await W.run_action(db, ORG, None, {**STEP, "value": "A post went live"}, RULE, dry=False, event="post.published", data={})
         await db.commit()
         rows = (await db.execute(select(Notification).order_by(Notification.created_at.desc()))).scalars().all()

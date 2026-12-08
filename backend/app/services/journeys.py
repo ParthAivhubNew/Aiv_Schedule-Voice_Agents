@@ -1475,7 +1475,8 @@ async def schedule(db: AsyncSession, camp: EmailCampaign, steps: List[Dict[str, 
 
 
 async def summary(db: AsyncSession, camp: EmailCampaign, org_id: str, *, full: bool = True) -> Dict[str, Any]:
-    out = {"id": camp.id, "name": camp.name, "goal": camp.goal or "", "status": camp.status, "template_key": camp.template_key or "",
+    short = tidy_name(camp.name) or camp.name  # a typed instruction saved as the name shows as a short title everywhere; the saved name is untouched
+    out = {"id": camp.id, "name": short, "brief": camp.name if short != camp.name else "", "goal": camp.goal or "", "status": camp.status, "template_key": camp.template_key or "",
            "created_at": camp.created_at.isoformat() + "Z" if camp.created_at else None,
            "archived": bool((camp.exit_rules or {}).get("archived"))}  # a finished journey tidied out of the list
     out["results"] = await results(db, camp)
@@ -1520,11 +1521,7 @@ async def summary(db: AsyncSession, camp: EmailCampaign, org_id: str, *, full: b
 
 async def list_journeys(db: AsyncSession, org_id: str) -> List[Dict[str, Any]]:
     camps = (await db.execute(select(EmailCampaign).order_by(EmailCampaign.created_at.desc()))).scalars().all()
-    out = [await summary(db, c, org_id, full=False) for c in camps]
-    for row in out:  # older campaigns named with a typed instruction show a short title; the saved name is untouched
-        if isinstance(row.get("name"), str):
-            row["name"] = tidy_name(row["name"]) or row["name"]
-    return out
+    return [await summary(db, c, org_id, full=False) for c in camps]
 
 
 # ── Starting, pausing, stopping ─────────────────────────────────────────────
@@ -1643,7 +1640,10 @@ async def update_settings(db: AsyncSession, camp: EmailCampaign, s: Dict[str, An
     from app.models.models import EmailMailbox
 
     if "name" in s and str(s["name"]).strip():
-        camp.name = str(s["name"]).strip()[:120]
+        new_name = str(s["name"]).strip()[:120]
+        if new_name != camp.name and not (camp.goal or "").strip() and tidy_name(camp.name) != camp.name and "goal" not in s:
+            camp.goal = camp.name[:600]  # renaming a campaign named by its typed instruction: the instruction is kept as its Brief
+        camp.name = new_name
     if "goal" in s:
         camp.goal = str(s["goal"] or "").strip()[:600]
     start, end = s.get("sending_window_start", camp.sending_window_start), s.get("sending_window_end", camp.sending_window_end)

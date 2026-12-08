@@ -48,6 +48,7 @@ async def _list(db, org, name="Leeds cafes", n=3):
         ids = [f"acc_{org}_{i}" for i in range(n)]
         for i in ids:
             db.add(LeadAccount(id=i, name=f"Cafe {i}"))
+        await credit.add_credits(db, "leadgen", 5000, source="topup", note="Test")  # the daily limit never goes above the balance
         await db.commit()
         await credit._put_doc(db, f"leadlists:{org}", {"lists": [{"id": "lst_1", "name": name, "ids": ids, "owner_id": "someone"}]})
         await db.commit()
@@ -196,6 +197,9 @@ async def test_saving_companies_into_a_list_starts_the_workflow_by_itself(db, ch
     import asyncio
 
     _, token = await make_user(db, "wp7", "Admin", org_id="org_wp7")
+    with org_scope("org_wp7"):
+        await credit.add_credits(db, "leadgen", 5000, source="topup", note="Test")  # the daily limit never goes above the balance
+        await db.commit()
     await _save(db, "org_wp7", PIPELINE)
     async with _client(token) as c:
         r = await c.post("/api/leads/accounts", json={"accounts": [{"name": "Brew House Ltd"}, {"name": "Corner Cafe Ltd"}], "list_name": "Leeds cafes"})

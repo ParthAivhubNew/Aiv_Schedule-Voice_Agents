@@ -69,10 +69,10 @@ REGISTER_TEXT: Dict[str, Dict[str, Any]] = {
                    "provides": ["company", "sole", "address", "phone"], "logo": "nhs"},
 }
 
-# How often each register publishes a new copy, in days, plus a margin: a register whose last full load is older than this shows as
-# "Out of date". Registers not listed use STALE_DEFAULT_DAYS.
-STALE_AFTER_DAYS = {"ds_companies_house": 45, "ds_charity_commission": 45, "ds_food_hygiene": 45, "ds_cqc": 45, "ds_gender_pay_gap": 400,
-                   "ds_ico": 45, "ds_oscr": 45, "ds_nhs_ods": 45}
+# How long after its last full load a register counts as late, in days (its refresh schedule plus a margin; data_sources.REFRESH_EVERY_DAYS).
+# A late register shows the date it was loaded, never "Out of date"; the owner portal gets the `late` flag. Others use STALE_DEFAULT_DAYS.
+STALE_AFTER_DAYS = {"ds_companies_house": 45, "ds_charity_commission": 33, "ds_food_hygiene": 10, "ds_cqc": 45, "ds_gender_pay_gap": 400,
+                   "ds_ico": 10, "ds_oscr": 45, "ds_nhs_ods": 45}
 STALE_DEFAULT_DAYS = 60
 # A stored platform balance this old or newer counts when deciding "Out of credit" (platform_balances polls every few hours).
 BALANCE_FRESH = timedelta(days=3)
@@ -271,6 +271,7 @@ async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: 
         done = [r[4] for r in mine if r[1] == "done" and r[4]]
         synced = max([d for d in [ds.last_synced_at, *done] if d], default=None)
         latest = mine[0] if mine else None
+        late = False  # past its refresh schedule: shown to everyone as the load date, flagged to the owner portal
         failed = (ds.run_state in ("error", "stuck")) or (latest is not None and latest[1] in ("error", "stuck") and ds.run_state != "paused")
         if ds.status == "disabled":
             status, why = "off", "Switched off by Aivhub. Its records already loaded stay searchable."
@@ -280,21 +281,24 @@ async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: 
                 status, why = "paused", "Its company records are searchable. Updates of directors and owners are paused."
             else:
                 status, why = "paused", "Its records are searchable. New updates are paused."
+            if synced:  # a register that was loaded shows when, not that a refresh is waiting (the owner portal still sees the run state)
+                status, late, why = "connected", True, f"Its records are searchable, as loaded on {_when(synced)}."
         elif failed:
             status, why = "error", "Its records are searchable. The last update didn't finish, so recent changes may be missing."
         elif not synced and not records.get(ds.id):
             status, why = "not_connected", "Not loaded yet. Aivhub loads it; its records show here once they're in."
         elif synced and datetime.utcnow() - synced > timedelta(days=STALE_AFTER_DAYS.get(ds.id, STALE_DEFAULT_DAYS)):
-            status, why = "stale", (f"Its records are searchable, but they were last updated on {_when(synced)}. "
-                                    "The register has published newer data since.")
+            status, late, why = "connected", True, f"Its records are searchable, as loaded on {_when(synced)}."
         else:
             status, why = "connected", "Its records are searchable."
         info = REGISTER_TEXT.get(ds.id, {})
         provides = info.get("provides") or sorted({_FIELD_KIND[f] for f in (ds.provides_fields or []) if f in _FIELD_KIND})
+        shown = {"statusLabel": f"Updated {_when(synced)}"} if status == "connected" and synced else {}
         e = _entry(ds.id, ds.name, "registers", status, info.get("desc") or f"Records from {ds.name}.", statusText=why, provides=provides,
                    logo=info.get("logo") or "register", records=records.get(ds.id), leads=leads.get(ds.id, 0),
-                   lastSyncedAt=_iso(synced))
+                   lastSyncedAt=_iso(synced), **shown)
         if staff:
+            e["late"] = late
             e["lastError"] = (latest[2] if latest is not None and latest[1] in ("error", "stuck") else "") or ds.last_error or ""
             e["runState"] = ds.run_state
         out.append(e)

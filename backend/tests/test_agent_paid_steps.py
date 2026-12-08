@@ -40,6 +40,7 @@ async def _list(db, org, owner_id, name="Leeds cafes", n=3):
         ids = [f"acc_{org}_{i}" for i in range(n)]
         for i in ids:
             db.add(LeadAccount(id=i, name=f"Cafe {i}"))
+        await credit.add_credits(db, "leadgen", 5000, source="topup", note="Test")  # the limit never goes above the balance
         await db.commit()
         await credit._put_doc(db, f"leadlists:{org}", {"lists": [{"id": "lst_1", "name": name, "ids": ids, "owner_id": owner_id}]})
         await db.commit()
@@ -166,18 +167,26 @@ async def test_the_job_refusing_to_start_hands_the_count_back(db, fakes, check_j
 async def test_the_daily_limit_is_per_organisation_and_only_an_admin_changes_it(db, fakes):
     _, admin = await make_user(db, "pd8a", "Admin", org_id="org_pd8")
     _, member = await make_user(db, "pd8b", "Membership advisor", org_id="org_pd8")
+    with org_scope("org_pd8"):
+        await credit.add_credits(db, "leadgen", 5000, source="topup", note="Test")
+        await db.commit()
     async with _client(admin) as a, _client(member) as m:
         assert (await a.get("/api/agent/limit")).json()["cap"] == automation_cap.DEFAULT_CAP
         assert (await m.put("/api/agent/limit", json={"cap": 5})).status_code == 403
         assert (await a.put("/api/agent/limit", json={"cap": 500})).json()["cap"] == 500
         assert (await a.put("/api/agent/limit", json={"cap": -1})).status_code == 400
     _, other = await make_user(db, "pd8c", "Admin", org_id="org_pd8_other")
+    with org_scope("org_pd8_other"):
+        await credit.add_credits(db, "leadgen", 5000, source="topup", note="Test")
+        await db.commit()
     async with _client(other) as o:
         assert (await o.get("/api/agent/limit")).json()["cap"] == automation_cap.DEFAULT_CAP  # another organisation is untouched
 
 
 async def test_the_cap_refuses_to_go_over_and_a_new_day_starts_at_zero(db, monkeypatch):
     with org_scope("org_pd9"):
+        await credit.add_credits(db, "leadgen", 5000, source="topup", note="Test")
+        await db.commit()
         await automation_cap.set_cap(db, 100)
         assert (await automation_cap.take(db, 70))["used"] == 70
         assert await automation_cap.take(db, 31) is None  # 70 + 31 is over 100: nothing counted
@@ -185,3 +194,23 @@ async def test_the_cap_refuses_to_go_over_and_a_new_day_starts_at_zero(db, monke
         assert (await automation_cap.take(db, 30))["left"] == 0
         monkeypatch.setattr(automation_cap, "today", lambda: "2999-01-01")
         assert (await automation_cap.status(db))["used"] == 0
+
+
+async def test_the_default_limit_is_the_plan_allowance_over_working_days_and_never_above_the_balance(db):
+    from app.services import credits as K
+
+    with org_scope("org_cap_plan"):
+        await K.add_credits(db, "leadgen", 550, source="plan", note="Plan")
+        await db.commit()
+        assert (await automation_cap.status(db))["cap"] == 25  # 550 a month over 22 working days
+        await automation_cap.set_cap(db, 5000)
+        assert (await automation_cap.status(db))["cap"] == 550  # an admin's number still stops at the balance
+
+
+async def test_with_no_plan_the_default_is_held_down_to_the_balance(db):
+    from app.services import credits as K
+
+    with org_scope("org_cap_topup"):
+        await K.add_credits(db, "leadgen", 409, source="topup", note="Top-up")
+        await db.commit()
+        assert (await automation_cap.status(db))["cap"] == 409  # no plan to divide: the old 1,000 default, held down to the 409 left

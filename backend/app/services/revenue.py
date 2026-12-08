@@ -135,10 +135,10 @@ async def report(db, month: str, include_aivhub: bool = False) -> Dict[str, Any]
         row = items.setdefault(item, {"units": 0.0, "credits": 0, "cost": 0.0})
         unit = costs["costs"].get(item, 0.0)
         row["units"] += float(qty or 0)
-        row["credits"] += int(credits or 0)
+        row["credits"] += round(float(credits or 0), 2)
         row["cost"] += float(qty or 0) * unit
         c = client(org_id)
-        c["credits"] += int(credits or 0)
+        c["credits"] += round(float(credits or 0), 2)
         c["cost"] += float(qty or 0) * unit
 
     # Subscriptions and the monthly value of live plans.

@@ -124,8 +124,9 @@ async def me(request: Request):
 
 
 # ── Overview ────────────────────────────────────────────────────────────────
-async def _count(db, sql: str, **params) -> int:
-    return int((await db.execute(text(sql), params)).scalar() or 0)
+async def _count(db, sql: str, **params):
+    value = (await db.execute(text(sql), params)).scalar() or 0
+    return int(value) if value == int(value) else round(float(value), 2)
 
 
 @router.get("/dashboard")

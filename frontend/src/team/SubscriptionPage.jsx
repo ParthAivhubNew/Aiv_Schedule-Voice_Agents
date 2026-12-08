@@ -6,6 +6,7 @@ import { api } from "../api/apiClient";
 import { BILLING_CHANGED, takeBillingParam } from "../hub/BillingReturnBanner";
 import { goExternal } from "../utils/goExternal";
 import { useBrand } from "../brand/BrandContext";
+import { priceWord } from "../app/usePrice";
 import { btn, day, fmt, heading, money, MonthlyUsage, WalletCard, WALLET_COLOUR } from "./CreditsTab";
 
 const card = { border: `1px solid ${C.border}`, borderRadius: 14, padding: "14px 16px", background: "#fff" };
@@ -178,7 +179,7 @@ export function SubscriptionPage({ wallet, back }) {
 
       {rates.length > 0 && (
         <div style={{ fontSize: 12, color: C.slate, marginTop: 8 }}>
-          Credits are used like this: {rates.map((r) => `${r.label} = ${fmt(r.credits)} ${r.credits === 1 ? "credit" : "credits"}${r.charged ? "" : " (not charged yet)"}`).join(" · ")}.
+          Credits are used like this: {rates.map((r) => `${r.label} = ${priceWord(r)}${r.charged ? "" : " (not charged yet)"}`).join(" · ")}.
           {perMinute > 1 && w && w.balance > 0 && ` You have ${callTime(w.balance)} left.`}
         </div>
       )}

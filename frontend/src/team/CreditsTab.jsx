@@ -54,6 +54,13 @@ export function WalletCard({ w }) {
         style={{ fontSize: 11.5, marginTop: 2, color: soon ? "#B45309" : C.slate, fontWeight: soon ? 700 : 400 }}>
         {expiryText}
       </div>
+      {w.ledger ? (
+        <div title="Everything on this wallet since it began. Added, minus used, minus expired, plus adjustments, is what is left."
+          style={{ fontSize: 11.5, marginTop: 6, color: w.ledger.ok ? C.slate : C.red }}>
+          All time: {fmt(w.ledger.added)} added · {fmt(w.ledger.used)} used{w.ledger.expired ? ` · ${fmt(w.ledger.expired)} expired` : ""}{w.ledger.adjusted ? ` · ${fmt(w.ledger.adjusted)} adjusted` : ""} · {fmt(w.ledger.ledger_net)} left
+          {w.ledger.ok ? "" : ` · ${fmt(w.ledger.difference)} unexplained`}
+        </div>
+      ) : null}
     </div>
   );
 }

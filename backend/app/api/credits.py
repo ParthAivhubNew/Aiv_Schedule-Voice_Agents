@@ -22,11 +22,17 @@ def _admin(request: Request) -> Dict[str, Any]:
     return ctx
 
 
+async def _with_ledger(db: AsyncSession, wallets: list) -> list:
+    """Each wallet with its whole ledger added up (added, used, expired, adjusted, left), so the page's figures can be checked against each other."""
+    by = {r["wallet"]: r for r in await K.reconcile(db)}
+    return [{**w, "ledger": by.get(w["key"])} for w in wallets]
+
+
 async def _summary(db: AsyncSession) -> Dict[str, Any]:
     s = await K.org_settings(db)
     return {
         "balance": await K.balance(db),
-        "wallets": await K.wallets(db),
+        "wallets": await _with_ledger(db, await K.wallets(db)),
         "enforce": s["enforce"],
         "rates": await K.rates(db),
         "usage30d": await K.usage_by_item(db, 30),
@@ -69,7 +75,8 @@ async def _glance(db: AsyncSession, key: str):
     prices = {k: {"label": v["label"], "unit": v["unit"], "credits": v["credits"]}
               for k, v in (await K.rates(db)).items() if v.get("wallet") == key and v.get("charged")}
     return {"balance": wallet["balance"], "held": wallet["held"], "low": wallet["low"], "empty": wallet["empty"],
-            "used_today": -int(today), "used_30d": -int(month), "rates": prices}
+            "used_today": -K.C(today), "used_30d": -K.C(month), "rates": prices,
+            "ledger": [r for r in await K.reconcile(db, key)][0]}
 
 
 @router.get("")

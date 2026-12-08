@@ -27,3 +27,14 @@ async def test_a_different_note_is_a_different_entry(db):
         await c.post("/api/territory/business/b2/activities", json={"kind": "note", "note": "Second", "client_id": "n2-aaaaaaaa"})
     with org_scope(ORG):
         assert len((await db.execute(select(BusinessActivity).where(BusinessActivity.kind == "note"))).scalars().all()) == 2
+
+
+async def test_letters_tapped_at_the_same_moment_are_saved_once(db):
+    import asyncio
+
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        rs = await asyncio.gather(*[c.post("/api/territory/business/b2/activities", json={"kind": "letter", "client_id": f"par-{i}-aaaaaaaa"}) for i in range(4)])
+    assert all(r.status_code == 200 for r in rs)
+    with org_scope(ORG):
+        assert len((await db.execute(select(BusinessActivity).where(BusinessActivity.kind == "letter"))).scalars().all()) == 1

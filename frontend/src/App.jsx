@@ -3,7 +3,7 @@ import HumanCallHost from "./hub/HumanCallHost";
 import { SupportWidgetBridge } from "./hub/SupportWidgetBridge";
 import { HelpPage } from "./help/HelpPage";
 import { PricingPage } from "./pricing/PricingPage";
-import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api/apiClient";
 import { AUTH_LOST_EVENT, authStorage, hasSession, PASSWORD_CHANGE_EVENT, restoreSession } from "./api/authStore";
 import { WebSocketClient } from "./api/wsClient";
@@ -29,7 +29,7 @@ import { OrgSettingsProvider } from "./org/orgSettings";
 import { CalcomAdminModal } from "./plugins/calendar/CalcomAdminModal";
 import { CommonAiConfigModal } from "./settings/CommonAiConfigModal";
 import { InstallPrompt } from "./components/InstallPrompt";
-import { navigateHash, onRouteChange, replaceHash, routeHash } from "./utils/route";
+import { ROUTE_EVENT, navigateHash, onRouteChange, replaceHash, routeHash } from "./utils/route";
 import { isDomMoveError } from "./utils/domGuard";
 import { isRegionalManagerOnly } from "./plugins/leadgen/team/teamLogic";
 
@@ -277,6 +277,8 @@ export default function App() {
   return <MainApp key={session.key} onSignedOut={signOut} />;
 }
 
+const WORKFLOWS_PATH = "/workflows";
+
 function MainApp({ onSignedOut }) {
   const [operator, setOperator] = useState(() => savedOperator());
 
@@ -286,18 +288,41 @@ function MainApp({ onSignedOut }) {
   // Workflows need a live plan or credits in at least one app; with none the page does not open (the server refuses it too).
   const [workflowsCtx, setWorkflowsCtx] = useState(null);
   const [workflowsLocked, setWorkflowsLocked] = useState(false);
+  // Workflows has its own address, /workflows, while it is open, so a refresh or a shared link lands on it. Closing puts the address back
+  // to the screen underneath. The address is changed without telling the plugins, so none of them reacts to a path that is not theirs.
+  const workflowsBack = useRef("/");
+  const closeWorkflows = useCallback(() => {
+    setWorkflowsCtx(null);
+    if (window.location.pathname.replace(/\/+$/, "") === WORKFLOWS_PATH) {
+      window.history.replaceState(null, "", workflowsBack.current);
+      window.dispatchEvent(new Event(ROUTE_EVENT));
+    }
+  }, []);
   useEffect(() => {
+    const onWorkflowsPath = () => window.location.pathname.replace(/\/+$/, "") === WORKFLOWS_PATH;
+    const show = (detail) => {
+      if (!onWorkflowsPath()) {
+        workflowsBack.current = `${window.location.pathname}${window.location.search}` || "/";
+        window.history.pushState(null, "", WORKFLOWS_PATH);
+      }
+      setWorkflowsCtx(detail);
+    };
     const tryOpen = (detail) => {
       api.getBillingAccess().then((res) => {
         const covered = Object.values(res?.has_active_plan || {});
-        if (covered.length && !covered.some(Boolean)) setWorkflowsLocked(true);
-        else setWorkflowsCtx(detail);
-      }).catch(() => setWorkflowsCtx(detail));  // a failed check is not "no plan"; the server still refuses without one
+        if (covered.length && !covered.some(Boolean)) {
+          setWorkflowsLocked(true);
+          if (onWorkflowsPath()) window.history.replaceState(null, "", workflowsBack.current);
+        } else show(detail);
+      }).catch(() => show(detail));  // a failed check is not "no plan"; the server still refuses without one
     };
     const open = (e) => tryOpen(e.detail || {});
+    // Back and Forward: leaving /workflows closes the page; coming back to it opens it again.
+    const onPop = () => { if (onWorkflowsPath()) tryOpen({}); else setWorkflowsCtx(null); };
     window.addEventListener(OPEN_WORKFLOWS, open);
-    if (window.location.pathname === "/workflows") { window.history.replaceState(null, "", "/"); tryOpen({}); }
-    return () => window.removeEventListener(OPEN_WORKFLOWS, open);
+    window.addEventListener("popstate", onPop);
+    if (onWorkflowsPath()) tryOpen({});
+    return () => { window.removeEventListener(OPEN_WORKFLOWS, open); window.removeEventListener("popstate", onPop); };
   }, []);
   // Only Outreach's own organisation manages AI and carrier keys; clients never see those screens.
   const platformOrg = Boolean(operator && operator.is_platform_org);
@@ -621,7 +646,7 @@ function MainApp({ onSignedOut }) {
         }
       } else {
         localStorage.removeItem("aivhub_active_plugin");
-        if (routeHash() && routeHash() !== "#/" && routeHash() !== "#") {
+        if (routeHash() && routeHash() !== "#/" && routeHash() !== "#" && routeHash() !== `#${WORKFLOWS_PATH}`) {
           replaceHash("");
         }
       }
@@ -631,6 +656,7 @@ function MainApp({ onSignedOut }) {
   // Handle browser back and forward buttons
   useEffect(() => {
     const onHashChange = () => {
+      if (routeHash() === `#${WORKFLOWS_PATH}`) return; // the Workflows page sits over whatever is open; it does not switch app
       const route = parseRoute();
       if (route.plugin !== plugin) {
         setPlugin(route.plugin);
@@ -920,7 +946,7 @@ function MainApp({ onSignedOut }) {
       <ListHandoffPrompt plugin={plugin} />
       <DuplicatesNotice />
       <AgentWidget />
-      {workflowsCtx ? <WorkflowsPage context={workflowsCtx} canEdit={Boolean(operator?.is_admin || (operator?.permissions || {}).company === "full")} onClose={() => setWorkflowsCtx(null)} /> : null}
+      {workflowsCtx ? <WorkflowsPage context={workflowsCtx} canEdit={Boolean(operator?.is_admin || (operator?.permissions || {}).company === "full")} onClose={closeWorkflows} /> : null}
       {workflowsLocked ? (
         <div role="dialog" aria-modal="true" aria-label="Workflows need a plan" onClick={() => setWorkflowsLocked(false)}
           style={{ position: "fixed", inset: 0, zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16, background: "rgba(15,23,42,0.45)" }}>

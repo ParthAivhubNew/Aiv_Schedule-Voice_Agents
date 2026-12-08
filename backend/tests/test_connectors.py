@@ -442,7 +442,10 @@ async def test_credits_are_counted_by_where_the_companies_came_from(db, client):
 
 
 # -- statuses that tell the truth (2026-11-27) ------------------------------------------------------------------------------------
-async def test_an_old_load_is_out_of_date_and_a_paused_people_job_says_so(db, client, keys):
+from app.services.connector_catalog import _when  # noqa: E402
+
+
+async def test_an_old_load_shows_its_date_and_a_paused_people_job_says_so(db, client, keys):
     await _registers_and_records(db)
     now = datetime.utcnow()
     from app.models.models import DataSource
@@ -456,7 +459,7 @@ async def test_an_old_load_is_out_of_date_and_a_paused_people_job_says_so(db, cl
     await db.commit()
     by = {c["id"]: c for c in (await client.get("/api/leadgen/connectors")).json()["connectors"]}
     cc = by["ds_charity_commission"]
-    assert cc["status"] == "stale" and cc["statusLabel"] == "Out of date" and "last updated on" in cc["statusText"]
+    assert cc["status"] == "connected" and cc["statusLabel"] == f"Updated {_when(now - timedelta(days=50))}" and "as loaded on" in cc["statusText"]  # a late register shows its date, never "Out of date"
     assert by["ds_food_hygiene"]["status"] == "connected"  # loaded 3 days ago
     assert by["ds_companies_house"]["status"] == "paused" and "directors" in by["ds_companies_house"]["statusText"]
 

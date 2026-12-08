@@ -18,14 +18,16 @@ import { openPhone } from "../../utils/humanCall";
 import { CampaignsPage } from "./CampaignsPage";
 import { ArrowDown, ArrowUp, Bot, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileText, Info, Lock, Mail, MoreHorizontal, Pause, PenLine, Phone, Play, Plus, Share2, SlidersHorizontal, Sparkles, Trash2, Users, X } from "lucide-react";
 import {
-  CALL_OUTCOMES, FINISH_WORDS, PERSON_WORDS, STAGES, STEP_TYPES, WEEKDAYS, addedText, blankStep, blockers, headline, moveStep, opensNote, rateText, resultsBar, sortTasks, stepLine, taskGroups,
-  SOURCE_EXAMPLES, placeAfterGreeting, sourceState, sourceTagEnd, stepTable, stepsForSave, typeOf, waitText, withSourceLine,
+  CALL_OUTCOMES, FINISH_WORDS, PERSON_WORDS, STAGES, STEP_TYPES, WEEKDAYS, addedText, blankStep, blockers, dayLabels, headline, moveStep, opensNote, rateText, resultsBar, sortTasks, stepLine, taskGroups,
+  SOURCE_EXAMPLES, routeIssues, placeAfterGreeting, sourceState, sourceTagEnd, stepTable, stepsForSave, typeOf, waitText, withSourceLine,
 } from "./journeyLogic";
 
 const btn = (primary, disabled) => ({ ...baseBtn(primary, disabled), ...(primary ? { background: "var(--ui-accent)" } : {}), minHeight: 36 });
 const small = { fontSize: 12, color: C.slate };
 const row = { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" };
-const TONES = { red: { bg: C.dangerBg, ink: C.dangerInk }, amber: { bg: C.warningBg, ink: C.warningInk }, green: { bg: C.successBg, ink: C.successInk } };
+// Must fix is orange on this page (it blocks Start); should fix is amber (it never blocks).
+const ORANGE = { bg: "#FFF7ED", line: "#FDBA74", ink: "#9A3412", solid: "#C2410C" };
+const TONES = { red: { bg: ORANGE.bg, ink: ORANGE.ink }, amber: { bg: C.warningBg, ink: C.warningInk }, green: { bg: C.successBg, ink: C.successInk } };
 const label = { display: "grid", gap: 4, fontSize: 12, fontWeight: 600, color: C.slate };
 const ICONS = { email: Mail, call: Phone, manual_email: PenLine, call_task: Phone, task: CheckSquare, social_task: Share2, linkedin_task: Users, letter_task: FileText };
 const ACCENT = { email: [C.cobalt, C.cobaltSoft], manual_email: [C.cobalt, C.cobaltSoft], call: [C.teal, C.tealSoft], call_task: [C.teal, C.tealSoft], social_task: [C.amber, C.amberSoft], task: [C.slate, C.paperSoft], linkedin_task: [C.slate, C.paperSoft], letter_task: [C.slate, C.paperSoft] };
@@ -236,7 +238,28 @@ function SourcePanel({ body, onAuto, onExample, open, setOpen, boxRef }) {
   );
 }
 
-function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove, callOk }) {
+// One setup check, shown where the problem is. Must fix (orange) blocks Start; should fix (amber) never does and can be set aside.
+function IssueRow({ p, onFix, onSkip, busy, id }) {
+  if (p.level === "info") return <div id={id} style={{ ...small, color: C.successInk }}>{p.text}</div>;
+  const must = p.level === "must";
+  const tone = must ? { bg: ORANGE.bg, line: ORANGE.line, ink: ORANGE.ink } : { bg: C.warningBg, line: "#FDE68A", ink: C.warningInk };
+  return (
+    <div id={id} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between", fontSize: 13.5, lineHeight: 1.5, color: tone.ink, background: tone.bg, border: `1px solid ${tone.line}`, borderRadius: 10, padding: "8px 12px" }}>
+      <span style={{ flex: "1 1 240px" }}><strong>{must ? "Must fix: " : "Should fix: "}</strong>{p.text}{must ? "" : " You can still start."}</span>
+      <span style={{ display: "flex", gap: 6 }}>
+        {onFix ? <button type="button" onClick={onFix} style={must ? { background: ORANGE.solid, color: "#fff", border: 0, borderRadius: 8, padding: "6px 12px", fontSize: 13, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" } : { ...btn(false), minHeight: 0, padding: "5px 10px", fontSize: 12.5, borderColor: "#FCD34D", color: tone.ink }}>{must ? "Fix" : "How to fix"}</button> : null}
+        {p.skip && onSkip ? <button type="button" disabled={busy} title="Hide this heads-up for good. It does not stop the email campaign" onClick={onSkip} style={{ background: "transparent", border: 0, fontSize: 12.5, cursor: "pointer", color: tone.ink, whiteSpace: "nowrap" }}>Not now</button> : null}
+      </span>
+    </div>
+  );
+}
+
+const CHIP_WORDS = { people: "Add people", quick_choice: "Choose who to email", step1: "Step 1: add where you found them", steps: "Add a step", mailboxes: "Connect a mailbox", credits: "Add credits", business: "Add business details", voice: "Add Voice", settings: "Check the rules" };
+const issueLabel = (p) => CHIP_WORDS[p.fix] || (p.text.length > 48 ? `${p.text.slice(0, 46)}…` : p.text);
+
+const Num = ({ n }) => <span aria-hidden="true" style={{ width: 26, height: 26, borderRadius: 13, background: C.cobaltSoft, color: C.cobalt, fontSize: 13, fontWeight: 700, display: "grid", placeItems: "center", flexShrink: 0 }}>{n}</span>;
+
+function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove, callOk, day, last, issues = [], fixes = {}, onSkip, busy }) {
   const Icon = ICONS[step.channel] || Mail;
   const [fg, bg] = ACCENT[step.channel] || ACCENT.task;
   const set = (k) => (e) => onChange({ ...step, [k]: e.target.value });
@@ -271,14 +294,26 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
     putAfterGreeting("{{source_line}}");
   };
   return (
-    <li style={{ border: `1px solid ${open ? C.cobalt : C.borderLight}`, borderRadius: 12, background: C.surface, overflow: "hidden" }}>
+    <li style={{ display: "grid", gridTemplateColumns: "56px 30px minmax(0, 1fr)", gap: 10 }}>
+      <span style={{ ...small, fontWeight: 600, textAlign: "right", paddingTop: 16 }}>{day}</span>
+      <span aria-hidden="true" style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+        <span style={{ width: 30, height: 30, borderRadius: 15, marginTop: 8, display: "grid", placeItems: "center", background: bg, color: fg }}><Icon size={14} /></span>
+        <span style={{ flex: 1, width: 2, marginTop: 4, background: last ? "transparent" : C.borderLight }} />
+      </span>
+      <div style={{ border: `1px solid ${issues.some((x) => x.level === "must") ? ORANGE.line : open ? C.cobalt : C.borderLight}`, borderRadius: 12, background: C.surface, overflow: "hidden", marginBottom: last ? 0 : 12, minWidth: 0 }}>
       <button type="button" onClick={onOpen} aria-expanded={open} style={{ all: "unset", boxSizing: "border-box", width: "100%", cursor: "pointer", display: "flex", gap: 10, alignItems: "center", padding: "10px 12px" }}>
-        <span aria-hidden="true" style={{ width: 30, height: 30, borderRadius: 15, flexShrink: 0, display: "grid", placeItems: "center", background: bg, color: fg }}><Icon size={14} /></span>
         <span style={{ minWidth: 0, flex: 1 }}>
-          <span style={{ display: "block", fontSize: 13.5, fontWeight: 600, overflowWrap: "anywhere" }}>{index + 1}. {stepLine(step)}</span>
+          <span style={{ display: "block", fontSize: 14, fontWeight: 600, overflowWrap: "anywhere" }}>{stepLine(step)}</span>
           <span style={small}>{waitText(step, index)}{isCall && step.condition === "no_reply" ? ", if no reply" : isCall && step.condition === "opened_no_reply" ? ", if opened but no reply" : ""} · {typeOf(step.channel).label}</span>
         </span>
+        {issues.some((x) => x.level === "must") ? <span style={{ fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 99, background: ORANGE.bg, color: ORANGE.ink, whiteSpace: "nowrap" }}>{issues.filter((x) => x.level === "must").length} to fix</span>
+          : <span style={{ fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 99, background: C.successBg, color: C.successInk, whiteSpace: "nowrap" }}>Ready</span>}
       </button>
+      {issues.length ? (
+        <div style={{ display: "grid", gap: 6, margin: "0 12px 10px" }}>
+          {issues.map((p) => <IssueRow key={p.id} p={p} id={`issue-${p.id}`} onFix={p.fix && fixes[p.fix] ? fixes[p.fix] : null} onSkip={p.skip && onSkip ? () => onSkip(p) : null} busy={busy} />)}
+        </div>
+      ) : null}
       {open ? (
         <div style={{ display: "grid", gap: 10, padding: "4px 12px 12px", borderTop: `1px solid ${C.borderLight}` }}>
           {index > 0 ? (
@@ -360,6 +395,7 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
           </div>
         </div>
       ) : null}
+      </div>
     </li>
   );
 }
@@ -688,6 +724,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
 
   if (!j) return err ? <Note error>{err}</Note> : <Loader fill label="Opening the campaign" />;
   const red = blockers(j.preflight);
+  const route = routeIssues(j.preflight, j.audience?.text ? `${j.audience.text}.` : ""); // the who-gets-what line is already in its own card
   const live = j.status === "running";
   const edit = (next) => { setSteps(next); setDirty(true); };
   // Fix for "Step 1 does not say where you found them": puts {{source_line}} after the greeting, opens the step to show it. Each person's email
@@ -706,6 +743,8 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
         card?.querySelector("select")?.focus({ preventScroll: true });
       }, 80);
     }, step1: addSourceLine, settings: () => setRules(true), mailboxes: () => onGo("mailboxes"), business: () => onGo("business"), credits: () => onGo("subscription"), voice: () => openPlans("voice"), steps: () => setAddMenu(true), quick_choice: () => document.getElementById(`aud-${j.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }) };
+  const days = dayLabels(steps);
+  const skipHeadsUp = (p) => task(() => api.emailSkipWarning(p.skip.mailbox_id, p.skip.kind), "Skipped. It won't show again.");
   const people = j.people || [];
   const shown = showAll ? people : people.slice(0, 5);
   const mailList = parseLeads(paste);
@@ -725,11 +764,12 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
                 style={{ all: "unset", cursor: "pointer", fontSize: 18, fontWeight: 700, overflowWrap: "anywhere" }}>{j.name}</button>
               <Pill tone={statusOf(j).tone}>{statusOf(j).word}</Pill>
             </div>
-            <div style={small}>{headline(j.results, j.tasks_open, j.status)}{j.goal ? ` · ${j.goal}` : ""}</div>
+            <div style={small}>{headline(j.results, j.tasks_open, j.status)}</div>
+            {(j.brief || j.goal) ? <div style={{ ...small, overflowWrap: "anywhere" }}><strong style={{ fontWeight: 700 }}>Brief:</strong> {j.brief || j.goal}</div> : null}
           </div>
           <div style={row}>
             {live ? <button type="button" style={btn(false)} title="Stop sending for now. Nobody loses their place, and you can resume later" onClick={() => run(() => api.journeyStatus(j.id, "paused"), "Paused. Nobody loses their place.")}><Pause size={14} /> Pause</button>
-              : <button type="button" style={btn(true, red.length > 0)} disabled={red.length > 0} title={red.length ? red[0].text : "Start it"} onClick={async () => { const n = j.results?.in_progress || 0; if (j.status !== "paused" && n && !(await askConfirm({ title: `Start sending to ${n} ${n === 1 ? "person" : "people"}?`, body: `${j.schedule?.lines?.slice(0, 2).join(" ") || "The first step goes out in the next sending window."}${j.schedule?.finish ? ` The first email to everyone should be out by ${j.schedule.finish}.` : ""} You can pause it at any time.`, confirm: "Start" }))) return; run(() => api.journeyStatus(j.id, "running"), "Running. The first step goes out in the next sending window."); }}><Play size={14} /> {j.status === "paused" ? "Resume" : "Start"}</button>}
+              : <button type="button" style={btn(true, red.length > 0)} disabled={red.length > 0} title={red.length ? red[0].text : "Start it"} onClick={async () => { const n = j.results?.in_progress || 0; if (j.status !== "paused" && n && !(await askConfirm({ title: `Start sending to ${n} ${n === 1 ? "person" : "people"}?`, body: `${j.schedule?.lines?.slice(0, 2).join(" ") || "The first step goes out in the next sending window."}${j.schedule?.finish ? ` The first email to everyone should be out by ${j.schedule.finish}.` : ""} You can pause it at any time.`, confirm: "Start" }))) return; run(() => api.journeyStatus(j.id, "running"), "Running. The first step goes out in the next sending window."); }}><Play size={14} /> {j.status === "paused" ? "Resume" : red.length ? `Start · ${red.length} to fix` : "Start"}</button>}
             <button type="button" style={btn(false)} title="Sending days and hours, daily limits, which mailbox sends, and when to stop" onClick={() => setRules(true)}><SlidersHorizontal size={14} /> Rules</button>
             <button type="button" style={btn(false)} title="Send these emails with your logo, colours and buttons" onClick={() => setLooks(true)}><PenLine size={14} /> Design</button>
             <button type="button" style={btn(false)} title="Ask the AI to explain, improve or change this email campaign" onClick={() => onAskAssistant?.()}><Bot size={14} /> Ask AI</button>
@@ -757,24 +797,23 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
         <Note error={msg.error}>{msg.text}</Note>
       </div>
 
-      {j.status === "draft" ? ( // setup warnings are for drafts only; a running or finished journey shows results
-        <div role="status" style={{ display: "grid", gap: 6 }}>
-          {(j.preflight || []).filter((p) => !(j.audience?.text && p.text === `${j.audience.text}.`)).map((p, i) => ( // the who-gets-what line is already in its own card below
-            <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12.5, lineHeight: 1.5, color: TONES[p.level]?.ink, background: TONES[p.level]?.bg, borderRadius: 8, padding: "7px 11px" }}>
-              <span style={{ flex: "1 1 240px" }}>{p.text}</span>
-              {p.fix && fix[p.fix] ? <button type="button" style={{ ...btn(false), padding: "3px 10px" }} onClick={fix[p.fix]}>Fix</button> : null}
-              {p.skip ? <button type="button" style={{ ...btn(false), padding: "3px 10px" }} disabled={busy} title="Hide this heads-up for good. It does not stop the email campaign" onClick={() => task(() => api.emailSkipWarning(p.skip.mailbox_id, p.skip.kind), "Skipped. It won't show again.")}>Skip</button> : null}
-            </div>
-          ))}
+      {j.status === "draft" ? ( // setup checks are for drafts only; a running or finished journey shows results
+        <div role="status" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", borderRadius: 10, padding: "10px 14px", background: route.must.length ? ORANGE.bg : C.successBg, color: route.must.length ? ORANGE.ink : C.successInk, border: route.must.length ? `1px solid ${ORANGE.line}` : "1px solid transparent" }}>
+          <span style={{ fontSize: 14, fontWeight: 600 }}>{route.must.length ? `${route.must.length} ${route.must.length === 1 ? "thing" : "things"} to fix before you can start:` : "Ready to start."}</span>
+          <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {(route.must.length ? route.must : route.should).map((p) => (
+              <button key={p.id} type="button" onClick={() => document.getElementById(`issue-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                style={{ background: C.surface, border: `1px solid ${p.level === "must" ? ORANGE.line : "#FDE68A"}`, color: p.level === "must" ? ORANGE.ink : C.warningInk, borderRadius: 99, padding: "5px 12px", fontSize: 13, fontWeight: 600, cursor: "pointer", minHeight: 30, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {route.must.length ? issueLabel(p) : `Suggestion: ${issueLabel(p)}`}
+              </button>
+            ))}
+          </span>
         </div>
       ) : (j.results.waiting_on_a_task ? <div style={small}>{j.results.waiting_on_a_task} waiting on a task.</div> : null)}
 
       <ResultsBar results={j.results} finished={j.status === "completed"} onOpen={() => { setDetails(true); setAdvice(null); api.journeySuggestions(j.id).then((r) => setAdvice(r.suggestions)).catch(() => setAdvice([])); }} />
       <PreviewBox journeyId={j.id} people={j.people || []} steps={steps} />
 
-      <div id={`aud-${j.id}`}>
-        <AudienceCard audience={j.audience} busy={busy} onChoose={(lid, body, ok) => task(() => api.leadEligibilityChoose(lid, body), ok)} onDeclared={(msg) => task(async () => {}, msg || "Saved. They can now be emailed.")} />
-      </div>
       <ApprovalQueue items={j.approvals || []} reason={j.approval?.reason} busy={busy}
         onSave={(aid, body) => task(() => api.journeyApprovalEdit(aid, body), "Saved. Approve it and it goes out as it reads now.")}
         onApprove={(aid) => task(() => api.journeyApprove(aid), "Approved. It goes out in the next sending window.")}
@@ -783,62 +822,14 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
       <NeedsYou tasks={j.tasks} choices={j.audience?.quick_choice || 0} replied={j.results.by_status.replied} busy={busy} onMail={() => onGo("mail")}
         onDone={(tid, outcome) => task(() => api.journeyTaskDone(tid, outcome), "Task done.")} onSkip={(tid) => task(() => api.journeyTaskSkip(tid), "Task skipped.")} />
 
-      <div style={{ ...card, display: "grid", gap: 10, padding: 12 }}>
+      <div style={{ display: "grid", gap: 10 }}>
         <div style={{ ...row, justifyContent: "space-between" }}>
-          <strong style={{ fontSize: 14 }} title="What happens, in order: each step is an email, a call or a task, and how long to wait before it. Click a step to change it">Steps</strong>
-          {dirty ? (
-            <div style={row}>
-              <button type="button" style={btn(false)} title="Throw away the changes you haven't saved" onClick={() => { setSteps(j.steps); setDirty(false); notice("Changes undone."); }}>Undo</button>
-              <button type="button" style={btn(true)} title="Keep your changes to the steps" onClick={() => run(async () => { await api.journeySteps(j.id, stepsForSave(steps)); setDirty(false); }, live ? "Saved. People part-way through keep their place." : "Saved.")}>Save changes</button>
-            </div>
-          ) : null}
+          <span style={{ ...row, flexWrap: "nowrap" }}><Num n={1} /><strong style={{ fontSize: 16 }}>Who gets it</strong><span style={small}>{j.results.people} {j.results.people === 1 ? "person" : "people"}</span></span>
         </div>
-        <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 8 }}>
-          {steps.map((s, i) => (
-            <StepRow key={s.key || i} step={s} index={i} count={steps.length} open={openStep === i} callOk={callOk}
-              onOpen={() => setOpenStep(openStep === i ? -1 : i)} onChange={(n) => edit(steps.map((x, k) => (k === i ? n : x)))}
-              onMove={(by) => { edit(moveStep(steps, i, by)); setOpenStep(i + by); }}
-              onRemove={() => { edit(steps.filter((_, k) => k !== i).map((x, k) => (k === 0 ? { ...x, delay_days: 0, delay_hours: 0 } : x))); setOpenStep(-1); }} />
-          ))}
-        </ol>
-        <div ref={addRef} style={{ position: "relative", justifySelf: "start", zIndex: 90 }}>
-          <button type="button" aria-expanded={addMenu} style={btn(false)} title="Add an email, a call or a task to the end of the email campaign" onClick={() => setAddMenu((m) => !m)}><Plus size={14} /> Add a step</button>
-          {addMenu ? (
-            <>
-              <div onClick={() => setAddMenu(false)} style={{ position: "fixed", inset: 0, zIndex: 95 }} />
-              <div className="ui-menu ui-menu--left" role="menu" style={{ zIndex: 100, minWidth: 0, position: "fixed", right: "auto", overflowY: "auto", visibility: menuBox ? "visible" : "hidden", ...menuBox }}>
-                {STEP_TYPES.map((t) => {
-                  const Icon = ICONS[t.channel];
-                  const locked = t.needs === "call_step" && !callOk;
-                  return (
-                    <button key={t.channel} type="button" role="menuitem" className="ui-menu-item" disabled={locked && false}
-                      onClick={() => { setAddMenu(false); if (locked) { openPlans("voice"); return; } const next = [...steps, blankStep(t.channel, steps.length)]; edit(next); setOpenStep(next.length - 1); }}>
-                      <Icon size={14} /> <span style={{ display: "grid", textAlign: "left" }}><span>{t.label}{locked ? " (needs Voice)" : ""}</span><span style={small}>{t.hint}</span></span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          ) : null}
-        </div>
+        {route.people.map((p) => <IssueRow key={p.id} p={p} id={`issue-${p.id}`} onFix={p.fix && fix[p.fix] ? fix[p.fix] : null} />)}
+      <div id={`aud-${j.id}`}>
+        <AudienceCard audience={j.audience} busy={busy} onChoose={(lid, body, ok) => task(() => api.leadEligibilityChoose(lid, body), ok)} onDeclared={(msg) => task(async () => {}, msg || "Saved. They can now be emailed.")} />
       </div>
-
-      {j.schedule?.facts?.length || j.schedule?.lines?.length ? (
-        <div style={{ ...card, display: "grid", gap: 8, padding: 12 }} aria-label="When emails go out">
-          <strong style={{ fontSize: 14 }} title="The sending days, hours and speed set under Rules, and what they mean for this email campaign">When emails go out</strong>
-          {j.schedule.facts?.length ? (
-            <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "minmax(0, 150px) minmax(0, 1fr)", gap: "6px 12px", fontSize: 13, lineHeight: 1.45 }}>
-              {j.schedule.facts.map((f) => (
-                <React.Fragment key={f.label}>
-                  <dt style={{ color: C.slate, fontWeight: 600 }}>{f.label}</dt>
-                  <dd style={{ margin: 0 }}>{f.text}</dd>
-                </React.Fragment>
-              ))}
-            </dl>
-          ) : j.schedule.lines.map((line, i) => <div key={i} style={{ fontSize: 13, lineHeight: 1.45 }}>{line}</div>)}
-          <div style={small}>This is an estimate. Each person's exact next send shows under People once the email campaign is running.</div>
-        </div>
-      ) : null}
       <div id={`ppl-${j.id}`}>
       <Fold label="People" title="People" count={j.results.people} openSignal={peopleSignal} onClose={() => setAdding(false)}
         hint="Everyone in this email campaign, with where they are and what happens next. Open to see them, add more or remove someone."
@@ -886,6 +877,65 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
         {people.length > 5 ? <button type="button" style={{ ...btn(false), justifySelf: "start" }} onClick={() => setShowAll((s) => !s)}>{showAll ? "Show fewer" : `Show all ${people.length}`}</button> : null}
         {!people.length && !adding ? <div style={small}>Nobody yet. Add a list, then start the email campaign.</div> : null}
       </Fold>
+      </div>
+      </div>
+
+      <div style={{ ...card, display: "grid", gap: 10, padding: 12 }}>
+        <div style={{ ...row, justifyContent: "space-between" }}>
+          <span style={{ ...row, flexWrap: "nowrap" }} title="What happens, in order: each step is an email, a call or a task, and how long to wait before it. Click a step to change it"><Num n={2} /><strong style={{ fontSize: 16 }}>What happens, and when</strong></span>
+          {dirty ? (
+            <div style={row}>
+              <button type="button" style={btn(false)} title="Throw away the changes you haven't saved" onClick={() => { setSteps(j.steps); setDirty(false); notice("Changes undone."); }}>Undo</button>
+              <button type="button" style={btn(true)} title="Keep your changes to the steps" onClick={() => run(async () => { await api.journeySteps(j.id, stepsForSave(steps)); setDirty(false); }, live ? "Saved. People part-way through keep their place." : "Saved.")}>Save changes</button>
+            </div>
+          ) : null}
+        </div>
+        {route.steps.map((p) => <IssueRow key={p.id} p={p} id={`issue-${p.id}`} onFix={p.fix && fix[p.fix] ? fix[p.fix] : null} />)}
+        <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 0 }}>
+          {steps.map((s, i) => (
+            <StepRow key={s.key || i} step={s} index={i} count={steps.length} open={openStep === i} callOk={callOk}
+              day={days[i]} last={i === steps.length - 1} issues={i === 0 ? route.step1 : []} fixes={fix} busy={busy} onSkip={skipHeadsUp}
+              onOpen={() => setOpenStep(openStep === i ? -1 : i)} onChange={(n) => edit(steps.map((x, k) => (k === i ? n : x)))}
+              onMove={(by) => { edit(moveStep(steps, i, by)); setOpenStep(i + by); }}
+              onRemove={() => { edit(steps.filter((_, k) => k !== i).map((x, k) => (k === 0 ? { ...x, delay_days: 0, delay_hours: 0 } : x))); setOpenStep(-1); }} />
+          ))}
+        </ol>
+        <div ref={addRef} style={{ position: "relative", justifySelf: "start", zIndex: 90 }}>
+          <button type="button" aria-expanded={addMenu} style={btn(false)} title="Add an email, a call or a task to the end of the email campaign" onClick={() => setAddMenu((m) => !m)}><Plus size={14} /> Add a step</button>
+          {addMenu ? (
+            <>
+              <div onClick={() => setAddMenu(false)} style={{ position: "fixed", inset: 0, zIndex: 95 }} />
+              <div className="ui-menu ui-menu--left" role="menu" style={{ zIndex: 100, minWidth: 0, position: "fixed", right: "auto", overflowY: "auto", visibility: menuBox ? "visible" : "hidden", ...menuBox }}>
+                {STEP_TYPES.map((t) => {
+                  const Icon = ICONS[t.channel];
+                  const locked = t.needs === "call_step" && !callOk;
+                  return (
+                    <button key={t.channel} type="button" role="menuitem" className="ui-menu-item" disabled={locked && false}
+                      onClick={() => { setAddMenu(false); if (locked) { openPlans("voice"); return; } const next = [...steps, blankStep(t.channel, steps.length)]; edit(next); setOpenStep(next.length - 1); }}>
+                      <Icon size={14} /> <span style={{ display: "grid", textAlign: "left" }}><span>{t.label}{locked ? " (needs Voice)" : ""}</span><span style={small}>{t.hint}</span></span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      <div style={{ ...card, display: "grid", gap: 10, padding: 12 }} aria-label="How it sends">
+        <span style={{ ...row, flexWrap: "nowrap" }} title="The sending days, hours and speed set under Rules, and what they mean for this email campaign"><Num n={3} /><strong style={{ fontSize: 16 }}>How it sends</strong></span>
+        {route.sending.map((p) => <IssueRow key={p.id} p={p} id={`issue-${p.id}`} onFix={p.fix && fix[p.fix] ? fix[p.fix] : null} onSkip={p.skip ? () => skipHeadsUp(p) : null} busy={busy} />)}
+          {j.schedule?.facts?.length ? (
+            <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "minmax(0, 150px) minmax(0, 1fr)", gap: "6px 12px", fontSize: 13, lineHeight: 1.45 }}>
+              {j.schedule.facts.map((f) => (
+                <React.Fragment key={f.label}>
+                  <dt style={{ color: C.slate, fontWeight: 600 }}>{f.label}</dt>
+                  <dd style={{ margin: 0 }}>{f.text}</dd>
+                </React.Fragment>
+              ))}
+            </dl>
+          ) : (j.schedule?.lines || []).map((line, i) => <div key={i} style={{ fontSize: 13, lineHeight: 1.45 }}>{line}</div>)}
+        {j.schedule?.facts?.length || j.schedule?.lines?.length ? <div style={small}>This is an estimate. Each person's exact next send shows under People once the email campaign is running.</div> : null}
       </div>
 
       <Drawer open={rules} onClose={() => setRules(false)} title="Rules" sub={j.name} avatar={<span aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 10, background: C.surfaceCool, display: "grid", placeItems: "center", color: C.slate }}><SlidersHorizontal size={18} /></span>}>

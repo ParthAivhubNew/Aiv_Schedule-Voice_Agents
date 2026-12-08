@@ -429,6 +429,25 @@ async def run_org(db: AsyncSession, org_id: str, now: Optional[datetime] = None)
 _platform_checked: Optional[datetime] = None
 
 
+async def _suppress_system_bounces(messages: list, own: str) -> int:
+    """A permanent bounce (5.x.x) of a system email puts that address on the platform-wide do-not-email list; the mailer then
+    stops sending to it. Soft failures ("delivery delayed", 4.x.x) are left alone."""
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+    from app.services.email_dispatcher import suppress
+
+    addrs = {a for m in messages if m.is_bounce and (m.bounce_status or "").startswith("5")
+             for a in m.failed_recipients if a and a.lower() != own.lower()}
+    if not addrs:
+        return 0
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            for a in addrs:
+                await suppress(db, None, a, "hard_bounce", "system_mail")
+            await db.commit()
+    return len(addrs)
+
+
 async def platform_partner(now: Optional[datetime] = None) -> int:
     """Marks warmup mail read, rescues it from spam and answers some of it. Returns replies sent."""
     global _platform_checked
@@ -457,6 +476,7 @@ async def platform_partner(now: Optional[datetime] = None) -> int:
                 return 0
             await _put_doc(db, PLATFORM_STATE_KEY, {"email": saved["email"], "last_uid": newest})
             await db.commit()
+    await _suppress_system_bounces(messages, saved["email"])
     warm = [m for m in messages if m.warmup_id and m.from_addr != saved["email"]]
     await T.rescue_warmup(settings, [m.uid for m in warm])
     replies = 0

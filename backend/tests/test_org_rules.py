@@ -323,3 +323,22 @@ async def test_the_preview_counts_before_and_after_without_saving(db):
         out = await OE.preview(OE.PreviewIn(add_items=["church"]), req(), db)
         assert set(out) == {"all", "before", "after", "leavesOut"}
         assert (await OE.list_rules(req(), db))["rules"] == []
+
+
+@db_only
+async def test_saved_by_shows_the_email_the_person_has_today_not_the_one_on_the_day(db):
+    from app.api import org_exclusions as OE
+    from app.models.models import Operator
+
+    await _org(db, "org_f")
+    with org_scope("org_f"):
+        db.add(Operator(id="op1", org_id="org_f", username="fsbadmin", name="FSB Admin", email="fsbadmin@outreach.com", hashed_password="x"))
+        await db.flush()
+        r = req()
+        r.state.auth["email"] = "fsbadmin@outreach.com"
+        out = await OE.add_rules(OE.AddIn(items=["church"]), r, db)
+        assert out["rules"][0]["createdBy"] == "fsbadmin@outreach.com"
+        (await db.get(Operator, "op1")).email = "fsbadmin@aivhub.com"
+        await db.flush()
+        assert (await OE.list_rules(req(), db))["rules"][0]["createdBy"] == "fsbadmin@aivhub.com"
+        assert (await OE.history(req(), db))["changes"][0]["actor_name"] == "fsbadmin@aivhub.com"

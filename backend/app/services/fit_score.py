@@ -318,6 +318,19 @@ def _area_match(postcode: str, icp: Dict[str, Any]) -> str:
     return ""
 
 
+def max_points(icp: Dict[str, Any], weights: Optional[Dict[str, int]] = None) -> float:
+    """The points a company could earn under this ICP: the denominator fit() divides by, so a raw point count can be shown on the 0-100 scale."""
+    w = weights or DEFAULT_WEIGHTS
+    total = w["director"] + w["email"] + w["signals"]
+    if icp.get("sic_codes") or icp.get("company_types"):
+        total += w["type_sic"]
+    if icp.get("size_bands"):
+        total += w["size"]
+    if icp.get("postcode_areas") or icp.get("areas"):
+        total += w["area"]
+    return float(total)
+
+
 def fit(biz: Any, icp: Optional[Dict[str, Any]], signals_found: Optional[List[Dict[str, str]]] = None,
         contacts: Optional[Dict[str, Any]] = None, weights: Optional[Dict[str, int]] = None) -> Optional[Dict[str, Any]]:
     """{score 0-100, reasons[], parts{}} or None when no ICP is set (no score is shown then).

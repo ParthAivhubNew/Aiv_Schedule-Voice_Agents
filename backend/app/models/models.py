@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, Text, JSON, DateTime, Date, ForeignKey, Float, UniqueConstraint, CheckConstraint, FetchedValue, Index, func
+from sqlalchemy import Numeric, Column, String, Integer, Boolean, Text, JSON, DateTime, Date, ForeignKey, Float, UniqueConstraint, CheckConstraint, FetchedValue, Index, func
 from sqlalchemy.orm import relationship
 from datetime import datetime
 import uuid
@@ -688,7 +688,7 @@ class CreditEntry(Base):
     wallet = Column(String, default="voice", index=True)  # voice, leadgen, email, scheduler
     item = Column(String, default="")  # rate card key for usage, e.g. voice_minute
     quantity = Column(Float, default=0)
-    amount = Column(Integer, nullable=False)
+    amount = Column(Numeric(12, 2, asdecimal=False), nullable=False)  # credits, to hundredths: a half credit is kept as it is
     ref = Column(String, nullable=True, index=True)
     note = Column(String, default="")
     by = Column(String, default="")
@@ -755,8 +755,8 @@ class CreditGrant(Base):
     id = Column(String, primary_key=True)
     wallet = Column(String, nullable=False, index=True)
     source = Column(String, default="grant")  # plan, topup, grant, starter
-    amount = Column(Integer, nullable=False)
-    remaining = Column(Integer, nullable=False)
+    amount = Column(Numeric(12, 2, asdecimal=False), nullable=False)
+    remaining = Column(Numeric(12, 2, asdecimal=False), nullable=False)
     expires_at = Column(DateTime, nullable=True, index=True)  # None = never
     ref = Column(String, default="", index=True)  # e.g. Stripe invoice/session id (makes grants idempotent)
     note = Column(String, default="")

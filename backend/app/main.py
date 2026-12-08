@@ -232,6 +232,28 @@ async def _platform_balance_check_loop():
             logger.warning(f"[Balances] Check cycle failed: {loop_err}")
 
 
+async def _source_refresh_loop():
+    """Every 6 hours (first check 5 minutes after start): load again every official register whose scheduled refresh is due, and tell staff
+    about any that is late (see app.services.data_sources.refresh_due)."""
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+    from app.services.data_sources import refresh_due
+
+    await asyncio.sleep(300)
+    while True:
+        try:
+            with system_scope():
+                async with AsyncSessionLocal() as db:
+                    got = await refresh_due(db)
+                    if got["started"]:
+                        logger.info(f"[data_sources] scheduled refresh started: {', '.join(got['started'])}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as loop_err:
+            logger.warning(f"[data_sources] scheduled refresh failed: {loop_err}")
+        await asyncio.sleep(21600)
+
+
 async def _telnyx_floor_loop():
     """Every 15 minutes: one cheap Telnyx balance read, emailing staff at the $2 / $1.5 floors
     (see app.services.platform_balances.check_telnyx_floor). Emails repeat at most once a day."""
@@ -732,6 +754,19 @@ async def lifespan(app: FastAPI):
     if await generic_http.load():
         logger.info("[providers] settings-made providers loaded")
     await seed_database()
+    try:  # saved companies take the stage their logged territory activity gives (once per start; it only moves stages forward)
+        from app.core.tenancy import system_scope
+        from app.database import AsyncSessionLocal
+        from app.services.territory import backfill_stages
+
+        with system_scope():
+            async with AsyncSessionLocal() as stage_db:
+                moved = await backfill_stages(stage_db)
+                await stage_db.commit()
+        if moved:
+            logger.info(f"[territory] {moved} saved companies moved to the stage their logged activity gives")
+    except Exception as stage_err:
+        logger.warning(f"[territory] stages not brought into line: {stage_err}")
     # Organisation isolation: org_id columns, per-org keys, app role and RLS policies.
     from app.core.tenancy import ensure_tenancy
     async with engine.begin() as conn:
@@ -1025,6 +1060,7 @@ async def lifespan(app: FastAPI):
     number_health_task = job("telnyx_number_health", _telnyx_number_health_loop)
     balance_check_task = job("platform_balances", _platform_balance_check_loop)
     telnyx_floor_task = job("telnyx_floor", _telnyx_floor_loop)
+    source_refresh_task = job("source_refresh", _source_refresh_loop)
     social_token_task = job("social_token_refresh", _social_token_refresh_loop)
     social_results_task = job("social_results", _social_results_loop)
     billing_upkeep_task = job("billing_upkeep", _billing_upkeep_loop)
@@ -1070,6 +1106,7 @@ async def lifespan(app: FastAPI):
     credits_task.cancel()
     number_health_task.cancel()
     balance_check_task.cancel()
+    source_refresh_task.cancel()
     telnyx_floor_task.cancel()
     social_token_task.cancel()
     logger.info("Shutting down Outreach by Aivhub Voice Agent API...")

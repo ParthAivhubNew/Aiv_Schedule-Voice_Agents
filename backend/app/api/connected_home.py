@@ -227,7 +227,7 @@ async def today(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
         out["links"].update(posts_to_approve="#/scheduler/plan", posts_scheduled="#/scheduler/plan")
     used = (await db.execute(select(func.coalesce(func.sum(CreditEntry.amount), 0)).where(CreditEntry.amount < 0, CreditEntry.created_at >= now - timedelta(days=7)))).scalar() or 0
     out["credits_used_7d"] = abs(int(used))
-    out["credits_left"] = int(await CR.balance(db))
+    out["credits_left"] = round(float(await CR.balance(db)), 2)
     out["links"]["credits"] = TODAY_LINKS["credits"]
     return out
 
@@ -597,6 +597,7 @@ async def approve_workflow_run(run_id: str, body: ApprovalIn, request: Request, 
 class WorkflowTestIn(BaseModel):
     workflow: Dict[str, Any]
     lead_id: str = ""
+    force: List[bool] = []  # which way the first ifs go, to show a path the company would not take
 
 
 @router.post("/together/workflows/test", dependencies=[Depends(need_any_plan)])
@@ -613,7 +614,8 @@ async def test_workflow(body: WorkflowTestIn, db: AsyncSession = Depends(get_db)
         # Nothing saved (or that company is gone): walk the first made-up company through instead. It is never added to the database.
         sample, lead = True, W.sample_company("sample_1")
     try:
-        return {"lead": {"id": lead.id, "name": lead.name, "stage": lead.stage or "new"}, "sample": sample, "log": await W.test_run(db, current_org(), body.workflow, lead)}
+        log, decisions = await W.test_paths(db, current_org(), body.workflow, lead, body.force[:8])
+        return {"lead": {"id": lead.id, "name": lead.name, "stage": lead.stage or "new"}, "sample": sample, "log": log, "decisions": decisions}
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
 

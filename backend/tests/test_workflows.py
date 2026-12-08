@@ -267,7 +267,7 @@ async def test_trying_a_workflow_changes_nothing_and_says_what_each_block_would_
     async with _client(token) as c:
         r = (await c.post("/api/together/workflows/test", json={"workflow": rule, "lead_id": "la_t"})).json()
         assert r["lead"]["name"] == "Kirkgate Dental"
-        assert [l["result"] for l in r["log"]] == ["yes", "would set stage to won", "would wait 48 hours", "would email t@x.test"]
+        assert [l["result"] for l in r["log"]] == ["yes", "would set stage to won (it is new now)", "would wait 48 hours", "would email t@x.test: subject “Hi”, message “Hello”"]
         assert (await c.post("/api/together/workflows/test", json={"workflow": {"event": "x"}, "lead_id": "la_t"})).status_code == 400
     assert await _stage(db, org, "la_t") == "new" and await _runs(db, org) == []
 
@@ -279,7 +279,7 @@ async def test_trying_a_workflow_with_no_saved_company_uses_a_sample_and_saves_n
     async with _client(token) as c:
         r = (await c.post("/api/together/workflows/test", json={"workflow": rule})).json()
         assert r["sample"] is True and r["lead"]["name"] == "Zenga Electrical Ltd"
-        assert [l["result"] for l in r["log"]] == ["would set stage to won", "would wait 24 hours"]
+        assert [l["result"] for l in r["log"]] == ["would set stage to won (it is contacted now)", "would wait 24 hours"]
         got = (await c.get("/api/together/workflows/test-companies")).json()
         assert got["companies"] == [] and [x["id"] for x in got["samples"]] == ["sample_1", "sample_2", "sample_3"]
         # a list step with no name still says what it would do, and a post (no company behind it) skips the steps that need one
@@ -288,6 +288,19 @@ async def test_trying_a_workflow_with_no_saved_company_uses_a_sample_and_saves_n
         assert "your list" in r["log"][0]["result"] and "your list" in r["log"][1]["result"]
         post = _rule(event="post.published", do=[{"type": "action", "action": "set_stage", "value": "won"}])
         assert (await c.post("/api/together/workflows/test", json={"workflow": post, "lead_id": "sample_1"})).json()["log"][0]["result"].startswith("skipped")
+    assert await _runs(db, org) == []
+
+
+async def test_a_trial_can_send_an_if_down_each_way_to_show_every_path(db):
+    org = "org_wf10c"
+    _, token = await make_user(db, "wf10c", "Admin", org_id=org)
+    rule = _rule(do=[{"type": "if", "cond": {"field": "stage", "op": "is", "value": "new"},
+                      "then": [{"type": "action", "action": "set_stage", "value": "won"}], "else": [{"type": "action", "action": "set_stage", "value": "lost"}]}])
+    async with _client(token) as c:
+        asked = (await c.post("/api/together/workflows/test", json={"workflow": rule, "lead_id": "sample_1"})).json()
+        assert [l["result"] for l in asked["log"]][0] == "no" and asked["decisions"] == [False]  # Zenga is "contacted": the company's own answer
+        yes = (await c.post("/api/together/workflows/test", json={"workflow": rule, "lead_id": "sample_1", "force": [True]})).json()
+        assert [l["result"] for l in yes["log"]] == ["yes", "would set stage to won (it is contacted now)"] and yes["decisions"] == [True]
     assert await _runs(db, org) == []
 
 

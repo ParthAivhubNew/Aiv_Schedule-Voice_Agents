@@ -515,3 +515,64 @@ async def check_stuck_runs(db: AsyncSession) -> List[str]:
     if flagged:
         await db.commit()
     return flagged
+
+
+# -- scheduled refresh of the official registers --------------------------------------------------------------------------------------
+# How often each register is loaded again, in days. A source not listed here is only loaded when staff start it.
+REFRESH_EVERY_DAYS = {"ds_food_hygiene": 7, "ds_ico": 7, "ds_charity_commission": 30}
+LATE_GRACE_DAYS = 3  # a scheduled load that is this long overdue is late: staff are told
+
+
+def last_loaded(source: DataSource, runs: List[DataSourceRun]) -> Optional[datetime]:
+    done = [r.finished_at for r in runs if r.status == "done" and r.finished_at]
+    return max([d for d in [source.last_synced_at, *done] if d], default=None)
+
+
+async def refresh_due(db: AsyncSession) -> Dict[str, List[str]]:
+    """Starts the load of every scheduled register whose last full load is older than its schedule (REFRESH_EVERY_DAYS). A load a restart
+    paused is carried on rather than started again. Staff get one alert naming every register that is more than LATE_GRACE_DAYS overdue
+    anyway (a download that keeps failing, a source switched off). Returns {"started": [...], "late": [...]} (source names)."""
+    from app.services.data_source_connector import is_bulk
+
+    now = datetime.utcnow()
+    started: List[str] = []
+    late: List[str] = []
+    to_spawn: List[str] = []
+    for source_id, days in REFRESH_EVERY_DAYS.items():
+        source = (await db.execute(select(DataSource).where(DataSource.id == source_id))).scalars().first()
+        if not source or not is_bulk(source):
+            continue
+        runs = list((await db.execute(select(DataSourceRun).where(DataSourceRun.source_id == source_id)
+                                      .order_by(DataSourceRun.started_at.desc()).limit(20))).scalars().all())
+        loaded = last_loaded(source, runs)
+        age = (now - loaded) if loaded else None
+        if age is None or age >= timedelta(days=days + LATE_GRACE_DAYS):
+            late.append(source.name)
+        if source.status == "disabled" or (age is not None and age < timedelta(days=days)):
+            continue
+        current = runs[0] if runs else None
+        if current and current.status == "running":
+            continue
+        if current and current.status in ("paused", "stuck") and (current.cursor or {}).get("bulk"):
+            current.status, source.run_state, source.last_error = "running", "running", ""
+            to_spawn.append(current.id)
+        else:
+            try:
+                run = await start_run(db, source, [])
+            except ValueError as err:
+                logger.warning(f"[data_sources] scheduled load of {source.name} not started: {err}")
+                continue
+            to_spawn.append(run.id)
+        started.append(source.name)
+    await db.commit()  # the loop reads its run row in its own session, so the row has to be saved first
+    for run_id in to_spawn:
+        spawn(run_bulk(run_id))
+    if late:
+        try:
+            from app.services.ai_errors import alert_staff
+
+            await alert_staff("DS-02", "Late register update: " + ", ".join(sorted(late)) + ". Each is past its refresh schedule "
+                              "(weekly for the Food Hygiene and ICO registers, monthly for the Charity Commission).", ref=",".join(sorted(late)))
+        except Exception as err:
+            logger.warning(f"[data_sources] could not alert staff about late registers: {err}")
+    return {"started": started, "late": late}

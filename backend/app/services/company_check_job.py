@@ -791,7 +791,9 @@ async def _settle(job_id: str, refs: List[str], doc: Dict[str, Any]) -> None:
     own = set(await own_key_steps())  # steps that ran on the company's own key: nothing is charged for them
     async with AsyncSessionLocal() as db:
         await credit.release(db, refs)
+        card = await credit.rates(db)  # the one price table: a ledger line is named as the price list names it
         for step, item, label in _STEPS:
+            label = card.get(item, {}).get("label") or label
             used = int(doc["used"].get(step, 0))
             if used > 0 and step != "registry" and step not in own:  # the register check is free
                 try:

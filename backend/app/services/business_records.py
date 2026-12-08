@@ -1336,7 +1336,17 @@ def fit_order(icp: Dict[str, Any], weights: Dict[str, int], today=None) -> Any:
     pts.append(case((has_director, w["director"]), else_=0))
     pts.append(case((and_(B.confidence_tier == "verified_registry", func.coalesce(B.email, "") != "", cast(B.sources, String).like('%"ds_charity_commission"%')), w["email"]), else_=0))
     soon = today + timedelta(days=FS.DUE_SOON_DAYS)
+    # The same "why now" tags fit_score.signals finds, so two companies that differ only by a new director or late accounts are not tied.
+    new_director = literal_column(
+        "EXISTS (SELECT 1 FROM json_array_elements(CASE WHEN json_typeof(business_records.officers) = 'array' "
+        "THEN business_records.officers ELSE '[]'::json END) o WHERE o->>'resigned_on' IS NULL AND coalesce(o->>'name', '') <> '' "
+        "AND lower(coalesce(o->>'role', '')) LIKE '%director%' AND lower(coalesce(o->>'role', '')) NOT LIKE 'corporate%' "
+        f"AND o->>'appointed_on' >= '{(today - timedelta(days=FS.NEW_DIRECTOR_DAYS)).isoformat()}' AND o->>'appointed_on' <= '{today.isoformat()}')")
+    overdue = and_(B.accounts_due_on < today - timedelta(days=FS.OVERDUE_GRACE_DAYS),
+                   func.lower(func.coalesce(B.size_band, "")).notin_(FS.NO_RISK_BANDS),
+                   ~func.lower(func.coalesce(B.company_category, "")).like("%public limited%"))
     n_signals = (case((B.accounts_due_on.between(today, soon), 1), else_=0) + case((B.confstmt_due_on.between(today, soon), 1), else_=0)
+                 + case((new_director, 1), else_=0) + case((overdue, 1), else_=0)
                  + case((B.incorporated_on > today - timedelta(days=FS.NEW_COMPANY_DAYS), 1), else_=0))
     pts.append(case((n_signals >= 2, w["signals"]), (n_signals == 1, w["signals"] * 0.7), else_=0))
     total = pts[0]
@@ -1509,7 +1519,9 @@ async def complete_ids_fit(db: AsyncSession, fit: Tuple[Dict[str, Any], Dict[str
     import time
 
     icp, weights = fit
-    key = json.dumps([icp, weights], sort_keys=True, default=str)
+    from app.core.tenancy import current_org
+
+    key = json.dumps([icp, weights, current_org()], sort_keys=True, default=str)  # per organisation: its checked emails are part of the exact score
     hit = _COMPLETE_FIT.get(key)
     if hit and time.monotonic() - hit[0] < _COMPLETE_TTL:
         return list(hit[1])
@@ -1525,10 +1537,38 @@ async def complete_ids_fit(db: AsyncSession, fit: Tuple[Dict[str, Any], Dict[str
     except Exception as err:
         logger.warning(f"[business_records] best-fit opening list could not be read: {err}")
         ttl_back = _COMPLETE_TTL - 60
+    if ids:
+        try:
+            ids = await _exact_fit_order(db, ids, icp, weights)
+        except Exception as err:  # the SQL order stands
+            logger.warning(f"[business_records] exact fit order not applied: {err}")
     if len(_COMPLETE_FIT) > 50:
         _COMPLETE_FIT.clear()
     _COMPLETE_FIT[key] = [time.monotonic() - ttl_back, ids]
     return list(ids)
+
+
+EXACT_FIT_TOP = 2000  # the leading companies of the opening list are put in the order of the score printed on them
+
+
+async def _exact_fit_order(db: AsyncSession, ids: List[str], icp: Dict[str, Any], weights: Dict[str, int]) -> List[str]:
+    """`ids` (SQL fit order) with the first EXACT_FIT_TOP re-ordered by the exact fit score each row shows. The SQL copy of the score cannot see a
+    checked email or a website signal, so companies tied or swapped there opened out of order. The same score keeps the SQL order among equals."""
+    from app.services import fit_score as FS
+    from app.services import icp as ICP
+
+    head, tail = ids[:EXACT_FIT_TOP], ids[EXACT_FIT_TOP:]
+    today = datetime.utcnow().date()
+    scored: Dict[str, float] = {}
+    for i in range(0, len(head), 500):
+        chunk = head[i:i + 500]
+        rows = (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(chunk)))).scalars().all()
+        checked = await ICP._verified_emails(db, chunk)
+        for b in rows:
+            got = FS.fit(b, icp, FS.signals(b, today), FS.contacts_of(b, verified_email=b.id in checked), weights)
+            scored[b.id] = float((got or {}).get("score") or 0)
+    place = {b: n for n, b in enumerate(head)}
+    return sorted(head, key=lambda b: (-scored.get(b, 0.0), place[b])) + tail
 
 
 async def _zero_count(db: AsyncSession, where) -> int:
@@ -1559,6 +1599,7 @@ async def opening_page(db: AsyncSession, filters: Dict[str, Any], *, limit: int 
     else:
         listed = await complete_ids(db) if sort == "best" and policy.is_empty else []
     ids = [i for i in listed if i not in skip]
+    by_fit = sort == "fit"  # the page then says so, and the screen puts it in the order of the printed score
     if sort == "fit":
         sort = "best"  # the rest of the register after the complete companies has no ideal-customer order (scoring all of it is not a search)
     if not ids and not policy.is_empty and sort == "best":
@@ -1594,7 +1635,7 @@ async def opening_page(db: AsyncSession, filters: Dict[str, Any], *, limit: int 
         rows += rest["rows"][:need]
     total = len(ids) + rest["total"]
     return {**rest, "rows": rows, "total": min(total, COUNT_CAP), "total_capped": total > COUNT_CAP or rest["total_capped"],
-            "filters": normalize_filters(filters)}
+            "filters": normalize_filters(filters), **({"sort_used": "fit"} if by_fit else {})}
 
 
 # Filters given up one step at a time, least important first, when nothing matches all of them. The trade (keyword, sector,

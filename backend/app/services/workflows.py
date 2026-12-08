@@ -387,28 +387,29 @@ async def run_action(db: AsyncSession, org_id: str, lead: Optional[LeadAccount],
     if action == "set_stage":
         if not dry:
             lead.stage = value
-        return f"{would}set stage to {value.replace('_', ' ')}"
+        return f"{would}set stage to {value.replace('_', ' ')}" + (f" (it is {(lead.stage or 'new').replace('_', ' ')} now)" if dry else "")
     if action == "add_note":
         if not dry:
             await C.record_event(db, "note", lead_id=lead.id, ref_id=f"{rule['id']}:{uuid.uuid4().hex[:6]}", summary=_fill(value, lead)[:500])
-        return f"{would}add a note"
+        return f"would add a note to the timeline: “{_fill(value, lead)[:200]}”" if dry else "add a note"
     if action == "notify":
         if not dry:
             db.add(Notification(id=f"n_{uuid.uuid4().hex[:8]}", text=_fill(value, lead)[:300], type="info", time="Just now",
                                 link={"app": "leads", "id": lead.id} if lead is not None else None))  # Open goes to this company in Leads
-        return f"{would}send you a notification"
+        return f"would send you: “{_fill(value, lead)[:200]}”" if dry else "send you a notification"
     if action == "follow_up":
         days = int(step.get("days") or 0)
         if not dry:
             lead.next_action = _fill(value, lead)[:200]
             lead.next_action_at = datetime.utcnow() + timedelta(days=days)
-        return f"{would}plan a follow-up “{_fill(value, lead)[:60]}” in {days} day{'s' if days != 1 else ''}"
+        due = f", due {(datetime.utcnow() + timedelta(days=days)).strftime('%d %b')}" if dry else ""
+        return f"{would}plan a follow-up “{_fill(value, lead)[:60]}” in {days} day{'s' if days != 1 else ''}{due}"
     if action == "add_dnc":
         if not dry:
             await C.add_block(db, phone=lead.phone, email=lead.email, registry_id=lead.registry_id or "", name=lead.name,
                               reason=f"Workflow: {rule['name']}", source="manual")
             lead.stage = "do_not_contact"
-        return f"{would}add to do-not-contact"
+        return f"would add {lead.name} to do-not-contact: no app contacts them again" if dry else "add to do-not-contact"
     if action == "add_to_list":
         if not dry:
             from app.api.lead_lists import put_in_list
@@ -418,7 +419,7 @@ async def run_action(db: AsyncSession, org_id: str, lead: Optional[LeadAccount],
         return f"{would}add to the list {value}"
     if action == "send_email":
         if dry:
-            return f"would email {lead.email or 'the lead (no address)'}"
+            return f"would email {lead.email or 'the lead (no address)'}: subject “{(step.get('subject') or 'Following up')[:80]}”, message “{_fill(value, lead)[:200]}”"
         ent = await H.entitled(db, org_id)
         if not ent.get("leads"):
             return "skipped: sending needs the Leads plan"
@@ -426,7 +427,7 @@ async def run_action(db: AsyncSession, org_id: str, lead: Optional[LeadAccount],
         return "email sent" if res.get("status") == "sent" else f"email skipped: {res.get('why') or res.get('reason') or res.get('status')}"
     if action == "webhook":
         if dry:
-            return "would send the details to your web address"
+            return f"would send {lead.name if lead else 'the details'} (name, email, phone, stage) to {_mask_url(value)}"
         return await _post_webhook(value, rule, event, lead, data or {})
     if action == "ask_campaign":
         name = value.strip() or str((data or {}).get("list_name") or "")
@@ -557,7 +558,7 @@ async def answer_approval(db: AsyncSession, run: WorkflowRun, action: str) -> st
 
 
 async def advance(db: AsyncSession, org_id: str, run: WorkflowRun, rule: Dict[str, Any], lead: Optional[LeadAccount], dry: bool = False,
-                  event: str = "", data: Optional[Dict[str, Any]] = None) -> None:
+                  event: str = "", data: Optional[Dict[str, Any]] = None, plan: Optional[Dict[str, Any]] = None) -> None:
     """Carry a run forward from where it stands until it ends, waits or a block fails. The run keeps what is still to do, so a wait or a retry picks up there."""
     queue = [dict(s) for s in (run.queue or [])]
     log = list(run.log or [])
@@ -579,7 +580,11 @@ async def advance(db: AsyncSession, org_id: str, run: WorkflowRun, rule: Dict[st
             status = "waiting"
             break
         if kind == "if":
-            yes = await check(db, step["cond"], lead)
+            n = len(plan["decisions"]) if plan is not None else 0
+            # A trial can choose which way each if goes (to show every path); a real run always asks the company.
+            yes = plan["forced"][n] if plan is not None and n < len(plan["forced"]) else await check(db, step["cond"], lead)
+            if plan is not None:
+                plan["decisions"].append(yes)
             log.append(_line(f"If {describe_condition(step['cond'])}", "yes" if yes else "no"))
             queue = [dict(s) for s in (step["then"] if yes else step["else"])] + queue
             continue
@@ -797,6 +802,12 @@ async def workflow_loop() -> None:
 
 async def test_run(db: AsyncSession, org_id: str, rule: Dict[str, Any], lead: LeadAccount) -> List[Dict[str, Any]]:
     """What the workflow would do for this lead, line by line. Nothing is changed, sent or saved."""
+    return (await test_paths(db, org_id, rule, lead, []))[0]
+
+
+async def test_paths(db: AsyncSession, org_id: str, rule: Dict[str, Any], lead: LeadAccount, forced: List[bool]) -> Any:
+    """Like test_run, but the first ifs go the way `forced` says (True is yes) instead of the company's answer. Returns (log, decisions): the way every if went,
+    so a caller that wants to show all the paths knows how many ifs there were and can ask again with the other answer."""
     cleaned = (await clean_all(db, [rule]))[0]
     if cleaned is None:
         raise ValueError("This workflow is not complete yet.")
@@ -819,9 +830,10 @@ async def test_run(db: AsyncSession, org_id: str, rule: Dict[str, Any], lead: Le
         ok = await check(db, cond, who)
         probe.log = list(probe.log) + [_line(f"Only if {describe_condition(cond)}", "yes" if ok else "no, so it would not run")]
         if not ok:
-            return probe.log
-    await advance(db, org_id, probe, cleaned, who, dry=True)
-    return probe.log
+            return probe.log, []
+    plan = {"forced": list(forced), "decisions": []}
+    await advance(db, org_id, probe, cleaned, who, dry=True, plan=plan)
+    return probe.log, plan["decisions"]
 
 
 # Made-up companies to try a workflow on. They differ in stage, email and industry so an if or a filter can go either way. They are never saved.
