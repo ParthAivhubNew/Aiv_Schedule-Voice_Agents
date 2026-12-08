@@ -328,6 +328,15 @@ async def test_a_thin_trade_search_takes_in_side_activities_and_says_so(db):
     market = await LA._market(db, filters)
     assert market["total"] == 5 and market["broadened"] is True and market["has_email"] == 0
 
+    # "How many accountants in RG2": a sized search still moves the Find Leads list and gets its card, listing nobody in the chat.
+    sized = LA._Turn(LA.AskIn(message="how many", web_search=False), [])
+    await LA._tool_search(db, sized, {**filters, "count_only": True})
+    assert sized.found["filters"] == BR.normalize_filters(filters) and sized.found["total"] == 5 and sized.found["top"] == []
+    assert LA.found_view(sized.found)["total"] == 5 and LA.found_choices(sized.found)[0]["id"] == "open"
+    # A count that lost the trade of this turn's search answers the count but leaves the list on the trade.
+    await LA._tool_search(db, sized, {"postcode_prefixes": ["RG2"], "count_only": True})
+    assert sized.found["filters"] == BR.normalize_filters(filters)
+
     people = await BR.search_people(db, filters)
     assert people["broadened"] is True and set(people["fill_ids"]) == {"m2acc0", "m2cars1", "m2cars2", "m2estate", "m2it"}
 

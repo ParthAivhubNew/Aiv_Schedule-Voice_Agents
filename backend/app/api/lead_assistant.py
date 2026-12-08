@@ -395,6 +395,13 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
                        + (f" {_BROADENED_TELL.format(note=lead_filters.broadened_note(m['filters']))}" if m.get("broadened") else ""))
         t.steps.append({"label": "Sized the market", "detail": f"{words}: {m['total']:,}{plus}", "ms": _ms(t0)})
         await _area_note(db, t, m["filters"], m["total"])
+        # A sized search is still a search: the Find Leads list and the chat's card follow it, with no companies listed in the chat.
+        # One that lost the trade of an earlier search this turn only answers the count; the list keeps the trade.
+        before = (t.found or {}).get("filters") or {}
+        if (before.get("keyword") or before.get("sector")) and not (m["filters"].get("keyword") or m["filters"].get("sector")):
+            return
+        t.found = {"filters": m["filters"], "total": m["total"], "capped": m["capped"], "asked": 0, "broadened": bool(m.get("broadened")),
+                   "top": [], "sized": True}
         return
     res = await _run_search(db, args)
     if res.get("needs"):
@@ -716,7 +723,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         **({"access_notice": turn.access_notice} if turn.access_notice else {}),
         "view": found_view(found), "choices": found_choices(found, thin=thin, web=body.web_search), "filters": turn.filters or {},
         "state": {"last_total": found["total"] if found else last.get("last_total"),
-                  "last_names": [c["name"] for c in found["top"]] if found else last.get("last_names", [])}}}
+                  # a sized search lists nobody, so "the second one" still means the companies listed before it
+                  "last_names": [c["name"] for c in found["top"]] if found and not found.get("sized") else last.get("last_names", [])}}}
 
 
 @router.post("/ask")
