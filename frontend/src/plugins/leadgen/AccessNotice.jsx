@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ShieldAlert } from "lucide-react";
 import { Banner, Tooltip } from "../../app/ui";
 import { noticeLines } from "./accessLogic";
+import { C } from "../../tokens";
 
 // A status line for results that were narrowed or refused by the account's data access. The icon and the words carry it, not colour.
 export function AccessNotice({ message, style }) {
@@ -35,7 +36,7 @@ export function useAccessNotice(message) {
 // A shield beside the People tab. Hover, focus or tap to read what is hidden and why.
 export function AccessNoticeMark({ message }) {
   return (
-    <Tooltip width={300} label={message} triggerStyle={{ minWidth: 32, minHeight: 32, borderRadius: 8, border: "1px solid #F0D58A", background: "#FFFAEB", color: "#B54708" }}
+    <Tooltip width={300} label={message} triggerStyle={{ minWidth: 32, minHeight: 32, borderRadius: 8, border: `1px solid ${C.pillWarnLine}`, background: C.warningBg, color: C.warningInk }}
       trigger={<ShieldAlert size={16} aria-hidden="true" />}>
       <div style={{ fontWeight: 600, marginBottom: 3 }}>Some companies are hidden</div>
       <div>{message}</div>

@@ -209,7 +209,7 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
             style={{ all: "unset", boxSizing: "border-box", cursor: i > step && !stepOk.slice(0, i).every(Boolean) ? "not-allowed" : "pointer", display: "flex", gap: 10, alignItems: "center", padding: "10px 14px", borderRadius: 14, background: C.surface,
               border: `${i === step ? 2 : 1}px solid ${i === step ? "var(--ui-accent)" : C.border}`, opacity: i > step && !stepOk.slice(0, i).every(Boolean) ? 0.55 : 1 }}>
             <span aria-hidden="true" style={{ width: 26, height: 26, borderRadius: 13, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, fontSize: 12.5, fontWeight: 700,
-              background: i === step ? "var(--ui-accent)" : i < step && stepOk[i] ? C.greenSoft : C.paperSoft, color: i === step ? "#fff" : i < step && stepOk[i] ? C.green : C.slate }}>
+              background: i === step ? "var(--ui-accent)" : i < step && stepOk[i] ? C.greenSoft : C.paperSoft, color: i === step ? C.onAccent : i < step && stepOk[i] ? C.green : C.slate }}>
               {i < step && stepOk[i] ? <Check size={13} /> : i + 1}
             </span>
             <span style={{ display: "grid" }}><span style={{ ...text, fontSize: 13.5, fontWeight: 700, color: C.ink }}>{t}</span><span style={{ ...muted, fontSize: 12 }}>{d}</span></span>

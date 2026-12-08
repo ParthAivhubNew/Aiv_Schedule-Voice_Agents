@@ -39,7 +39,7 @@ const WHEEL_CSS = `
 .jw-scroll[data-up="true"][data-down="false"]{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 34px);mask-image:linear-gradient(to bottom,transparent 0,#000 34px)}
 .jw-scroll[data-up="false"][data-down="true"]{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 34px),transparent 100%);mask-image:linear-gradient(to bottom,#000 calc(100% - 34px),transparent 100%)}
 .jw-arrow{all:unset;cursor:pointer;position:absolute;left:50%;transform:translateX(-50%);width:30px;height:24px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:${C.surface};border:1px solid ${C.lineStrong};color:${C.neutralInk};box-shadow:0 2px 8px rgba(20,24,40,.12);z-index:2}
-.jw-arrow:hover{background:${C.surfaceCool}}.jw-arrow:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
+.jw-arrow:hover{background:${C.surfaceCool}}.jw-arrow:focus-visible{outline:2px solid var(--ui-accent,${C.cobalt});outline-offset:2px}
 .jw-arrow[data-dir="down"]{bottom:2px;animation:jw-nudge 1.8s ease-in-out infinite}
 .jw-arrow[data-dir="up"]{top:2px}
 .jw-quiet{scrollbar-width:none;-ms-overflow-style:none}.jw-quiet::-webkit-scrollbar{display:none}
@@ -243,12 +243,12 @@ function SourcePanel({ body, onAuto, onExample, open, setOpen, boxRef }) {
 function IssueRow({ p, onFix, onSkip, busy, id }) {
   if (p.level === "info") return <div id={id} style={{ ...small, color: C.successInk }}>{p.text}</div>;
   const must = p.level === "must";
-  const tone = must ? { bg: ORANGE.bg, line: ORANGE.line, ink: ORANGE.ink } : { bg: C.warningBg, line: "#FDE68A", ink: C.warningInk };
+  const tone = must ? { bg: ORANGE.bg, line: ORANGE.line, ink: ORANGE.ink } : { bg: C.warningBg, line: C.pillWarnLine, ink: C.warningInk };
   return (
     <div id={id} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between", fontSize: 13.5, lineHeight: 1.5, color: tone.ink, background: tone.bg, border: `1px solid ${tone.line}`, borderRadius: 10, padding: "8px 12px" }}>
       <span style={{ flex: "1 1 240px" }}><strong>{must ? "Must fix: " : "Should fix: "}</strong>{p.text}{must ? "" : " You can still start."}</span>
       <span style={{ display: "flex", gap: 6 }}>
-        {onFix ? <button type="button" onClick={onFix} style={must ? { background: ORANGE.solid, color: "#fff", border: 0, borderRadius: 8, padding: "6px 12px", fontSize: 13, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" } : { ...btn(false), minHeight: 0, padding: "5px 10px", fontSize: 12.5, borderColor: "#FCD34D", color: tone.ink }}>{must ? "Fix" : "How to fix"}</button> : null}
+        {onFix ? <button type="button" onClick={onFix} style={must ? { background: ORANGE.solid, color: C.onAccent, border: 0, borderRadius: 8, padding: "6px 12px", fontSize: 13, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" } : { ...btn(false), minHeight: 0, padding: "5px 10px", fontSize: 12.5, borderColor: C.pillWarnLine, color: tone.ink }}>{must ? "Fix" : "How to fix"}</button> : null}
         {p.skip && onSkip ? <button type="button" disabled={busy} title="Hide this heads-up for good. It does not stop the email campaign" onClick={onSkip} style={{ background: "transparent", border: 0, fontSize: 12.5, cursor: "pointer", color: tone.ink, whiteSpace: "nowrap" }}>Not now</button> : null}
       </span>
     </div>
@@ -1028,7 +1028,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
           {weekStrip(settings).map((d) => (
             <button key={d.n} type="button" className="jp-day" data-on={d.on} title={`${d.label}: ${d.on ? `sends ${d.hours}` : "no sending"}. Click to change`} onClick={() => setRules(true)}>
               <span style={{ fontSize: 13, fontWeight: 600, color: d.on ? C.ink : C.slate }}>{d.label}</span>
-              <span style={{ fontSize: 11.5, fontWeight: 600, fontVariantNumeric: "tabular-nums", borderRadius: 6, padding: "3px 6px", background: d.on ? "var(--ui-accent)" : C.paperSoft, color: d.on ? "#fff" : C.slate, whiteSpace: "nowrap" }}>{d.on ? d.hours : "Off"}</span>
+              <span style={{ fontSize: 11.5, fontWeight: 600, fontVariantNumeric: "tabular-nums", borderRadius: 6, padding: "3px 6px", background: d.on ? "var(--ui-accent)" : C.paperSoft, color: d.on ? C.onAccent : C.slate, whiteSpace: "nowrap" }}>{d.on ? d.hours : "Off"}</span>
             </button>
           ))}
         </div>
@@ -1231,7 +1231,7 @@ const NB_CSS = `
 .nb-strip{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:12px}
 .nb-split{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:16px;align-items:start}
 .nb-chip{border:1px solid ${C.border};background:${C.surface};color:${C.textInk};border-radius:99px;padding:6px 12px;font-size:13px;font-weight:600;font-family:inherit;cursor:pointer;min-height:32px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nb-chip[aria-pressed="true"]{background:var(--ui-accent);border-color:var(--ui-accent);color:#fff}
+.nb-chip[aria-pressed="true"]{background:var(--ui-accent);border-color:var(--ui-accent);color:${C.onAccent}}
 .nb-chip:hover:not([aria-pressed="true"]){border-color:var(--ui-accent)}
 .nb-chip:focus-visible,.nb-seg button:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
 .nb-seg{display:inline-flex;background:var(--ui-sunken);border-radius:8px;padding:2px;gap:2px}
@@ -1357,7 +1357,7 @@ function NewJourney({ lists, outreach, onGo, onCreated, onCancel, onGuided, init
             <input aria-label="What the email campaign is for" style={{ ...input, flex: "1 1 260px", minHeight: 38 }} value={goal} maxLength={600} onChange={(e) => setGoal(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && goal.trim() && !busy) go("draft", () => api.journeyDraft({ goal: goal.trim(), channels: [...(calls && callOk ? ["call"] : []), ...(tasks ? ["task"] : [])], count: 3 }))(); }}
               placeholder="Introduce us to dental practices in Leeds, then ring them if they have not replied" />
-            <button type="button" style={{ ...btn(false, !goal.trim() || Boolean(busy)), background: C.ink, color: "#fff", borderColor: C.ink }} disabled={!goal.trim() || Boolean(busy)}
+            <button type="button" style={{ ...btn(false, !goal.trim() || Boolean(busy)), background: C.ink, color: C.onAccent, borderColor: C.ink }} disabled={!goal.trim() || Boolean(busy)}
               onClick={go("draft", () => api.journeyDraft({ goal: goal.trim(), channels: [...(calls && callOk ? ["call"] : []), ...(tasks ? ["task"] : [])], count: 3 }))}>
               {busy === "draft" ? <><Spinner size={13} /> Writing it</> : <><Sparkles size={14} /> Write it for me</>}
             </button>
@@ -1439,7 +1439,7 @@ function NewJourney({ lists, outreach, onGo, onCreated, onCancel, onGuided, init
             <div style={{ ...row, justifyContent: "space-between", padding: "6px 10px", borderRadius: 8, background: C.neutralBg, border: `1px solid ${C.borderLight}` }}>
               <span style={{ fontSize: 13, color: C.textInk }}>Look of the email: <strong>{branded && canBrand ? "Brand design" : "Plain message"}</strong></span>
               <button type="button" role="switch" aria-checked={branded && canBrand} disabled={!canBrand} title={brandProblem || (canBrand ? "Send with your logo, colours and a footer with your address" : "Loading your brand design")}
-                onClick={() => setBranded((b) => !b)} style={{ border: 0, borderRadius: 99, padding: "3px 12px", fontSize: 12.5, fontWeight: 600, fontFamily: "inherit", cursor: canBrand ? "pointer" : "not-allowed", background: branded && canBrand ? "var(--ui-accent)" : C.paperSoft, color: branded && canBrand ? "#fff" : C.slate }}>{branded && canBrand ? "On" : "Off"}</button>
+                onClick={() => setBranded((b) => !b)} style={{ border: 0, borderRadius: 99, padding: "3px 12px", fontSize: 12.5, fontWeight: 600, fontFamily: "inherit", cursor: canBrand ? "pointer" : "not-allowed", background: branded && canBrand ? "var(--ui-accent)" : C.paperSoft, color: branded && canBrand ? C.onAccent : C.slate }}>{branded && canBrand ? "On" : "Off"}</button>
             </div>
             {brandProblem ? <div style={small}>Brand design is off until it is set up: {brandProblem}</div> : null}
             {!first || (!String(first.subject || "").trim() && !String(first.body || "").replace(/^\s*hi\s*\{\{\s*first_name\s*\}\},?\s*$/i, "").trim()) ? (
@@ -1479,8 +1479,8 @@ function NewJourney({ lists, outreach, onGo, onCreated, onCancel, onGuided, init
                       <span style={{ overflowWrap: "anywhere" }}>{c.level === "must" ? <strong style={{ fontWeight: 600 }}>Must fix: </strong> : c.level === "should" ? <strong style={{ fontWeight: 600 }}>Should fix: </strong> : null}{c.text}</span>
                     </span>
                     {c.level !== "ok" && checkFix[c.id] ? (
-                      <button type="button" onClick={checkFix[c.id]} style={c.level === "must" ? { background: ORANGE.solid, color: "#fff", border: 0, borderRadius: 8, padding: "5px 10px", fontSize: 12.5, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" } : { ...linkBtn, color: C.warningInk, fontSize: 12.5, whiteSpace: "nowrap" }}>{fixWord[c.id]}</button>
-                    ) : c.id === "empty" ? <button type="button" onClick={() => setOpenStep(c.step)} style={{ background: ORANGE.solid, color: "#fff", border: 0, borderRadius: 8, padding: "5px 10px", fontSize: 12.5, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>Write it</button> : null}
+                      <button type="button" onClick={checkFix[c.id]} style={c.level === "must" ? { background: ORANGE.solid, color: C.onAccent, border: 0, borderRadius: 8, padding: "5px 10px", fontSize: 12.5, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" } : { ...linkBtn, color: C.warningInk, fontSize: 12.5, whiteSpace: "nowrap" }}>{fixWord[c.id]}</button>
+                    ) : c.id === "empty" ? <button type="button" onClick={() => setOpenStep(c.step)} style={{ background: ORANGE.solid, color: C.onAccent, border: 0, borderRadius: 8, padding: "5px 10px", fontSize: 12.5, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>Write it</button> : null}
                   </li>
                 );
               })}

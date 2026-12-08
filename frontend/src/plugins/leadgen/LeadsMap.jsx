@@ -224,7 +224,7 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
       resetDraft();
       draft.current.pts = [at(e)];
       draft.current.line = L.polyline(draft.current.pts, { color: BRAND, weight: 3 }).addTo(m);
-      draft.current.start = L.circleMarker(draft.current.pts[0], { radius: 6, color: "#111", weight: 2.5, fillColor: "#fff", fillOpacity: 1 }).addTo(m);
+      draft.current.start = L.circleMarker(draft.current.pts[0], { radius: 6, color: BRAND, weight: 2.5, fillColor: C.surface, fillOpacity: 1 }).addTo(m);
       e.preventDefault();
     };
     const onMove = (e) => {
@@ -388,7 +388,7 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
         </div>
       ) : null}
       {pcError && !drawing ? (
-        <div role="alert" style={{ position: "absolute", right: 10, top: 52, zIndex: 500, background: "#fff", color: C.red, padding: "4px 10px", borderRadius: 6, ...text, fontSize: 12.5, boxShadow: "0 1px 4px rgba(0,0,0,.18)" }}>{pcError}</div>
+        <div role="alert" style={{ position: "absolute", right: 10, top: 52, zIndex: 500, background: C.surface, color: C.red, padding: "4px 10px", borderRadius: 6, ...text, fontSize: 12.5, boxShadow: "0 1px 4px rgba(0,0,0,.18)" }}>{pcError}</div>
       ) : null}
       {drawing ? (
         <div style={{ position: "absolute", left: 10, bottom: 28, zIndex: 500, background: "rgba(255,255,255,.95)", padding: "6px 10px", borderRadius: 6, ...text, fontSize: 12.5, color: C.ink }}>

@@ -19,10 +19,10 @@ const label = { ...text, fontSize: 12, fontWeight: 600, color: C.slate, display:
 const FIELD_TYPES = ["name", "email", "phone", "text", "dropdown", "checkbox"];
 const MAP_CHOICES = [["", "Keep as the form's own question"], ["contact_name", "Contact name"], ["email", "Email"], ["phone", "Phone"], ["name", "Company name"], ["website", "Website"], ["contact_title", "Job title"], ["industry", "Industry"], ["region", "Region"], ["notes", "Notes"]];
 const css = ".ifm .ui-input{width:100%;box-sizing:border-box}.ifm .ifm-auto{width:auto}.ifm .ui-table td{white-space:normal;overflow-wrap:anywhere}";
-const GREEN = { ink: "#14532D", bg: "#ECFDF5", solid: "#15803D" };
-const RED = { ink: "#991B1B", bg: "#FEF2F2", solid: "#DC2626" };
+const GREEN = { ink: C.successInk, bg: C.successBg, solid: C.green };
+const RED = { ink: C.pillBadInk, bg: C.dangerBg, solid: C.redSolid };
 const tile = { padding: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, borderRadius: 14 };
-const seg = (on) => ({ border: "none", cursor: "pointer", borderRadius: 7, padding: "7px 16px", font: "600 13px Inter, sans-serif", background: on ? "#fff" : "transparent", color: on ? C.ink : "var(--ui-muted)", boxShadow: on ? "0 1px 2px rgba(15,23,42,.12)" : "none" });
+const seg = (on) => ({ border: "none", cursor: "pointer", borderRadius: 7, padding: "7px 16px", font: "600 13px Inter, sans-serif", background: on ? C.surface : "transparent", color: on ? C.ink : "var(--ui-muted)", boxShadow: on ? "0 1px 2px rgba(15,23,42,.12)" : "none" });
 const MAP_NAME = Object.fromEntries(MAP_CHOICES.map(([k, v]) => [k, v]));
 const savesTo = (f) => (f.maps_to && !f.maps_to.startsWith("custom:") ? MAP_NAME[f.maps_to] || f.maps_to : "the form's own question");
 const STATUS_TEXT = { pending: "Checking", approved: "Saved as a lead", blocked: "Blocked" };
@@ -103,7 +103,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
   if (!forms.length) {
     return (
       <div className="ui-card" style={{ padding: "40px 24px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
-        <FileText size={28} color="var(--ui-accent, #3457D5)" />
+        <FileText size={28} color={C.cobalt} />
         <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink }}>No forms yet</div>
         <div style={{ ...muted, maxWidth: 420 }}>A form asks for a name and email, plus anything else you add. Visitors fill it in on a page we host, or in an iframe on your own site.</div>
         <button type="button" className="ui-btn ui-btn--primary" onClick={create}>Create your first form</button>
@@ -125,11 +125,11 @@ function FormsOverview({ forms, create, open, reload, toast }) {
           <div style={{ minWidth: 130, flex: "0 1 170px" }} aria-label={`${totals.answers - totals.waiting} checked, ${totals.waiting} waiting`}>
             <div style={{ height: 10, borderRadius: 99, background: "var(--ui-sunken)", overflow: "hidden", display: "flex" }}>
               <div style={{ width: totals.answers ? `${((totals.answers - totals.waiting) / totals.answers) * 100}%` : 0, background: GREEN.solid }} />
-              <div style={{ width: totals.answers ? `${(totals.waiting / totals.answers) * 100}%` : 0, background: "#C2410C" }} />
+              <div style={{ width: totals.answers ? `${(totals.waiting / totals.answers) * 100}%` : 0, background: C.red }} />
             </div>
             <div style={{ ...muted, fontSize: 12, marginTop: 6, display: "flex", gap: 12 }}>
               <span style={{ color: GREEN.ink }}>{(totals.answers - totals.waiting).toLocaleString()} checked</span>
-              <span style={{ color: "#9A3412" }}>{totals.waiting.toLocaleString()} waiting</span>
+              <span style={{ color: C.orgOrangeInk }}>{totals.waiting.toLocaleString()} waiting</span>
             </div>
           </div>
         </div>
@@ -248,7 +248,7 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
       <style>{css}</style>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={async () => { if (!changed || await askConfirm({ title: "Leave without saving?", body: "Your edits to this form will be lost.", confirm: "Leave" })) onBack(); }}>← All forms</button>
-        <span aria-hidden="true" style={{ color: "#CBD5E1" }}>/</span>
+        <span aria-hidden="true" style={{ color: C.lineStrong }}>/</span>
         <input aria-label="Form name" value={draft.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} className="ui-input ifm-auto" style={{ ...text, fontSize: 16, fontWeight: 600, minWidth: 200, flex: "1 1 200px", maxWidth: 360 }} />
         {form.status === "published" ? (form.dirty || changed ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>}
         <span style={{ flex: 1 }} />
@@ -277,7 +277,7 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
             {draft.fields.map((f, i) => {
               const open = selected === f.id;
               return (
-                <div key={f.id} style={{ border: open ? "2px solid var(--ui-accent, #3457D5)" : "1px solid var(--ui-line, #e5e7eb)", background: open ? "color-mix(in srgb, var(--ui-accent, #3457D5) 6%, #fff)" : "#fff", borderRadius: 12, padding: open ? 11 : 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div key={f.id} style={{ border: open ? `2px solid ${C.cobalt}` : `1px solid ${C.border}`, background: open ? `color-mix(in srgb, ${C.cobalt} 6%, ${C.surface})` : C.surface, borderRadius: 12, padding: open ? 11 : 12, display: "flex", flexDirection: "column", gap: 10 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <GripVertical size={16} aria-hidden="true" color={C.slate} style={{ flex: "none" }} />
                     <button type="button" aria-expanded={open} onClick={() => setSelected(open ? "" : f.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}>
@@ -292,7 +292,7 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
                     <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={f.type === "email" ? "Every form needs its email field" : "Remove this field"} aria-label={`Remove ${f.label}`} disabled={f.type === "email"} onClick={() => set({ fields: draft.fields.filter((x) => x.id !== f.id) })}><X size={14} /></button>
                   </div>
                   {open ? (
-                    <div style={{ display: "grid", gap: 8, paddingTop: 10, borderTop: "1px solid var(--ui-line, #e5e7eb)" }}>
+                    <div style={{ display: "grid", gap: 8, paddingTop: 10, borderTop: `1px solid ${C.border}` }}>
                       <div style={{ display: "grid", gap: 8, gridTemplateColumns: f.type !== "checkbox" ? "repeat(auto-fit, minmax(140px, 1fr))" : "1fr" }}>
                         <div><label style={label} htmlFor={`l_${f.id}`}>Label</label><input id={`l_${f.id}`} className="ui-input" maxLength={80} value={f.label} onChange={(e) => setField(f.id, { label: e.target.value })} /></div>
                         {f.type !== "checkbox" ? <div><label style={label} htmlFor={`p_${f.id}`}>Placeholder</label><input id={`p_${f.id}`} className="ui-input" maxLength={120} value={f.placeholder} onChange={(e) => setField(f.id, { placeholder: e.target.value })} /></div> : null}
@@ -318,7 +318,7 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
                 </div>
               );
             })}
-            <div style={{ paddingTop: 12, borderTop: "1px solid var(--ui-line, #e5e7eb)", display: "grid", gap: 8 }}>
+            <div style={{ paddingTop: 12, borderTop: `1px solid ${C.border}`, display: "grid", gap: 8 }}>
               <span style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink }}>Add a field</span>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {FIELD_TYPES.filter((t) => t !== "email" || !draft.fields.some((f) => f.type === "email")).map((t) => (

@@ -31,7 +31,7 @@ const LOGOS = {
   s3_lake: AwsS3Logo, airtable: AirtableLogo, apollo: ApolloLogo, tavily: TavilyLogo, openai: OpenAiLogo, deepseek: DeepSeekLogo,
 };
 // The e-mail finders we run for the client. A coloured tile with the service's initial, until its official mark is added.
-const mark = (letters, bg, fg = "#fff") => function MarkLogo({ size = 24 }) {
+const mark = (letters, bg, fg = C.onAccent) => function MarkLogo({ size = 24 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label={letters} xmlns="http://www.w3.org/2000/svg">
       <rect width="32" height="32" rx="7" fill={bg} />
@@ -40,8 +40,8 @@ const mark = (letters, bg, fg = "#fff") => function MarkLogo({ size = 24 }) {
   );
 };
 const FINDER_LOGOS = {
-  hunter: mark("H", "#FA5320"), findymail: mark("F", "#1F7A5A"), icypeas: mark("I", "#2F6FE4"), leadmagic: mark("L", "#6D3FD1"), bettercontact: mark("B", "#0F172A"),
-  telnyx: mark("T", "#00A36C"), provero: mark("P", "#1E3A8A"), // the number check and TPS screening services, named to clients (owner request 2026-12-07)
+  hunter: mark("H", C.red), findymail: mark("F", C.teal), icypeas: mark("I", C.cobalt), leadmagic: mark("L", C.pillSoonInk), bettercontact: mark("B", C.ink),
+  telnyx: mark("T", C.green), provero: mark("P", C.cobaltDeep), // the number check and TPS screening services, named to clients (owner request 2026-12-07)
 };
 LOGOS.telnyx = FINDER_LOGOS.telnyx;
 LOGOS.provero = FINDER_LOGOS.provero;

@@ -32,10 +32,10 @@ const css = `
 .tr-card > .tr-row { border: 0; }
 .tr-card > .tr-actions { padding: 0 14px; }
 .tr-card.is-dnc { background: var(--ui-sunken); }
-.tr-newhead { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 6px; width: calc(100% + 24px); margin: -8px -12px; padding: 10px 12px; font-size: 13.5px; font-weight: 700; color: var(--ui-ink, #111); border-radius: 10px; transition: background .15s; }
+.tr-newhead { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 6px; width: calc(100% + 24px); margin: -8px -12px; padding: 10px 12px; font-size: 13.5px; font-weight: 700; color: ${C.uiInk}; border-radius: 10px; transition: background .15s; }
 .tr-newhead:hover { background: rgba(0,0,0,.04); }
 .tr-newhead:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-.tr-newhead .tr-arrow { margin-left: auto; opacity: .7; transition: opacity .15s, transform .2s; color: var(--ui-muted, #5a6270); }
+.tr-newhead .tr-arrow { margin-left: auto; opacity: .7; transition: opacity .15s, transform .2s; color: var(--ui-muted); }
 .tr-newhead:hover .tr-arrow, .tr-newhead:focus-visible .tr-arrow { opacity: 1; }
 .tr-newhead[aria-expanded="true"] .tr-arrow { transform: rotate(90deg); }
 .tr-list { display: grid; gap: 8px; align-content: start; }

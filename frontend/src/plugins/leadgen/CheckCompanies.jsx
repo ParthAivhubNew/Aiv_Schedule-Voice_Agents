@@ -195,7 +195,7 @@ export function detailChecks(a) {
   return rows;
 }
 
-const TONES = { good: ["#15803D", "#DCFCE7"], warn: ["#92400E", "#FFFBEB"], bad: ["#B91C1C", "#FEE2E2"], todo: ["#475569", "#F1F5F9"], missing: ["#475569", "#F1F5F9"] };
+const TONES = { good: [C.green, C.successSoft], warn: [C.warningInk, C.warningBg], bad: [C.dangerInk, C.pillBadBg], todo: [C.neutralInk, C.neutralSoft], missing: [C.neutralInk, C.neutralSoft] };
 
 export function DetailChecks({ account }) {
   const rows = detailChecks(account);
@@ -675,8 +675,8 @@ function Ring({ pct, done }) {
   return (
     <span className="cr-ring" aria-hidden="true">
       <svg width="52" height="52" viewBox="0 0 52 52">
-        <circle cx="26" cy="26" r={r} fill="none" stroke="var(--ui-accent-soft, #EEF2FE)" strokeWidth="5" />
-        <circle cx="26" cy="26" r={r} fill="none" stroke={done ? "#15803D" : "var(--ui-accent, #3457D5)"} strokeWidth="5" strokeLinecap="round"
+        <circle cx="26" cy="26" r={r} fill="none" stroke={C.cobaltSoft} strokeWidth="5" />
+        <circle cx="26" cy="26" r={r} fill="none" stroke={done ? C.green : C.cobalt} strokeWidth="5" strokeLinecap="round"
           strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} transform="rotate(-90 26 26)" style={{ transition: "stroke-dashoffset .5s ease" }} />
       </svg>
       <span className="cr-ring-num">{done ? <Check size={18} /> : `${pct}%`}</span>
@@ -702,16 +702,16 @@ details[open]>summary .cr-src-more{transform:rotate(180deg)}
 .cr-step[data-state=waiting],.cr-step[data-state=skipped]{opacity:.55}
 .cr-feed-row{display:flex;gap:8px;align-items:baseline;padding:5px 0;font:13px ${FONT_BODY};color:${C.textInk};min-width:0;animation:cr-in .45s ease}
 .cr-pill{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:900;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;
-  background:#fff;border:1px solid ${C.border};border-radius:999px;box-shadow:0 10px 30px rgba(15,18,28,.16);font:13px ${FONT_BODY};color:${C.ink};cursor:pointer;animation:cr-in .3s ease}
+  background:${C.surface};border:1px solid ${C.border};border-radius:999px;box-shadow:0 10px 30px rgba(15,18,28,.16);font:13px ${FONT_BODY};color:${C.ink};cursor:pointer;animation:cr-in .3s ease}
 .cr-pill{cursor:grab;touch-action:none;user-select:none;width:max-content;max-width:calc(100vw - 16px);white-space:nowrap}
 .cr-pill:active{cursor:grabbing}
 .cr-pill:hover{border-color:${C.cobalt}}
-.cr-pill-bar{width:90px;height:5px;border-radius:3px;background:var(--ui-accent-soft,#EEF2FE);overflow:hidden}
-.cr-pill-bar>i{display:block;height:100%;background:var(--ui-accent,#3457D5);transition:width .4s}
+.cr-pill-bar{width:90px;height:5px;border-radius:3px;background:${C.cobaltSoft};overflow:hidden}
+.cr-pill-bar>i{display:block;height:100%;background:${C.cobalt};transition:width .4s}
 @keyframes cr-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .cr-pill{animation-name:cr-pill-in}
 @keyframes cr-pill-in{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
-@keyframes cr-bump{0%{transform:scale(1)}40%{transform:scale(1.18);color:#15803D}100%{transform:scale(1)}}
+@keyframes cr-bump{0%{transform:scale(1)}40%{transform:scale(1.18);color:${C.green}}100%{transform:scale(1)}}
 @media (prefers-reduced-motion: reduce){.cr-feed-row,.cr-pill,.cr-tile b.cr-bump{animation:none}}
 `;
 
@@ -1022,10 +1022,10 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
           data-moved={pillAt ? "true" : undefined} style={pillAt ? { left: pillAt.x, top: pillAt.y, bottom: "auto", transform: "none", animation: "none" } : undefined}
           onPointerDown={pillDown} onPointerMove={pillMove} onPointerUp={pillUp} onPointerCancel={pillUp}
           onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } setOpen(true); }} onKeyDown={pillKey}>
-          {running && !job.pause ? <Spinner size={14} /> : ended ? <Check size={15} color="#15803D" /> : <Pause size={14} />}
+          {running && !job.pause ? <Spinner size={14} /> : ended ? <Check size={15} color={C.green} /> : <Pause size={14} />}
           <span style={{ fontWeight: 600 }}>{running ? `${title} · ${job.done.toLocaleString()} of ${job.total.toLocaleString()}` : head}</span>
           {running ? <span className="cr-pill-bar" aria-hidden="true"><i style={{ width: `${Math.max(pct, 4)}%` }} /></span> : null}
-          {foundAll ? <span style={{ color: "#15803D", fontWeight: 600 }}>{n(foundAll, "find", "finds")}</span> : null}
+          {foundAll ? <span style={{ color: C.green, fontWeight: 600 }}>{n(foundAll, "find", "finds")}</span> : null}
           {ended ? <button type="button" className="ui-icon-btn" aria-label="Dismiss" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); check.dismiss(); }}><X size={14} /></button> : null}
         </div>
       </>
@@ -1048,8 +1048,8 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
             {running ? <Minimize2 size={16} /> : <X size={18} />}
           </button>
         </div>
-        <div role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 6, borderRadius: 3, background: "var(--ui-accent-soft, #EEF2FE)", overflow: "hidden" }}>
-          <div style={{ width: `${Math.max(pct, 3)}%`, height: "100%", borderRadius: 3, background: ended ? "#15803D" : "var(--ui-accent, #3457D5)", transition: "width .4s" }} />
+        <div role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 6, borderRadius: 3, background: C.cobaltSoft, overflow: "hidden" }}>
+          <div style={{ width: `${Math.max(pct, 3)}%`, height: "100%", borderRadius: 3, background: ended ? C.green : C.cobalt, transition: "width .4s" }} />
         </div>
         {running || foundAll ? (
           <div className="cr-tiles">

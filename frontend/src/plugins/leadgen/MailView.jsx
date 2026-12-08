@@ -478,12 +478,12 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
               {shownHealth.map((m) => {
                 const d = deliverability(m);
                 return (
-                  <div key={m.id} style={{ marginBottom: 8, color: d.warn ? "#92400e" : C.slate }}>
+                  <div key={m.id} style={{ marginBottom: 8, color: d.warn ? C.warningInk : C.slate }}>
                     <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: C.ink, fontWeight: 600 }} title={m.email}>{m.email}</div>
                     <div title="Counted from campaign emails only. Bounce messages in the inbox from other mail are not included.">Campaign bounces: {d.bounce}</div>
                     <div>Complaints: {d.complaints}</div>
                     {deliverabilityChecks(m).map((c) => {
-                      const tone = c.state === "ok" ? ["#166534", "#DCFCE7"] : c.state === "warn" ? ["#92400E", "#FEF3C7"] : ["#991B1B", "#FEE2E2"];
+                      const tone = c.state === "ok" ? [C.successInk, C.successSoft] : c.state === "warn" ? [C.warningInk, C.warningSoft] : [C.pillBadInk, C.pillBadBg];
                       return (
                         <div key={c.key} style={{ margin: "3px 0" }}>
                           <span>{c.label}: </span><span style={{ background: tone[1], color: tone[0], borderRadius: 999, padding: "1px 8px", fontWeight: 600, fontSize: 11.5 }}>{c.word}</span>

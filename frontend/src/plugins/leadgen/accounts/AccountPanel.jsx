@@ -410,10 +410,10 @@ function ListPicker({ choices, value, onChange }) {
         <ChevronDown size={16} aria-hidden="true" />
       </button>
       {open ? (
-        <div role="listbox" aria-label="Lists" style={{ position: "absolute", left: 0, right: 0, top: "calc(100% + 4px)", zIndex: 5, maxHeight: SHOWN_LISTS * ROW_H, overflowY: "auto", background: "#fff", border: "1px solid var(--ui-line-strong, #BAC3D6)", borderRadius: 8, boxShadow: "0 8px 24px rgba(15,18,28,.16)" }}>
+        <div role="listbox" aria-label="Lists" style={{ position: "absolute", left: 0, right: 0, top: "calc(100% + 4px)", zIndex: 5, maxHeight: SHOWN_LISTS * ROW_H, overflowY: "auto", background: C.surface, border: `1px solid ${C.lineStrong}`, borderRadius: 8, boxShadow: "0 8px 24px rgba(15,18,28,.16)" }}>
           {rows.map(([id, label]) => (
             <button key={id} type="button" role="option" aria-selected={id === value} onClick={() => pick(id)}
-              style={{ display: "block", width: "100%", height: ROW_H, padding: "0 12px", border: 0, background: id === value ? "var(--ui-sunken, #F1F3F8)" : "transparent", textAlign: "left", cursor: "pointer", fontSize: 13.5, fontWeight: id === NEW_LIST ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</button>
+              style={{ display: "block", width: "100%", height: ROW_H, padding: "0 12px", border: 0, background: id === value ? "var(--ui-sunken)" : "transparent", textAlign: "left", cursor: "pointer", fontSize: 13.5, fontWeight: id === NEW_LIST ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</button>
           ))}
         </div>
       ) : null}

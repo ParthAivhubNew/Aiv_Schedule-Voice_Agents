@@ -1,4 +1,5 @@
 // What the Journeys page shows, worked out from the server's data. No screens here, so it can be tested on its own.
+import { C } from "../../tokens";
 
 export const STEP_TYPES = [
   { channel: "email", label: "Email", plugin: "Leads", hint: "Sent for you inside the sending hours" },
@@ -239,7 +240,7 @@ export function withSourceLine(body) {
 }
 
 // Must fix is orange everywhere on the email campaign pages (it blocks Start); never red.
-export const ORANGE = { bg: "#FFF7ED", line: "#FDBA74", ink: "#9A3412", solid: "#C2410C" };
+export const ORANGE = { bg: C.orgOrangeBg, line: C.amberSoft, ink: C.orgOrangeInk, solid: C.red };
 
 // The pill between two steps: how long the next one waits. Anyone who replies stops, so the wait only runs when there is no reply.
 export function waitConnector(step, index) {

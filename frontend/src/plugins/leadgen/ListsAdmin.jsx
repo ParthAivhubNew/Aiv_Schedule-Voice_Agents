@@ -9,7 +9,7 @@ export const CSS = `
 .lad{display:block}
 .lad-seg{display:inline-flex;height:36px;box-sizing:border-box;background:var(--ui-sunken);border:1px solid var(--ui-line);border-radius:10px;padding:3px;gap:3px}
 .lad-seg button{border:none;cursor:pointer;border-radius:7px;padding:0 12px;font:600 13px Inter,sans-serif;background:transparent;color:var(--ui-muted);white-space:nowrap}
-.lad-seg button[data-on="true"]{background:#fff;color:var(--ui-ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.lad-seg button[data-on="true"]{background:${C.surface};color:var(--ui-ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .lad-seg button:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
 .lad-pick{display:inline-flex;align-items:center;gap:6px}
 .lad-p{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border:0;border-radius:8px;background:transparent;cursor:pointer;font:500 13px ${FONT_BODY};color:${C.textInk};min-height:36px}
@@ -17,7 +17,7 @@ export const CSS = `
 .lad-p[aria-pressed="true"]{background:${C.cobaltSoft};color:${C.cobaltDeep};font-weight:700}
 .lad-p span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lad-n{font-variant-numeric:tabular-nums;color:${C.slate};font-weight:500}
-.lad-th{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:4px 9px;margin:-5px -10px;border-radius:8px;border:1px solid var(--ui-line-strong,#BAC3D6);background:#fff;box-shadow:0 1px 2px rgba(20,28,50,.08);font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;white-space:nowrap}
+.lad-th{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:4px 9px;margin:-5px -10px;border-radius:8px;border:1px solid ${C.lineStrong};background:${C.surface};box-shadow:0 1px 2px rgba(20,28,50,.08);font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;white-space:nowrap}
 .lad-th:hover{background:${C.paperSoft};border-color:var(--ui-accent,${C.cobalt});color:${C.ink}}
 .lad-th:active{box-shadow:none}
 .lad-th:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
@@ -32,7 +32,7 @@ export const CSS = `
 .ls-tbl th{padding:7px 12px;height:auto;font-size:11.5px;font-weight:600;color:${C.slate};text-transform:uppercase;letter-spacing:.04em;background:${C.neutralBg};border-bottom:1px solid ${C.border}}
 .ls-tbl td{padding:3px 12px;height:36px;font-size:13px;color:${C.textInk};border-bottom:1px solid ${C.borderLight}}
 .ls-tbl .lad-th{border-color:transparent;background:transparent;box-shadow:none}
-.ls-tbl .lad-th:hover{background:${C.paperSoft};border-color:var(--ui-line-strong,#BAC3D6)}
+.ls-tbl .lad-th:hover{background:${C.paperSoft};border-color:${C.lineStrong}}
 .ls-tbl .lad-th[data-on="true"]{border-color:transparent;color:${C.ink}}
 .ls-src section{padding:10px 14px!important;gap:8px!important}
 .ls-src th{height:28px!important;padding:0 12px!important}

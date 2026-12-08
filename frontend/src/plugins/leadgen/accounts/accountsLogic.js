@@ -85,7 +85,7 @@ export const foundCount = (a) => a.found?.new_count || 0;
 
 export const HOW_WORD = { web: "web search", check: "contact check" };
 const FIELD_WORD = { website: "Website", phone: "Phone", email: "Email", contact_name: "Contact" };
-export const barColor = (p) => (p >= 75 ? "#16A34A" : p >= 50 ? "#D97706" : "#DC2626");
+export const barColor = (p) => (p >= 75 ? C.success : p >= 50 ? C.filterAmber : C.redSolid);
 
 // How complete the company's record is, from the server's count over website, phone, email, address, industry, people and size.
 // The tooltip names what is missing, so a low number says what to look for.
@@ -184,7 +184,7 @@ export function checkState(a, lastRun, nowIds) {
 // The colour of a saved company's row, or of a person's row in the People table: ended, checking now, just checked, otherwise plain.
 export function rowTint(a, state) {
   if (a?.verification?.verdict === "problem") return C.redSoft;
-  if (state === "now") return "var(--ui-accent-soft, #EEF2FE)";
+  if (state === "now") return C.cobaltSoft;
   if (state === "new") return C.successBg;
   return "";
 }

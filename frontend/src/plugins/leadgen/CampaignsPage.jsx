@@ -50,11 +50,11 @@ const css = `
 .cp-mcard { all: unset; box-sizing: border-box; cursor: pointer; display: grid; gap: 8px; padding: 14px 16px; width: 100%; border-top: 1px solid var(--ui-line); }
 .cp-mcard:first-child { border-top: 0; }
 .cp-mcard:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
-.cp-bulk { position: sticky; bottom: 8px; z-index: 5; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; background: ${C.ink}; color: #fff; }
-.cp-bulk button { border: 0; border-radius: 8px; padding: 7px 12px; font: 600 13px ${FONT_BODY}; cursor: pointer; background: rgba(255,255,255,.12); color: #fff; min-height: 34px; }
+.cp-bulk { position: sticky; bottom: 8px; z-index: 5; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; background: ${C.ink}; color: ${C.onAccent}; }
+.cp-bulk button { border: 0; border-radius: 8px; padding: 7px 12px; font: 600 13px ${FONT_BODY}; cursor: pointer; background: rgba(255,255,255,.12); color: ${C.onAccent}; min-height: 34px; }
 .cp-bulk button:hover:not(:disabled) { background: rgba(255,255,255,.2); }
 .cp-bulk button:disabled { opacity: .45; cursor: default; }
-.cp-bulk button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.cp-bulk button:focus-visible { outline: 2px solid ${C.onAccent}; outline-offset: 1px; }
 [data-mid="true"] .cp-top { grid-template-columns: minmax(0, 1fr); }
 [data-sm="true"] .cp-funnel, [data-sm="true"] .cp-funnel[data-n="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 [data-sm="true"] .cp-table { display: none; }

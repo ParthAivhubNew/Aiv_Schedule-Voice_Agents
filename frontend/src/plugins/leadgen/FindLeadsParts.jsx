@@ -422,15 +422,15 @@ function CompanyCards({ rows, picked, onPick, onOpen, isSaved, onSave, tiers, gr
 
 // How an enriched row looks while and after Enrich contact runs: it keeps its place and takes a colour for what happened to it.
 export const ROW_TONE = {
-  enriching: { bg: "#EEF3FF", chipBg: "#DCE6FF", ink: "#2745B0", label: "Enriching" },
-  done: { bg: "#F1FAF4", chipBg: "#D9F2E1", ink: "#1B6B3A", label: "Checked" },
-  problem: { bg: "#FDF1F1", chipBg: "#F9D6D6", ink: "#9B1C1C", label: "Dissolved" },
+  enriching: { bg: C.cobaltSoft, chipBg: C.infoSoft, ink: C.cobaltDeep, label: "Enriching" },
+  done: { bg: C.greenSoft, chipBg: C.tealSoft, ink: C.successInk, label: "Checked" },
+  problem: { bg: C.dangerBg, chipBg: C.pillBadBg, ink: C.dangerInk, label: "Dissolved" },
 };
 const ROW_CSS = `
-.fl-row--enriching td:first-child{box-shadow:inset 3px 0 0 #3457D5}
-.fl-row--done td:first-child{box-shadow:inset 3px 0 0 #2E9E5B}
-.fl-row--problem td:first-child{box-shadow:inset 3px 0 0 #D64545}
-.fl-name-live{background:linear-gradient(90deg,currentColor 0%,currentColor 35%,#3457D5 50%,currentColor 65%,currentColor 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:flNameSweep 1.6s linear infinite}
+.fl-row--enriching td:first-child{box-shadow:inset 3px 0 0 ${C.cobalt}}
+.fl-row--done td:first-child{box-shadow:inset 3px 0 0 ${C.green}}
+.fl-row--problem td:first-child{box-shadow:inset 3px 0 0 ${C.redSolid}}
+.fl-name-live{background:linear-gradient(90deg,currentColor 0%,currentColor 35%,${C.cobalt} 50%,currentColor 65%,currentColor 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:flNameSweep 1.6s linear infinite}
 .fl-row--enriching .fl-state{animation:flStatePulse 1.4s ease-in-out infinite}
 @keyframes flNameSweep{from{background-position:100% 0}to{background-position:-100% 0}}
 @keyframes flStatePulse{50%{opacity:.55}}
@@ -480,7 +480,7 @@ export function CompaniesTable({ rowStates = {}, newOn = {}, onGetContacts, rows
             const tier = firstOfGroup && groupCount != null ? { n: groupCount, plus: tiers.capped && groupCount >= 10000 ? "+" : "" } : null;
             const on = picked.has(c.id);
             const state = rowStates[c.id];
-            const bg = state ? ROW_TONE[state].bg : activeId === c.id ? C.cobaltSoft : on ? "#F6F8FE" : "#fff";
+            const bg = state ? ROW_TONE[state].bg : activeId === c.id ? C.cobaltSoft : on ? C.cobaltSoft : C.surface;
             return (
               <React.Fragment key={c.id}>
                 {head ? <Divider profile={head} count={tier} cols={cols} /> : null}
@@ -598,7 +598,7 @@ export function PeopleTable({ rows, onOpen, isSaved, onSave, picked = new Set(),
             const name = p.first_name || p.last_name ? `${p.first_name} ${p.last_name}`.trim() : p.name;
             const on = picked.has(p.id);
             const state = rowStates[c.id]; // enriching | done | problem: the same colours as the company row
-            const bg = state ? ROW_TONE[state].bg : on ? "#F6F8FE" : "#fff";
+            const bg = state ? ROW_TONE[state].bg : on ? C.cobaltSoft : C.surface;
             return (
               <tr key={p.id} className={`fl-row${state ? ` fl-row--${state}` : ""}`} data-state={state || undefined} onClick={() => onOpen(c, p)} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-person-row={p.id}>
                 {onPick ? (
