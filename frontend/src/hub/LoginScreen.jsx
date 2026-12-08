@@ -212,6 +212,7 @@ export function LoginScreen({ onLogin }) {
           if (r?.operator) finish(r.operator);
         }
       } catch (err) {
+        if (err.code === "spam_check") setTrap("");  // an autofilled trap field would fail every retry
         if (err.code === "form_expired") {
           // The page's sign-up token is a day old (or missing): get a fresh one, so pressing the button again works.
           api.getSignupConfig().then(setConfig).catch(() => {});
@@ -311,7 +312,10 @@ export function LoginScreen({ onLogin }) {
                   <Field id="signup-name" label="Your name" value={name} tabIndex={mode === "signup" ? 0 : -1}
                     autoComplete="name" onChange={(e) => { setName(e.target.value); setError(null); }} placeholder="Alex Morgan" />
                   {/* Left empty by people; bots tend to fill it. */}
-                  <input tabIndex={-1} aria-hidden="true" autoComplete="off" value={trap} onChange={(e) => setTrap(e.target.value)} name="website" className="auth-trap" />
+                  {/* Trap field for bots. Not named "website" (Chrome autofills that whatever autoComplete says) and read-only until
+                      focused, so saved-details suggestions can't fill it; same as embed/ConnectScreen.jsx. */}
+                  <input tabIndex={-1} aria-hidden="true" autoComplete="off" value={trap} onChange={(e) => setTrap(e.target.value)} name="hp_field"
+                    readOnly onFocus={(e) => e.target.removeAttribute("readonly")} className="auth-trap" />
                 </div>
               </div>
 
