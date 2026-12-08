@@ -309,5 +309,5 @@ async def send_cold_email(
     if not is_warmup:
         from app.services.credits import charge
 
-        await charge(db, "email_send", 1, f"email:{row.id[:16]}", f"Email to {to}")
+        await charge(db, "email_send", 1, f"email:{row.id[:16]}", f"Email to {to}", idem=f"email:{row.id}")
     return {"status": "sent", "message_id": msg["Message-ID"], "id": row.id}

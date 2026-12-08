@@ -3,7 +3,7 @@
 Order: cache (free) -> Icypeas -> LeadMagic -> Hunter -> Findymail -> BetterContact (cheapest first; at most MAX_PROVIDERS_ASKED are asked). Only the
 providers whose key staff saved in the owner portal (Platform keys -> Email Finder) are tried.
 A provider is trusted only when it says the address is verified/deliverable; guesses are never
-returned or stored. The company pays 1 credit (lead_lookup) only when an email is found.
+returned or stored. The company pays 1 email found (lead_email) only when an email is found.
 
 Each provider adapter follows that provider's public API documentation; check them once with
 the trial keys (a failing provider is skipped and logged, never charged).
@@ -297,7 +297,7 @@ async def lookup_person_waterfall(
     bill: bool = True,
     only: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Finds a verified work email; charges 1 credit only when one is found. `only`: ask just these finders (the ones the person ticked). bill=False leaves the
+    """Finds a verified work email; charges one "Email found" only when one is found. `only`: ask just these finders (the ones the person ticked). bill=False leaves the
     charging to the caller (a company check adds up a whole run and charges it once)."""
     p = {"first_name": (first_name or "").strip(), "last_name": (last_name or "").strip(),
          "company": (company_name or "").strip(), "domain": _domain_of(domain)}
@@ -306,7 +306,7 @@ async def lookup_person_waterfall(
     query = f"{p['first_name']} {p['last_name']} @ {p['domain'] or p['company']}"
 
     if bill:
-        ok, why = await can_start(db, "lead_lookup")
+        ok, why = await can_start(db, "lead_email")
         if not ok:
             return {"found": False, "error": "insufficient_credits", "detail": why}
 
@@ -330,7 +330,7 @@ async def lookup_person_waterfall(
         db.add(EnrichmentAttempt(id=str(uuid.uuid4()), org_id=org_id, query=query, provider="cache",
                                  found_email=cached.email, cost_usd=0.0, latency_ms=0, hit=True))
         if bill:
-            await charge(db, "lead_lookup", 1, f"lead:{uuid.uuid4().hex[:16]}", f"Email found: {query}")
+            await charge(db, "lead_email", 1, f"lead:{uuid.uuid4().hex[:16]}", f"Email found: {query}")
         await _auto_enroll_prospect(db, org_id, cached.email, p, mission_id, prospect_id)
         await db.commit()
         return _person_out(cached.email, p, cached.entity_type, cached.verification_status, "cache")
@@ -411,7 +411,7 @@ async def lookup_person_waterfall(
                            domain=p["domain"] or found_email.split("@")[-1].lower(), entity_type=entity,
                            entity_verified=False, verification_status=status, verified_at=now, source=winner))
     if bill and not await _own_key_found(winner):  # an address found with the company's own key costs it no credits
-        await charge(db, "lead_lookup", 1, f"lead:{uuid.uuid4().hex[:16]}", f"Email found: {query}")
+        await charge(db, "lead_email", 1, f"lead:{uuid.uuid4().hex[:16]}", f"Email found: {query}")
     await _auto_enroll_prospect(db, org_id, found_email, p, mission_id, prospect_id)
     await db.commit()
     return _person_out(found_email.lower(), p, entity, status, winner)

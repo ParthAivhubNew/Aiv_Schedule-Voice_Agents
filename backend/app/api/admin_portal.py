@@ -969,7 +969,7 @@ async def put_rates(body: RatesBody, request: Request):
         raise HTTPException(status_code=400, detail="A price must be between 0 and 100,000 credits.")
     async with AsyncSessionLocal() as db:
         await _margin_gate(db, who, rates=body.rates, override=body.override, reason=body.reason, what="rate card")
-        out = await K.set_rates(db, body.rates)
+        out = await K.set_rates(db, body.rates, by=str(who.get("email") or who.get("id") or "staff"))
         await db.commit()
         return out
 

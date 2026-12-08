@@ -602,12 +602,19 @@ async def list_campaigns(request: Request, db: AsyncSession = Depends(get_db)):
     return {"campaigns": [await _campaign_out(db, c) for c in camps]}
 
 
+def J_cut_words(text: str, limit: int) -> str:
+    """A name or brief cut at a whole word with "..." (the journeys service owns the rule)."""
+    from app.services.journeys import cut_words
+
+    return cut_words(text, limit)
+
+
 @router.post("/campaigns")
 async def create_campaign(body: CampaignBody, request: Request, db: AsyncSession = Depends(get_db)):
     current(request)
     _check_campaign(body)
     known = await _known_mailboxes(db, body.mailbox_ids)
-    camp = EmailCampaign(id=f"cp_{uuid.uuid4().hex[:12]}", name=body.name.strip()[:120], status="draft",
+    camp = EmailCampaign(id=f"cp_{uuid.uuid4().hex[:12]}", name=J_cut_words(body.name, 300), status="draft",
                          mailbox_ids=known, alias_map=await _clean_aliases(db, known, body.aliases), timezone_policy="org",
                          sending_window_start=body.sending_window_start, sending_window_end=body.sending_window_end,
                          days_of_week=sorted(set(body.days_of_week)), min_delay_seconds=max(30, body.min_delay_seconds),
@@ -631,7 +638,7 @@ async def update_campaign(campaign_id: str, body: CampaignBody, request: Request
     current(request)
     _check_campaign(body)
     camp = await _campaign(db, campaign_id)
-    camp.name = body.name.strip()[:120]
+    camp.name = J_cut_words(body.name, 300)
     camp.mailbox_ids = await _known_mailboxes(db, body.mailbox_ids)
     camp.alias_map = await _clean_aliases(db, camp.mailbox_ids, body.aliases)
     camp.sending_window_start, camp.sending_window_end = body.sending_window_start, body.sending_window_end

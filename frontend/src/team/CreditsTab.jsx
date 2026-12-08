@@ -157,6 +157,14 @@ export function CreditsTab() {
 
       <PeopleUsage load={loadPeople} saveCap={saveCap} />
 
+      {data.nightly && Object.keys(data.nightly.latest || {}).length ? (
+        <div style={{ fontSize: 12.5, color: data.nightly.days_failed ? C.red : C.slate, margin: "6px 0 2px" }}>
+          {data.nightly.days_failed
+            ? `Nightly check: ${data.nightly.days_failed} of the last ${data.nightly.days_checked} days did not add up. Support has been told.`
+            : `Nightly check: every one of the last ${data.nightly.days_checked} days adds up (opening + added − used = closing).`}
+        </div>
+      ) : null}
+
       <div style={heading}>Latest changes</div>
       {data.history.length === 0 ? (
         <div style={{ fontSize: 13, color: C.slate }}>Nothing yet.</div>
@@ -166,7 +174,7 @@ export function CreditsTab() {
             <div key={h.id} style={{ display: "grid", gridTemplateColumns: "120px 90px 1fr 80px", gap: 10, padding: "7px 12px", borderTop: `1px solid ${C.border}`, fontSize: 12.5 }}>
               <span style={{ color: C.slate }}>{h.at ? new Date(h.at + "Z").toLocaleDateString() : ""}</span>
               <span style={{ color: WALLET_COLOUR[h.wallet] || C.slate, fontWeight: 600 }}>{h.wallet}</span>
-              <span style={{ color: C.textInk }}>{h.note || h.kind}{h.by ? ` · ${h.by}` : ""}</span>
+              <span style={{ color: C.textInk }}>{h.note || h.kind}{h.by ? ` · ${h.by}` : ""}{h.kind === "usage" && h.unit_price != null ? ` · ${fmt(h.quantity)} × ${fmt(h.unit_price)}` : ""}</span>
               <span style={{ fontFamily: FONT_MONO, textAlign: "right", color: h.amount < 0 ? C.red : C.teal }}>{h.amount > 0 ? "+" : ""}{fmt(h.amount)}</span>
             </div>
           ))}
@@ -199,8 +207,8 @@ export function MonthlyUsage({ wallets, only = "" }) {
 
   const names = Object.fromEntries(wallets.map((w) => [w.key, w.label]));
   const download = () => {
-    const rows = [["When (UTC)", "App", "Kind", "Item", "Quantity", "Credits", "Note", "By"],
-      ...usage.entries.map((e) => [e.at, names[e.wallet] || e.wallet, e.kind, e.item, e.quantity, e.amount, e.note, e.by])];
+    const rows = [["When (UTC)", "App", "Kind", "Item", "Quantity", "Unit price", "Price version", "Credits", "Reference", "Note", "By"],
+      ...usage.entries.map((e) => [e.at, names[e.wallet] || e.wallet, e.kind, e.item, e.quantity, e.unit_price ?? "", e.price_version ?? "", e.amount, e.ref, e.note, e.by])];
     const blob = new Blob([rows.map((r) => r.map(csvCell).join(",")).join("\n")], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);

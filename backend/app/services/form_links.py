@@ -126,6 +126,7 @@ async def attach(db, sub: Any, form: Any, tok: Dict[str, str]) -> Optional[str]:
     if cols.get("custom"):
         lead.custom = {**(lead.custom or {}), **cols["custom"]}
     sub.status, sub.reason, sub.lead_id = "approved", "email link", lead.id
+    await IF.record_form_consent(db, sub, form, lead.id, getattr(lead, "email", "") or getattr(sub, "email", ""))
 
     for enr in (await db.execute(select(EmailEnrollment).where(EmailEnrollment.status == "active", EmailEnrollment.lead_id == lead.id))).scalars().all():
         camp = await db.get(EmailCampaign, enr.campaign_id)

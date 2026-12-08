@@ -70,6 +70,8 @@ DEFAULT_RATES: Dict[str, Dict[str, Any]] = {
     # A video clip costs the platform far more than a picture (roughly 0.3 to 3 USD), so it is priced on its own.
     "ai_video": {"label": "AI video clip", "unit": "clip", "credits": 20, "wallet": "scheduler", "charged": True},
     "lead_lookup": {"label": "Lead researched", "unit": "lead", "credits": 5, "wallet": "leadgen", "charged": True},
+    # A person's work email found by the email-finder chain, charged only when a verified one is found. Same price as a lead researched.
+    "lead_email": {"label": "Email found", "unit": "email", "credits": 5, "wallet": "leadgen", "charged": True},
     # Same price as a web lookup on purpose: a found field costs 5 whichever step found it, so the client's price never depends on
     # which provider answered. The deep search costs us more per call than the web lookup, so a lower price lost money.
     "google_deep_search": {"label": "Deep web search", "unit": "search", "credits": 5, "wallet": "leadgen", "charged": True},
@@ -185,14 +187,29 @@ async def _put_doc(db, key: str, data: dict) -> None:
     await db.flush()  # sessions may not autoflush: the next read must see this
 
 
-async def rates(db) -> Dict[str, Dict[str, Any]]:
-    stored = await _get_doc(db, RATES_KEY)
+async def _price_rows(db, at: Optional[datetime] = None) -> Dict[str, Any]:
+    """The price_list row in force at `at` for each item (newest effective_from, then highest version). The table is platform-wide."""
+    from app.models.models import PriceList
+
+    at = at or datetime.utcnow()
+    rows = (await db.execute(select(PriceList).where(PriceList.effective_from <= at)
+                             .order_by(PriceList.item, PriceList.effective_from.desc(), PriceList.version.desc()))).scalars().all()
+    out: Dict[str, Any] = {}
+    for r in rows:
+        out.setdefault(r.item, r)
+    return out
+
+
+async def rates(db, at: Optional[datetime] = None) -> Dict[str, Dict[str, Any]]:
+    """The price list as it stands at `at` (now): credits per unit, with the version that set each price. An item with no row yet is at its standard price."""
     out = {k: dict(v) for k, v in DEFAULT_RATES.items()}
     for k, v in out.items():
         v["standard"] = v["credits"]  # what it costs until staff change it
-    for k, v in stored.items():
-        if k in out and isinstance(v, (int, float)) and v >= 0:
-            out[k]["credits"] = _price(v)
+        v["version"] = None
+    for k, row in (await _price_rows(db, at)).items():
+        if k in out and row.credits is not None and row.credits >= 0:
+            out[k]["credits"] = _price(row.credits)
+            out[k]["version"] = row.version
     return out
 
 
@@ -202,12 +219,25 @@ def _price(v: Any) -> Any:
     return int(half) if half == int(half) else half
 
 
-async def set_rates(db, patch: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    stored = await _get_doc(db, RATES_KEY)
+async def set_rates(db, patch: Dict[str, Any], by: str = "") -> Dict[str, Dict[str, Any]]:
+    """A new price is a new price_list row (next version, in force from now); the old row stays, so earlier ledger lines still point at the price
+    they were charged at. A price that is already the current one adds nothing."""
+    from app.models.models import PriceList
+
+    now = datetime.utcnow()
+    current = await _price_rows(db, now)
     for k, v in (patch or {}).items():
-        if k in DEFAULT_RATES:
-            stored[k] = max(0, _price(v))
-    await _put_doc(db, RATES_KEY, stored)
+        if k not in DEFAULT_RATES:
+            continue
+        price = max(0, _price(v))
+        row = current.get(k)
+        if row is not None and float(row.credits) == float(price):
+            continue
+        card = DEFAULT_RATES[k]
+        top = (await db.execute(select(func.coalesce(func.max(PriceList.version), 0)).where(PriceList.item == k))).scalar() or 0
+        db.add(PriceList(id=f"pr_{uuid.uuid4().hex[:14]}", item=k, version=int(top) + 1, credits=price, label=card["label"], unit=card["unit"],
+                         wallet=card["wallet"], charged=bool(card.get("charged", True)), effective_from=now, by=by[:120]))
+    await db.flush()
     return await rates(db)
 
 
@@ -351,11 +381,12 @@ async def wallets(db, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
 
 # ── Ledger ──────────────────────────────────────────────────────────────────
 def _entry(kind: str, amount: int, wallet: str, item: str = "", quantity: float = 0, ref: Optional[str] = None,
-           note: str = "", by: str = ""):
+           note: str = "", by: str = "", unit_price: Optional[float] = None, price_version: Optional[int] = None, idem_key: Optional[str] = None):
     from app.models.models import CreditEntry
 
     return CreditEntry(id=f"cr_{uuid.uuid4().hex[:14]}", kind=kind, wallet=wallet, item=item, quantity=quantity,
-                       amount=C(amount), ref=ref, note=note[:300], by=by[:120])
+                       amount=C(amount), ref=ref, note=note[:300], by=by[:120], unit_price=unit_price, price_version=price_version,
+                       idem_key=idem_key)
 
 
 async def add_credits(db, wallet: str, amount: int, *, source: str = "grant", expires_at: Optional[datetime] = None,
@@ -402,8 +433,10 @@ async def _take(db, wallet: str, cost: int, now: Optional[datetime] = None) -> N
         await _patch_doc(db, {"debt": s["debt"]})
 
 
-async def charge(db, item: str, quantity: float, ref: str, note: str = "") -> int:
-    """Charge usage of a rate-card item to its wallet. Returns credits charged. Caller commits."""
+async def charge(db, item: str, quantity: float, ref: str, note: str = "", idem: Optional[str] = None) -> int:
+    """Charge usage of a price-list item to its wallet. Returns credits charged (0 when `idem` was already charged). Caller commits.
+    `idem` is the charge key: a retry with the same key writes nothing and takes nothing. Build it from what is being paid for, never from the
+    time or a random number. A charge that tops up an earlier one (a longer call) includes the total after it: call:X:upto:12."""
     card = await rates(db)
     rate = card.get(item)
     if not rate or quantity <= 0:
@@ -411,13 +444,37 @@ async def charge(db, item: str, quantity: float, ref: str, note: str = "") -> in
     cost = C(quantity * rate["credits"])  # exact: 4 numbers at 2 credits per 5 is 1.6, an email check at 2.5 is 2.5
     if cost <= 0:
         return 0
-    return await _charge_cost(db, item, quantity, cost, ref, note)
+    return await _charge_cost(db, item, quantity, cost, ref, note, unit_price=rate["credits"], version=rate.get("version"), idem=idem)
 
 
-async def _charge_cost(db, item: str, quantity: float, cost: int, ref: str, note: str = "") -> int:
+async def _idem_seen(db, idem: str) -> bool:
+    from app.models.models import CreditEntry
+
+    return (await db.execute(select(CreditEntry.id).where(CreditEntry.idem_key == idem).limit(1))).first() is not None
+
+
+async def _charge_cost(db, item: str, quantity: float, cost: int, ref: str, note: str = "", *, unit_price: Optional[float] = None,
+                       version: Optional[int] = None, idem: Optional[str] = None) -> int:
+    """Write the usage line, then take the credits. With a charge key the line goes in first, inside its own savepoint: a retry (or two at once)
+    meets the unique index, gets 0 and has taken nothing from any batch."""
+    from sqlalchemy.exc import IntegrityError
+
     wallet = wallet_of(item)
+    if unit_price is None and quantity:
+        unit_price = round(float(cost) / float(quantity), 4)
+    entry = _entry("usage", -cost, wallet, item, quantity, ref, note, unit_price=unit_price, price_version=version, idem_key=idem or None)
+    if idem:
+        if await _idem_seen(db, idem):
+            return 0
+        try:
+            async with db.begin_nested():
+                db.add(entry)
+                await db.flush()
+        except IntegrityError:
+            return 0
+    else:
+        db.add(entry)
     await _take(db, wallet, cost)
-    db.add(_entry("usage", -cost, wallet, item, quantity, ref, note))
     await db.flush()
     return cost
 
@@ -526,6 +583,7 @@ async def hold(db, parts: List[Dict[str, Any]]) -> Tuple[bool, str]:
                 continue
             wallet = card[item]["wallet"]
             new[p["ref"]] = {"item": item, "quantity": qty, "credits": cost, "wallet": wallet,
+                             "unit": card[item]["credits"], "version": card[item].get("version"),  # the price it was held at is the one it is charged at
                              "note": str(p.get("note") or card[item]["label"])[:200], "at": datetime.utcnow().isoformat(),
                              "actor": current_actor()}  # who started it: the charge is stamped with them when the work finishes
             need[wallet] = need.get(wallet, 0) + cost
@@ -598,8 +656,9 @@ async def confirm(db, ref: str, item: str, quantity: float = 1, note: str = "") 
     if h is not None:
         # A background job has no signed-in person: use the one who started the work.
         with actor_scope(h.get("actor") or current_actor()):
-            return await _charge_cost(db, h["item"], h["quantity"], C(h["credits"]), ref, note or h.get("note", ""))
-    return await charge(db, item, quantity, ref, note)
+            return await _charge_cost(db, h["item"], h["quantity"], C(h["credits"]), ref, note or h.get("note", ""),
+                                      unit_price=h.get("unit"), version=h.get("version"), idem=f"{ref}:{item}")
+    return await charge(db, item, quantity, ref, note, idem=f"{ref}:{item}")
 
 
 async def release(db, refs: List[str]) -> int:
@@ -853,7 +912,8 @@ async def charge_finished_call(db, call_id: str, duration: str, label: str = "")
         who = held.get("actor") or current_actor()
         if used > 0:
             with actor_scope(who):  # the call ended on its own: charge it to the person who started it, at the price it started on
-                await charge(db, held.get("item") or "voice_minute", used, ref, f"Call with {label}" if label else "Call")
+                await charge(db, held.get("item") or "voice_minute", used, ref, f"Call with {label}" if label else "Call",
+                             idem=f"{ref}:upto:{minutes_of(duration)}")
         await release(db, [f"{CALL_HOLD}{call_id}"])
         await db.commit()
     except Exception as err:
@@ -931,7 +991,8 @@ async def settle(db, now: Optional[datetime] = None) -> int:
     for c in logs:
         extra = minutes_of(c.duration) - done.get(f"call:{c.id}", 0)
         if extra > 0:
-            total += await charge(db, voice_minute_item(mission=c.mission or ""), extra, f"call:{c.id}", f"Call with {c.listed_as}")
+            total += await charge(db, voice_minute_item(mission=c.mission or ""), extra, f"call:{c.id}", f"Call with {c.listed_as}",
+                                  idem=f"call:{c.id}:upto:{minutes_of(c.duration)}")
     await _release_ended_call_holds(db)
 
     # Finished AI posts whose charge was never written (normally charged the moment they finish).
@@ -953,7 +1014,7 @@ async def settle(db, now: Optional[datetime] = None) -> int:
     done = await _charged(db, [f"wa:{m.id}" for m in msgs])
     for m in msgs:
         if not done.get(f"wa:{m.id}"):
-            total += await charge(db, "whatsapp_message", 1, f"wa:{m.id}", "WhatsApp message")
+            total += await charge(db, "whatsapp_message", 1, f"wa:{m.id}", "WhatsApp message", idem=f"wa:{m.id}")
 
     total += await settle_number_rent(db, now)
 
@@ -1014,7 +1075,8 @@ async def settle_number_rent(db, now: datetime) -> int:
         nonlocal total
         if enforce and await wallet_balance(db, wallet) < per:
             return False
-        total += await _charge_cost(db, "phone_number_month", 1, per, f"num:{n.id}:{month}", f"Number {n.e164}, {label}")
+        total += await _charge_cost(db, "phone_number_month", 1, per, f"num:{n.id}:{month}", f"Number {n.e164}, {label}", unit_price=per,
+                                    version=(await rates(db)).get("phone_number_month", {}).get("version"), idem=f"num:{n.id}:{month}")
         return True
 
     # This month: anything still unpaid is paid if the balance allows, otherwise the number closes.
@@ -1168,12 +1230,141 @@ async def reconcile_monthly() -> int:
     return bad
 
 
+# ── The nightly check: opening + added - used = closing, every day, kept ──────────────────────────────────────────────────────────────────
+CHECK_CATCH_UP_DAYS = 31
+
+
+def _day_range(day: str) -> Tuple[datetime, datetime]:
+    start = datetime.strptime(day, "%Y-%m-%d")
+    return start, start + timedelta(days=1)
+
+
+async def _sum(db, wallet: str, *where) -> Dict[str, float]:
+    from app.models.models import CreditEntry
+
+    rows = (await db.execute(select(CreditEntry.kind, func.coalesce(func.sum(CreditEntry.amount), 0))
+                             .where(CreditEntry.wallet == wallet, *where).group_by(CreditEntry.kind))).all()
+    return {k: float(v or 0) for k, v in rows}
+
+
+async def check_day(db, day: str, wallet: str) -> Dict[str, Any]:
+    """Check one UTC day of one wallet for this organisation and keep the result (credit_balance_day). The opening is yesterday's *stored* closing, so a ledger
+    line edited or deleted later shows up as a break here; a day already checked keeps its figures and is only re-judged against them.
+    Also: the ledger as a whole must equal what is in the batches less overdraw, and every priced usage line must equal quantity x unit price at the
+    price-list version it names."""
+    from app.models.models import CreditBalanceDay, CreditEntry, PriceList
+
+    start, end = _day_range(day)
+    prev = (start - timedelta(days=1)).strftime("%Y-%m-%d")
+    row = (await db.execute(select(CreditBalanceDay).where(CreditBalanceDay.wallet == wallet, CreditBalanceDay.day == day))).scalars().first()
+    before = (await db.execute(select(CreditBalanceDay).where(CreditBalanceDay.wallet == wallet, CreditBalanceDay.day == prev))).scalars().first()
+    inside = await _sum(db, wallet, CreditEntry.created_at >= start, CreditEntry.created_at < end)
+    upto_end = C(sum((await _sum(db, wallet, CreditEntry.created_at < end)).values()))
+    opening = C(before.closing) if before is not None else C(sum((await _sum(db, wallet, CreditEntry.created_at < start)).values()))
+    added, used, expired, adjusted = C(inside.get("grant", 0)), -C(inside.get("usage", 0)), -C(inside.get("expire", 0)), C(inside.get("adjust", 0))
+    expected = C(opening + added - used - expired + adjusted)
+    problems: List[str] = []
+    if row is not None:  # a frozen day: its stored opening and closing are the truth the ledger must still match
+        opening, closing = C(row.opening), C(row.closing)
+        expected = C(opening + added - used - expired + adjusted)
+    else:
+        closing = upto_end
+    if abs(expected - closing) > RECONCILE_TOLERANCE:
+        problems.append(f"opening {opening} + added {added} - used {used} - expired {expired} + adjusted {adjusted} = {expected}, but the closing balance is {closing}")
+    if before is not None and abs(C(before.closing) - C(sum((await _sum(db, wallet, CreditEntry.created_at < start)).values()))) > RECONCILE_TOLERANCE:
+        problems.append("the ledger before this day no longer adds up to yesterday's closing balance: an earlier line was changed or removed")
+    rec = (await reconcile(db, wallet))[0]
+    if not rec["ok"]:
+        problems.append(f"the ledger and the credit batches disagree by {rec['difference']}")
+    prices = {(p.item, p.version): float(p.credits) for p in (await db.execute(select(PriceList))).scalars().all()}
+    bad = []
+    for e in (await db.execute(select(CreditEntry).where(CreditEntry.wallet == wallet, CreditEntry.kind == "usage", CreditEntry.created_at >= start,
+                                                         CreditEntry.created_at < end, CreditEntry.price_version.is_not(None)))).scalars().all():
+        listed = prices.get((e.item, e.price_version))
+        if listed is None or abs(listed - float(e.unit_price or 0)) > 0.0001 or abs(float(e.amount) + round(float(e.quantity or 0) * float(e.unit_price or 0), 2)) > RECONCILE_TOLERANCE:
+            bad.append(e.id)
+    if bad:
+        problems.append(f"{len(bad)} usage line(s) do not match the price list: {', '.join(bad[:5])}")
+    if row is None:
+        row = CreditBalanceDay(id=f"cbd_{uuid.uuid4().hex[:14]}", wallet=wallet, day=day)
+        db.add(row)
+    row.opening, row.added, row.used, row.expired, row.adjusted = opening, added, used, expired, adjusted
+    row.closing, row.in_batches, row.debt = closing, rec["in_batches"], rec["debt"]
+    row.ok, row.problems, row.checked_at = not problems, problems or None, datetime.utcnow()
+    await db.flush()
+    return {"wallet": wallet, "day": day, "ok": not problems, "problems": problems, "opening": opening, "closing": closing}
+
+
+async def nightly_check(db, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    """Check every complete UTC day not yet checked (at most the last 31; the first run checks only yesterday), every wallet, for this organisation.
+    Returns the checks that failed. Caller commits."""
+    from app.models.models import CreditBalanceDay
+
+    now = now or datetime.utcnow()
+    yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    failed: List[Dict[str, Any]] = []
+    for wallet in WALLETS:
+        last = (await db.execute(select(func.max(CreditBalanceDay.day)).where(CreditBalanceDay.wallet == wallet))).scalar()
+        day = (datetime.strptime(last, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d") if last else yesterday
+        if (datetime.strptime(yesterday, "%Y-%m-%d") - datetime.strptime(day, "%Y-%m-%d")).days >= CHECK_CATCH_UP_DAYS:
+            day = (datetime.strptime(yesterday, "%Y-%m-%d") - timedelta(days=CHECK_CATCH_UP_DAYS - 1)).strftime("%Y-%m-%d")
+        while day <= yesterday:
+            res = await check_day(db, day, wallet)
+            if not res["ok"]:
+                failed.append(res)
+            day = (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    return failed
+
+
+async def nightly_check_all(now: Optional[datetime] = None) -> int:
+    """The nightly check for every organisation; each failed wallet-day is reported to staff (CRED-01). Run from the settle loop: an organisation whose
+    yesterday is already checked costs one small query. Returns the number of failed checks."""
+    from app.core.orgs import active_org_ids
+    from app.core.tenancy import org_scope
+    from app.database import AsyncSessionLocal
+    from app.services.ai_errors import alert_staff
+
+    bad = 0
+    for org_id in await active_org_ids():
+        try:
+            with org_scope(org_id):
+                async with AsyncSessionLocal() as db:
+                    failed = await nightly_check(db, now)
+                    await db.commit()
+            for r in failed:
+                bad += 1
+                await alert_staff("CRED-01", f"{WALLETS[r['wallet']]} credits failed the nightly check for {r['day']}: " + "; ".join(r["problems"]),
+                                  ref=f"{r['wallet']}:{r['day']}", org_id=org_id)
+        except Exception as err:
+            logger.warning(f"[credits] nightly check {org_id} failed: {err}")
+    return bad
+
+
+def _line(r) -> Dict[str, Any]:
+    """One ledger line as the Plan & credits page and the statement show it: the action, units, unit price, total and the key that tied it to what was done.
+    Everything comes from the line itself, never from today's prices."""
+    return {"id": r.id, "kind": r.kind, "wallet": r.wallet, "item": r.item, "quantity": r.quantity, "unit_price": float(r.unit_price) if r.unit_price is not None else None,
+            "price_version": r.price_version, "amount": r.amount, "total": abs(C(r.amount)), "ref": r.ref or "", "note": r.note, "by": r.by,
+            "at": r.created_at.isoformat() if r.created_at else None}
+
+
+async def nightly_status(db, days: int = 31) -> Dict[str, Any]:
+    """The nightly check as the page shows it: the latest day per wallet and how many of the last `days` days passed."""
+    from app.models.models import CreditBalanceDay
+
+    since = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
+    rows = (await db.execute(select(CreditBalanceDay).where(CreditBalanceDay.day >= since).order_by(CreditBalanceDay.day.desc()))).scalars().all()
+    latest: Dict[str, Any] = {}
+    for r in rows:
+        latest.setdefault(r.wallet, {"day": r.day, "ok": bool(r.ok), "problems": r.problems or [], "opening": C(r.opening), "closing": C(r.closing)})
+    return {"latest": latest, "days_checked": len({r.day for r in rows}), "days_failed": len({r.day for r in rows if not r.ok})}
+
+
 async def history(db, limit: int = 100) -> List[dict]:
     from app.models.models import CreditEntry
 
     rows = (await db.execute(select(CreditEntry).order_by(CreditEntry.created_at.desc()).limit(limit))).scalars().all()
-    return [{"id": r.id, "kind": r.kind, "wallet": r.wallet, "item": r.item, "quantity": r.quantity, "amount": r.amount,
-             "note": r.note, "by": r.by, "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
+    return [_line(r) for r in rows]
 
 
 async def usage_by_item(db, days: int = 30) -> Dict[str, dict]:
@@ -1224,8 +1415,7 @@ async def usage_month(db, month: str, wallet: str = "") -> Dict[str, Any]:
         "month": month, "wallet": wallet or None, "totals": {k: C(v) for k, v in totals.items()},
         "items": sorted(({**v, "units": round(v["units"], 2), "credits": C(v["credits"])} for v in items.values()), key=lambda v: -v["credits"]),
         "days": [{"day": d, "byWallet": {k: C(x) for k, x in w.items()}, "credits": C(sum(w.values()))} for d, w in sorted(days.items())],
-        "entries": [{"id": r.id, "kind": r.kind, "wallet": r.wallet, "item": r.item, "quantity": r.quantity, "amount": r.amount,
-                     "note": r.note, "by": r.by, "at": r.created_at.isoformat() if r.created_at else None} for r in rows],
+        "entries": [_line(r) for r in rows],
     }
 
 

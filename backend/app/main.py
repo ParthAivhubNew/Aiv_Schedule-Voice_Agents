@@ -84,6 +84,7 @@ from app.api.fsb import router as fsb_router
 from app.api.exports import router as exports_router
 from app.api.data_access import router as data_access_router
 from app.api.territory import router as territory_router
+from app.services import consent_ledger as _consent_ledger  # noqa: F401  (installs the session hook that logs every consent)
 from app.api.team_activity import router as team_activity_router
 from app.api.email_outreach import router as email_outreach_router
 from app.api.email_design import router as email_design_router
@@ -158,6 +159,9 @@ async def _credits_settle_loop():
         try:
             await asyncio.sleep(300)
             await settle_all_orgs()
+            from app.services.credits import nightly_check_all
+
+            await nightly_check_all()  # yesterday's opening + added - used = closing, per organisation and wallet, once a day
             from app.services.telnyx_usage import reconcile_due
 
             await reconcile_due()

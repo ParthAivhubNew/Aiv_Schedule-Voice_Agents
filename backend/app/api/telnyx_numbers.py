@@ -214,7 +214,8 @@ async def submit_documents(db: AsyncSession, ctx: Dict[str, Any], country: str, 
     sub = await TP.submit_verification(db, client, country=country.upper(), number_type=number_type, entity_type=entity_type,
                                        texts=text_values, addresses=address_values, files=files, by=ctx.get("name", ""))
     if not prior and sub.status != "error":
-        await K.charge(db, "number_setup", 1, f"setup:{ctx.get('org_id')}:{country.upper()}:{number_type}", "Phone number setup fee")
+        await K.charge(db, "number_setup", 1, f"setup:{ctx.get('org_id')}:{country.upper()}:{number_type}", "Phone number setup fee",
+                       idem=f"setup:{ctx.get('org_id')}:{country.upper()}:{number_type}")
     await db.commit()
     await TP.log_number_event(
         "verification_submitted", f"Business documents sent for {country.upper()} {number_type} ({entity_type}) by {_who(ctx)}: {sub.status}",

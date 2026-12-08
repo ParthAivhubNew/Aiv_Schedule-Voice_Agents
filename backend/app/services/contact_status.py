@@ -139,6 +139,38 @@ async def fill_snapshot(db, org: str, snap_id: str) -> int:
     return done
 
 
+_FILLING: set = set()
+_TASKS: set = set()
+
+
+def fill_in_background(org: str, snap_id: str) -> None:
+    """Store a snapshot's rows without holding a request: one fill per snapshot per process, and one across processes (an advisory lock)."""
+    if snap_id in _FILLING:
+        return
+    _FILLING.add(snap_id)
+
+    async def run() -> None:
+        from sqlalchemy import text
+
+        from app.core.tenancy import org_scope
+        from app.database import AsyncSessionLocal
+
+        try:
+            with org_scope(org):
+                async with AsyncSessionLocal() as db:
+                    got = (await db.execute(text("SELECT pg_try_advisory_xact_lock(hashtext(:k))"), {"k": f"cs_fill:{snap_id}"})).scalar()
+                    if got:  # another process is already filling it otherwise
+                        await fill_snapshot(db, org, snap_id)  # commits, which also releases the lock
+        except Exception as err:
+            logger.warning(f"[contact_status] fill of {snap_id} failed: {type(err).__name__}: {err}")
+        finally:
+            _FILLING.discard(snap_id)
+
+    task = asyncio.create_task(run())
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+
+
 # -- the queue -----------------------------------------------------------------------------------------------------------
 async def mark(db, org: str, business_ids: Iterable[str], why: str = "") -> int:
     """Queue these businesses for recalculation. The caller commits."""

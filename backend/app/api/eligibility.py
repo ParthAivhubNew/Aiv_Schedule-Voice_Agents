@@ -130,6 +130,29 @@ async def proof(request: Request, file: UploadFile = File(...)):
     return {"file": name, "name": (file.filename or "")[:200]}
 
 
+@router.get("/consent/history")
+async def consent_history(request: Request, lead_id: str = "", business_id: str = "", address: str = "", format: str = "json", db: AsyncSession = Depends(get_db)):
+    """Administrators only: the full consent history of one saved company, register business or address, oldest first, as JSON or CSV
+    (format=csv). Every line says where it came from, the exact wording, the privacy link, the time and, for a web form, the IP address."""
+    from fastapi.responses import Response
+
+    from app.services import audit
+    from app.services import consent_ledger as CL
+
+    ctx = current(request)
+    if not ctx.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only administrators can read the consent history.")
+    if not (lead_id or business_id or address.strip()):
+        raise HTTPException(status_code=400, detail="Say which company, business or address.")
+    rows = await CL.history(db, lead_id=lead_id, business_id=business_id, address=address)
+    await audit.record(db, "consent.history_read", target=lead_id or business_id or address.strip().lower(), detail={"lines": len(rows), "format": format},
+                       actor_id=str(ctx.get("operator_id") or ""), actor_name=str(ctx.get("name") or ctx.get("username") or ""))
+    await db.commit()
+    if format == "csv":
+        return Response(CL.to_csv(rows), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="consent-history.csv"'})
+    return {"lines": rows, "count": len(rows)}
+
+
 class ConsentIn(BaseModel):
     basis: str
     source: str = ""

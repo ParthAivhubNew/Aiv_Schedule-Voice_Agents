@@ -88,6 +88,20 @@ def _instruction_title(n: str) -> str:
     return f"{noun} · {subject}" if subject else noun
 
 
+NAME_MAX = 300  # a campaign's name (a typed instruction can be saved as one) and its brief are kept this long, then cut at a whole word
+
+
+def cut_words(text: str, limit: int) -> str:
+    """text as it is when it fits in `limit` characters; otherwise cut at the last whole word, with "..." after it (never mid-word)."""
+    t = (text or "").strip()
+    if len(t) <= limit:
+        return t
+    head = t[: max(1, limit - 1)]
+    if not t[len(head)].isspace() and " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,;:.-") + "…"
+
+
 def tidy_name(name: str, goal: str = "") -> str:
     """A campaign name people can scan. An instruction typed as the name ("Draft a concise, polite B2B introduction email to these pros")
     or a very long one becomes a short title; a name someone chose themselves is left alone."""
@@ -1022,8 +1036,12 @@ def plan_text(plan: Dict[str, int], other_by: Optional[Dict[str, int]] = None, c
         for kind, k in sorted(other_by.items(), key=lambda x: -x[1]):
             if k:
                 parts.append(n(k, "gets", "get") + f" {OTHER_WAY_WORDS.get(kind, 'another way')} instead")
+        left = int(plan.get("reach_other_way") or 0) - sum(other_by.values())
+        if left > 0:
+            parts.append(n(left, "more has no consent record, so no email goes to them", "more have no consent record, so no email goes to them"))
     elif plan.get("reach_other_way"):
-        parts.append(n(plan["reach_other_way"], "is reached another way", "are reached another way"))
+        parts.append(n(plan["reach_other_way"], "is a sole trader or partnership with no consent record, so is reached another way",
+                       "are sole traders or partnerships with no consent record, so are reached another way"))
     for code, k in sorted((cant_by or {}).items(), key=lambda x: -x[1]):
         if k:
             parts.append(f"{k} can't be emailed: {CANT_EMAIL_WORDS.get(code, 'not eligible')}")
@@ -1038,6 +1056,11 @@ async def _eligibility_inputs(db: AsyncSession, people: List[Dict[str, Any]]):
     accounts = {a.id: a for a in (await db.execute(select(LeadAccount).where(LeadAccount.id.in_(ids)))).scalars().all()} if ids else {}
     biz_ids = {a.business_record_id for a in accounts.values() if a.business_record_id}
     records = {b.id: b for b in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(biz_ids)))).scalars().all()} if biz_ids else {}
+    if accounts:  # no campaign emails a sole trader or partnership without a consent line in the ledger (services/consent_ledger.py)
+        from app.services import consent_ledger as CL
+
+        for lead_id, ok in (await CL.ledger_ok(db, accounts.values())).items():
+            accounts[lead_id]._consent_ledger = ok
     return accounts, records
 
 
@@ -1327,7 +1350,7 @@ async def preflight(db: AsyncSession, camp: EmailCampaign, org_id: str, aud: Opt
             add("red", f"Step {i} reads like a test email (\"{(st.subject or '').strip()[:60]}\"). Change its subject and text before starting.", "steps")
             break
     if steps and kinds[0] == "email" and not SOURCE_TAG.search(steps[0].body_template or ""):
-        add("amber", "Step 1 does not say where you found them. Add {{source_line}} so people know (UK GDPR Article 14).", "step1")
+        add("red", "Step 1 does not say where you found them. Add {{source_line}} so people know. UK GDPR Article 14 requires it in the first email.", "step1")
     if any(k == "email" for k in kinds):
         from app.models.models import CompanyProfile
 
@@ -1365,11 +1388,7 @@ async def preflight(db: AsyncSession, camp: EmailCampaign, org_id: str, aud: Opt
         aud = aud or await audience(db, camp, with_choices=False)
         if aud["text"]:
             add("amber" if aud["quick_choice"] or aud["reach_other_way"] else "green", aud["text"] + ".", "quick_choice" if aud["quick_choice"] else "")
-    if any(k == "email" for k in kinds):
-        boxes = (await db.execute(select(EmailMailbox))).scalars().all()
-        why = approval_reason(camp, boxes)
-        if why:
-            add("amber", f"{why}. Press Approve all under Emails to send them, or open one to read or edit it first.")
+    # Approval is a setting, not a problem: the page shows it as a plain line under "How it sends" (approval_reason), never as a warning here.
     manual = [k for k in kinds if k in TASK_KINDS]
     if manual:
         add("amber", f"{len(manual)} step{'s' if len(manual) != 1 else ''} will make tasks for you to do by hand. They show under Needs you today.")
@@ -1476,7 +1495,7 @@ async def schedule(db: AsyncSession, camp: EmailCampaign, steps: List[Dict[str, 
 
 async def summary(db: AsyncSession, camp: EmailCampaign, org_id: str, *, full: bool = True) -> Dict[str, Any]:
     short = tidy_name(camp.name) or camp.name  # a typed instruction saved as the name shows as a short title everywhere; the saved name is untouched
-    out = {"id": camp.id, "name": short, "brief": camp.name if short != camp.name else "", "goal": camp.goal or "", "status": camp.status, "template_key": camp.template_key or "",
+    out = {"id": camp.id, "name": short, "brief": ((camp.goal or "").strip() or camp.name) if short != camp.name else "",  # the full instruction, not the name cut from it "goal": camp.goal or "", "status": camp.status, "template_key": camp.template_key or "",
            "created_at": camp.created_at.isoformat() + "Z" if camp.created_at else None,
            "archived": bool((camp.exit_rules or {}).get("archived"))}  # a finished journey tidied out of the list
     out["results"] = await results(db, camp)
@@ -1565,7 +1584,7 @@ async def set_status(db: AsyncSession, camp: EmailCampaign, status: str, org_id:
 
 async def clone(db: AsyncSession, camp: EmailCampaign, name: str = "") -> EmailCampaign:
     """A copy with the same steps and settings, no people, as a draft. Step keys are new so the two journeys never share them."""
-    new = EmailCampaign(id=f"cp_{uuid.uuid4().hex[:12]}", name=(name or f"{camp.name} (copy)")[:120], status="draft", mailbox_ids=list(camp.mailbox_ids or []),
+    new = EmailCampaign(id=f"cp_{uuid.uuid4().hex[:12]}", name=cut_words(name or f"{camp.name} (copy)", NAME_MAX), status="draft", mailbox_ids=list(camp.mailbox_ids or []),
                         alias_map=dict(camp.alias_map or {}), timezone_policy=camp.timezone_policy, sending_window_start=camp.sending_window_start,
                         sending_window_end=camp.sending_window_end, days_of_week=list(camp.days_of_week or []), min_delay_seconds=camp.min_delay_seconds,
                         max_delay_seconds=camp.max_delay_seconds, goal=camp.goal or "", daily_cap=camp.daily_cap or 0, exit_rules=dict(camp.exit_rules or {}),
@@ -1622,9 +1641,9 @@ async def create(db: AsyncSession, *, name: str, goal: str = "", steps: List[Dic
     if mailbox_ids is None:
         boxes = (await db.execute(select(EmailMailbox))).scalars().all()
         mailbox_ids = [m.id for m in boxes if m.status in ("warming", "active", "graduated")]
-    camp = EmailCampaign(id=f"cp_{uuid.uuid4().hex[:12]}", name=name.strip()[:120], status="draft", mailbox_ids=[m for m in dict.fromkeys(mailbox_ids) if m in have],
+    camp = EmailCampaign(id=f"cp_{uuid.uuid4().hex[:12]}", name=cut_words(name, NAME_MAX), status="draft", mailbox_ids=[m for m in dict.fromkeys(mailbox_ids) if m in have],
                          timezone_policy="org", sending_window_start=start, sending_window_end=end,
-                         days_of_week=days, min_delay_seconds=delay, max_delay_seconds=delay, goal=(goal or "").strip()[:600], daily_cap=_int(s.get("daily_cap"), 0, 5000),
+                         days_of_week=days, min_delay_seconds=delay, max_delay_seconds=delay, goal=cut_words(goal or "", 600), daily_cap=_int(s.get("daily_cap"), 0, 5000),
                          exit_rules=s.get("rules") or None, owner_id=owner_id, one_at_a_time=bool(s.get("one_at_a_time", True)), template_key=template_key,
                          approval_required=bool(s["approval_required"]) if "approval_required" in s else await _approval_default(db, prof))
     db.add(camp)
@@ -1640,12 +1659,12 @@ async def update_settings(db: AsyncSession, camp: EmailCampaign, s: Dict[str, An
     from app.models.models import EmailMailbox
 
     if "name" in s and str(s["name"]).strip():
-        new_name = str(s["name"]).strip()[:120]
+        new_name = cut_words(str(s["name"]), NAME_MAX)
         if new_name != camp.name and not (camp.goal or "").strip() and tidy_name(camp.name) != camp.name and "goal" not in s:
-            camp.goal = camp.name[:600]  # renaming a campaign named by its typed instruction: the instruction is kept as its Brief
+            camp.goal = cut_words(camp.name, 600)  # renaming a campaign named by its typed instruction: the instruction is kept as its Brief
         camp.name = new_name
     if "goal" in s:
-        camp.goal = str(s["goal"] or "").strip()[:600]
+        camp.goal = cut_words(str(s["goal"] or ""), 600)
     start, end = s.get("sending_window_start", camp.sending_window_start), s.get("sending_window_end", camp.sending_window_end)
     if not (_HM.match(start or "") and _HM.match(end or "")) or start >= end:
         raise JourneyError("Sending hours must be like 09:00 to 17:00.")
@@ -1764,7 +1783,7 @@ async def ai_draft(db: AsyncSession, ctx: Dict[str, Any], *, goal: str, audience
             steps.append({"channel": "call", "delay_days": 2, "condition": "no_reply", "goal": goal, "voicemail": "leave_message", "retries": 1})
         if i == 0 and "task" in channels:
             steps.append({"channel": "task", "delay_days": 1, "title": "Look at their website before the follow-up", "notes": "Note one specific thing to mention."})
-    return await create(db, name=name or goal[:60], goal=goal, steps=steps, owner_id=owner_id)
+    return await create(db, name=name or cut_words(goal, 60), goal=goal, steps=steps, owner_id=owner_id)
 
 
 def suggestions_from(res: Dict[str, Any], steps: List[Dict[str, Any]]) -> List[str]:

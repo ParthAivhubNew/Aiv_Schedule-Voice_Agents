@@ -696,7 +696,7 @@ async def test_source_line_is_stored_on_enrolment_and_rendered(client, db, mail)
 
 
 @pytest.mark.db
-async def test_preflight_amber_without_source_line(client, db, mail):
+async def test_preflight_blocks_start_without_source_line(client, db, mail):
     mb = await _ready(client, db)
     bare = await _journey(client, mb, [EMAIL])
     await _people(client, bare["id"], "ann@client.com")
@@ -708,8 +708,8 @@ async def test_preflight_amber_without_source_line(client, db, mail):
 
     got = await items(bare["id"])
     hit = [i for i in got if "where you found them" in i["text"]]
-    assert len(hit) == 1 and hit[0]["level"] == "amber" and hit[0]["fix"] == "steps"
-    assert not [i for i in got if i["level"] == "red"]  # it never blocks
+    assert len(hit) == 1 and hit[0]["level"] == "red" and hit[0]["fix"] == "step1"  # must fix: Article 14 wants it in the first email
+    assert hit[0] in [i for i in got if i["level"] == "red"]  # red blocks Start
     assert not [i for i in await items(with_tag["id"]) if "where you found them" in i["text"]]
 
 

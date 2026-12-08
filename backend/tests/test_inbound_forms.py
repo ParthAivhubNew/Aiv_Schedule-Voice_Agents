@@ -174,7 +174,7 @@ def test_honeypot_looks_like_success_and_stores_nothing(client, monkeypatch):
 def test_invalid_answers_get_field_errors_before_any_database_work(client, monkeypatch):
     c, API = client
     monkeypatch.setattr(API, "AsyncSessionLocal", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no database for a bad answer")))
-    r = c.post("/f/" + "k" * 24 + "/submit", json={"name": "", "email": "bad"})
+    r = c.post("/f/" + "k" * 24 + "/submit", json={"name": "", "email": "bad", "_consent": True})
     assert r.status_code == 422 and {"name", "email"} <= set(r.json()["errors"])
 
 
@@ -187,7 +187,7 @@ def test_oversized_and_malformed_bodies(client):
 def test_a_burst_from_one_address_is_slowed(client, monkeypatch):
     c, API = client
     monkeypatch.setattr(API, "check_rate", lambda who, write, **kw: 30)
-    r = c.post("/f/" + "k" * 24 + "/submit", json={"name": "A", "email": "a@acme.co.uk"})
+    r = c.post("/f/" + "k" * 24 + "/submit", json={"name": "A", "email": "a@acme.co.uk", "_consent": True})
     assert r.status_code == 429 and r.headers["retry-after"] == "30"
 
 
@@ -216,15 +216,15 @@ async def test_a_submission_becomes_a_lead_in_the_forms_list_once_the_email_doma
     app.include_router(API.public_router)
     url = "/f/" + "k" * 24 + "/submit"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        ok = await c.post(url, json={"name": "Ann Lee", "email": "ann@acme.co.uk", "phone": "+44 20 7123 0958"})
+        ok = await c.post(url, json={"name": "Ann Lee", "email": "ann@acme.co.uk", "phone": "+44 20 7123 0958", "_consent": True})
         assert ok.status_code == 200
-        again = await c.post(url, json={"name": "Ann Lee", "email": "ann@acme.co.uk"})
+        again = await c.post(url, json={"name": "Ann Lee", "email": "ann@acme.co.uk", "_consent": True})
         assert again.status_code == 200  # the same person, same day: no second row
-        bad = await c.post(url, json={"name": "Bob", "email": "bob@nowhere-made-up.test"})
+        bad = await c.post(url, json={"name": "Bob", "email": "bob@nowhere-made-up.test", "_consent": True})
         assert bad.status_code == 200
 
     import asyncio
-    await asyncio.sleep(0.5)  # the background review
+    await asyncio.sleep(2.5)  # the background review
     with org_scope("org_default"):
         subs = (await db.execute(select(InboundSubmission).order_by(InboundSubmission.email))).scalars().all()
         assert [(s.email, s.status) for s in subs] == [("ann@acme.co.uk", "approved"), ("bob@nowhere-made-up.test", "blocked")]

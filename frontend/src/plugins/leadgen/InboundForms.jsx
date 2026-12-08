@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Copy, EyeOff, FileText, Link2, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, EyeOff, FileText, GripVertical, Link2, Plus, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import { CardsSkeleton } from "../../app/Loader";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
@@ -19,6 +19,12 @@ const label = { ...text, fontSize: 12, fontWeight: 600, color: C.slate, display:
 const FIELD_TYPES = ["name", "email", "phone", "text", "dropdown", "checkbox"];
 const MAP_CHOICES = [["", "Keep as the form's own question"], ["contact_name", "Contact name"], ["email", "Email"], ["phone", "Phone"], ["name", "Company name"], ["website", "Website"], ["contact_title", "Job title"], ["industry", "Industry"], ["region", "Region"], ["notes", "Notes"]];
 const css = ".ifm .ui-input{width:100%;box-sizing:border-box}.ifm .ifm-auto{width:auto}.ifm .ui-table td{white-space:normal;overflow-wrap:anywhere}";
+const GREEN = { ink: "#14532D", bg: "#ECFDF5", solid: "#15803D" };
+const RED = { ink: "#991B1B", bg: "#FEF2F2", solid: "#DC2626" };
+const tile = { padding: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, borderRadius: 14 };
+const seg = (on) => ({ border: "none", cursor: "pointer", borderRadius: 7, padding: "7px 16px", font: "600 13px Inter, sans-serif", background: on ? "#fff" : "transparent", color: on ? C.ink : "var(--ui-muted)", boxShadow: on ? "0 1px 2px rgba(15,23,42,.12)" : "none" });
+const MAP_NAME = Object.fromEntries(MAP_CHOICES.map(([k, v]) => [k, v]));
+const savesTo = (f) => (f.maps_to && !f.maps_to.startsWith("custom:") ? MAP_NAME[f.maps_to] || f.maps_to : "the form's own question");
 const STATUS_TEXT = { pending: "Checking", approved: "Saved as a lead", blocked: "Blocked" };
 
 export function InboundFormsView({ toast, onOpenLead }) {
@@ -107,6 +113,40 @@ function FormsOverview({ forms, create, open, reload, toast }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <style>{LISTS_CSS}</style>
+      <section aria-label="Forms summary" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+        <div className="ui-card" style={tile}>
+          <div>
+            <div style={{ ...muted, fontSize: 12, fontWeight: 600 }}>Answers collected</div>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+              <span style={{ ...text, fontSize: 22, fontWeight: 700, color: C.ink, fontVariantNumeric: "tabular-nums" }}>{totals.answers.toLocaleString()}</span>
+              <span style={{ ...muted, fontSize: 12 }}>from {counts.published} live {counts.published === 1 ? "form" : "forms"}</span>
+            </div>
+          </div>
+          <div style={{ minWidth: 130, flex: "0 1 170px" }} aria-label={`${totals.answers - totals.waiting} checked, ${totals.waiting} waiting`}>
+            <div style={{ height: 10, borderRadius: 99, background: "var(--ui-sunken)", overflow: "hidden", display: "flex" }}>
+              <div style={{ width: totals.answers ? `${((totals.answers - totals.waiting) / totals.answers) * 100}%` : 0, background: GREEN.solid }} />
+              <div style={{ width: totals.answers ? `${(totals.waiting / totals.answers) * 100}%` : 0, background: "#C2410C" }} />
+            </div>
+            <div style={{ ...muted, fontSize: 12, marginTop: 6, display: "flex", gap: 12 }}>
+              <span style={{ color: GREEN.ink }}>{(totals.answers - totals.waiting).toLocaleString()} checked</span>
+              <span style={{ color: "#9A3412" }}>{totals.waiting.toLocaleString()} waiting</span>
+            </div>
+          </div>
+        </div>
+        <div className="ui-card" style={tile}>
+          <div>
+            <div style={{ ...muted, fontSize: 12, fontWeight: 600 }}>Email check</div>
+            <div style={{ ...text, fontSize: 14, color: C.ink }}>{totals.waiting ? `${totals.waiting.toLocaleString()} waiting` : "All checked"}</div>
+          </div>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 12px", borderRadius: 99, background: GREEN.bg, color: GREEN.ink, font: "600 12px Inter, sans-serif" }}><ShieldCheck size={14} aria-hidden="true" /> Active</span>
+        </div>
+        <div className="ui-card" style={tile}>
+          <div>
+            <div style={{ ...muted, fontSize: 12, fontWeight: 600 }}>Forms live</div>
+            <div style={{ ...text, fontSize: 14, color: C.ink, fontVariantNumeric: "tabular-nums" }}>{counts.published} published · {counts.draft} draft</div>
+          </div>
+        </div>
+      </section>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <div role="group" aria-label="Show forms" className="lad-seg">
           {FILTERS.map(([k, name]) => <button key={k} type="button" aria-pressed={filter === k} data-on={filter === k} onClick={() => setFilter(k)}>{name} {counts[k]}</button>)}
@@ -116,7 +156,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
           <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
           <input className="ui-input" value={q} placeholder="Search forms" onChange={(e) => setQ(e.target.value)} style={{ height: 36, paddingLeft: 30, width: "100%" }} />
         </label>
-        <span style={{ ...muted, whiteSpace: "nowrap" }}>{totals.answers.toLocaleString()} {totals.answers === 1 ? "answer" : "answers"}{totals.waiting ? ` · ${totals.waiting.toLocaleString()} waiting to be checked` : ""}</span>
+        <span style={{ ...muted, whiteSpace: "nowrap" }}>{totals.answers.toLocaleString()} {totals.answers === 1 ? "answer" : "answers"}</span>
         <span style={{ flex: 1 }} />
         <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={create}><Plus size={14} /> New form</button>
       </div>
@@ -208,8 +248,9 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
       <style>{css}</style>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={async () => { if (!changed || await askConfirm({ title: "Leave without saving?", body: "Your edits to this form will be lost.", confirm: "Leave" })) onBack(); }}>← All forms</button>
+        <span aria-hidden="true" style={{ color: "#CBD5E1" }}>/</span>
         <input aria-label="Form name" value={draft.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} className="ui-input ifm-auto" style={{ ...text, fontSize: 16, fontWeight: 600, minWidth: 200, flex: "1 1 200px", maxWidth: 360 }} />
-        <span style={muted}>{form.status === "published" ? (form.dirty || changed ? "Published · edits not live yet" : "Published") : "Draft"}</span>
+        {form.status === "published" ? (form.dirty || changed ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>}
         <span style={{ flex: 1 }} />
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={async () => { if (await askConfirm({ title: `Delete ${form.name}?`, body: "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true })) { if (await run(() => api.deleteInboundForm(id).then(() => null), `Deleted ${form.name}.`)) onBack(); } }}><Trash2 size={14} /> Delete</button>
         <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || !changed} onClick={save}>Save</button>
@@ -217,101 +258,143 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
         {form.status === "published" ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} title="Take the link offline. You can publish again later." onClick={() => run(() => api.unpublishInboundForm(id), "Unpublished.")}>Unpublish</button> : null}
       </div>
 
-      <div role="tablist" style={{ display: "flex", gap: 4, borderBottom: `1px solid ${C.border || "#e5e7eb"}` }}>
-        {[["fields", "Fields"], ["settings", "Settings"], ["share", "Share"], ["answers", `Answers${form.submissions ? ` (${form.submissions})` : ""}`]].map(([k, name]) => (
-          <button key={k} role="tab" aria-selected={tab === k} type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ borderRadius: 8, margin: "6px 0", fontWeight: tab === k ? 600 : 500, background: tab === k ? "var(--ui-hover)" : "transparent" }} onClick={() => setTab(k)}>{name}</button>
+      <div role="tablist" aria-label="Form editor sections" style={{ display: "inline-flex", alignSelf: "flex-start", gap: 3, padding: 3, borderRadius: 10, background: "var(--ui-sunken)", border: "1px solid var(--ui-line)" }}>
+        {[["fields", "Fields"], ["settings", "Settings"], ["share", "Share"], ["answers", `Answers (${form.submissions || 0})`]].map(([k, name]) => (
+          <button key={k} role="tab" aria-selected={tab === k} type="button" style={seg(tab === k)} onClick={() => setTab(k)}>{name}</button>
         ))}
       </div>
 
       {tab === "fields" && (
-        <div style={{ display: "grid", gap: 14, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", alignItems: "start" }}>
-          <div className="ui-card" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-            {draft.fields.map((f, i) => (
-              <div key={f.id} style={{ border: `1px solid ${selected === f.id ? "var(--ui-accent, #3457D5)" : "#e5e7eb"}`, borderRadius: 10, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ flex: 1, justifyContent: "flex-start", fontWeight: 600 }} aria-expanded={selected === f.id} onClick={() => setSelected(selected === f.id ? "" : f.id)}>
-                    {f.label} <span style={{ ...muted, marginLeft: 6 }}>{fieldTypeLabel(f.type)}{f.required ? " · required" : ""}</span>
-                  </button>
-                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Move up" aria-label={`Move ${f.label} up`} disabled={i === 0} onClick={() => set({ fields: moveItem(draft.fields, i, -1) })}><ArrowUp size={14} /></button>
-                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Move down" aria-label={`Move ${f.label} down`} disabled={i === draft.fields.length - 1} onClick={() => set({ fields: moveItem(draft.fields, i, 1) })}><ArrowDown size={14} /></button>
-                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={f.type === "email" ? "Every form needs its email field" : "Remove this field"} aria-label={`Remove ${f.label}`} disabled={f.type === "email"} onClick={() => set({ fields: draft.fields.filter((x) => x.id !== f.id) })}><X size={14} /></button>
-                </div>
-                {selected === f.id ? (
-                  <div style={{ display: "grid", gap: 8 }}>
-                    <div><label style={label} htmlFor={`l_${f.id}`}>Label</label><input id={`l_${f.id}`} className="ui-input" maxLength={80} value={f.label} onChange={(e) => setField(f.id, { label: e.target.value })} /></div>
-                    {f.type !== "checkbox" ? <div><label style={label} htmlFor={`p_${f.id}`}>Placeholder</label><input id={`p_${f.id}`} className="ui-input" maxLength={120} value={f.placeholder} onChange={(e) => setField(f.id, { placeholder: e.target.value })} /></div> : null}
-                    {f.type === "dropdown" ? <div><label style={label} htmlFor={`o_${f.id}`}>Options, one per line</label><textarea id={`o_${f.id}`} className="ui-input" rows={4} value={(f.options || []).join("\n")} onChange={(e) => setField(f.id, { options: e.target.value.split("\n").slice(0, 30) })} /></div> : null}
-                    {f.type !== "email" ? (
-                      <label style={{ ...text, fontSize: 13, display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={!!f.required} onChange={(e) => setField(f.id, { required: e.target.checked })} /> Required</label>
-                    ) : <div style={muted}>Email is always required.</div>}
-                    {f.type !== "email" ? (
-                      <div><label style={label} htmlFor={`m_${f.id}`}>Save the answer as</label>
-                        <select id={`m_${f.id}`} className="ui-input" value={f.maps_to.startsWith("custom:") ? "" : f.maps_to} onChange={(e) => setField(f.id, { maps_to: e.target.value || `custom:${f.id}` })}>
-                          {MAP_CHOICES.filter(([k]) => k !== "email").map(([k, name]) => <option key={k} value={k}>{name}</option>)}
-                        </select></div>
-                    ) : null}
-                    {f.maps_to === "phone" || f.maps_to === "website" ? (
-                      <label style={{ ...text, fontSize: 13, display: "flex", gap: 8, alignItems: "flex-start" }} htmlFor={`sh_${f.id}`}>
-                        <input id={`sh_${f.id}`} type="checkbox" style={{ marginTop: 3 }} checked={!!f.share_to_company} onChange={(e) => setField(f.id, { share_to_company: e.target.checked })} />
-                        <span>Add this answer to the company's details, shown as given by the business and not verified. Only used when the form is opened from a link in an email you sent, and the form tells the person.</span>
-                      </label>
-                    ) : null}
-                  </div>
-                ) : null}
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", alignItems: "start" }}>
+          <div className="ui-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <div>
+                <div style={{ ...text, fontSize: 15, fontWeight: 600, color: C.ink }}>Form fields</div>
+                <div style={{ ...muted, fontSize: 12 }}>Click any field to edit its label or mapping.</div>
               </div>
-            ))}
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <label htmlFor="add_type" style={{ ...label, margin: 0 }}>Add a field</label>
-              <select id="add_type" className="ui-input ifm-auto" defaultValue="" onChange={(e) => { const t = e.target.value; e.target.value = ""; if (!t) return; if (draft.fields.length >= 20) { toast?.("A form can hold up to 20 fields."); return; } const nf = newField(t, draft.fields); set({ fields: [...draft.fields, nf] }); setSelected(nf.id); }}>
-                <option value="">Choose a type…</option>
-                {FIELD_TYPES.filter((t) => t !== "email" || !draft.fields.some((f) => f.type === "email")).map((t) => <option key={t} value={t}>{fieldTypeLabel(t)}</option>)}
-              </select>
+              <span style={{ padding: "2px 8px", borderRadius: 99, background: "var(--ui-sunken)", color: C.slate, font: "600 11px Inter, sans-serif", fontVariantNumeric: "tabular-nums" }}>{draft.fields.length} / 20</span>
+            </div>
+            {draft.fields.map((f, i) => {
+              const open = selected === f.id;
+              return (
+                <div key={f.id} style={{ border: open ? "2px solid var(--ui-accent, #3457D5)" : "1px solid var(--ui-line, #e5e7eb)", background: open ? "color-mix(in srgb, var(--ui-accent, #3457D5) 6%, #fff)" : "#fff", borderRadius: 12, padding: open ? 11 : 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <GripVertical size={16} aria-hidden="true" color={C.slate} style={{ flex: "none" }} />
+                    <button type="button" aria-expanded={open} onClick={() => setSelected(open ? "" : f.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}>
+                      <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span style={{ ...text, fontSize: 14, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.label}</span>
+                        {f.required ? <span style={{ padding: "1px 8px", borderRadius: 99, background: "var(--ui-sunken)", color: C.slate, font: "600 11px Inter, sans-serif" }}>Required</span> : null}
+                      </span>
+                      <span style={{ ...muted, fontSize: 12, display: "block" }}>{fieldTypeLabel(f.type)} · Saves to {f.type === "email" ? "Email" : savesTo(f)}</span>
+                    </button>
+                    <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Move up" aria-label={`Move ${f.label} up`} disabled={i === 0} onClick={() => set({ fields: moveItem(draft.fields, i, -1) })}><ArrowUp size={14} /></button>
+                    <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Move down" aria-label={`Move ${f.label} down`} disabled={i === draft.fields.length - 1} onClick={() => set({ fields: moveItem(draft.fields, i, 1) })}><ArrowDown size={14} /></button>
+                    <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={f.type === "email" ? "Every form needs its email field" : "Remove this field"} aria-label={`Remove ${f.label}`} disabled={f.type === "email"} onClick={() => set({ fields: draft.fields.filter((x) => x.id !== f.id) })}><X size={14} /></button>
+                  </div>
+                  {open ? (
+                    <div style={{ display: "grid", gap: 8, paddingTop: 10, borderTop: "1px solid var(--ui-line, #e5e7eb)" }}>
+                      <div style={{ display: "grid", gap: 8, gridTemplateColumns: f.type !== "checkbox" ? "repeat(auto-fit, minmax(140px, 1fr))" : "1fr" }}>
+                        <div><label style={label} htmlFor={`l_${f.id}`}>Label</label><input id={`l_${f.id}`} className="ui-input" maxLength={80} value={f.label} onChange={(e) => setField(f.id, { label: e.target.value })} /></div>
+                        {f.type !== "checkbox" ? <div><label style={label} htmlFor={`p_${f.id}`}>Placeholder</label><input id={`p_${f.id}`} className="ui-input" maxLength={120} value={f.placeholder} onChange={(e) => setField(f.id, { placeholder: e.target.value })} /></div> : null}
+                      </div>
+                      {f.type === "dropdown" ? <div><label style={label} htmlFor={`o_${f.id}`}>Choices, one per line</label><textarea id={`o_${f.id}`} className="ui-input" rows={3} value={(f.options || []).join("\n")} onChange={(e) => setField(f.id, { options: e.target.value.split("\n").slice(0, 30) })} /></div> : null}
+                      <div style={{ display: "flex", gap: 10, alignItems: "flex-end" }}>
+                        {f.type !== "email" ? (
+                          <div style={{ flex: 1 }}><label style={label} htmlFor={`m_${f.id}`}>Save answer to</label>
+                            <select id={`m_${f.id}`} className="ui-input" value={f.maps_to.startsWith("custom:") ? "" : f.maps_to} onChange={(e) => setField(f.id, { maps_to: e.target.value || `custom:${f.id}` })}>
+                              {MAP_CHOICES.filter(([k]) => k !== "email").map(([k, name]) => <option key={k} value={k}>{name}</option>)}
+                            </select></div>
+                        ) : <div style={{ ...muted, flex: 1 }}>Email is always required.</div>}
+                        {f.type !== "email" ? <label style={{ ...text, fontSize: 13, display: "flex", gap: 6, alignItems: "center", paddingBottom: 10, whiteSpace: "nowrap" }}><input type="checkbox" checked={!!f.required} onChange={(e) => setField(f.id, { required: e.target.checked })} /> Required</label> : null}
+                      </div>
+                      {f.maps_to === "phone" || f.maps_to === "website" ? (
+                        <label style={{ ...text, fontSize: 13, display: "flex", gap: 8, alignItems: "flex-start" }} htmlFor={`sh_${f.id}`}>
+                          <input id={`sh_${f.id}`} type="checkbox" style={{ marginTop: 3 }} checked={!!f.share_to_company} onChange={(e) => setField(f.id, { share_to_company: e.target.checked })} />
+                          <span>Add this answer to the company's details, shown as given by the business and not verified. Only used when the form is opened from a link in an email you sent, and the form tells the person.</span>
+                        </label>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+            <div style={{ paddingTop: 12, borderTop: "1px solid var(--ui-line, #e5e7eb)", display: "grid", gap: 8 }}>
+              <span style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink }}>Add a field</span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {FIELD_TYPES.filter((t) => t !== "email" || !draft.fields.some((f) => f.type === "email")).map((t) => (
+                  <button key={t} type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ borderRadius: 99 }} onClick={() => { if (draft.fields.length >= 20) { toast?.("A form can hold up to 20 fields."); return; } const nf = newField(t, draft.fields); set({ fields: [...draft.fields, nf] }); setSelected(nf.id); }}>+ {fieldTypeLabel(t)}</button>
+                ))}
+              </div>
+              <span style={{ ...muted, fontSize: 12 }}>Up to 20 fields.</span>
             </div>
           </div>
-          <FormPreview name={draft.name} fields={draft.fields} />
+          <FormPreview name={draft.name} fields={draft.fields} consent={draft.settings.consent_text} privacy={draft.settings.privacy_url} link={form.status === "published" ? links.page : ""} />
         </div>
       )}
 
       {tab === "settings" && (
-        <div className="ui-card" style={{ padding: 16, display: "grid", gap: 14, maxWidth: 640 }}>
-          <div>
-            <label style={label} htmlFor="s_list">Add new leads to this list</label>
-            <select id="s_list" className="ui-input" value={draft.settings.list_id || ""} onChange={(e) => { const l = lists.find((x) => x.id === e.target.value); setSettings({ list_id: e.target.value, list_name: l ? l.name : draft.settings.list_name }); }}>
-              <option value="">{`A list named "${draft.settings.list_name || "Web form leads"}"`}</option>
-              {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
-            {!draft.settings.list_id ? <input aria-label="Name for the new list" className="ui-input" style={{ marginTop: 8 }} maxLength={80} value={draft.settings.list_name || ""} onChange={(e) => setSettings({ list_name: e.target.value })} /> : null}
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", alignItems: "start" }}>
+          <div className="ui-card" style={{ padding: 20, display: "grid", gap: 16 }}>
+            <div style={{ ...text, fontSize: 15, fontWeight: 600, color: C.ink }}>Lead destination</div>
+            <div>
+              <label style={label} htmlFor="s_list">Save new leads to</label>
+              <select id="s_list" className="ui-input" value={draft.settings.list_id || ""} onChange={(e) => { const l = lists.find((x) => x.id === e.target.value); setSettings({ list_id: e.target.value, list_name: l ? l.name : draft.settings.list_name }); }}>
+                <option value="">New list</option>
+                {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+              {!draft.settings.list_id ? <input aria-label="Name for the new list" placeholder="List name" className="ui-input" style={{ marginTop: 8 }} maxLength={80} value={draft.settings.list_name || ""} onChange={(e) => setSettings({ list_name: e.target.value })} /> : null}
+            </div>
+            <div>
+              <label style={label} htmlFor="s_thanks">Message after sending</label>
+              <input id="s_thanks" className="ui-input" maxLength={300} value={draft.settings.thanks || ""} onChange={(e) => setSettings({ thanks: e.target.value })} />
+            </div>
           </div>
-          <div>
-            <label style={label} htmlFor="s_thanks">Message after sending</label>
-            <input id="s_thanks" className="ui-input" maxLength={300} value={draft.settings.thanks || ""} onChange={(e) => setSettings({ thanks: e.target.value })} />
+          <div className="ui-card" style={{ padding: 20, display: "grid", gap: 16 }}>
+            <div style={{ ...text, fontSize: 15, fontWeight: 600, color: C.ink }}>Email rules</div>
+            <label style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: 12, borderRadius: 12, background: "var(--ui-sunken)", border: "1px solid var(--ui-line)", cursor: "pointer" }}>
+              <span>
+                <span style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink, display: "block" }}>Work emails only</span>
+                <span style={{ ...muted, fontSize: 12 }}>Refuse Gmail, Outlook and other free mailboxes</span>
+              </span>
+              <input type="checkbox" style={{ marginTop: 3 }} checked={!!draft.settings.block_free_email} onChange={(e) => setSettings({ block_free_email: e.target.checked })} />
+            </label>
+            <ListEditor id="s_dom" title="Only accept these email domains" hint="For example acme.co.uk. Leave empty to accept any." value={draft.settings.allowed_email_domains || []} onChange={(v) => setSettings({ allowed_email_domains: v })} />
+            <div>
+              <label style={label} htmlFor="s_max">Daily answer limit</label>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input id="s_max" className="ui-input ifm-auto" type="number" min={1} max={5000} value={draft.settings.daily_limit || 200} onChange={(e) => setSettings({ daily_limit: Math.max(1, Math.min(5000, Number(e.target.value) || 200)) })} style={{ width: 110 }} />
+                <span style={muted}>most per 24 hours. Stops a flood of fake answers.</span>
+              </div>
+            </div>
           </div>
-          <label style={{ ...text, fontSize: 14, display: "flex", gap: 8, alignItems: "center" }}>
-            <input type="checkbox" checked={!!draft.settings.block_free_email} onChange={(e) => setSettings({ block_free_email: e.target.checked })} /> Ask for a work email (refuse Gmail, Outlook and other free mailboxes)
-          </label>
-          <ListEditor id="s_dom" title="Only accept these email domains" hint="For example acme.co.uk. Leave empty to accept any." value={draft.settings.allowed_email_domains || []} onChange={(v) => setSettings({ allowed_email_domains: v })} />
-          <ListEditor id="s_org" title="Websites that can embed the form in a frame" hint="For example acme.com. Leave empty to allow any site. This only controls where the form can be shown in a frame. It does not stop anyone from sending answers to your link. Your own hosted link always works." value={draft.settings.allowed_origins || []} onChange={(v) => setSettings({ allowed_origins: v })} />
-          <div>
-            <label style={label} htmlFor="s_consent">Privacy line under the form</label>
-            <input id="s_consent" className="ui-input" maxLength={300} placeholder="By sending this form you agree we may contact you about your enquiry." value={draft.settings.consent_text || ""} onChange={(e) => setSettings({ consent_text: e.target.value })} />
-            <div style={muted}>Shown under the Submit button. The wording and time are saved with each answer.</div>
+          <div className="ui-card" style={{ padding: 20, display: "grid", gap: 16, gridColumn: "1 / -1", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
+            <div>
+              <label style={label} htmlFor="s_consent">Consent wording next to the tick-box</label>
+              <input id="s_consent" className="ui-input" maxLength={300} placeholder="I agree that you may contact me by email about my enquiry." value={draft.settings.consent_text || ""} onChange={(e) => setSettings({ consent_text: e.target.value })} />
+              <div style={muted}>Every form has this box, never pre-ticked, and nothing is saved unless it is ticked. The exact wording, time and IP address are saved as proof with each answer.</div>
+              <label style={{ ...label, marginTop: 12 }} htmlFor="s_privacy">Privacy notice link</label>
+              <input id="s_privacy" className="ui-input" type="url" maxLength={300} placeholder="https://yourcompany.com/privacy" value={draft.settings.privacy_url || ""} onChange={(e) => setSettings({ privacy_url: e.target.value })} />
+              <div style={muted}>Shown beside the box. Leave empty to use the platform's notice.</div>
+            </div>
+            <ListEditor id="s_org" title="Allowed embed sites" hint="For example acme.com. Leave empty to allow any site. This only controls where the form can be shown in a frame. It does not stop anyone from sending answers to your link. Your own hosted link always works." value={draft.settings.allowed_origins || []} onChange={(v) => setSettings({ allowed_origins: v })} />
           </div>
-          <div>
-            <label style={label} htmlFor="s_max">Most answers accepted in 24 hours</label>
-            <input id="s_max" className="ui-input ifm-auto" type="number" min={1} max={5000} value={draft.settings.daily_limit || 200} onChange={(e) => setSettings({ daily_limit: Math.max(1, Math.min(5000, Number(e.target.value) || 200)) })} style={{ maxWidth: 140 }} />
-            <div style={muted}>Stops a flood of fake answers from filling your leads.</div>
-          </div>
-          <div style={muted}>Save, then Publish changes to put edits on the live form.</div>
+          <div style={{ ...muted, gridColumn: "1 / -1" }}>Save, then Publish changes to put edits on the live form.</div>
         </div>
       )}
 
       {tab === "share" && (
         <div className="ui-card" style={{ padding: 16, display: "grid", gap: 14, maxWidth: 720 }}>
-          {form.status !== "published" ? <div style={{ ...text, fontSize: 14, color: C.ink }}>This form is a draft. Publish it to get a working link.</div> : null}
-          <CopyRow title="Link to the form page" value={links.page} disabled={form.status !== "published"} toast={toast} />
-          <CopyRow title="iframe for your website" value={links.iframe} multiline disabled={form.status !== "published"} toast={toast} />
-          <div style={muted}>The link is public: anyone who has it can send an answer. If it gets misused, make a new one and the old link stops working at once.</div>
-          <div><button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={async () => { if (await askConfirm({ title: "Make a new link?", body: "The current link and any iframe using it stop working.", confirm: "Make new link", danger: true })) run(() => api.rotateInboundFormKey(id), "New link made."); }}>Make a new link</button></div>
+          {form.status !== "published" ? (
+            <div style={{ textAlign: "center", display: "grid", justifyItems: "center", gap: 10, padding: 12 }}>
+              <div style={{ ...text, fontSize: 14, color: C.slate }}>Publish this form to get its link</div>
+              <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={publish}>Publish</button>
+            </div>
+          ) : (<>
+            <CopyRow title="Link to the form page" value={links.page} toast={toast} open={links.page} />
+            <CopyRow title="iframe for your website" value={links.iframe} multiline toast={toast} />
+            <div style={muted}>The link is public: anyone who has it can send an answer. If it gets misused, make a new one and the old link stops working at once.</div>
+            <div><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={async () => { if (await askConfirm({ title: "Make a new link?", body: "The current link and any iframe using it stop working.", confirm: "Make new link", danger: true })) run(() => api.rotateInboundFormKey(id), "New link made."); }}>Make a new link</button></div>
+          </>)}
         </div>
       )}
 
@@ -331,7 +414,7 @@ function ListEditor({ id, title, hint, value, onChange }) {
   );
 }
 
-function CopyRow({ title, value, multiline, disabled, toast }) {
+function CopyRow({ title, value, multiline, disabled, toast, open }) {
   const [done, setDone] = useState(false);
   const copy = async () => {
     try { await navigator.clipboard.writeText(value); setDone(true); setTimeout(() => setDone(false), 1800); } catch (_) { toast?.("Couldn't copy. Select the text and copy it."); }
@@ -343,29 +426,39 @@ function CopyRow({ title, value, multiline, disabled, toast }) {
         {multiline ? <textarea id={`c_${title}`} readOnly rows={3} className="ui-input" style={{ flex: 1, fontFamily: "monospace", fontSize: 12 }} value={value} onFocus={(e) => e.target.select()} />
           : <input id={`c_${title}`} readOnly className="ui-input" style={{ flex: 1 }} value={value} onFocus={(e) => e.target.select()} />}
         <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={disabled} onClick={copy}>{done ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}</button>
+        {open ? <a className="ui-btn ui-btn--primary ui-btn--sm" href={open} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open form</a> : null}
       </div>
     </div>
   );
 }
 
-function FormPreview({ name, fields }) {
+function FormPreview({ name, fields, consent, privacy, link }) {
   return (
-    <div className="ui-card" style={{ padding: 18 }} aria-label="Preview of the form">
-      <div style={{ ...muted, marginBottom: 8 }}>Preview</div>
-      <div style={{ ...text, fontSize: 20, fontWeight: 700, color: "#2b2926", marginBottom: 6 }}>{name}</div>
-      {fields.map((f) => (
-        <div key={f.id} style={{ marginTop: 12 }}>
-          {f.type === "checkbox" ? (
-            <label style={{ ...text, fontSize: 14, display: "flex", gap: 8 }}><input type="checkbox" disabled /> {f.label}</label>
-          ) : (
-            <>
-              <label style={{ ...text, fontSize: 14, fontWeight: 600, display: "block", marginBottom: 4 }}>{f.label}{f.required ? <span style={{ color: "#f72237" }}> *</span> : null}</label>
-              {f.type === "dropdown" ? <select className="ui-input" disabled><option>{f.placeholder || "Choose one"}</option></select> : <input className="ui-input" disabled placeholder={f.placeholder} />}
-            </>
-          )}
-        </div>
-      ))}
-      <button type="button" className="ui-btn ui-btn--primary" disabled style={{ marginTop: 16 }}>Submit</button>
+    <div style={{ background: "var(--ui-sunken)", border: "1px solid var(--ui-line)", borderRadius: 14, padding: 20, display: "grid", gap: 14 }} aria-label="Preview of the form">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, ...muted, fontSize: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em" }}><span style={{ width: 8, height: 8, borderRadius: 99, background: GREEN.solid }} /> Live preview</span>
+        {link ? <a href={link} target="_blank" rel="noreferrer" style={{ ...text, fontSize: 12.5, fontWeight: 600, color: "var(--ui-accent, #3457D5)", display: "inline-flex", alignItems: "center", gap: 4, textDecoration: "none" }}>Open public form <ExternalLink size={13} aria-hidden="true" /></a> : null}
+      </div>
+      <div className="ui-card" style={{ padding: 24, width: "100%", maxWidth: 460, margin: "0 auto", boxSizing: "border-box" }}>
+        <div style={{ ...text, fontSize: 18, fontWeight: 600, color: C.ink, marginBottom: 6 }}>{name}</div>
+        {fields.map((f) => (
+          <div key={f.id} style={{ marginTop: 12 }}>
+            {f.type === "checkbox" ? (
+              <label style={{ ...text, fontSize: 14, display: "flex", gap: 8 }}><input type="checkbox" disabled /> {f.label}</label>
+            ) : (
+              <>
+                <label style={{ ...text, fontSize: 13, fontWeight: 600, display: "block", marginBottom: 4 }}>{f.label}{f.required ? <span style={{ color: RED.solid }}> *</span> : null}</label>
+                {f.type === "dropdown" ? <select className="ui-input" disabled><option>{f.placeholder || "Choose one"}</option></select> : <input className="ui-input" disabled placeholder={f.placeholder} />}
+              </>
+            )}
+          </div>
+        ))}
+        <label style={{ ...text, fontSize: 13, display: "flex", gap: 8, marginTop: 14 }}>
+          <input type="checkbox" disabled aria-label="Consent, not ticked" />
+          <span>{consent || "I agree that you may contact me by email about my enquiry."} <a href={privacy || "#"} onClick={(e) => e.preventDefault()} style={{ color: "var(--ui-accent, #3457D5)" }}>Privacy notice</a></span>
+        </label>
+        <button type="button" className="ui-btn ui-btn--primary" disabled style={{ marginTop: 16, width: "100%" }}>Submit</button>
+      </div>
     </div>
   );
 }
@@ -384,14 +477,14 @@ function Answers({ formId, toast, onOpenLead, onChanged }) {
     <div className="ui-card" style={{ overflow: "hidden" }}>
       <div className="ui-scroll" style={{ overflowX: "auto" }}>
         <table className="ui-table" style={{ minWidth: 640 }}>
-          <thead><tr><th>Received</th><th>Email</th><th>Answers</th><th>Status</th><th aria-label="Actions" /></tr></thead>
+          <thead><tr><th style={{ textTransform: "uppercase", fontSize: 11 }}>Received</th><th style={{ textTransform: "uppercase", fontSize: 11 }}>Email</th><th style={{ textTransform: "uppercase", fontSize: 11 }}>Answers</th><th style={{ textTransform: "uppercase", fontSize: 11 }}>Status</th><th aria-label="Actions" /></tr></thead>
           <tbody>
             {rows.map((s) => (
               <tr key={s.id}>
                 <td style={{ color: C.slate, whiteSpace: "nowrap" }}>{whenShort(s.created_at)}</td>
                 <td>{s.email}</td>
                 <td style={{ minWidth: 220, maxWidth: 360 }}>{Object.entries(s.answers || {}).filter(([k]) => !/email/.test(k) && labels[k]).map(([k, v]) => `${labels[k]}: ${v}`).join(" · ")}</td>
-                <td title={s.reason || ""}>{STATUS_TEXT[s.status] || s.status}{s.status === "blocked" && s.reason ? ` · ${s.reason}` : ""}</td>
+                <td title={s.reason || ""}>{s.status === "approved" ? <Pill tone="green">{STATUS_TEXT.approved}</Pill> : s.status === "blocked" ? <span style={{ ...text, fontSize: 13, fontWeight: 600, color: RED.solid }}>Blocked{s.reason ? ` · ${s.reason}` : ""}</span> : <Pill tone="amber">{STATUS_TEXT[s.status] || s.status}</Pill>}</td>
                 <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
                   {s.status === "approved" && s.lead_id && onOpenLead ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => onOpenLead(s.lead_id)}>Open lead</button> : null}
                   {s.status !== "approved" ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => act(() => api.approveInboundSubmission(s.id), "Saved as a lead.")}>Save as lead</button> : null}

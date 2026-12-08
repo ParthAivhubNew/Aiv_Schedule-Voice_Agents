@@ -31,7 +31,7 @@ from sqlalchemy import text
 
 logger = logging.getLogger("plan_rules")
 
-CAP_ITEMS = ("lead_lookup", "google_deep_search", "google_view", "lead_social", "check_email", "lead_phone_check", "number_check",
+CAP_ITEMS = ("lead_lookup", "lead_email", "google_deep_search", "google_view", "lead_social", "check_email", "lead_phone_check", "number_check",
              "lead_tps_check", "tps_check", "ai_image", "ai_video")
 WARN_AT, PAUSE_AT = 0.8, 1.0
 LIVE_STATUSES = ("active", "trialing", "past_due")

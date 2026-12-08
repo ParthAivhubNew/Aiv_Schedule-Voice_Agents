@@ -42,7 +42,8 @@ FREE_EMAIL = {
 _EMAIL = re.compile(r"^[A-Za-z0-9._%+\-']{1,64}@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,24}$")
 _TAGS = re.compile(r"</?[A-Za-z][^<>]*>|<!--.*?-->|<[?!][^<>]*>", re.S)  # real tags and comments only: "a < b and c > d" is left alone
 _HOST = re.compile(r"[a-z0-9]([a-z0-9.\-]{0,253}[a-z0-9])?")
-DEFAULT_CONSENT = "By sending this form you agree that we may contact you about your enquiry."
+DEFAULT_CONSENT = "I agree that you may contact me by email about my enquiry."
+DEFAULT_PRIVACY_URL = "/api/legal/business-data"  # the platform notice; a form can set its own
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _KEY = re.compile(r"[^a-z0-9_]+")
 
@@ -158,6 +159,7 @@ def clean_settings(raw: Any) -> Dict[str, Any]:
         "daily_limit": max(1, min(limit, 5000)),
         "thanks": clean_text(raw.get("thanks"), 300) or "Thanks, we got your details.",
         "consent_text": clean_text(raw.get("consent_text"), 300),
+        "privacy_url": clean_privacy_url(raw.get("privacy_url")),
     }
 
 
@@ -311,7 +313,26 @@ async def approve(db, sub, form, *, how: str) -> Optional[str]:
     except Exception as exc:  # the list was deleted: the lead is still saved
         logger.warning("form %s: could not add to its list: %s", form.id, exc)
     sub.status, sub.reason, sub.lead_id = "approved", how, lead_id
+    await record_form_consent(db, sub, form, lead_id, email)
     return lead_id
+
+
+async def record_form_consent(db, sub, form, lead_id: str, email: str) -> None:
+    """The ticked box becomes a ledger line (wording, privacy link, time, IP address, the form and the answer it came from) and the saved company
+    is marked as having opted in. The caller commits."""
+    from app.models.models import LeadAccount
+    from app.services import consent_ledger as CL
+
+    meta = (sub.payload or {}).get("_meta") or {}
+    if not meta.get("agreed"):
+        return  # an answer taken before the consent box existed: nothing was agreed to
+    acc = await db.get(LeadAccount, lead_id)
+    when = datetime.utcnow()
+    await CL.add(db, event=CL.GRANTED, lead_id=lead_id, business_id=(acc.business_record_id if acc else "") or "", address=email or sub.email, basis="opted_in",
+                 source="form", source_ref=sub.id, form_id=form.id, wording=meta.get("consent_text") or DEFAULT_CONSENT, wording_version=f"form-v{meta.get('form_version', '')}",
+                 privacy_url=meta.get("privacy_url") or DEFAULT_PRIVACY_URL, ip=meta.get("ip") or "", user_agent=meta.get("user_agent") or "")
+    if acc is not None:
+        acc.consent_basis, acc.consent_at = "opted_in", when
 
 
 async def auto_review(org_id: str, submission_id: str) -> None:
@@ -407,10 +428,21 @@ async def lock_person(db, form_id: str, email: str) -> None:
         logger.warning("form %s: could not take the duplicate guard", form_id)
 
 
-def consent_meta(settings: Dict[str, Any], version: Any, ip: str) -> Dict[str, Any]:
-    """What the visitor was shown and when, kept with the answer (not part of the answers themselves)."""
-    return {"consent_text": settings.get("consent_text") or DEFAULT_CONSENT, "at": datetime.utcnow().isoformat() + "Z",
-            "form_version": version, "ip_hash": ip_hash(ip)}
+def clean_privacy_url(value: Any) -> str:
+    """The privacy notice link a form shows: an http(s) address, or empty (then the platform's own notice is used)."""
+    v = str(value or "").strip()[:300]
+    return v if re.match(r"^https?://[^\s<>\"']+$", v) else ""
+
+
+def privacy_url_of(settings: Dict[str, Any]) -> str:
+    return clean_privacy_url((settings or {}).get("privacy_url")) or DEFAULT_PRIVACY_URL
+
+
+def consent_meta(settings: Dict[str, Any], version: Any, ip: str, user_agent: str = "") -> Dict[str, Any]:
+    """What the visitor was shown and agreed to, when, and from where, kept with the answer (not part of the answers themselves). The IP address
+    is kept in full: it is part of the proof of consent, shown to administrators with the consent history."""
+    return {"consent_text": settings.get("consent_text") or DEFAULT_CONSENT, "privacy_url": privacy_url_of(settings), "agreed": True,
+            "at": datetime.utcnow().isoformat() + "Z", "form_version": version, "ip": ip, "user_agent": (user_agent or "")[:300], "ip_hash": ip_hash(ip)}
 
 
 async def submissions_today(db, form_id: str) -> int:

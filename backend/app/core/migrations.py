@@ -1658,7 +1658,29 @@ async def _advisor_permission_email(conn: AsyncConnection) -> None:
     await conn.execute(text("ALTER TABLE contact_permissions ADD COLUMN IF NOT EXISTS email VARCHAR DEFAULT ''"))
 
 
+async def _consent_ledger_backfill(conn: AsyncConnection) -> None:
+    """The consent ledger starts with what is already on record: every saved company with a consent basis (from its declaration when it has one,
+    otherwise marked as recorded before the ledger existed) and every permission an advisor recorded. One line each, once."""
+    from app.database import Base
+    import app.models.models  # noqa: F401
+
+    await conn.run_sync(lambda c: Base.metadata.tables["consent_ledger"].create(c, checkfirst=True))
+    await conn.execute(text(
+        "INSERT INTO consent_ledger (id, org_id, business_id, lead_id, address, channel, event, basis, source, source_ref, wording, at) "
+        "SELECT 'cl_' || substr(md5(a.id || 'backfill'), 1, 16), a.org_id, coalesce(a.business_record_id, ''), a.id, lower(coalesce(a.email, '')), "
+        "'email', 'granted', a.consent_basis, CASE WHEN coalesce(a.consent_id, '') <> '' THEN 'declaration' ELSE 'before_ledger' END, coalesce(a.consent_id, ''), "
+        "coalesce(d.wording, 'Recorded before the consent ledger existed: ' || a.consent_basis), coalesce(a.consent_at, now()) "
+        "FROM lead_accounts a LEFT JOIN consent_declarations d ON d.id = a.consent_id "
+        "WHERE coalesce(a.consent_basis, '') NOT IN ('', 'not_sure') ON CONFLICT (id) DO NOTHING"))
+    await conn.execute(text(
+        "INSERT INTO consent_ledger (id, org_id, business_id, address, channel, event, basis, source, source_ref, wording, wording_version, by_id, by_name, at) "
+        "SELECT 'cl_' || substr(md5(p.id || 'backfill'), 1, 16), p.org_id, p.business_id, lower(coalesce(p.email, '')), p.channel, "
+        "CASE WHEN p.granted THEN 'granted' ELSE 'withdrawn' END, coalesce(nullif(p.basis, ''), p.method), 'territory', p.id, coalesce(p.wording, ''), "
+        "coalesce(p.wording_version, ''), coalesce(p.by_id, ''), coalesce(p.by_name, ''), coalesce(p.at, now()) FROM contact_permissions p ON CONFLICT (id) DO NOTHING"))
+
+
 STEPS += [
+    ("2026_12_26_consent_ledger_backfill", _consent_ledger_backfill),
     ("2026_12_22_advisor_activity_outcomes", _advisor_activity_outcomes),
     ("2026_12_23_advisor_permission_email", _advisor_permission_email),
     ("2026_12_24_advisor_soft_opt_in", _advisor_soft_opt_in),
@@ -1735,8 +1757,40 @@ async def _fractional_credits(conn: AsyncConnection) -> None:
         await conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE numeric(12,2) USING {column}::numeric"))
 
 
+async def _one_credits_ledger(conn: AsyncConnection) -> None:
+    """The price list becomes a table (version 1 of each item is today's price: the standard one, or the staff override stored in credit_rates), and the
+    ledger gets the price it was charged at and a charge key. Old usage lines keep their amount and get unit_price = amount / quantity; they have no
+    price version and no key, because neither was recorded at the time."""
+    import json
+    import uuid
+
+    from app.database import Base
+    import app.models.models  # noqa: F401
+    from app.services.credits import DEFAULT_RATES
+
+    await conn.run_sync(lambda c: Base.metadata.tables["price_list"].create(c, checkfirst=True))
+    await conn.run_sync(lambda c: Base.metadata.tables["credit_balance_day"].create(c, checkfirst=True))
+    await conn.execute(text("ALTER TABLE credit_ledger ADD COLUMN IF NOT EXISTS unit_price NUMERIC(12,4)"))
+    await conn.execute(text("ALTER TABLE credit_ledger ADD COLUMN IF NOT EXISTS price_version INTEGER"))
+    await conn.execute(text("ALTER TABLE credit_ledger ADD COLUMN IF NOT EXISTS idem_key VARCHAR"))
+    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_credit_ledger_idem ON credit_ledger (org_id, idem_key) WHERE idem_key IS NOT NULL"))
+    await conn.execute(text("UPDATE credit_ledger SET unit_price = round((-amount / quantity)::numeric, 4) "
+                            "WHERE kind = 'usage' AND quantity > 0 AND unit_price IS NULL"))
+    if (await conn.execute(text("SELECT 1 FROM price_list LIMIT 1"))).first() is None:
+        row = (await conn.execute(text("SELECT data FROM app_settings WHERE id = 'credit_rates'"))).first()
+        stored = row[0] if row and isinstance(row[0], dict) else (json.loads(row[0]) if row and row[0] else {})
+        for item, r in DEFAULT_RATES.items():
+            price = stored.get(item, r["credits"])
+            price = price if isinstance(price, (int, float)) and price >= 0 else r["credits"]
+            await conn.execute(text(
+                "INSERT INTO price_list (id, item, version, credits, label, unit, wallet, charged, effective_from, by, created_at) "
+                "VALUES (:id, :item, 1, :c, :l, :u, :w, :ch, '2000-01-01', 'migration', now())"),
+                {"id": f"pr_{uuid.uuid4().hex[:14]}", "item": item, "c": price, "l": r["label"], "u": r["unit"], "w": r["wallet"], "ch": bool(r.get("charged", True))})
+
+
 STEPS += [
     ("2026_12_30_fractional_credits", _fractional_credits),
+    ("2027_01_03_one_credits_ledger", _one_credits_ledger),
     ("2026_12_31_fsb_freeholder_rules", _fsb_freeholder_rules),
     ("2027_01_02_territory_today", _territory_today),
 ]

@@ -59,6 +59,8 @@ def from_apollo(account: Any) -> bool:
 
 def has_consent(account: Any) -> bool:
     """Any recorded basis except "not sure" (older rows hold the customer's own words, not one of CONSENT_BASES)."""
+    if getattr(account, "_consent_ledger", True) is False:  # set by journeys._eligibility_inputs: a campaign needs a consent line in the ledger
+        return False
     basis = str(getattr(account, "consent_basis", "") or "").strip()
     return bool(basis) and basis != "not_sure"
 

@@ -56,11 +56,11 @@ async def _none():
     return ""
 
 
-def test_apollo_data_may_be_downloaded_google_data_may_not():
-    assert DP.exportable("apollo") is True
+def test_apollo_and_google_data_may_not_be_downloaded_others_may():
+    assert DP.exportable("apollo") is False  # until its terms are confirmed (providers/company/apollo.EXPORT_TERMS_CONFIRMED)
     assert DP.exportable("google_places") is False
     assert DP.exportable("tavily") is True
-    assert DP.tooltip("apollo") == "" and DP.tooltip("google_places")
+    assert DP.tooltip("apollo") and DP.tooltip("google_places")
 
 
 @pytest.mark.asyncio

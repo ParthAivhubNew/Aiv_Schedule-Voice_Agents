@@ -170,12 +170,23 @@ function useSessionState(key, initial) {
   return [value, set];
 }
 
+// The advisor an administrator chose last, kept on this browser for each user (a new tab or a new sign-in still opens on them). The session
+// copy wins while it exists; the person must still be in the list, or the page falls back to "Choose an advisor".
+const lastAdvisorKey = (userKey) => (userKey ? `territory.last_advisor.${userKey}` : "");
+export function readLastAdvisor(userKey) {
+  try { return (lastAdvisorKey(userKey) && localStorage.getItem(lastAdvisorKey(userKey))) || ""; } catch (_) { return ""; }
+}
+export function writeLastAdvisor(userKey, id) {
+  try { if (lastAdvisorKey(userKey)) { if (id) localStorage.setItem(lastAdvisorKey(userKey), id); else localStorage.removeItem(lastAdvisorKey(userKey)); } } catch (_) { /* not kept */ }
+}
+
 // viewFor ({id, name}): one advisor's list opened from Team activity by their regional manager (plan 17, D4): read only, no buttons, with the
 // activity filters. The server refuses any write from there too.
-export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null }) {
+export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, userKey = "" }) {
   const [people, setPeople] = useState(null);
   const keep = `territory.${viewFor ? viewFor.id : "own"}`;
-  const [forId, setForId] = useSessionState(`${keep}.person`, "");
+  const [forId, setForIdState] = useSessionState(`${keep}.person`, isAdmin && !viewFor ? readLastAdvisor(userKey) : "");
+  const setForId = useCallback((id) => { setForIdState(id); if (isAdmin && !viewFor && id) writeLastAdvisor(userKey, id); }, [setForIdState, isAdmin, viewFor, userKey]);
   const [tile, setTile] = useSessionState(`${keep}.tile`, "all");
   const [typed, setTyped] = useSessionState(`${keep}.q`, "");
   const [q, setQ] = useState(typed);

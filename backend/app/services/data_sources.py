@@ -155,6 +155,18 @@ async def run_batch(run_id: str) -> None:
 BULK_BATCH_SIZE = 500
 
 
+async def _alert_failed(name: str, run_id: str, reason: str) -> None:
+    """Tells staff at once that a register's update failed (alert_staff keeps one email per cause), so it is not found only when the page
+    says "Last update failed" or three days later as a late register."""
+    try:
+        from app.services.ai_errors import alert_staff
+
+        await alert_staff("DS-03", f"{name}: the update failed. {reason[:300]} It is tried again by itself at the next check; "
+                          "if it keeps failing, open Data sources and press Resume or start it again.", ref=run_id)
+    except Exception as err:  # the alert is a convenience; the failed state is already saved
+        logger.warning(f"[data_sources] could not alert staff about the failed update of {name}: {err}")
+
+
 async def run_bulk(run_id: str) -> None:
     """The background loop for a bulk-file source: streams every row the provider's own download
     publishes, in batches, with no company name ever typed by staff. Checks its own row's status
@@ -222,7 +234,8 @@ async def run_bulk(run_id: str) -> None:
                         await db.commit()
         except Exception as err:
             logger.error(f"[data_sources] bulk import for {source.name} failed: {err}")
-            await _finish("error", str(err))
+            await _finish("error", str(err) or err.__class__.__name__)
+            await _alert_failed(source.name, run_id, str(err) or err.__class__.__name__)
             return
         await _finish("done")
         logger.info(f"[data_sources] {source.name} bulk run {run_id}: done -- {processed} row(s) processed.")

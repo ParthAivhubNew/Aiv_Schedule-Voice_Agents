@@ -509,6 +509,27 @@ async def _download(url: str, headers: Optional[Dict[str, str]] = None, limit_by
     return tmp
 
 
+PAGE_TRIES = 4
+PAGE_RETRY_AFTER = (2.0, 8.0, 20.0)  # seconds before the 2nd, 3rd and 4th try
+
+
+async def _get_page(client: httpx.AsyncClient, url: str) -> httpx.Response:
+    """One page of a paged register. A dropped connection, a timeout, a 429 or a 5xx is tried again a few times, because a load of
+    hundreds of pages must not start over from the top for one bad reply. A 401/403 and other 4xx answers are returned at once."""
+    last: Optional[Exception] = None
+    for attempt in range(PAGE_TRIES):
+        try:
+            resp = await client.get(url)
+            if resp.status_code != 429 and resp.status_code < 500:
+                return resp
+            last = httpx.HTTPStatusError(f"HTTP {resp.status_code}", request=resp.request, response=resp)
+        except httpx.TransportError as err:
+            last = err
+        if attempt < PAGE_TRIES - 1:
+            await asyncio.sleep(PAGE_RETRY_AFTER[attempt])
+    raise last  # type: ignore[misc]
+
+
 async def _iter_paged(source, alias_map: Dict[str, Any], first_page_only: bool = False) -> AsyncIterator[Dict[str, Any]]:
     """A JSON API read page after page (optionally once for each key in a list the API itself
     publishes, e.g. the Food Standards Agency's local authorities). Waits min_delay_ms between
@@ -519,7 +540,7 @@ async def _iter_paged(source, alias_map: Dict[str, Any], first_page_only: bool =
     async with httpx.AsyncClient(timeout=60, follow_redirects=True, headers=headers, auth=_auth(source)) as client:
         keys: List[Any] = [""]
         if cfg.get("bulk_keys_url"):
-            resp = await client.get(cfg["bulk_keys_url"])
+            resp = await _get_page(client, cfg["bulk_keys_url"])
             resp.raise_for_status()
             listed = _dig(resp.json(), cfg["bulk_keys_path"]) if cfg.get("bulk_keys_path") else resp.json()
             keys = [_dig(k, cfg["bulk_key_field"]) if cfg.get("bulk_key_field") else k for k in (listed or [])]
@@ -529,7 +550,7 @@ async def _iter_paged(source, alias_map: Dict[str, Any], first_page_only: bool =
         for key in keys:
             for page in range(1, MAX_PAGES + 1):
                 url = cfg["bulk_paged_url"].replace("{page}", str(page)).replace("{key}", str(key))
-                resp = await client.get(url)
+                resp = await _get_page(client, url)
                 if resp.status_code in (401, 403):
                     raise ConnectorError(f"{resp.status_code}: {url} rejected the request -- check the key/headers.")
                 resp.raise_for_status()

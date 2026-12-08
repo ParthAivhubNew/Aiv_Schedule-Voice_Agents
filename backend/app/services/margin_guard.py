@@ -67,6 +67,7 @@ def _worst_usd(item: str, usd: Dict[str, float]) -> Optional[float]:
     web = usd.get("tavily", 0.0)
     fixed = {
         "lead_lookup": chain + 2 * web,  # a lead researched: the finders it may ask, and an advanced web search
+        "lead_email": chain,  # an email found: the finders it may ask
         "check_email": chain,
         "lead_social": web,
         "google_deep_search": usd.get("google_places", 0.0) + 2 * web,

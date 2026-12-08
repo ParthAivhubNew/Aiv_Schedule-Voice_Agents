@@ -695,7 +695,50 @@ class CreditEntry(Base):
     partner_id = Column(String, nullable=True, index=True)  # the partner whose embedded screen caused this line
     payer_org_id = Column(String, nullable=True)  # the organisation whose balance this line changed (org_id is who used it)
     user_id = Column(String, nullable=True, index=True)  # the person (operator id) who caused this usage; blank = before this was recorded, "system" = no person
+    unit_price = Column(Numeric(12, 4, asdecimal=False), nullable=True)  # credits per unit when this usage was charged (blank on lines from before the price list)
+    price_version = Column(Integer, nullable=True)  # the price_list version that set unit_price
+    idem_key = Column(String, nullable=True)  # one charge per key: a retry finds the line and charges nothing (unique per organisation, see migrations)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class PriceList(Base):
+    """What each chargeable action costs, in credits per unit, versioned by date. A row is never changed: a new price is a new row with a
+    later effective_from, so a ledger line can always say which price it was charged at. Platform-wide (no organisation)."""
+    __tablename__ = "price_list"
+
+    id = Column(String, primary_key=True)
+    item = Column(String, nullable=False, index=True)
+    version = Column(Integer, nullable=False)  # counts up per item
+    credits = Column(Numeric(12, 4, asdecimal=False), nullable=False)
+    label = Column(String, default="")
+    unit = Column(String, default="")
+    wallet = Column(String, default="voice")
+    charged = Column(Boolean, default=True)
+    effective_from = Column(DateTime, nullable=False, index=True)
+    by = Column(String, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class CreditBalanceDay(Base):
+    """The nightly credit check, one row per organisation, wallet and day: opening (yesterday's closing) + added - used - expired + adjusted
+    = closing, and closing agrees with the batches and every usage line with its price. Kept so "it passed every day" can be shown."""
+    __tablename__ = "credit_balance_day"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+
+    id = Column(String, primary_key=True)
+    wallet = Column(String, nullable=False)
+    day = Column(String, nullable=False, index=True)  # the UTC day checked, YYYY-MM-DD
+    opening = Column(Numeric(14, 2, asdecimal=False), default=0)
+    added = Column(Numeric(14, 2, asdecimal=False), default=0)
+    used = Column(Numeric(14, 2, asdecimal=False), default=0)
+    expired = Column(Numeric(14, 2, asdecimal=False), default=0)
+    adjusted = Column(Numeric(14, 2, asdecimal=False), default=0)
+    closing = Column(Numeric(14, 2, asdecimal=False), default=0)
+    in_batches = Column(Numeric(14, 2, asdecimal=False), default=0)
+    debt = Column(Numeric(14, 2, asdecimal=False), default=0)
+    ok = Column(Boolean, default=True)
+    problems = Column(JSON, nullable=True)
+    checked_at = Column(DateTime, default=datetime.utcnow)
 
 
 class StaffUser(Base):
@@ -1855,6 +1898,35 @@ class TerritoryFact(Base):
     # (ISO text, as the register gives it), copied when the snapshot is built.
     incorporated_on = Column(Date, nullable=True)
     new_director_on = Column(String, default="")
+
+
+class ConsentLedger(Base):
+    """The proof of consent: one line each time someone agreed to be contacted, or stopped agreeing. Never edited or removed (a withdrawal is a
+    new line), so any consent can be traced to where it came from: the form, the declaration or the advisor's record, with the exact wording,
+    the privacy link shown, the time and (for a web form) the visitor's IP address. Written by services/consent_ledger.py."""
+    __tablename__ = "consent_ledger"
+    __table_args__ = (Index("ix_consent_ledger_org_lead", "org_id", "lead_id"), Index("ix_consent_ledger_org_address", "org_id", "address"),
+                      Index("ix_consent_ledger_org_business", "org_id", "business_id"))
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    id = Column(String, primary_key=True, default=lambda: f"cl_{uuid.uuid4().hex[:16]}")
+    business_id = Column(String, default="")  # business_records.id, when the saved company is on the register
+    lead_id = Column(String, default="")  # lead_accounts.id
+    address = Column(String, default="")  # the mailbox the consent covers, lowercased
+    phone = Column(String, default="")
+    channel = Column(String, default="email")  # email | call
+    event = Column(String, nullable=False)  # granted | withdrawn | unsubscribed | dnc
+    basis = Column(String, default="")  # opted_in | existing_customer | enquiry | soft_opt_in ...
+    source = Column(String, default="")  # form | territory | declaration | account | unsubscribe | dnc | before_ledger
+    source_ref = Column(String, default="")  # the form submission, permission, declaration or suppression it came from
+    form_id = Column(String, default="")
+    wording = Column(Text, default="")  # exactly what the person saw and agreed to
+    wording_version = Column(String, default="")
+    privacy_url = Column(String, default="")
+    ip = Column(String, default="")  # web forms only; read by administrators
+    user_agent = Column(String, default="")
+    by_id = Column(String, default="")
+    by_name = Column(String, default="")
+    at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
 class ContactStatus(Base):

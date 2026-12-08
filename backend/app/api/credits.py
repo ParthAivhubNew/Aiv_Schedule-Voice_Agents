@@ -37,6 +37,7 @@ async def _summary(db: AsyncSession) -> Dict[str, Any]:
         "rates": await K.rates(db),
         "usage30d": await K.usage_by_item(db, 30),
         "history": await K.history(db, 100),
+        "nightly": await K.nightly_status(db),
     }
 
 

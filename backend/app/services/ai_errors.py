@@ -35,6 +35,8 @@ CODES: Dict[str, str] = {
     # Staff only (never shown to customers).
     "BILL-01": "Call minutes we charged and Telnyx's billed minutes disagree for a month.",
     "DS-01": "A Data Source run stalled (no progress for a while) and was paused automatically.",
+    "DS-02": "A register that is updated on a schedule (Food Hygiene, ICO, Charity Commission) is more than three days overdue.",
+    "DS-03": "A register's scheduled update failed. It is tried again by itself at the next check.",
     "USR-07": "Your credits couldn't be checked just now, so a larger job was not started. Try again in a minute.",
     "USR-08": "Your plan's fair-use limit for this billing period is reached, so paid lookups are paused. Top up to carry on.",
     "USR-09": "This is more than your plan allows. Upgrade your plan for more.",
@@ -47,7 +49,7 @@ CODES: Dict[str, str] = {
     "CFG-01": "The server's settings have problems to fix before a public launch (Stripe test keys, a weak signing key...). See GET /admin-api/config-check.",
     "BL-01": "Stripe's messages are arriving late or not at all: a company kept needing its plan or credits put right after renewals, or the webhook has gone quiet. The daily check already fixed what it found.",
 }
-STAFF_CODES = {"AI-02": "urgent", "AI-03": "alert", "AI-99": "alert", "DS-01": "alert", "BL-01": "alert", "PRICE-01": "alert", "CAP-01": "alert", "CON-01": "alert", "CFG-01": "alert", "SIGN-01": "alert", "PRV-01": "alert", "BUD-01": "alert"}
+STAFF_CODES = {"AI-02": "urgent", "AI-03": "alert", "AI-99": "alert", "DS-01": "alert", "DS-02": "alert", "DS-03": "alert", "BL-01": "alert", "PRICE-01": "alert", "CAP-01": "alert", "CON-01": "alert", "CFG-01": "alert", "SIGN-01": "alert", "PRV-01": "alert", "BUD-01": "alert"}
 ALERTS_KEY = "staff_alerts"
 MAX_ALERTS = 100
 EMAIL_EVERY = timedelta(minutes=30)  # one email per code and company in this time

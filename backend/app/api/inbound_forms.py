@@ -154,7 +154,7 @@ async def delete_form(form_id: str, db: AsyncSession = Depends(get_db)):
 def _sub_out(s: InboundSubmission) -> Dict[str, Any]:
     answers = {k: v for k, v in (s.payload or {}).items() if k != "_meta"}
     return {"id": s.id, "form_id": s.form_id, "email": s.email, "status": s.status, "reason": s.reason, "lead_id": s.lead_id,
-            "answers": answers, "consent": (s.payload or {}).get("_meta"), "schema_version": s.schema_version, "created_at": s.created_at.isoformat() + "Z" if s.created_at else None}
+            "answers": answers, "consent": {k: v for k, v in ((s.payload or {}).get("_meta") or {}).items() if k not in ("ip", "user_agent")}, "schema_version": s.schema_version, "created_at": s.created_at.isoformat() + "Z" if s.created_at else None}
 
 
 @router.get("/forms/{form_id}/submissions")
@@ -255,7 +255,7 @@ async def _read_body(request: Request) -> Optional[bytes]:
     return bytes(buf)
 
 
-_TOKEN_RE = re.compile(r"__(TITLE|KEY|FIELDS|THANKS|HP|PREFILL|CONSENT)__")
+_TOKEN_RE = re.compile(r"__(TITLE|KEY|FIELDS|THANKS|HP|PREFILL|CONSENT|PRIVACY)__")
 
 
 def _render(page: str, values: Dict[str, str]) -> str:
@@ -302,6 +302,9 @@ async def submit(key: str, request: Request):
             return JSONResponse({"detail": "This link has expired. Ask the sender for a new one."}, status_code=410)
     if isinstance(data, dict) and data.get(IF.HONEYPOT):
         return {"ok": True, "thanks": thanks}  # a bot: look like success, store nothing
+    consent_given = data.pop("_consent", None) in (True, "true", "on", "yes", "1", 1) if isinstance(data, dict) else False
+    if not consent_given:  # the box is never pre-ticked and nothing is saved without it
+        return JSONResponse({"detail": "Please check the form.", "errors": {"_consent": "Tick the box to agree before sending."}}, status_code=422)
     if tok and isinstance(data, dict):  # the address in the link is the one the email went to: it replaces whatever was typed
         for fld in f["fields"]:
             if fld["type"] == "email":
@@ -328,7 +331,7 @@ async def submit(key: str, request: Request):
             if same:
                 return {"ok": True, "thanks": thanks}  # the same person twice in one day: one row is enough
             sub = InboundSubmission(id=f"sub_{uuid.uuid4().hex[:16]}", form_id=f["id"], schema_version=f["version"],
-                                    payload={**answers, "_meta": IF.consent_meta(f["settings"], f["version"], ip)},
+                                    payload={**answers, "_meta": IF.consent_meta(f["settings"], f["version"], ip, request.headers.get("user-agent", ""))},
                                     email=email, status="pending", ip_hash=IF.ip_hash(ip))
             db.add(sub)
             if tok:  # it came from our own email: no email check, it goes straight to the lead it was sent to
@@ -357,6 +360,7 @@ async def form_page(key: str, t: str = ""):
         "TITLE": html.escape(f["name"]), "KEY": json.dumps(key), "FIELDS": js(_public_fields(f["fields"])),
         "THANKS": js(f["settings"].get("thanks", "")), "HP": IF.HONEYPOT, "PREFILL": js({**ctx, "t": t} if ctx else None),
         "CONSENT": html.escape(f["settings"].get("consent_text") or IF.DEFAULT_CONSENT),
+        "PRIVACY": html.escape(IF.privacy_url_of(f["settings"]), quote=True),
     })
     return HTMLResponse(page, headers={
         "Content-Security-Policy": IF.frame_ancestors(f["settings"]) + "; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'",
@@ -376,10 +380,11 @@ input:focus,select:focus{outline:2px solid #2b2926;outline-offset:1px}
 .chk{display:flex;gap:10px;align-items:flex-start;font-weight:400;margin-top:14px}.chk input{margin-top:4px}
 .err{color:#b4121f;font-size:13px;margin-top:4px}button{margin-top:20px;padding:12px 20px;border:0;border-radius:8px;background:#2b2926;color:#fff;font:inherit;font-weight:600;cursor:pointer;min-height:44px}
 button[disabled]{opacity:.6;cursor:default}.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}.ok{padding:32px 16px;text-align:center;font-size:18px}
-.from{color:#6b6762;font-size:14px;margin:-8px 0 8px}
+.from{color:#6b6762;font-size:14px;margin:-8px 0 8px}#consent{font-size:14px;color:#3d3a36}#consent a{color:#2b2926}
 </style></head><body>
 <form id="f" novalidate><h1>__TITLE__</h1><div id="fields"></div><div class="hp" aria-hidden="true"><label>Leave this empty<input type="text" name="__HP__" tabindex="-1" autocomplete="off"></label></div>
-<div class="err" id="top" role="alert"></div><button type="submit" id="go">Submit</button><p class="from" id="consent">__CONSENT__</p></form>
+<div class="chk"><input type="checkbox" id="q__consent" aria-describedby="e__consent"><label class="chk" for="q__consent" style="margin:0" id="consent">__CONSENT__ <a href="__PRIVACY__" target="_blank" rel="noopener noreferrer">Privacy notice</a></label></div><div class="err" id="e__consent"></div>
+<div class="err" id="top" role="alert"></div><button type="submit" id="go">Submit</button></form>
 <div class="ok" id="done" hidden role="status"></div>
 <script>
 var KEY=__KEY__,FIELDS=__FIELDS__,THANKS=__THANKS__,PREFILL=__PREFILL__;
@@ -397,6 +402,9 @@ if(PREFILL){FIELDS.forEach(function(f){var el=document.getElementById("q_"+f.id)
 form.addEventListener("submit",function(ev){
   ev.preventDefault();var body={},go=document.getElementById("go");
   FIELDS.forEach(function(f){var el=document.getElementById("q_"+f.id);body[f.id]=f.type==="checkbox"?el.checked:el.value;document.getElementById("e_"+f.id).textContent="";});
+  var ce=document.getElementById("q__consent");document.getElementById("e__consent").textContent="";
+  if(!ce.checked){document.getElementById("e__consent").textContent="Tick the box to agree before sending.";return;}
+  body._consent=true;
   body["__HP__"]=form.elements["__HP__"].value;if(PREFILL)body._t=PREFILL.t;document.getElementById("top").textContent="";go.disabled=true;
   fetch("/api/f/"+encodeURIComponent(KEY)+"/submit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return{s:r.status,j:j};});}).then(function(x){
     if(x.s===200){form.hidden=true;var d=document.getElementById("done");d.textContent=x.j.thanks||THANKS||"Thanks.";d.hidden=false;return;}

@@ -229,8 +229,8 @@ describe("the new campaign's launch checklist", () => {
   const box = { email: "sales@x.test", status: "active" };
   it("asks for a written first email and a mailbox, and never blocks on people", () => {
     const r = builderChecks({ steps: [{ channel: "email", subject: "", body: "Hi {{first_name}},\n\n" }], mailboxes: [] });
-    expect(r.items.map((x) => [x.id, x.level])).toEqual([["people", "ok"], ["step1", "must"], ["source", "should"], ["mailbox", "must"]]);
-    expect(r).toMatchObject({ ready: 1, total: 4, must: 2 });
+    expect(r.items.map((x) => [x.id, x.level])).toEqual([["people", "ok"], ["step1", "must"], ["source", "must"], ["mailbox", "must"]]);
+    expect(r).toMatchObject({ ready: 1, total: 4, must: 3 });
   });
   it("is all ready with a written email that names the source and a sending mailbox", () => {
     const r = builderChecks({ steps: [{ channel: "email", subject: "Hi", body: "Hi,\n\n{{source_line}} We help." }], listName: "Leeds", listCount: 24, mailboxes: [box, { email: "b@x.test", status: "warming" }] });

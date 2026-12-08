@@ -87,7 +87,6 @@ export function useContactActions({ setCompanies, setOpenCo, setPeople = () => {
   // Lists opens, showing the most it can cost and what comes back. Nothing is charged until the person confirms there.
   const contactCheck = useCompanyCheck({ onToast: store.toast, reload: store.reload });
   const enrichPairs = useRef({}); // see getContacts
-  const appliedJob = useRef("");
   const locked = useLocked();
   const [marked, setMarked] = useState({}); // saved company id -> the row on screen, for every row sent to Enrich in this search
   // What each enriched row is doing, so it can be coloured and stay where it is: "enriching" while the check runs, then "problem" for a company
@@ -102,14 +101,20 @@ export function useContactActions({ setCompanies, setOpenCo, setPeople = () => {
     if (filled.length) newOn[rowId] = filled;
   }
   // When an Enrich run ends and the saved companies are reloaded, the rows on screen take what was found: before this they kept showing their old, empty values.
+  // The run ends before the reload comes back, so this runs again on the reload and applies what is new for each company (what it last applied is
+  // remembered, so a row is not rewritten twice with the same values).
+  const appliedValues = useRef({}); // saved company id -> "phone|email|website" last applied to its row
   useEffect(() => {
     const job = contactCheck.job;
-    if (!job || job.status === "running" || appliedJob.current === job.job_id) return;
+    if (!job) return; // also while it runs: each company shows what was found as soon as the reload brings it
     const pairs = enrichPairs.current || {};
-    const now = store.accounts.filter((a) => pairs[a.id]);
-    if (!now.length) return;
-    appliedJob.current = job.job_id;
-    now.forEach((a) => applyCompany(pairs[a.id], { ...(a.phone ? { phone: a.phone } : {}), ...(a.email ? { email: a.email } : {}), ...(a.website ? { website: a.website } : {}) }));
+    store.accounts.filter((a) => pairs[a.id]).forEach((a) => {
+      const found = { ...(a.phone ? { phone: a.phone } : {}), ...(a.email ? { email: a.email } : {}), ...(a.website ? { website: a.website } : {}) };
+      const sig = `${job.job_id}:${found.phone || ""}|${found.email || ""}|${found.website || ""}`;
+      if (appliedValues.current[a.id] === sig) return;
+      appliedValues.current[a.id] = sig;
+      applyCompany(pairs[a.id], found);
+    });
   }, [contactCheck.job, store.accounts]); // eslint-disable-line react-hooks/exhaustive-deps
   const [checking, setChecking] = useState(null);
   const [lastRun, setLastRun] = useState(null); // { ids } of the last Enrich run, so more data sources can be added to it

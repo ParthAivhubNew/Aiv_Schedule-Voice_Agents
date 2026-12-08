@@ -295,6 +295,7 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
     putAfterGreeting("{{source_line}}");
   };
   const must = issues.filter((x) => x.level === "must").length;
+  const open_issues = issues.filter((x) => x.level === "must" || x.level === "should").length; // a should-fix is still an open issue: the badge never says Ready over it
   const pill = (bgc, ink, text) => <span style={{ fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 99, background: bgc, color: ink, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{text}</span>;
   const connector = waitConnector(step, index);
   return (
@@ -320,7 +321,7 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
           <span style={small}>{index === 0 ? "First step · " : ""}{typeOf(step.channel).label}{isCall && step.condition === "no_reply" ? ", if no reply" : isCall && step.condition === "opened_no_reply" ? ", if opened but no reply" : ""}{stats ? ` · ${stats.sent.toLocaleString("en-GB")} reached${stats.replied ? `, ${stats.replied} replied` : ""}` : ""}</span>
         </span>
         {stats ? (stats.openRate != null && stats.sent ? pill(C.cobaltSoft, C.cobaltDeep, `${stats.openRate}% opened`) : pill(C.neutralSoft, C.neutralInk, stats.sent ? `${stats.sent} sent` : "Not reached yet"))
-          : must ? pill(ORANGE.bg, ORANGE.ink, `${must} to fix`) : pill(C.successBg, C.successInk, "Ready")}
+          : open_issues ? pill(must ? ORANGE.bg : C.warningBg, must ? ORANGE.ink : C.warningInk, `${open_issues} to fix`) : pill(C.successBg, C.successInk, "Ready")}
         </span>
         {stats ? <span aria-hidden="true" style={{ display: "block", height: 6, borderRadius: 3, background: C.paperSoft, overflow: "hidden" }}><span style={{ display: "block", height: "100%", width: `${stats.share}%`, background: "var(--ui-accent)", borderRadius: 3 }} /></span> : null}
       </button>
@@ -907,9 +908,11 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
     </div>
   );
 
+  // Approval is a setting, so it is a plain line here and not a warning: the reason comes from the server, the change is under Rules.
+  const approvalFact = j.approval?.reason && steps.some((x) => x.channel === "email") ? { label: "Approval", text: `${j.approval.reason}. Open Rules to change it.` } : null;
   const scheduleFacts = j.schedule?.facts?.length ? (
     <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "minmax(0, 150px) minmax(0, 1fr)", gap: "6px 12px", fontSize: 13, lineHeight: 1.45 }}>
-      {j.schedule.facts.map((f) => (
+      {[...j.schedule.facts, ...(approvalFact ? [approvalFact] : [])].map((f) => (
         <React.Fragment key={f.label}>
           <dt style={{ color: C.slate, fontWeight: 600 }}>{f.label}</dt>
           <dd style={{ margin: 0 }}>{f.text}</dd>
@@ -1060,7 +1063,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
               <Pill tone={statusOf(j).tone}>{statusOf(j).word}</Pill>
             </div>
             <div style={small}>{headline(j.results, j.tasks_open, j.status)}{steps.length > 1 ? ` · ${steps.length} steps over ${lastDay} ${lastDay === 1 ? "day" : "days"}` : ""}</div>
-            {(j.brief || j.goal) ? <div style={{ ...small, overflowWrap: "anywhere" }}><strong style={{ fontWeight: 700 }}>Brief:</strong> {j.brief || j.goal}</div> : null}
+            {(j.brief || j.goal) ? <div title={j.brief || j.goal} style={{ ...small, overflowWrap: "anywhere" }}><strong style={{ fontWeight: 700 }}>Brief:</strong> {j.brief || j.goal}</div> : null}
           </div>
           <div style={row}>
             {live ? <button type="button" style={btn(false)} title="Stop sending for now. Nobody loses their place, and you can resume later" onClick={() => run(() => api.journeyStatus(j.id, "paused"), "Paused. Nobody loses their place.")}><Pause size={14} /> Pause</button>
@@ -1235,7 +1238,7 @@ const NB_CSS = `
 .nb-seg button{border:0;background:transparent;border-radius:6px;padding:4px 10px;font-size:12.5px;font-weight:600;font-family:inherit;color:var(--ui-muted);cursor:pointer}
 .nb-seg button[aria-pressed="true"]{background:${C.surface};color:var(--ui-ink);box-shadow:0 1px 2px rgba(0,0,0,.1)}
 .nb-name{all:unset;box-sizing:border-box;font-size:20px;font-weight:700;color:${C.ink};border-bottom:1px solid transparent;padding:2px 0;min-width:0;flex:1 1 260px}
-.nb-name:focus{border-bottom-color:var(--ui-accent)}
+.nb-name:focus{border-bottom:1px solid var(--ui-accent)}
 .nb-name::placeholder{color:${C.slateLight}}
 [data-mid="true"] .nb-strip,[data-mid="true"] .nb-split{grid-template-columns:minmax(0,1fr)}
 `;

@@ -486,7 +486,7 @@ export default function LeadGenerationPlugin({
           {view === "mail" && <MailView operator={operator} outreach={outreach} start={inboxStart} onOpenMailboxes={() => setView("mailboxes")} key={inboxStart ? `${inboxStart.sub}${inboxStart.mailboxId || ""}` : "mail"} />}
 
           {view === "mailboxes" && <MailboxesView outreach={outreach} onViewSent={(id) => { setInboxStart({ sub: "sent", mailboxId: id }); setView("mail"); }} />}
-          {view === "territory" && !managerOnly && <TerritoryView isAdmin={isAdminOperator(operator)} toast={showToast} />}
+          {view === "territory" && !managerOnly && <TerritoryView isAdmin={isAdminOperator(operator)} toast={showToast} userKey={String(operator?.id || operator?.email || "")} />}
           {view === "team" && showTeam && <TeamActivity toast={showToast} />}
           {view === "inbound_forms" && <InboundFormsView toast={showToast} onOpenLead={async (id) => { await Promise.all([store.reload(), listsStore.reload()]); setWantedLead(id); setView("saved_companies"); }} />}
           {view === "import_match" && !embedViews && canUseRecords(operator) && <ImportMatchView operator={operator} toast={showToast} onReviewCount={setReviewWaiting} />}

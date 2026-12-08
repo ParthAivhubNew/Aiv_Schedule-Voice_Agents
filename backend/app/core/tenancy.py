@@ -39,7 +39,7 @@ TENANT_TABLES: List[str] = [
     "social_schedules", "social_posts", "social_post_versions", "social_gen_jobs",
     "scheduler_settings", "plan_chat_threads", "social_accounts", "social_oauth_states", "social_emails",
     "process_logs", "conversation_templates", "conversation_variables", "org_phone_numbers",
-    "credit_ledger", "org_telnyx", "verification_submissions", "number_orders",
+    "credit_ledger", "credit_balance_day", "org_telnyx", "verification_submissions", "number_orders",
     "whatsapp_threads", "whatsapp_messages", "whatsapp_signups", "credit_grants", "billing_subscriptions",
     "voice_assistants", "call_briefs", "call_lists", "call_schedules",
     "email_mailboxes", "email_send_logs", "email_messages", "email_campaigns", "email_sequence_steps",
@@ -55,7 +55,7 @@ TENANT_TABLES: List[str] = [
     "fsb_imports", "fsb_import_rows", "change_reports",  # FSB import, review queue, monthly change report
     "contact_permissions", "business_activities", "territory_snapshots", "territory_facts", "territory_today",  # My territory: recorded permissions and logged visits, calls and letters
     "business_activity_versions",  # plan 17, C7: an entry as it was before its maker edited it
-    "contact_status", "contact_status_dirty",  # the one contact-status engine (services/contact_status.py)
+    "contact_status", "contact_status_dirty", "consent_ledger",  # the one contact-status engine (services/contact_status.py)
     "assistant_flags",  # plan 18: assistant messages held back as attempts to change its rules, or over a limit
 ]
 # Tables that keep one row per organisation under a fixed id (e.g. id "default").

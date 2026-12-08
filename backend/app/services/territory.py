@@ -944,7 +944,7 @@ def _joined(*cols):
                                                                                                ContactStatus.org_id == TerritoryFact.org_id)))
 
 
-async def _table_list(db, org: str, snap, q: str, tile: str, owner: str, today: date, checks: bool, page: int, size: int) -> Dict[str, Any]:
+async def _table_list(db, org: str, snap, q: str, tile: str, owner: str, today: date, checks: bool, page: int, size: int) -> Optional[Dict[str, Any]]:
     """The tile counts and one page of ids, read from contact_status (services/contact_status.py) joined to the snapshot: counts and filters are
     plain queries, so a territory of 70,000 opens in well under two seconds, and every page reads the same rows."""
     from app.services import contact_status as CS
@@ -953,10 +953,9 @@ async def _table_list(db, org: str, snap, q: str, tile: str, owner: str, today: 
     where = _snapshot_filter(snap.id, org, q)
     row = (await db.execute(_joined(*CS.count_columns()).where(*where))).one()
     counts = {k: int(v or 0) for k, v in row._mapping.items()}
-    if not q and counts["all"] < (snap.row_count or 0):  # a snapshot whose rows were not stored yet (first run, or a failed fill): store them, count again
-        await CS.fill_snapshot(db, org, snap.id)
-        row = (await db.execute(_joined(*CS.count_columns()).where(*where))).one()
-        counts = {k: int(v or 0) for k, v in row._mapping.items()}
+    if not q and counts["all"] < (snap.row_count or 0):  # a snapshot whose rows were not stored yet (built before the table, or a failed fill)
+        CS.fill_in_background(org, snap.id)  # never in the request: it takes minutes on a big territory
+        return None
     due = await _open_follow_ups(db, owner, today) if owner else {}
     flagged = await _flagged_calls(db, owner) if owner and checks else set()
     due_ids: List[str] = []
@@ -1080,6 +1079,9 @@ async def listing(db, org: str, districts: Sequence[str], *, tile: str = "all", 
         return {**base, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [], "built_at": None, "new_in_area": None}
     today = datetime.utcnow().date()
     got = await _table_list(db, org, snap, q, tile, owner, today, checks, page, size)
+    if got is None:  # the stored rows are being filled in the background: the page asks again, as while a snapshot is built
+        return {**base, "building": True, "counts": None, "total": 0, "capped": False, "notice": "", "fit_on": False, "rows": [],
+                "built_at": None, "new_in_area": None}
     page_ids = got["page_ids"]
     # The page itself is read fresh, so what is shown is always exact.
     fresh = {f["id"]: (f, o) for f, o in await snapshot_rows(db, org, snap.id, ids=page_ids)} if page_ids else {}
