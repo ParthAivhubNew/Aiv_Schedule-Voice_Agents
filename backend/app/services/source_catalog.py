@@ -231,8 +231,10 @@ async def credits_by_origin(db) -> Dict[str, Any]:
             by_biz[biz].append(origin_key(src))
         if email:
             by_email.setdefault(email, origin_key(src))
-    rows = (await db.execute(text("SELECT coalesce(ref, ''), -amount FROM credit_ledger WHERE org_id = :o AND kind = 'usage' AND wallet = 'leadgen' AND amount < 0"),
-                             {"o": org})).all()
+    # amount is numeric (a Decimal), and the totals below are floats: Python can't add the two
+    rows = [(ref, float(n)) for ref, n in (await db.execute(text(
+        "SELECT coalesce(ref, ''), -amount FROM credit_ledger WHERE org_id = :o AND kind = 'usage' AND wallet = 'leadgen' AND amount < 0"),
+        {"o": org})).all()]
     out: Dict[str, float] = defaultdict(float)
     searches = removed = 0.0
     jobs: Dict[str, List[str]] = {}
