@@ -48,6 +48,7 @@ export const FEEDBACK_REASONS = [
 // What pressing a "pick one" option does: send its words as the next message, open the card's own screen, or open a named screen.
 export function choiceAction(choice) {
   if (!choice) return { type: "none" };
+  if (choice.options?.length) return { type: "options", options: choice.options }; // "Narrow down the list": pick how first
   if (choice.prompt) return { type: "send", text: choice.prompt };
   if (choice.open === "view") return { type: "view" };
   if (choice.open) return { type: "screen", hash: choice.open };

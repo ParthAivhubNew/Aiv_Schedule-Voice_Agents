@@ -333,6 +333,11 @@ async def test_a_thin_trade_search_takes_in_side_activities_and_says_so(db):
     await LA._tool_search(db, sized, {**filters, "count_only": True})
     assert sized.found["filters"] == BR.normalize_filters(filters) and sized.found["total"] == 5 and sized.found["top"] == []
     assert LA.found_view(sized.found)["total"] == 5 and LA.found_choices(sized.found)[0]["id"] == "open"
+    # Narrowing never offers what the search already has: with an email in it, only the phone is left, sent at once.
+    narrow = next(c for c in LA.found_choices({**sized.found, "filters": {**sized.found["filters"], "has_email": True}}) if c["id"] == "narrow")
+    assert narrow["prompt"] == "Only the ones with a phone number" and "options" not in narrow
+    both = {**sized.found, "filters": {**sized.found["filters"], "has_email": True, "has_phone": True}}
+    assert "narrow" not in [c["id"] for c in LA.found_choices(both)]
     # A count that lost the trade of this turn's search answers the count but leaves the list on the trade.
     await LA._tool_search(db, sized, {"postcode_prefixes": ["RG2"], "count_only": True})
     assert sized.found["filters"] == BR.normalize_filters(filters)
