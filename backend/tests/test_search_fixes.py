@@ -364,3 +364,20 @@ async def test_email_or_phone_keeps_companies_with_either_one(db):
     assert BR.normalize_filters({**base, "has_email_or_phone": True})["has_email_or_phone"] is True
     from app.services import lead_filters
     assert "Has email or phone" in lead_filters.describe({**base, "has_email_or_phone": True})
+
+
+
+@pytest.mark.db
+async def test_narrowing_to_a_contact_nobody_has_finds_none_and_keeps_the_filter(db):
+    from app.api import lead_assistant as LA
+    from app.models.models import BusinessRecord
+
+    db.add_all([BusinessRecord(id=f"ab{i}", identity_hash=f"hab{i}", name=f"Abingdon Ledger {i} Accountants", status="Active", postcode="OX14 1AA",
+                               sic_codes="|69201|", sic_text="69201 - Accounting and auditing activities", industry="", region="Abingdon",
+                               website="", email="", phone="") for i in range(3)])
+    await db.commit()
+    turn = LA._Turn(LA.AskIn(message="only the ones with an email or a phone number", web_search=False), [])
+    await LA._tool_search(db, turn, {"sector": ["accountants"], "towns": ["Abingdon"], "has_email_or_phone": True})
+    # No fallback: none of the three has a contact, so none is found and the filter stays as asked (never the three without one).
+    assert turn.found["total"] == 0 and turn.found["top"] == [] and not turn.found.get("closest_match")
+    assert turn.found["filters"]["has_email_or_phone"] is True

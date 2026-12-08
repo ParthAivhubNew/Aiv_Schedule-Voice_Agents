@@ -18,6 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services import business_records, phrase_understanding
 
 
+# No closest-match fallback (owner, 2026-12-08): a search shows what was asked for, and nothing matching is the answer. A filter is
+# never given up on its own (a "has email or phone" that nobody meets used to come back as the whole list). Word readings stay.
+CLOSEST_FALLBACK = False
+
+
 async def resolve(db: AsyncSession, filters: Dict[str, Any], drop_terms: Optional[List[str]],
                   run: Callable[[Dict[str, Any]], Awaitable[Dict[str, Any]]], *, relax: bool = True
                   ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], List[str]]:
@@ -26,7 +31,7 @@ async def resolve(db: AsyncSession, filters: Dict[str, Any], drop_terms: Optiona
 
     out, understood = await phrase_understanding.widen_if_empty(db, filters, drop_terms, run)
     relaxed: List[str] = []
-    if relax and not out.get("total"):
+    if relax and CLOSEST_FALLBACK and not out.get("total"):
         reading: List[Dict[str, Any]] = []
 
         async def widened(f: Dict[str, Any]) -> Dict[str, Any]:

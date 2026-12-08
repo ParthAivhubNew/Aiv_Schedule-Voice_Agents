@@ -166,7 +166,7 @@ async def test_the_shared_search_path_keeps_the_place_for_a_limited_person(monke
     assert out["total"] == 0 and relaxed == []
     as_person(monkeypatch, OPEN)
     out, understood, relaxed = await search_resolve.resolve(None, {"keyword": ["cafe"], "towns": ["Leeds"]}, None, run)
-    assert out["total"] == 3 and "town" in relaxed
+    assert out["total"] == 0 and relaxed == []  # no closest-match fallback for anyone: the town is never given up
 
 
 async def test_the_chat_tells_the_person_when_the_place_is_outside_their_areas(monkeypatch):

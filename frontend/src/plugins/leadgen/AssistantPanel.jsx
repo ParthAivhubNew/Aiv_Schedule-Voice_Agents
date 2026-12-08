@@ -574,8 +574,9 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
       if (res.found?.filters) filters.current = res.found.filters;
       else if (res.filters && Object.keys(res.filters).length) filters.current = res.filters;
       if (res.found) listed.current = { total: res.found.total, capped: res.found.capped, asked: res.found.asked, filters: res.found.filters, top: (res.found.top || []).slice(0, 50) };
-      // A new search this turn: the Find Leads list behind the panel shows it at once, not only after "Open the full list".
-      if (res.found?.filters && res.found.total) onSearch?.(res.found.filters, { asked: res.found.asked || 0, total: res.found.total });
+      // A new search this turn: the Find Leads list behind the panel shows it at once, not only after "Open the full list". One that
+      // found nothing is shown too, so the list never keeps companies the search no longer matches.
+      if (res.found?.filters) onSearch?.(res.found.filters, { asked: res.found.asked || 0, total: res.found.total });
       if (res.state) turn.current = res.state;
       setSuggest(res.suggestions || []);
       next = [...asked, { id: `a${Date.now()}`, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, tookMs: res.took_ms, found: res.found, proposals: res.proposals, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];

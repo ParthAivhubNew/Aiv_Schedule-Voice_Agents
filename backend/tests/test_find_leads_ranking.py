@@ -90,16 +90,14 @@ async def test_best_match_puts_full_profiles_and_big_names_first_and_counts_the_
 
 
 @pytest.mark.db
-async def test_a_search_that_fits_nothing_shows_the_closest_companies_and_says_what_was_given_up(db):
+async def test_a_search_that_fits_nothing_shows_nothing_and_gives_up_no_filter(db):
     await _seed(db)
     _, token = await make_user(db, "fl2", "Admin", org_id="org_acme")
     async with _client(token) as c:
-        out = await _search(c, filters={"size_bands": ["dormant"]})
-        assert out["companies"][0]["name"] == "Big Cafe Group PLC" and out["relaxed"] == ["company size and type"]
-        assert "closest" in out["broadened_note"]
+        out = await _search(c, filters={"size_bands": ["dormant"]})  # no closest-match fallback: what was asked for, or nothing
+        assert out["companies"] == [] and out["relaxed"] == [] and "closest" not in (out.get("broadened_note") or "")
         named = await _search(c, filters={"name_contains": "Big Zzz Holdings", "has_email": True})
-        assert [x["name"] for x in named["companies"]] == ["Big Cafe Group PLC"]
-        assert named["relaxed"] == ["must-have email, phone and website", "the words after the first in the company name"]
+        assert named["companies"] == [] and named["relaxed"] == []
         exact = await _search(c)
         assert exact["relaxed"] == []
         nothing = await c.post("/api/leads/search", json={"filters": {"towns": ["Nowhereville"]}})
@@ -136,9 +134,9 @@ async def test_exclude_filters_remove_matches_without_losing_rows_with_empty_fie
         out = await _search(c, filters={"not_keyword": ["Tiny"], "not_company_category": ["public limited"]})
         assert sorted(x["name"] for x in out["companies"]) == ["Half Cafe Ltd", "Mid Cafe Ltd"]
         assert any("Not about" in ch for ch in out["chips"])
-        # Every company is in Leeds, so leaving Leeds out fits nothing: the closest companies are shown, and it says what was given up.
+        # Every company is in Leeds, so leaving Leeds out fits nothing, and nothing is shown: the leave-out filter is never given up.
         none_left = await _search(c, filters={"not_towns": ["Leeds"]})
-        assert none_left["relaxed"] == ["leave-out filters"] and "closest" in none_left["broadened_note"]
+        assert none_left["companies"] == [] and none_left["relaxed"] == []
 
 
 @pytest.mark.db
