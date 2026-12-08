@@ -336,14 +336,10 @@ def found_choices(found: Optional[Dict[str, Any]], *, thin: bool = False, web: b
     plus = "+" if found.get("capped") else ""
     note = (f"See the {asked:,} you asked for in Find Leads, with {n:,}{plus} matching in all" if asked and asked < n else f"See all {n:,}{plus} in Find Leads and refine them there")
     out = [make_choice("open", "Open the full list", note, recommended=True, open="view")]
-    # Narrowing asks which: an email or a phone number. One already in the search is not offered again; with one left it is sent at once.
+    # Narrowing keeps the companies that can be reached: an email or a phone number, either one. Not offered once the search asks for one.
     have = found.get("filters") or {}
-    ways = [make_choice(f"narrow_{key}", label, prompt=label) for key, label in
-            (("email", "Only the ones with an email"), ("phone", "Only the ones with a phone number")) if not have.get(f"has_{key}")]
-    if len(ways) == 2:
-        out.append({**make_choice("narrow", "Narrow down the list", "Only the ones with an email, or with a phone number"), "options": ways})
-    elif ways:
-        out.append(make_choice("narrow", "Narrow down the list", ways[0]["label"], prompt=ways[0]["prompt"]))
+    if not (have.get("has_email") or have.get("has_phone") or have.get("has_email_or_phone")):
+        out.append(make_choice("narrow", "Narrow down the list", "Only the ones with an email or a phone number", prompt="Only the ones with an email or a phone number"))
     out.append(make_choice("save", "Save these to a list", "Keeps exactly the companies listed", prompt="Save these to a new list"))
     if thin and web:
         out.append(make_choice("web", "Search the web for more", "Looks beyond the register; you confirm before it costs anything", prompt="Search the web for these"))

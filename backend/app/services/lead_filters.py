@@ -60,6 +60,7 @@ _SCHEMA = {
         "legal_form": {"type": "string", "enum": ["", "company", "sole"],
                        "description": "'sole' if they ask for sole traders / businesses with no company number, 'company' for registered companies only."},
         "has_website": {"type": "boolean"}, "has_email": {"type": "boolean"}, "has_phone": {"type": "boolean"},
+        "has_email_or_phone": {"type": "boolean", "description": "Only companies with an email or a phone number (either one is enough)."},
         "remove_names": {"type": "array", "items": {"type": "string"},
                          "description": "For action 'remove': the company names the user wants gone."},
     },
@@ -239,7 +240,7 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips.append(f"Age: under {filters['max_age_years']:g} years")
     if filters.get("name_contains"):
         chips.append("Name has: " + filters["name_contains"])
-    for key, label in (("has_website", "Has website"), ("has_email", "Has email"), ("has_phone", "Has phone")):
+    for key, label in (("has_website", "Has website"), ("has_email", "Has email"), ("has_phone", "Has phone"), ("has_email_or_phone", "Has email or phone")):
         if filters.get(key):
             chips.append(label)
     if filters.get("tps_status"):

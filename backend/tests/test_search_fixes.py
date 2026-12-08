@@ -333,11 +333,10 @@ async def test_a_thin_trade_search_takes_in_side_activities_and_says_so(db):
     await LA._tool_search(db, sized, {**filters, "count_only": True})
     assert sized.found["filters"] == BR.normalize_filters(filters) and sized.found["total"] == 5 and sized.found["top"] == []
     assert LA.found_view(sized.found)["total"] == 5 and LA.found_choices(sized.found)[0]["id"] == "open"
-    # Narrowing never offers what the search already has: with an email in it, only the phone is left, sent at once.
-    narrow = next(c for c in LA.found_choices({**sized.found, "filters": {**sized.found["filters"], "has_email": True}}) if c["id"] == "narrow")
-    assert narrow["prompt"] == "Only the ones with a phone number" and "options" not in narrow
-    both = {**sized.found, "filters": {**sized.found["filters"], "has_email": True, "has_phone": True}}
-    assert "narrow" not in [c["id"] for c in LA.found_choices(both)]
+    # "Narrow down the list" keeps the ones with an email or a phone; not offered once the search already asks for a contact.
+    assert next(c for c in LA.found_choices(sized.found) if c["id"] == "narrow")["prompt"] == "Only the ones with an email or a phone number"
+    for key in ("has_email", "has_phone", "has_email_or_phone"):
+        assert "narrow" not in [c["id"] for c in LA.found_choices({**sized.found, "filters": {**sized.found["filters"], key: True}})]
     # A count that lost the trade of this turn's search answers the count but leaves the list on the trade.
     await LA._tool_search(db, sized, {"postcode_prefixes": ["RG2"], "count_only": True})
     assert sized.found["filters"] == BR.normalize_filters(filters)
@@ -348,3 +347,20 @@ async def test_a_thin_trade_search_takes_in_side_activities_and_says_so(db):
     # A trade nobody has, even as a side activity, is not "broadened": it is simply empty.
     none = await BR.search_filtered(db, {"sector": ["zzqx florist"], "postcode_prefixes": ["RG2"]}, limit=5, stats=False)
     assert none["total"] == 0 and none["broadened"] is False
+
+
+@pytest.mark.db
+async def test_email_or_phone_keeps_companies_with_either_one(db):
+    from app.models.models import BusinessRecord
+
+    rows = {"eo_mail": ("a@x.co", ""), "eo_phone": ("", "0118 000"), "eo_both": ("b@x.co", "0118 001"), "eo_none": ("", "")}
+    db.add_all([BusinessRecord(id=i, identity_hash=f"h_{i}", name=f"Oxon Firm {i}", status="Active", postcode="OX1 1AA", sic_codes="|69201|",
+                               sic_text="69201 - Accounting and auditing activities", industry="", region="Oxford", website="", email=e, phone=p)
+                for i, (e, p) in rows.items()])
+    await db.commit()
+    base = {"towns": ["Oxford"]}
+    got = await BR.search_filtered(db, {**base, "has_email_or_phone": True}, limit=10, exclude_ids=[], stats=False)
+    assert {r.id for r in got["rows"]} == {"eo_mail", "eo_phone", "eo_both"}  # either one is enough; no contact at all is left out
+    assert BR.normalize_filters({**base, "has_email_or_phone": True})["has_email_or_phone"] is True
+    from app.services import lead_filters
+    assert "Has email or phone" in lead_filters.describe({**base, "has_email_or_phone": True})

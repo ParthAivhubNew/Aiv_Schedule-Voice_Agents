@@ -592,7 +592,7 @@ async def lookup(db: AsyncSession, *, name: str = "", domain: str = "", registra
 
 
 FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "status", "company_category", "size_bands",
-               "min_age_years", "max_age_years", "name_contains", "has_website", "has_email", "has_phone",
+               "min_age_years", "max_age_years", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
                "not_keyword", "not_towns", "not_company_category", "saved", "include_non_business", "include_secondary_activity",
                "company_types", "exclude_charities", "legal_form", "record_sources", "exclude_items", "industry_types",
                # Phase 4: radius, register signals; Phase 7d: website signals
@@ -901,7 +901,7 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
     picked = [v for v in dict.fromkeys(x.lower() for x in _as_list((filters or {}).get("data_from"))) if v in DATA_FROM]
     if picked:
         out["data_from"] = picked
-    for key in ("has_website", "has_email", "has_phone", "tps_checked", "has_google_data", "include_non_business", "include_secondary_activity", "name_whole_word", "complete_commercial", "not_complete_commercial", "complete_first",
+    for key in ("has_website", "has_email", "has_phone", "has_email_or_phone", "tps_checked", "has_google_data", "include_non_business", "include_secondary_activity", "name_whole_word", "complete_commercial", "not_complete_commercial", "complete_first",
                 "exclude_charities"):
         if (filters or {}).get(key):
             out[key] = True
@@ -1097,6 +1097,8 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     for key, col in (("has_email", B.email), ("has_phone", B.phone)):
         if f.get(key):
             conds.append(func.coalesce(col, "") != "")
+    if f.get("has_email_or_phone"):  # at least one way to reach them: an email, a phone number, or both
+        conds.append(or_(func.coalesce(B.email, "") != "", func.coalesce(B.phone, "") != ""))
     if f.get("has_website"):  # the same rule the rank and the card use: the stored website, else the company's domain
         site = func.coalesce(func.nullif(B.website, ""), B.domain, "")
         conds.append(site != "")
@@ -1641,7 +1643,7 @@ async def opening_page(db: AsyncSession, filters: Dict[str, Any], *, limit: int 
 # Filters given up one step at a time, least important first, when nothing matches all of them. The trade (keyword, sector,
 # SIC code) and the status are never given up, so every row shown is still a real company of the kind asked for.
 RELAX_STEPS = (
-    ("must-have email, phone and website", ("has_email", "has_phone", "has_website")),
+    ("must-have email, phone and website", ("has_email", "has_phone", "has_email_or_phone", "has_website")),
     ("leave-out filters", ("not_keyword", "not_towns", "not_company_category")),
     ("company age", ("min_age_years", "max_age_years")),
     ("company size and type", ("size_bands", "company_category")),

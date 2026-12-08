@@ -135,9 +135,9 @@ async def test_a_search_ends_with_a_draft_card_and_a_pick_one_not_a_list(db, fak
     ids = [x["id"] for x in r["choices"]]
     assert ids[0] == "open" and r["choices"][0]["recommended"] and r["choices"][0]["open"] == "view"
     assert sum(1 for x in r["choices"] if x["recommended"]) == 1 and {"narrow", "save"} <= set(ids)
-    assert all(x["prompt"] or x["open"] or x.get("options") for x in r["choices"])
-    narrow = next(x for x in r["choices"] if x["id"] == "narrow")  # "Narrow down the list" asks which: an email or a phone number
-    assert [o["prompt"] for o in narrow["options"]] == ["Only the ones with an email", "Only the ones with a phone number"]
+    assert all(x["prompt"] or x["open"] for x in r["choices"])
+    narrow = next(x for x in r["choices"] if x["id"] == "narrow")  # "Narrow down the list": an email or a phone number, either one
+    assert narrow["prompt"] == "Only the ones with an email or a phone number"
 
 
 async def test_an_answer_with_nothing_found_has_no_card_and_no_choices(db, fakes):

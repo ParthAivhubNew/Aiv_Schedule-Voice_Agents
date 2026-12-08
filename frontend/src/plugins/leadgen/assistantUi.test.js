@@ -45,8 +45,6 @@ describe("pick one", () => {
     expect(choiceAction({ open: "#/voice/logs" })).toEqual({ type: "screen", hash: "#/voice/logs" });
     expect(choiceAction({ label: "x" })).toEqual({ type: "none" });
     expect(choiceAction(null)).toEqual({ type: "none" });
-    const ways = [{ id: "narrow_email", prompt: "Only the ones with an email" }, { id: "narrow_phone", prompt: "Only the ones with a phone number" }];
-    expect(choiceAction({ id: "narrow", options: ways })).toEqual({ type: "options", options: ways }); // asks email or phone, sends nothing yet
   });
 
   it("is live only on the newest answer, until one option is used, and never while answering", () => {

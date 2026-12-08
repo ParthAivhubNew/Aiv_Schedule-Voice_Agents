@@ -727,10 +727,8 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
     if (!page && window.innerWidth <= 820) onClose?.();
   };
   const pickChoice = (m, c) => {
-    const act = choiceAction(c);
-    // An option with its own options (email or phone) replaces the card's options; the card stays live until one of those is picked.
-    if (act.type === "options") { setMessages((ms) => ms.map((x) => (x.id === m.id ? { ...x, choices: act.options } : x))); return; }
     setActs((a) => ({ ...a, [`choice:${m.id}`]: { state: "done" } }));
+    const act = choiceAction(c);
     if (act.type === "send") send(act.text);
     else if (act.type === "view") openView(m);
     else if (act.type === "screen") { goTo(act.hash); if (!page) onClose?.(); }
