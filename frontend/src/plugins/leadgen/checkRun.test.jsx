@@ -52,7 +52,8 @@ describe("Enrich contact runs in its own window", () => {
 describe("a tighter top of Find Leads", () => {
   it("puts the search, Filters and Saved searches in the top bar on a wide screen", () => {
     const search = read("./find/FindLeadsSearch.jsx");
-    expect(search).toContain("headSlot && wideHead ? (shown ? createPortal(node, headSlot) : null) : node");
+    expect(search).toContain("headSlot && wideHead && fitsBar ? (shown ? createPortal(node, headSlot) : null) : node");
+    expect(search).toContain("useHeadSlotFits(680)"); // only when they fit on one line in the bar: an open assistant panel leaves less room
     expect(read("./LeadGenerationPlugin.jsx")).toContain('slot={(view === "find_leads" || SAVED_VIEWS.includes(view) || view === "administration" || view === "team" || view === "territory") && !isLocked}');
     expect(read("../../hub/PluginShell.jsx")).toContain('ref={setHeadSlot} className="app-head-slot"');
   });

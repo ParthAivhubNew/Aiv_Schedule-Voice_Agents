@@ -1,7 +1,7 @@
 import { detailMissing, hiddenNow, isLate, searchKey, skipRepeat } from "../searchGuard";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useHeadSlot, useWideHead } from "../../../hub/headSlot";
+import { useHeadSlot, useHeadSlotFits, useWideHead } from "../../../hub/headSlot";
 import { PickOptions, SOCIAL } from "../PickOptions";
 import { Spinner, TableSkeleton, TopBar } from "../../../app/Loader";
 import { AlertTriangle, Building2, Check, List, Map as MapIcon, SlidersHorizontal, Plus, RefreshCw, RotateCcw, Search, Sparkles, Star, Upload, Users, X, ArrowLeft } from "lucide-react";
@@ -753,7 +753,10 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   // On a wide screen the search, Filters and Saved searches sit in the top bar beside the page's name (hub/headSlot), not in a band of their own.
   const headSlot = useHeadSlot();
   const wideHead = useWideHead();
-  const portalTo = (node) => (headSlot && wideHead ? (shown ? createPortal(node, headSlot) : null) : node); // the page stays mounted when another view is open: then its tools must not stay in the bar
+  // Filters, the search box and Saved searches need about 680px on one line: with less room in the bar (an open assistant panel takes
+  // about 500px of it) they stay on the page, as on a narrower screen, instead of wrapping the bar onto three rows.
+  const fitsBar = useHeadSlotFits(680);
+  const portalTo = (node) => (headSlot && wideHead && fitsBar ? (shown ? createPortal(node, headSlot) : null) : node); // the page stays mounted when another view is open: then its tools must not stay in the bar
   const more = [
     onImport ? { id: "import", label: "Import a spreadsheet", icon: Upload, title: "Import a spreadsheet of customer records", onClick: onImport } : null,
     { id: "reset", label: "Clear and start again", icon: RotateCcw, title: "Clear every filter, the drawn area and the results", onClick: resetSearch },

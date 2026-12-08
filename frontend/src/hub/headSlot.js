@@ -5,12 +5,30 @@ import { useSyncExternalStore } from "react";
 // Only on screens wide enough for both: narrower ones keep the tools on the page.
 let slot = null;
 const subs = new Set();
+const notify = () => subs.forEach((f) => f());
+// How wide the slot really is: the window minus the side menu, the page's name, the bar's own buttons and an open assistant panel.
+// Without ResizeObserver (tests, old browsers) it counts as roomy, as before.
+const canMeasure = typeof window !== "undefined" && typeof window.ResizeObserver === "function";
+let slotWidth = canMeasure ? 0 : Infinity;
+let watcher = null;
 export const setHeadSlot = (el) => {
   if (el === slot) return;
   slot = el;
-  subs.forEach((f) => f());
+  watcher?.disconnect();
+  watcher = null;
+  if (el && canMeasure) {
+    watcher = new window.ResizeObserver((entries) => {
+      const w = Math.round(entries[0]?.contentRect?.width || 0);
+      if (w !== slotWidth) { slotWidth = w; notify(); }
+    });
+    watcher.observe(el);
+  }
+  notify();
 };
-export const useHeadSlot = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => slot, () => null);
+const subscribe = (f) => { subs.add(f); return () => subs.delete(f); };
+export const useHeadSlot = () => useSyncExternalStore(subscribe, () => slot, () => null);
+// True when the slot has at least `min` pixels: a page's tools go in the bar only when they fit on one line there.
+export const useHeadSlotFits = (min) => useSyncExternalStore(subscribe, () => slotWidth >= min, () => false);
 
 const WIDE = "(min-width: 1100px)";
 const wideNow = () => typeof window !== "undefined" && Boolean(window.matchMedia?.(WIDE).matches);
