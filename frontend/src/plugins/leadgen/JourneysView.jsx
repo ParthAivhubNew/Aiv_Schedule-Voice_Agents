@@ -187,22 +187,22 @@ function PreviewBox({ journeyId, people, steps }) {
 // the two ways to add it. Both go straight after the greeting.
 function SourcePanel({ body, onAuto, onExample, open, setOpen, boxRef }) {
   const state = sourceState(body);
-  const tone = state === "none" ? TONES.amber : TONES.green;
-  const status = state === "auto" ? "Added: each person's email names where we found them" : state === "written" ? "Added: your own wording" : "Not added yet";
+  const tone = TONES.green;
+  const status = state === "written" ? "Added: your own wording, and the footer line" : "Always in the footer of every email";
   return (
     <div style={{ border: `1px solid ${tone.ink}`, background: tone.bg, borderRadius: 12, padding: "10px 12px", display: "grid", gap: 8 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
         <strong style={{ fontSize: 13, color: C.textInk }}>Say where you got their details</strong>
         <span role="status" style={{ fontSize: 12, fontWeight: 700, color: tone.ink, display: "inline-flex", alignItems: "center", gap: 5 }}>
-          {state === "none" ? <Info size={13} /> : <Check size={13} />} {status}
+          <Check size={13} /> {status}
         </span>
       </div>
-      <div style={{ ...small, color: C.textInk }}>The first email must tell people where you found them (UK GDPR). It goes right after the greeting.</div>
+      <div style={{ ...small, color: C.textInk }}>UK GDPR says people must be told where you found them. Every email you send already carries this line in its footer, below your text, and you cannot switch it off. You only need to do something for a list you bought or imported, because we did not find those people.</div>
       <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))" }}>
         <div style={{ background: C.surface, borderRadius: 10, padding: "8px 10px", display: "grid", gap: 6, alignContent: "start" }}>
-          <strong style={{ fontSize: 12.5 }}>Automatic</strong>
-          <span style={small}>For companies found in Outreach. Each email names where we got that person's email address, for example: "We found the email address for Acme Ltd on the Companies House register on 3 Dec 2026." or "…in a business contacts database…" or "…on the company's own website (acme.co.uk)…".</span>
-          <button type="button" style={{ ...btn(false), minHeight: 40, justifySelf: "start" }} onClick={onAuto}>{state === "auto" ? "Go to the source line" : "Insert source line"}</button>
+          <strong style={{ fontSize: 12.5 }}>Automatic, in the footer</strong>
+          <span style={small}>For companies found in Outreach. It is added for you, so there is nothing to fill in. Each email names where we got that person's email address, for example: "We found the email address for Acme Ltd on the Companies House register on 3 Dec 2026." or "…in a business contacts database…" or "…on the company's own website (acme.co.uk)…".</span>
+          <button type="button" style={{ ...btn(false), minHeight: 40, justifySelf: "start" }} onClick={onAuto}>{state === "auto" ? "Go to the source line" : "Also put it in the text"}</button>
         </div>
         <div style={{ background: C.surface, borderRadius: 10, padding: "8px 10px", display: "grid", gap: 6, alignContent: "start", position: "relative" }}>
           <strong style={{ fontSize: 12.5 }}>Write your own</strong>

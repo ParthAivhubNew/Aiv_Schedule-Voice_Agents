@@ -10,7 +10,7 @@ from app.services import journeys as J
 from app.services import mail_transport as T
 from tests.test_email_outreach import MONDAY_10, _mailbox, _run, mail  # noqa: F401  (the fake mail server and helpers)
 
-EMAIL = {"channel": "email", "subject": "Hello {{company}}", "body": "Hi {{first_name}}, one question."}
+EMAIL = {"channel": "email", "subject": "Hello {{company}}", "body": "Hi {{first_name}}, {{source_line}} One question."}
 
 
 @pytest.fixture(autouse=True)
@@ -698,7 +698,7 @@ async def test_source_line_is_stored_on_enrolment_and_rendered(client, db, mail)
 @pytest.mark.db
 async def test_preflight_blocks_start_without_source_line(client, db, mail):
     mb = await _ready(client, db)
-    bare = await _journey(client, mb, [EMAIL])
+    bare = await _journey(client, mb, [{**EMAIL, "body": "Hi, one question."}])
     await _people(client, bare["id"], "ann@client.com")
     with_tag = await _journey(client, mb, [{**EMAIL, "body": "Hi. {{source_line}} Question?"}])
     await _people(client, with_tag["id"], "bob@client.com")
@@ -707,10 +707,29 @@ async def test_preflight_blocks_start_without_source_line(client, db, mail):
         return await J.preflight(db, await db.get(EmailCampaign, jid), "org_default")
 
     got = await items(bare["id"])
-    hit = [i for i in got if "where you found them" in i["text"]]
+    hit = [i for i in got if "where we found them" in i["text"]]
     assert len(hit) == 1 and hit[0]["level"] == "red" and hit[0]["fix"] == "step1"  # must fix: Article 14 wants it in the first email
     assert hit[0] in [i for i in got if i["level"] == "red"]  # red blocks Start
-    assert not [i for i in await items(with_tag["id"]) if "where you found them" in i["text"]]
+    assert not [i for i in await items(with_tag["id"]) if "where we found them" in i["text"]]
+    await _lead(db, id="ld_8", name="Found Ltd", email="cat@client.com", source="web", source_url="https://found.example/x")
+    found = await _journey(client, mb, [EMAIL])
+    await _people(client, found["id"], "cat@client.com", lead_ids=["ld_8"])
+    assert not [i for i in await items(found["id"]) if "where we found them" in i["text"]]  # a person we found has it in the footer by itself
+
+
+def test_every_email_carries_the_source_in_its_footer():
+    from types import SimpleNamespace
+    from app.services.email_dispatcher import build
+
+    mb = SimpleNamespace(email="me@x.test", display_name="Me", signature="", aliases=[])
+    line = "We found Reg Ltd on reg.example on 3 Dec 2026."
+    msg = build(mb, "ann@client.com", "Hi", "Hello Ann.", org_id="o", source_line=line)
+    plain = msg.get_body(("plain",)).get_content()
+    page = msg.get_body(("html",)).get_content()
+    assert plain.count(line) == 1 and line in page and plain.index(line) > plain.index("Hello Ann.")
+    merged = build(mb, "ann@client.com", "Hi", f"Hello. {line} Quick one.", org_id="o", source_line=line)
+    assert merged.get_body(("plain",)).get_content().count(line) == 1  # not printed twice when the writer used {{source_line}}
+    assert line not in build(mb, "ann@client.com", "Hi", "Hello.", org_id="o").get_body(("plain",)).get_content()
 
 
 def test_vertical_templates_valid():
@@ -765,3 +784,9 @@ def test_source_line_names_where_the_email_came_from():
     web = lead("")
     web.source, web.source_url = "web", "https://www.acme.co.uk/about"
     assert J.source_sentence(web, None) == "We found Acme Ltd on acme.co.uk on 9 Nov 2026."
+
+
+def test_a_written_source_sentence_counts_as_saying_it():
+    assert J.says_source("Hi.\n\nWe got your business contact details from Acme Data, a business data provider. Hello")
+    assert J.says_source("Hi {{ source_line }}") and J.says_source("Your business is listed on Yell, which is where we found your contact details.")
+    assert not J.says_source("Hi, I help firms like yours.")

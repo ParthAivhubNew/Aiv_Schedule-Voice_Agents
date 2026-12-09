@@ -411,22 +411,31 @@ async def _reveal_saved(db: AsyncSession, biz: BusinessRecord, saved: Dict[str, 
     return {**shown, "found": True, "cached": False, "from_saved": True, "options": {}, "listing": {}}
 
 
+def _replaceable(slot: Optional[Dict[str, Any]]) -> bool:
+    """A saved page the company's own link may replace: none yet, or one found by a search (not chosen by a person, not from the company's site)."""
+    slot = slot or {}
+    return not slot.get("url") or (slot.get("by") or "") not in ("own_site", "pick", "users")
+
+
 def _keep_socials(biz: BusinessRecord, links: Dict[str, str], stamp: str) -> None:
-    """The company's own website links to these pages: free, said by the company itself. Only an empty icon is filled."""
+    """The company's own website links to these pages: free, said by the company itself. An empty icon is filled, and so is one that a search guessed:
+    the company's own link is better evidence than a search result. A page a person chose or the company's own site already gave is left alone."""
     if not links:
         return
     import copy
 
+    from app.services import linkedin_lookup as LI
     from app.services import social_lookup as SL
 
     for net, url in links.items():
         if net == "linkedin":
             raw = copy.deepcopy(biz.raw_data or {})
             store = raw.setdefault("linkedin", {})
-            if not (store.get("company") or {}).get("url"):
+            url = LI.clean_url(url) or url  # the same address however the footer wrote it (uk. host, trailing slash, tracking)
+            if _replaceable(store.get("company")):
                 store["company"] = {"url": url, "options": [], "at": stamp, "by": "own_site", "title": "", "note": "Linked from the company's own website"}
                 biz.raw_data = raw
-        elif net in SL.NETWORKS and not SL._slot(biz, net).get("url"):
+        elif net in SL.NETWORKS and _replaceable(SL._slot(biz, net)):
             SL._put(biz, net, {"url": url, "options": [], "at": stamp, "by": "own_site", "title": "", "note": "Linked from the company's own website"})
 
 

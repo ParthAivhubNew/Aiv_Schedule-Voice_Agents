@@ -48,11 +48,15 @@ async def test_every_source_with_a_card_on_data_sources_carries_that_cards_name(
     card there, keep their provider's name."""
     from app.services import connector_catalog as CC
 
+    from app.models.models import DataSource
+
+    db.add(DataSource(id="ds_companies_house", name="Companies House (UK)", kind="register", status="active"))
+    await db.commit()
     await make_user(db, "src3", "Admin", org_id="org_src3")
     cards = {c["id"]: c["name"] for c in (await CC.catalogue(db, "org_src3"))["connectors"]}
     listed = await CC.enrich_sources(db, "org_src3")
     seen = [s for items in listed.values() for s in items if s["id"] in cards]
-    assert {s["id"] for s in seen} >= {"key_google_places", "key_tavily", "telnyx_lookup", "provero_tps", "companies_house"}
+    assert {s["id"] for s in seen} >= {"key_google_places", "key_tavily", "telnyx_lookup", "provero_tps", "ds_companies_house"}
     for s in seen:
         assert s["name"] == cards[s["id"]], s["id"]
     names = {s["id"]: s["name"] for s in seen}

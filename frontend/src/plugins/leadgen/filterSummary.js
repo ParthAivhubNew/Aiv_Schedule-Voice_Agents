@@ -1,12 +1,13 @@
 import { SIGNAL_OPTIONS, coversText, signalName } from "./savedSearchLogic";
 import { SOURCE_LABELS } from "./SourceMark";
+import { SOURCE_OPTIONS } from "./find/findLogic";
 
 // What a closed filter group shows under its name: one small chip per value that is on, each able to remove just that value.
 // A chip is { id, text, patch }: patch(form) returns the part of the form to change to remove it.
 
 const SIZE_NAMES = { micro: "Micro", small: "Small", medium_large: "Medium / large", dormant: "Dormant" };
 const TYPE_NAMES = { ltd: "Ltd", plc: "PLC", llp: "LLP", cic: "CIC", guarantee: "By guarantee", partnership: "Partnership" };
-const SOURCE_NAMES = { food: "Food hygiene register", care: "Care register", ico: "Data protection register (ICO)", nhs: "NHS practices", other: "Imported or web-found" };
+const SOURCE_NAMES = Object.fromEntries(SOURCE_OPTIONS);
 const LEGAL_NAMES = { company: "Registered company", sole: "Sole trader / no company number" };
 // The sources the server can tell apart (business_records.DATA_FROM), in the plain names clients see.
 export const DATA_FROM_OPTIONS = [["register", SOURCE_LABELS.register], ["web", SOURCE_LABELS.web], ["data", "Business data (licensed or scraped)"],
@@ -51,13 +52,16 @@ export function summaryChips(group, form, sicLabels = {}) {
       return [
         ...fromList(form, "category"),
         ...fromArray(form, "types", TYPE_NAMES),
-        ...(form.legalForm ? [{ id: "legalForm", text: LEGAL_NAMES[form.legalForm] || form.legalForm, patch: () => ({ legalForm: "", recordSources: [] }) }] : []),
-        ...fromArray(form, "recordSources", SOURCE_NAMES),
+        ...(form.legalForm ? [{ id: "legalForm", text: LEGAL_NAMES[form.legalForm] || form.legalForm, patch: () => ({ legalForm: "" }) }] : []),
         ...flag("noCharities", "No charities")(form),
-        ...flag("googleData", "Includes Google data")(form),
-        ...fromArray(form, "dataFrom", DATA_FROM_NAMES, "From "),
         ...fromList(form, "notCategory", "Not "),
         ...fromList(form, "excludeItems", "Not "),
+      ];
+    case "sources":
+      return [
+        ...fromArray(form, "recordSources", SOURCE_NAMES),
+        ...flag("googleData", "Includes Google data")(form),
+        ...fromArray(form, "dataFrom", DATA_FROM_NAMES),
       ];
     case "status":
       return [...one(form, "minAge", `Trading ≥ ${form.minAge} yrs`), ...one(form, "maxAge", `Trading ≤ ${form.maxAge} yrs`), ...flag("includeClosed", "Incl. closed")(form)];

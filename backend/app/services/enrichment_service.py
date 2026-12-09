@@ -367,7 +367,8 @@ async def search_deepseek(query: str, max_results: int = 5, *, need_content: boo
         url = item.get("url") or ""
         if url and not _is_junk_web_host(url):
             results.append({"title": item.get("title") or "", "snippet": item.get("snippet") or item.get("summary") or "",
-                            "summary": item.get("summary") or "", "content": item.get("content") or "", "url": url})
+                            "summary": item.get("summary") or "", "content": item.get("content") or "", "url": url,
+                            "rerank_score": float(item.get("rerank_score") or 0.0), "authority": item.get("authority")})  # DeepSeek's own relevance, 0-3
     return results
 
 

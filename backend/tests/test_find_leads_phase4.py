@@ -58,12 +58,13 @@ def test_signal_windows_are_kept_only_beside_their_signal():
 
 
 def test_filed_late_condition_uses_past_due():
+    from app.services import fit_score as FS
+
     today = date(2026, 11, 11)
     cond = BR._signal_condition("filed_late", today).compile(dialect=postgresql.dialect())
     text = str(cond)
-    assert "accounts_due_on <" in text and "confstmt_due_on <" in text and "lower(coalesce(business_records.status" in text
-    assert today in cond.params.values()
-    from app.services import fit_score as FS
+    assert "accounts_due_on <" in text and "lower(coalesce(business_records.status" in text
+    assert today - timedelta(days=FS.OVERDUE_GRACE_DAYS) in cond.params.values()
 
     late = SimpleNamespace(status="Active", accounts_due_on=date(2026, 9, 1), confstmt_due_on=None, incorporated_on=None, officers=None, raw_data=None)
     assert [s["label"] for s in FS.signals(late, today)] == ["Accounts overdue"]
@@ -294,10 +295,10 @@ async def test_signal_and_radius_filters_run_on_postgres(db):
         mk(2, officers=[{"name": "B", "role": "director", "appointed_on": old}]),
         mk(3, officers=[{"name": "C", "role": "director", "appointed_on": recent, "resigned_on": recent}]),
         mk(4, officers="not a list"),
-        mk(5, accounts_due_on=today - timedelta(days=5)),
+        mk(5, accounts_due_on=today - timedelta(days=45)),
         mk(6, accounts_due_on=today + timedelta(days=20), postcode="M1 1AA"),
         mk(7, incorporated_on=today - timedelta(days=30), postcode="M1 1AA"),
-        mk(8, accounts_due_on=today - timedelta(days=5), status="Dissolved"),
+        mk(8, accounts_due_on=today - timedelta(days=45), status="Dissolved"),
     ])
     await db.commit()
 

@@ -200,7 +200,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       const r = await api.understandFilters(t, formToFilters(form));
       if (!r.understood) { notice(r.message || "I couldn't turn that into filters. Try something like: accountants in Leeds, leave out charities."); return; }
       setForm((f) => ({ ...filtersToForm(r.filters), title: f.title }));
-      setGroups((g) => ({ ...g, industry: true, location: true, company: true, status: true, size: true, contact: true }));
+      setGroups((g) => ({ ...g, industry: true, location: true, company: true, sources: true, status: true, size: true, contact: true }));
       setWords("");
       notice(`Filled in: ${(r.chips || []).join(" · ") || "your filters"}. Check them, then press Find companies.`);
     } catch (err) {
@@ -783,7 +783,21 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
           return { done: Boolean(r.found), options: matches };
         }}
         onPick={async (o) => { const r = await api.chooseContact(pick.company.id, { kind: pick.kind, value: o.value }); applyCompany(pick.company.id, r.company);
-          setLookups((m) => { const n = { ...m }; delete n[`${pick.company.id}:${pick.kind}`]; return n; }); if (r.charged) announceCreditsChanged(); store.toast(r.charged ? "Saved. Credits used for this find. It will show for this company from now on." : "Saved. It will show for this company from now on."); }} /> : null}
+          setLookups((m) => { const n = { ...m }; delete n[`${pick.company.id}:${pick.kind}`]; return n; }); if (r.charged) announceCreditsChanged(); store.toast(r.charged ? "Saved. Credits used for this find. It will show for this company from now on." : "Saved. It will show for this company from now on."); }}
+        onReject={SOCIAL.includes(pick.kind) ? async (values) => {
+          let r = null;
+          for (const v of values) r = await api.chooseContact(pick.company.id, { kind: pick.kind, value: v, action: "reject" });
+          if (r?.company) applyCompany(pick.company.id, r.company);
+          setWaiting((w) => ({ ...w, [`${pick.company.id}:${pick.kind}`]: null }));
+          setLookups((m) => ({ ...m, [`${pick.company.id}:${pick.kind}`]: "none" }));
+          store.toast("Noted. Those pages won't be offered again for this company.");
+        } : undefined}
+        onPaste={SOCIAL.includes(pick.kind) ? async (url) => {
+          const r = await api.chooseContact(pick.company.id, { kind: pick.kind, value: url, action: "paste" });
+          applyCompany(pick.company.id, r.company);
+          setLookups((m) => { const n = { ...m }; delete n[`${pick.company.id}:${pick.kind}`]; return n; });
+          store.toast("Saved. It will show for this company from now on.");
+        } : undefined} /> : null}
       <PaneSwitch value={pane} onChange={setPane}
         panes={[{ id: "chat", label: "Search" }, { id: "results", label: "Results", badge: searched && total ? total.toLocaleString() : "" }]} />
       <style>{CHAT_CSS}</style>

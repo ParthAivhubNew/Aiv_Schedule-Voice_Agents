@@ -115,7 +115,8 @@ async def test_the_job_reads_best_ranked_first_and_skips_what_it_should(db, monk
     run_id = await _start(db, limit=100)
     await DS.run_people(run_id)
 
-    assert order == ["00000002", "00000005", "00000006", "00000003", "00000001"]  # best first; no dissolved company, no charity number
+    assert list(dict.fromkeys(order)) == ["00000002", "00000005", "00000006", "00000003", "00000001"]  # best first; no dissolved company, no charity number
+    assert order.count("00000005") == 2  # transient ConnectorError is retried once
     db.expire_all()
     rows = {r.registration_number: r for r in (await db.execute(select(BusinessRecord))).scalars().all()}
     assert rows["00000002"].officers == [{"name": "A, 00000002", "role": "director", "v": 2}] and rows["00000002"].people_checked_at

@@ -1168,6 +1168,17 @@ async def ensure_source_line(db: AsyncSession, enr: EmailEnrollment) -> str:
 
 
 SOURCE_TAG = re.compile(r"\{\{\s*source_?line\s*\}\}", re.I)
+# The sentences the editor offers under "Write your own" (frontend journeyLogic SOURCE_EXAMPLES), without their [bracket] parts: a step that holds
+# one of them, filled in or not, already says where the details came from.
+_WRITTEN_SOURCE = ("We got your business contact details from", "We found your company on the public Companies House register",
+                   "We found your details on your website", "which is where we found your contact details", "We have your details from",
+                   "suggested I get in touch with you", "You got in touch with us before")
+
+
+def says_source(text: str) -> bool:
+    """The text names where the details came from: the {{source_line}} tag, or one of the example sentences the editor offers."""
+    t = " ".join((text or "").split())
+    return bool(SOURCE_TAG.search(t)) or any(w in t for w in _WRITTEN_SOURCE)
 
 
 async def preview(db: AsyncSession, camp: EmailCampaign, enrollment_id: str = "", step_key: str = "") -> Dict[str, Any]:
@@ -1198,12 +1209,16 @@ async def preview(db: AsyncSession, camp: EmailCampaign, enrollment_id: str = ""
         vars_["source_line"] = await source_line(db, await _lead(db, enr)) if enr.lead_id else ""
     shown = SimpleNamespace(first_name=enr.first_name, last_name=enr.last_name, company=enr.company, email=enr.email, vars=vars_)
     link = await booking_link_for(db, camp.org_id, enr)
+    body_text = render(body_tpl, shown, link)
     why = f"{settings.PUBLIC_BASE_URL.rstrip('/')}/api/legal/business-data"
     sender = await _sender_line(db)
-    footer = (f"{sender}\n\n" if sender else "") + f"Not interested? Unsubscribe: (unsubscribe link)\nWhy you got this, and where we found your details: {why}"
+    source = " ".join(str(vars_.get("source_line") or "").split())
+    if source and source in " ".join(body_text.split()):
+        source = ""  # already merged into the text with {{source_line}}
+    footer = (f"{source}\n" if source else "") + (f"{sender}\n\n" if sender else "") + f"Not interested? Unsubscribe: (unsubscribe link)\nWhy you got this, and where we found your details: {why}"
     boxes = list((await db.execute(select(EmailMailbox))).scalars().all())
     return {"to": enr.email, "person": f"{enr.first_name} {enr.last_name}".strip() or enr.company or enr.email, "step_key": step.step_key or step.id,
-            "subject": render(subject_tpl, shown, link).strip(), "body_text": render(body_tpl, shown, link), "footer_text": footer,
+            "subject": render(subject_tpl, shown, link).strip(), "body_text": body_text, "footer_text": footer,
             "approval_note": approval_reason(camp, boxes)}
 
 
@@ -1349,8 +1364,16 @@ async def preflight(db: AsyncSession, camp: EmailCampaign, org_id: str, aud: Opt
         if looks_like_test(st.subject, st.body_template):
             add("red", f"Step {i} reads like a test email (\"{(st.subject or '').strip()[:60]}\"). Change its subject and text before starting.", "steps")
             break
-    if steps and kinds[0] == "email" and not SOURCE_TAG.search(steps[0].body_template or ""):
-        add("red", "Step 1 does not say where you found them. Add {{source_line}} so people know. UK GDPR Article 14 requires it in the first email.", "step1")
+    if steps and kinds[0] == "email" and not says_source(steps[0].body_template or ""):
+        # Every email carries where we found the person in its footer by itself. Only people we did not find (an imported or typed-in list) leave
+        # it blank, so only then does the writer have to say it in the text. UK GDPR Article 14 requires it in the first email.
+        unknown = 0
+        for e in (await db.execute(select(EmailEnrollment).where(EmailEnrollment.campaign_id == camp.id, EmailEnrollment.status == "active").limit(500))).scalars().all():
+            if not await ensure_source_line(db, e):
+                unknown += 1
+        if unknown:
+            who = "One person" if unknown == 1 else f"{unknown} people"
+            add("red", f"{who} in this list did not come from a register or the web, so we cannot say where we found them. Step 1 has to say it. UK GDPR Article 14 requires it in the first email.", "step1")
     if any(k == "email" for k in kinds):
         from app.models.models import CompanyProfile
 
@@ -1495,7 +1518,8 @@ async def schedule(db: AsyncSession, camp: EmailCampaign, steps: List[Dict[str, 
 
 async def summary(db: AsyncSession, camp: EmailCampaign, org_id: str, *, full: bool = True) -> Dict[str, Any]:
     short = tidy_name(camp.name) or camp.name  # a typed instruction saved as the name shows as a short title everywhere; the saved name is untouched
-    out = {"id": camp.id, "name": short, "brief": ((camp.goal or "").strip() or camp.name) if short != camp.name else "",  # the full instruction, not the name cut from it "goal": camp.goal or "", "status": camp.status, "template_key": camp.template_key or "",
+    out = {"id": camp.id, "name": short, "brief": ((camp.goal or "").strip() or camp.name) if short != camp.name else "",  # the full instruction, not the name cut from it
+           "goal": camp.goal or "", "status": camp.status, "template_key": camp.template_key or "",
            "created_at": camp.created_at.isoformat() + "Z" if camp.created_at else None,
            "archived": bool((camp.exit_rules or {}).get("archived"))}  # a finished journey tidied out of the list
     out["results"] = await results(db, camp)

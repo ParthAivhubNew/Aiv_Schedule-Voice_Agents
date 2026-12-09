@@ -180,8 +180,8 @@ async def test_opening_with_no_filters_lists_complete_trading_companies_first_th
         assert r.status_code == 200, r.text
         out = r.json()
         names = [x["name"] for x in out["companies"]]
-        # The whole register as one list: the trading companies with a full record and their own website first, then the rest, best first.
-        assert names[:2] == ["Big Cafe Group PLC", "Mid Cafe Ltd"]
+        # The whole register as one list: small/medium trading companies with a full record and their own website first, then the rest (including PLCs), best first.
+        assert names[:2] == ["Mid Cafe Ltd", "Big Cafe Group PLC"]
         assert sorted(names) == sorted(["Big Cafe Group PLC", "Mid Cafe Ltd", "Half Cafe Ltd", "Tiny Cafe Ltd", "Brightcode Software Ltd"])  # no one shown twice or left out
         assert out["total"] == 5 and out["total_all"] is None  # only counted separately when there are more than 10,000
         cafes = (await c.post("/api/leads/search", json={"filters": {"towns": ["Leeds"]}})).json()
@@ -303,7 +303,7 @@ async def test_the_opening_list_is_ready_before_anyone_asks(db):
     _, token = await make_user(db, "fl9", "Admin", org_id="org_acme")
     async with _client(token) as c:
         out = (await c.post("/api/leads/search", json={"filters": {}, "limit": 25})).json()
-        assert out["companies"][0]["name"] == "Big Cafe Group PLC" and out["timing_ms"] is not None  # the best complete trading company leads
+        assert out["companies"][0]["name"] == "Mid Cafe Ltd" and out["timing_ms"] is not None  # the best complete SME trading company leads
         assert "saved" in out["companies"][0]  # saved marks are still worked out for this organisation
 
 

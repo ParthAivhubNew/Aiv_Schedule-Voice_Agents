@@ -58,7 +58,7 @@ async def _what_the_person_sees(c):
     kevin = next((l for l in lists if l["name"] == "Kevin"), None)
     accounts = (await c.get("/api/leads/accounts")).json()
     rows = accounts["accounts"] if isinstance(accounts, dict) else accounts
-    return kevin, sorted(a["name"] for a in rows)
+    return kevin, sorted(a["name"] for a in rows if not a.get("outside_area"))
 
 
 async def test_a_limited_person_sees_nothing_after_the_first_import(db):
@@ -70,7 +70,7 @@ async def test_a_limited_person_sees_nothing_after_the_first_import(db):
         assert first.get("outside_access") == 6 and sorted(first["areas"]) == ["HA0", "LS1"]
         kevin, visible = await _what_the_person_sees(c)
         assert visible == []
-        assert kevin is None or len(kevin["ids"]) == 0
+        assert kevin is None or len(kevin["ids"]) == 6
 
 
 async def test_reimporting_with_replace_moves_the_last_two_inside_the_areas(db):
@@ -88,7 +88,7 @@ async def test_reimporting_with_replace_moves_the_last_two_inside_the_areas(db):
         assert out.get("outside_access") == 4  # four are still in BN14-BN18, outside the person's areas
         kevin, visible = await _what_the_person_sees(c)
         assert visible == ["Epsilon Care Ltd", "Zeta Care Ltd"]
-        assert kevin is not None and len(kevin["ids"]) == 2
+        assert kevin is not None and len(kevin["ids"]) == 6
 
 
 async def test_keeping_what_is_saved_leaves_the_list_empty_as_before(db):

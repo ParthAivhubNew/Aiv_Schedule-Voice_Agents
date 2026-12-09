@@ -30,7 +30,7 @@ def test_fsb_searches_dont_change():
     # the cache key is worked out exactly as before the rule sets existed
     basis = {"fsb": True, "extra": [], "geo": [], "members": False, "gen": list(pol.gen), "user": []}
     assert pol.hash() == hashlib.sha1(json.dumps(basis, sort_keys=True).encode()).hexdigest()[:12]
-    assert ER.catalogue()[0]["id"] == "standard_b2b" and ER.catalogue()[0]["sicCodes"] == 53
+    assert ER.catalogue()[0]["id"] == "standard_b2b" and ER.catalogue()[0]["sicCodes"] == 56
 
 
 async def _companies(db):

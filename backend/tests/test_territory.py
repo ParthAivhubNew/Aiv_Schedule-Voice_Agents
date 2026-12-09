@@ -88,7 +88,7 @@ async def test_an_advisor_sees_their_districts_without_members_and_the_tiles_mat
             assert (await page(c, tile=tile))["total"] == out["counts"][tile]
         rows = {r["name"]: r for r in out["rows"]}
         assert rows["Sam the Sole Trader"]["channels"]["email"]["state"] == "ask"
-        assert rows["Sam the Sole Trader"]["reason"] == "Call: Number is on TPS"
+        assert rows["Sam the Sole Trader"]["reason"] == "Call: Number is on TPS · Email: Sole trader: ask permission first"
         assert rows["Gee Ltd"]["channels"]["call"]["state"] == "google"
         assert "phone" not in rows["Alpha Ltd"] and "email" not in rows["Alpha Ltd"]  # the list never carries contact details
 

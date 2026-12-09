@@ -247,7 +247,20 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
       if (pick.anchor?.startsWith("li:")) setFound((m) => ({ ...m, [pick.anchor]: {} }));
       say(picked?.charged ? "Saved. Credits used for this find. It will show for this company from now on." : "Saved. It will show for this company from now on.");
       await load();
-    }} /> : null;
+    }}
+    onReject={SOCIAL.includes(pick.kind) ? async (values) => {
+      for (const v of values) await api.chooseContact(c.id, { kind: pick.kind, value: v, person: pick.person, action: "reject" });
+      setWaiting((w) => ({ ...w, [pick.kind]: null }));
+      if (pick.anchor?.startsWith("li:")) setFound((m) => ({ ...m, [pick.anchor]: { none: true } }));
+      say("Noted. Those pages won't be offered again for this company.");
+    } : undefined}
+    onPaste={SOCIAL.includes(pick.kind) ? async (url) => {
+      await api.chooseContact(c.id, { kind: pick.kind, value: url, person: pick.person, action: "paste" });
+      setWaiting((w) => ({ ...w, [pick.kind]: null }));
+      if (pick.anchor?.startsWith("li:")) setFound((m) => ({ ...m, [pick.anchor]: {} }));
+      say("Saved. It will show for this company from now on.");
+      await load();
+    } : undefined} /> : null;
   if (person) {
     // the person's own page keeps the register facts fresh: the officer record is read again from the loaded company
     const live = (c.people.officers || []).find((x) => x.name === person.raw.name);

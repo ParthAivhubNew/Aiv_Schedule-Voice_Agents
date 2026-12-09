@@ -33,6 +33,7 @@ async def world(db):
     boss, tb = await make_user(db, "tmboss", "Regional manager", org_id=ORG)
     lone, tl = await make_user(db, "tmlone", "Regional manager", org_id=ORG)
     ann, tann = await make_user(db, "ann", "Operator", org_id=ORG)
+    ann.last_login_at = datetime.utcnow() - timedelta(hours=2)
     bob, _ = await make_user(db, "bob", "Operator", org_id=ORG)
     cat, _ = await make_user(db, "cat", "Operator", org_id=ORG)  # someone else's advisor
     _dan, _ = await make_user(db, "dan", "Operator", org_id=ORG)  # no territory

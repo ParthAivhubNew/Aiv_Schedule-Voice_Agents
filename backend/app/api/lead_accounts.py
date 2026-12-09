@@ -978,7 +978,7 @@ async def account_logo(account_id: str, db: AsyncSession = Depends(get_db)):
 
     from app.services import logos
 
-    row = await _account(db, account_id)  # a company outside this person's areas is refused
+    row = await _account(db, account_id, enrich=True)  # a company outside this person's areas is refused
     site = (row.website or row.domain or "").strip()
     got = await logos.logo_for(site) if site else None
     if not got:
@@ -1811,6 +1811,7 @@ class ChooseIn(BaseModel):
     kind: str  # website | phone | email | linkedin
     value: str
     person: str = ""  # linkedin only: the person's name, empty for the company's page
+    action: str = "pick"  # pick | reject | paste. reject and paste are for LinkedIn and the social pages; neither charges
 
 
 @router.post("/companies/{company_id}/choose")
@@ -1827,6 +1828,26 @@ async def choose_contact(company_id: str, body: ChooseIn, db: AsyncSession = Dep
         raise HTTPException(status_code=404, detail="That company isn't in the company store.")
     value = (body.value or "").strip()
     charged = 0
+    if body.action not in ("pick", "reject", "paste"):
+        raise HTTPException(status_code=422, detail="Unknown action.")
+    if body.action != "pick":
+        if body.kind == "linkedin":
+            clean = LI.clean_url(value)
+        elif body.kind in SL.NETWORKS:
+            clean = SL.clean_url(body.kind, value)
+        else:
+            raise HTTPException(status_code=422, detail="That can only be done for LinkedIn and social pages.")
+        if not clean:
+            raise HTTPException(status_code=422, detail="That isn't a link to a page. Paste the address of their page.")
+        if body.kind == "linkedin":
+            (LI.reject if body.action == "reject" else LI.pasted)(biz, body.person, clean)
+        else:
+            (SL.reject if body.action == "reject" else SL.pasted)(biz, body.kind, clean)
+        await db.commit()
+        if body.action == "paste":
+            await CP.sync_safely(db, biz)
+            forget_pages()
+        return {"found": body.action == "paste", "charged": 0, "value": clean, "company": await RV.mask_one(db, lead_filters_card(biz))}
     if body.kind == "linkedin":
         if not LI.allowed(biz, body.person, value):
             raise HTTPException(status_code=422, detail="That isn't one of the options that were shown. Look again.")

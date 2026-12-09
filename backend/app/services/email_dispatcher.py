@@ -163,10 +163,11 @@ async def _sender_line(db) -> str:
 
 def build(mb: EmailMailbox, to: str, subject: str, text: str, *, org_id: str, warmup_id: str = "",
           in_reply_to: str = "", references: str = "", from_alias: str = "", open_marker: str = "",
-          brand: Optional[Dict[str, Any]] = None, unsubscribe_override: str = "", sender_line: str = "") -> MimeMessage:
+          brand: Optional[Dict[str, Any]] = None, unsubscribe_override: str = "", sender_line: str = "", source_line: str = "") -> MimeMessage:
     """The message. A plain email when `brand` is empty (exactly as before). With a brand, the HTML part is the designed layout and the
     plain-text part carries the same words; warm-up mail is never designed. `unsubscribe_override` is for a test send, where the
-    footer link must not be a real token for anyone."""
+    footer link must not be a real token for anyone. `source_line` is where we found the person's details: it is always printed in the footer
+    (UK GDPR Article 14), unless the writer already merged the same sentence into the text with {{source_line}}."""
     msg = MimeMessage()
     alias = alias_for(mb, from_alias)
     msg["From"] = formataddr(((alias.get("name") if alias else "") or mb.display_name or "", alias["address"] if alias else mb.email))
@@ -182,6 +183,9 @@ def build(mb: EmailMailbox, to: str, subject: str, text: str, *, org_id: str, wa
     if mb.signature:
         body += "\n\n" + mb.signature.strip()
     link = why = ""
+    source_line = " ".join((source_line or "").split())
+    if source_line and source_line in " ".join(text.split()):
+        source_line = ""
     note = ""  # the footer's words, for the HTML copy where the links are short
     if warmup_id:
         msg[T.WARMUP_HEADER] = warmup_id
@@ -195,11 +199,14 @@ def build(mb: EmailMailbox, to: str, subject: str, text: str, *, org_id: str, wa
 
         text_only = body
         rule = "<hr style='border:0;border-top:1px solid #ddd;margin:20px 0 12px'>"
-        note = rule + (f"<p style='font-size:12px;color:#666;margin:0 0 6px'>{_h.escape(sender_line)}</p>" if sender_line else "")
+        note = rule + (f"<p style='font-size:12px;color:#666;margin:0 0 6px'>{_h.escape(source_line)}</p>" if source_line else "")
+        note += (f"<p style='font-size:12px;color:#666;margin:0 0 6px'>{_h.escape(sender_line)}</p>" if sender_line else "")
         note += (f"<p style='font-size:12px;color:#666;margin:0'>Not interested? <a href=\"{_h.escape(link, quote=True)}\">Unsubscribe</a>"
                  f" &middot; <a href=\"{_h.escape(why, quote=True)}\">Why you got this</a></p>")
+        if source_line:
+            body += f"\n\n--\n{source_line}"
         if sender_line:
-            body += f"\n\n--\n{sender_line}"
+            body += f"\n{sender_line}" if source_line else f"\n\n--\n{sender_line}"
         body += (f"\n\n--\nNot interested? Unsubscribe: {link}"
                  f"\nWhy you got this, and where we found your details: {why}")
     designed = ""
@@ -208,7 +215,7 @@ def build(mb: EmailMailbox, to: str, subject: str, text: str, *, org_id: str, wa
             from app.services import email_design as D
 
             designed = D.render(core, brand, subject=subject, signature=mb.signature or "", unsubscribe_link=link, why_link=why,
-                                open_marker=open_marker)
+                                open_marker=open_marker, source_line=source_line)
         except Exception as err:  # a design problem must never stop an email: it goes out plain instead
             logger.warning(f"[Email] designed layout skipped, sending plain: {err}")
             designed = ""
@@ -244,6 +251,7 @@ async def send_cold_email(
     in_reply_to: str = "",
     from_alias: str = "",
     brand: Optional[Dict[str, Any]] = None,
+    source_line: str = "",
 ) -> Dict[str, Any]:
     """Checks, sends and records one email. Returns {status: sent|suppressed|blocked_pecr|failed, ...}.
     The caller commits."""
@@ -279,7 +287,8 @@ async def send_cold_email(
             marker = ""
     sender_line = "" if is_warmup else await _sender_line(db)
     msg = build(mailbox, to, subject, body_text, org_id=org_id, warmup_id=warmup_id if is_warmup else "",
-                in_reply_to=in_reply_to, from_alias=from_alias, open_marker=marker, brand=brand if not is_warmup else None, sender_line=sender_line)
+                in_reply_to=in_reply_to, from_alias=from_alias, open_marker=marker, brand=brand if not is_warmup else None, sender_line=sender_line,
+                source_line="" if is_warmup else source_line)
     try:
         await T.send(mailbox_settings(mailbox), msg)
     except T.MailError as err:

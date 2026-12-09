@@ -37,7 +37,7 @@ def test_longer_words_must_start_a_word_and_other_text_keeps_the_contains_match(
 
 def test_postcode_ls1_is_the_ls1_district_only():
     q = sql({"postcode_prefixes": ["ls1"]})
-    assert "LIKE 'LS1%'" in q and "NOT (business_records.postcode ~ '^LS1[0-9]')" in q  # LS1 and LS1 4AB, and EC1A for EC1, but never LS10 to LS19
+    assert "LIKE 'LS1 %'" in q and "business_records.postcode = 'LS1'" in q  # LS1 and LS1 4AB, never LS10 to LS19
 
 
 def test_a_prefix_ending_in_a_letter_or_with_a_space_is_read_as_typed():

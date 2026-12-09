@@ -31,16 +31,17 @@ describe("TPS and source filters in Find Leads", () => {
   it("counts each filter once in its group and clears with the group", () => {
     const form = withForm({ tpsChecked: true, tpsStatus: "listed", googleData: true, dataFrom: ["web", "enrichment"] });
     expect(activeIn(form, "contact")).toBe(1);
-    expect(activeIn(form, "company")).toBe(2);
-    expect(activeIn(EMPTY_FORM, "contact") + activeIn(EMPTY_FORM, "company")).toBe(0);
-    for (const k of GROUP_KEYS.contact.concat(GROUP_KEYS.company)) expect(k in EMPTY_FORM).toBe(true);
+    expect(activeIn(form, "sources")).toBe(2);
+    expect(activeIn(form, "company")).toBe(0);
+    expect(activeIn(EMPTY_FORM, "contact") + activeIn(EMPTY_FORM, "company") + activeIn(EMPTY_FORM, "sources")).toBe(0);
+    for (const k of GROUP_KEYS.contact.concat(GROUP_KEYS.company, GROUP_KEYS.sources)) expect(k in EMPTY_FORM).toBe(true);
   });
 
   it("shows chips that remove just their own value", () => {
     const form = withForm({ googleData: true, dataFrom: ["google", "enrichment"], tpsChecked: true, tpsStatus: "clear" });
-    const company = summaryChips("company", form);
-    expect(company.map((c) => c.text)).toEqual(["Includes Google data", "From Google", "From Apollo"]);
-    expect(company[1].patch(form)).toEqual({ dataFrom: ["enrichment"] });
+    const sources = summaryChips("sources", form);
+    expect(sources.map((c) => c.text)).toEqual(["Includes Google data", "Google", "Apollo"]);
+    expect(sources[1].patch(form)).toEqual({ dataFrom: ["enrichment"] });
     const [tps] = summaryChips("contact", form);
     expect(tps.text).toBe("Not on TPS");
     expect(tps.patch(form)).toEqual({ tpsChecked: false, tpsStatus: "" });

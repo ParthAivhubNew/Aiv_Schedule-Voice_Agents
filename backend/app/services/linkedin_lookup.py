@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from app.services import contact_choices as CH
 from app.services import guardrail as G
+from app.services import page_match as PM
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +172,7 @@ async def find(db: Any, biz: Any, person: Optional[Dict[str, str]] = None, *, re
     if slot and fresh(slot) and not refresh and not hint:
         return {"url": slot.get("url", ""), "options": slot.get("options", []), "cached": True, "searched": False}
     kind = entry_key(who)
+    turned_down = set((slot or {}).get("rejected") or [])
     taught = "" if hint else CH.trusted(await CH.rows_for(db, biz.id, kind))
     if taught:
         found = {"url": taught, "options": [], "at": datetime.utcnow().isoformat() + "Z", "by": "users"}
@@ -192,20 +194,37 @@ async def find(db: Any, biz: Any, person: Optional[Dict[str, str]] = None, *, re
         query = f'{R.plain_name(biz.name) or biz.name} UK LinkedIn company page'.strip()  # the registered town is often not where the page is
     if hint:
         query = f"{query} {hint}"
-    try:
-        rows = await ES.search_web(query, max_results=8, include_domains=["linkedin.com"], must_mention=None, depth="basic")
-    except Exception as err:  # a failed search is a miss that is not remembered
-        logger.warning("linkedin search failed for %s: %s", biz.name, err)
-        return {"url": "", "options": [], "cached": False, "searched": False, "failed": True}
     if person:
+        try:
+            rows = await ES.search_web(query, max_results=8, include_domains=["linkedin.com"], must_mention=None, depth="basic")
+        except Exception as err:  # a failed search is a miss that is not remembered
+            logger.warning("linkedin search failed for %s: %s", biz.name, err)
+            return {"url": "", "options": [], "cached": False, "searched": False, "failed": True}
         cands = _rank(rows, "person", lambda r: score_person(r, person.get("first_name", ""), person.get("last_name", ""), biz.name, area))
+        cands = [c for c in cands if c["value"] not in turned_down]
+        winner = decide(cands)
+        options = [] if winner else CH.annotate(to_options(cands), await CH.rows_for(db, biz.id, kind))
+        row = (winner or {}).get("_row") or {}
+        url = winner["value"] if winner else ""
     else:
-        cands = _rank(rows, "company", lambda r: score_company(r, biz.name, biz.postcode or "", area))
-    winner = decide(cands)
-    options = [] if winner else CH.annotate(to_options(cands), await CH.rows_for(db, biz.id, kind))
-    row = (winner or {}).get("_row") or {}
-    found = {"url": winner["value"] if winner else "", "options": options, "at": datetime.utcnow().isoformat() + "Z",
-             "title": (row.get("title") or "")[:160] if winner else "", "note": (row.get("snippet") or row.get("summary") or "")[:300] if winner else ""}
+        # Both engines every time (one used to be asked only when the other found nothing), then one decision on their combined evidence (page_match).
+        import asyncio
+
+        got = await asyncio.gather(*[ES.search_web(query, max_results=8, include_domains=["linkedin.com"], must_mention=None, depth="basic", engine=e)
+                                     for e in ("tavily", "deepseek")], return_exceptions=True)
+        if all(isinstance(g, Exception) for g in got):
+            logger.warning("linkedin search failed for %s: %s", biz.name, got[0])
+            return {"url": "", "options": [], "cached": False, "searched": False, "failed": True}
+        per = {}
+        for engine, rows in zip(("tavily", "deepseek"), got):
+            if not isinstance(rows, Exception):
+                per[engine] = [c for c in _rank(rows, "company", lambda r: score_company(r, biz.name, biz.postcode or "", area)) if c["value"] not in turned_down]
+        url, picked = PM.decide(per, biz.name)
+        options = [] if url else CH.annotate([{"value": o["value"], "score": o["name_score"], "label": CH.label_of(o["name_score"]), "sources": [], "title": o["title"],
+                                                "note": o["note"], "reasons": o["reasons"]} for o in picked if o["name_score"] >= CH.FLOOR], await CH.rows_for(db, biz.id, kind))
+        row = next((o for o in picked if o["value"] == url), {})
+    found = {"url": url, "options": options, "at": datetime.utcnow().isoformat() + "Z", **({"rejected": sorted(turned_down)} if turned_down else {}),
+             "title": (row.get("title") or "")[:160] if url else "", "note": (row.get("snippet") or row.get("note") or row.get("summary") or "")[:300] if url else ""}
     _save(biz, raw, store, who, found, bool(person))
     return {"url": found["url"], "options": options, "cached": False, "searched": True}
 
@@ -234,3 +253,24 @@ def allowed(biz: Any, who: str, url: str) -> bool:
     store = (biz.raw_data or {}).get("linkedin") or {}
     slot = (store.get("people") or {}).get(who) if who else store.get("company")
     return bool(slot) and (url == slot.get("url") or any(o.get("value") == url for o in slot.get("options", [])))
+
+
+def reject(biz: Any, who: str, url: str) -> None:
+    """The person said this page is not theirs. It is remembered and left out of every later search for this company (or person)."""
+    raw = copy.deepcopy(biz.raw_data or {})
+    store = dict(raw.get("linkedin") or {})
+    slot = dict(((store.get("people") or {}).get(who) if who else store.get("company")) or {})
+    slot["rejected"] = sorted({*(slot.get("rejected") or []), url})[:20]
+    slot["options"] = [o for o in slot.get("options", []) if o.get("value") != url]
+    if slot.get("url") == url:
+        slot["url"] = ""
+    _save(biz, raw, store, who, slot, bool(who))
+
+
+def pasted(biz: Any, who: str, url: str) -> None:
+    """A page the person typed in themselves, already cleaned by clean_url."""
+    raw = copy.deepcopy(biz.raw_data or {})
+    store = dict(raw.get("linkedin") or {})
+    slot = ((store.get("people") or {}).get(who) if who else store.get("company")) or {}
+    _save(biz, raw, store, who, {"url": url, "options": [], "at": datetime.utcnow().isoformat() + "Z", "by": "paste",
+                                  **({"rejected": slot["rejected"]} if slot.get("rejected") else {})}, bool(who))

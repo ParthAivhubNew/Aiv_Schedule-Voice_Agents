@@ -124,32 +124,30 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
             <select className="ui-input" value={form.legalForm} onChange={(e) => { const v = e.target.value; setForm((f) => ({ ...f, legalForm: v, ...(v === "sole" ? { category: "", types: [], noCharities: false } : {}) })); }}>
               {FORM_OPTIONS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select></label>
-          {form.legalForm === "sole" ? (<>
-            <span style={label} id="found-on">Found on</span>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="group" aria-labelledby="found-on" title="Only records that came from these registers (none ticked: all of them)">
-              {SOURCE_OPTIONS.map(([id, name]) => {
-                const on = (form.recordSources || []).includes(id);
-                return <button key={id} type="button" className="ui-chip" aria-pressed={on} aria-label={`Record from: ${name}`} onClick={() => setField("recordSources", on ? form.recordSources.filter((x) => x !== id) : [...(form.recordSources || []), id])}
-                  style={on ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>;
-              })}
-            </div>
-          </>) : null}
           {form.legalForm !== "sole" ? check("noCharities", "Leave out charities") : null}
-          {check("googleData", "Includes Google data")}
-          <div style={field}>
-            <LabelTip style={label} tip="Only companies with a phone, email or website that came from any of the sources ticked">Data from</LabelTip>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {DATA_FROM_OPTIONS.map(([id, name]) => {
-                const on = (form.dataFrom || []).includes(id);
-                return <button key={id} type="button" className="ui-chip" aria-pressed={on} aria-label={`Data from: ${name}`} onClick={() => setField("dataFrom", on ? form.dataFrom.filter((x) => x !== id) : [...(form.dataFrom || []), id])}
-                  style={on ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>;
-              })}
-            </div>
-          </div>
           <label style={field} title="Leave out these legal forms, for example Registered Society or Royal Charter Company"><span style={label}>Leave out types</span>
             <input className="ui-input" value={form.notCategory} onChange={(e) => setField("notCategory", e.target.value)} placeholder="LLP, Registered Society" /></label>
           <div style={field}><LabelTip style={label} tip={CHECK_TIPS.excludeItems}>Exclusion list</LabelTip>
             <ExclusionBox label="Exclusion list" value={form.excludeItems} onChange={(v) => setField("excludeItems", v)} placeholder="56101, BN9, 01234567, church, Places of Worship" /></div>
+        </FilterGroup>
+        <FilterGroup title="Sources" active={activeIn("sources")} open={groups.sources} onToggle={() => setGroup("sources")} onClear={() => clearGroup("sources")} chips={chipsFor("sources")}>
+          <span style={label} id="found-on">Registers and records</span>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="group" aria-labelledby="found-on" title="Only companies that are on any of the registers ticked (none ticked: all of them)">
+            {SOURCE_OPTIONS.map(([id, name]) => {
+              const on = (form.recordSources || []).includes(id);
+              return <button key={id} type="button" className="ui-chip" aria-pressed={on} aria-label={`Source: ${name}`} onClick={() => setField("recordSources", on ? form.recordSources.filter((x) => x !== id) : [...(form.recordSources || []), id])}
+                style={on ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>;
+            })}
+          </div>
+          <LabelTip style={label} tip="Only companies with a phone, email or website that came from any of the sources ticked">Phone, email or website from</LabelTip>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="group" aria-label="Sources" title="Only companies with a phone, email or website that came from any of the sources ticked (none ticked: all of them)">
+            {DATA_FROM_OPTIONS.map(([id, name]) => {
+              const on = (form.dataFrom || []).includes(id);
+              return <button key={id} type="button" className="ui-chip" aria-pressed={on} aria-label={`Contact details from: ${name}`} onClick={() => setField("dataFrom", on ? form.dataFrom.filter((x) => x !== id) : [...(form.dataFrom || []), id])}
+                style={on ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>;
+            })}
+          </div>
+          {check("googleData", "Includes Google data")}
         </FilterGroup>
         <FilterGroup title="Status & age" active={activeIn("status")} open={groups.status} onToggle={() => setGroup("status")} onClear={() => clearGroup("status")} chips={chipsFor("status")}>
           <div style={{ display: "flex", gap: 8 }}>

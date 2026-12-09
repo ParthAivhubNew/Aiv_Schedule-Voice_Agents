@@ -64,14 +64,14 @@ async def test_estimate_run_and_free_repeat(client, db, carrier):
     out = (await client.post("/api/number-check/run", json=items(*phones))).json()
     assert [r["status"] for r in out["rows"]] == ["good", "not_working", "couldnt_check", "check", "duplicate", "bad_format"]
     assert out["rows"][0]["match"] == "match" and out["rows"][0]["found_name"] == "Acme Corporation"
-    assert out["credits_charged"] == 1 and await usage(db) == 1  # three answers = 1 credit; the failed one is free
+    assert out["credits_charged"] == pytest.approx(0.6) and float(await usage(db)) == pytest.approx(0.6)  # three answers = 0.6 credits; the failed one is free
     assert len(carrier.calls) == 4
 
     again = (await client.post("/api/number-check/estimate", json=items(*phones))).json()
     assert again["to_check"] == ["k2"]  # only the one that failed is still to do
     assert [r["cached"] for r in again["rows"][:2]] == [True, True] and again["rows"][0]["status"] == "good"
     await client.post("/api/number-check/run", json=items(*phones))
-    assert len(carrier.calls) == 5 and await usage(db) == 1  # answered numbers were not looked up or charged again
+    assert len(carrier.calls) == 5 and float(await usage(db)) == pytest.approx(0.6)  # answered numbers were not looked up or charged again
 
 
 async def test_without_credits_nothing_is_looked_up(client, db, carrier):

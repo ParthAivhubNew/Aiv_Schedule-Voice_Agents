@@ -174,6 +174,7 @@ async def find(db: Any, biz: Any, network: str, *, refresh: bool = False, hint: 
     hint = " ".join(str(hint or "").split())[:300]
     if slot and LI.fresh(slot) and not refresh and not hint:
         return {"url": slot.get("url", ""), "options": slot.get("options", []), "cached": True, "searched": False}
+    turned_down = set(slot.get("rejected") or [])
     taught = "" if hint else CH.trusted(await CH.rows_for(db, biz.id, network))
     now = datetime.utcnow().isoformat() + "Z"
     if taught:
@@ -195,7 +196,7 @@ async def find(db: Any, biz: Any, network: str, *, refresh: bool = False, hint: 
     try:
         for q in queries:
             rows = await ES.search_web(f"{q} {hint}".strip(), max_results=10, include_domains=cfg["domains"], must_mention=None, depth="basic")
-            cands = rank(rows, network, biz.name, biz.postcode or "", biz.region or "")
+            cands = [c for c in rank(rows, network, biz.name, biz.postcode or "", biz.region or "") if c["value"] not in turned_down]
             if any(c["score"] >= CH.FLOOR for c in cands):
                 break
     except Exception as err:
@@ -204,7 +205,7 @@ async def find(db: Any, biz: Any, network: str, *, refresh: bool = False, hint: 
     winner, _ = G.decide(cands)
     options = [] if winner else CH.annotate(LI.to_options(cands), await CH.rows_for(db, biz.id, network))
     row = (winner or {}).get("_row") or {}
-    _put(biz, network, {"url": winner["value"] if winner else "", "options": options, "at": now,
+    _put(biz, network, {"url": winner["value"] if winner else "", "options": options, "at": now, **({"rejected": sorted(turned_down)} if turned_down else {}),
                         "title": (row.get("title") or "")[:160] if winner else "", "note": (row.get("snippet") or row.get("summary") or "")[:300] if winner else ""})
     return {"url": winner["value"] if winner else "", "options": options, "cached": False, "searched": True}
 
@@ -226,3 +227,19 @@ def links_of(raw: Optional[Dict[str, Any]]) -> Dict[str, str]:
     socials = raw.get("socials") or {}
     return {"linkedin": ((raw.get("linkedin") or {}).get("company") or {}).get("url", "") or "",
             **{n: (socials.get(n) or {}).get("url", "") or "" for n in NETWORKS}}
+
+
+def reject(biz: Any, network: str, url: str) -> None:
+    """The person said this page is not theirs: remembered and left out of later searches."""
+    slot = dict(_slot(biz, network))
+    slot["rejected"] = sorted({*(slot.get("rejected") or []), url})[:20]
+    slot["options"] = [o for o in slot.get("options", []) if o.get("value") != url]
+    if slot.get("url") == url:
+        slot["url"] = ""
+    _put(biz, network, slot)
+
+
+def pasted(biz: Any, network: str, url: str) -> None:
+    slot = _slot(biz, network)
+    _put(biz, network, {"url": url, "options": [], "at": datetime.utcnow().isoformat() + "Z", "by": "paste",
+                        **({"rejected": slot["rejected"]} if slot.get("rejected") else {})})

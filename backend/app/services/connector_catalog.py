@@ -540,7 +540,7 @@ async def enrich_sources(db, org_id: str) -> Dict[str, Any]:
         finders.append({"id": p.manifest.id, "name": p.label(), "status": status, "why": why, "logo": "email"})
     return {
         "records": [row(c) for c in cat["connectors"] if c["group"] == "registers" and c["status"] == "connected"],
-        "register": [row(by_id["companies_house"])] if "companies_house" in by_id else [],
+        "register": [row(by_id["ds_companies_house"])] if "ds_companies_house" in by_id else [],
         "web": [row(by_id["key_google_places"])] if "key_google_places" in by_id else [],
         "research": [row(by_id["key_tavily"])] if "key_tavily" in by_id else [],
         "email": finders,

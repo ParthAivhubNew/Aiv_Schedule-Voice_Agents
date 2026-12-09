@@ -176,7 +176,7 @@ def plain_of(text: str) -> str:
 
 # ── The layout ──────────────────────────────────────────────────────────────
 def render(text: str, brand: Dict[str, Any], *, subject: str = "", signature: str = "", unsubscribe_link: str = "#",
-           why_link: str = "", open_marker: str = "") -> str:
+           why_link: str = "", open_marker: str = "", source_line: str = "") -> str:
     """The whole HTML email: a fixed 600px table layout, which is what mail apps (Outlook included) draw most reliably."""
     b = clean_brand(brand)
     font = FONTS[b["font"]]
@@ -197,6 +197,8 @@ def render(text: str, brand: Dict[str, Any], *, subject: str = "", signature: st
         sig_row = (f'<tr><td style="padding:0 32px 12px;font-family:{font};font-size:14px;line-height:1.5;color:#5B6470">'
                    f'{html.escape(signature.strip()).replace(chr(10), "<br>")}</td></tr>')
     foot: List[str] = []
+    if (source_line or "").strip():
+        foot.append(html.escape(source_line.strip()))
     if b["footer_text"]:
         foot.append(html.escape(b["footer_text"]))
     if b["address"]:

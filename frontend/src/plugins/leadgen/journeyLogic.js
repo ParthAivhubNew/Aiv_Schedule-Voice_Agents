@@ -333,7 +333,7 @@ export function builderChecks({ steps = [], listName = "", listCount = 0, mailbo
   else out.push({ id: "steps", level: "ok", text: `First email written · ${steps.length} ${steps.length === 1 ? "step" : "steps"}` });
   const empty = steps.findIndex((s, i) => i > 0 && s.channel === "email" && !String(s.body || "").trim());
   if (empty > 0) out.push({ id: "empty", level: "must", text: `Step ${empty + 1} has no message`, step: empty });
-  if (first && first.channel === "email") out.push(sourceState(first.body) === "none" ? { id: "source", level: "must", text: "Step 1 does not say where you found them" } : { id: "source", level: "ok", text: "Step 1 says where you found them" });
+  if (first && first.channel === "email") out.push({ id: "source", level: "ok", text: sourceState(first.body) === "none" ? "Where we found them is added to every email's footer" : "Step 1 says where you found them" });
   const ready = (mailboxes || []).filter((m) => ["warming", "active", "graduated"].includes(m.status));
   out.push(ready.length ? { id: "mailbox", level: "ok", text: `Sending from ${ready[0].email}${ready.length > 1 ? ` and ${ready.length - 1} more` : ""}` } : { id: "mailbox", level: "must", text: (mailboxes || []).length ? "No mailbox is ready to send yet" : "Connect a mailbox to send from" });
   return { items: out, ready: out.filter((x) => x.level === "ok").length, total: out.length, must: out.filter((x) => x.level === "must").length };

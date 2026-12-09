@@ -195,7 +195,7 @@ async def build_day(db, org: str, day: Optional[date] = None) -> Dict[str, Any]:
             waiting += 1
             continue
         pools[a["id"]] = [c for c in got if c["business_id"] not in recent or c["follow_up"]]
-    picks = spread(pools, rotate(list(pools), day), taken)
+    picks = spread(pools, rotate(list(pools), day), taken, size=SIZE)
     made = 0
     for adv, rows in picks.items():
         for rank, c in enumerate(rows, 1):

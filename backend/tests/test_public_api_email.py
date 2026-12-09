@@ -363,7 +363,7 @@ async def test_opening_lines_come_from_the_callers_facts_and_the_register_and_ar
     assert by["b@kirkgate.test"]["based_on"][0]["source"] == "company register"  # matched by company number, not by name
     assert any("2 of 3" in w for w in done["warnings"])
     db.expire_all()
-    assert await K.wallet_balance(db, "leadgen") == 99  # two lines written = one credit
+    assert await K.wallet_balance(db, "leadgen") == pytest.approx(99.6)  # two lines written = 0.4 credits
     stored = {e.email: e.vars for e in (await db.execute(select(EmailEnrollment))).scalars().all()}
     assert stored["a@x.test"]["personal_line"] and "personal_line" not in (stored["c@none.test"] or {})
 

@@ -370,7 +370,7 @@ async def test_the_repair_is_a_dry_run_until_applied(db, staff):
         pts = {p.id: (p.source, p.confidence) for p in (await db.execute(select(P))).scalars().all()}
         assert pts == {"cp0": ("google_places", "found"), "cp1": ("licensed", "found"), "cp2": ("scrape", "found"), "cp3": ("register", "register")}
         leads = {a.id: a.field_sources for a in (await db.execute(select(LeadAccount))).scalars().all()}
-    assert leads["la1"] == {"phone": "google_places"} and leads["la2"] == {"phone": "scrape", "email": "import"} and not leads["la3"]
+    assert not leads["la1"] and leads["la2"] == {"phone": "scrape", "email": "import"} and not leads["la3"]
     again = (await staff.post("/api/admin-api/maintenance/provenance", json={})).json()
     assert again["contactPoints"]["rows"] == 0 and again["savedCompanies"]["values"] == 0  # safe to run twice
 

@@ -258,8 +258,7 @@ async def run_campaign(db: AsyncSession, org_id: str, camp: EmailCampaign, boxes
         # failing, any other ready mailbox in the campaign takes over, so one bad mailbox never stalls the list.
         sticky = boxes.get(enr.mailbox_id)
         candidates = [sticky] if sticky is not None and sticky.status in SENDING else pool
-        if J.SOURCE_TAG.search((step.body_template or "") + (step.subject or "") + (step.body_b or "") + (step.subject_b or "")):
-            await J.ensure_source_line(db, enr)  # people who joined before {{source_line}} existed get theirs now
+        source = await J.ensure_source_line(db, enr)  # every email carries it in the footer; people who joined before it existed get theirs now
         link = ""
         if re.search(r"\{\{\s*booking_?link\s*\}\}", (step.body_template or "") + (step.subject or ""), re.I):
             link = await booking_link_for(db, org_id, enr)  # empty without the Voice plan, so no broken link goes out
@@ -295,7 +294,7 @@ async def run_campaign(db: AsyncSession, org_id: str, camp: EmailCampaign, boxes
                                         sequence_step_id=step.id, enrollment_id=enr.id, prospect_id=enr.prospect_id or "",
                                         entity_type="corporate" if verdict["email"] else "individual",
                                         in_reply_to=enr.last_message_id if enr.current_step > 1 else "",
-                                        from_alias=(camp.alias_map or {}).get(c.id, ""), brand=brand)
+                                        from_alias=(camp.alias_map or {}).get(c.id, ""), brand=brand, source_line=source)
             if res["status"] != "failed":
                 break  # sent, or stopped for a reason another mailbox wouldn't change; a failed send tries the next mailbox
         if res is None or mb is None:

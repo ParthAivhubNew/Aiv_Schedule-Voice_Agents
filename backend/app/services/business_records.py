@@ -1186,7 +1186,8 @@ def _charity() -> Any:
 # number: the Food Hygiene register (every food business of every legal form), the care register, the ICO register of fee payers (sole traders and
 # partnerships that handle personal data), NHS practices, and imported or looked-up businesses. "Sole" therefore
 # means "no company number": a sole trader, a partnership, or a business we could not match to a company. Charity-register numbers (CC-...) are not sole traders.
-RECORD_SOURCES = {"food": "ds_food_hygiene", "care": "ds_cqc", "ico": "ds_ico", "nhs": "ds_nhs_ods", "other": ""}
+RECORD_SOURCES = {"ch": "ds_companies_house", "charity": "ds_charity_commission", "oscr": "ds_oscr", "food": "ds_food_hygiene", "care": "ds_cqc", "ico": "ds_ico",
+                  "nhs": "ds_nhs_ods", "gpg": "ds_gender_pay_gap", "other": ""}
 _NAMED_SOURCES = tuple(k for k in RECORD_SOURCES if k != "other")
 _CH_NUMBER = "^[A-Z0-9]{8}$"
 

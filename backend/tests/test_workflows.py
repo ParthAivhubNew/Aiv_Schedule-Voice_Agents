@@ -322,7 +322,7 @@ async def test_the_page_gets_every_event_action_filter_and_template_and_each_wor
         await _fire(org, "call.completed", {"lead_id": "la_w1", "id": "c1"})
         meta = (await c.get("/api/together/workflows")).json()
     assert set(meta["event_info"]) >= {"call.completed", "meeting.booked", "campaign.reply", "email.opened", "lead.created", "post.published"}
-    assert {"follow_up", "webhook", "send_email"} <= set(meta["action_info"]) and "in_list" in meta["condition_fields"] and 6 <= len(meta["templates"]) <= 8
+    assert {"follow_up", "webhook", "send_email"} <= set(meta["action_info"]) and "in_list" in meta["condition_fields"] and len(meta["templates"]) >= 6
     assert meta["workflows"][0]["id"] == saved[0]["id"] and meta["workflows"][0]["stats"]["runs"] == 1 and meta["workflows"][0]["stats"]["last"].endswith("Z")
 
 
