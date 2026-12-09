@@ -451,7 +451,7 @@ async def _postcode_lookup_authority_index(conn: AsyncConnection) -> None:
 
 async def _business_record_employees(conn: AsyncConnection) -> None:
     """Employee figure from filed accounts, with the accounts date and where it came from. Added empty and instant; the accounts loader fills it."""
-    for col, typ in (("employees", "INTEGER"), ("employees_on", "DATE"), ("employees_source", "VARCHAR")):
+    for col, typ in (("employees", "INTEGER"), ("employees_on", "DATE"), ("employees_source", "VARCHAR"), ("trading_postcode", "VARCHAR")):
         await conn.execute(text(f"ALTER TABLE business_records ADD COLUMN IF NOT EXISTS {col} {typ}"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_business_records_employees ON business_records (employees)"))
 

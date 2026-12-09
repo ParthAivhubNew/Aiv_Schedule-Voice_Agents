@@ -592,7 +592,7 @@ async def lookup(db: AsyncSession, *, name: str = "", domain: str = "", registra
 
 
 FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "status", "company_category", "size_bands",
-               "min_age_years", "max_age_years", "employees_min", "employees_max", "include_no_employees", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
+               "min_age_years", "max_age_years", "employees_min", "employees_max", "include_no_employees", "include_holding", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
                "not_keyword", "not_towns", "not_company_category", "saved", "include_non_business", "include_secondary_activity",
                "company_types", "exclude_charities", "legal_form", "record_sources", "exclude_items", "industry_types",
                # Phase 4: radius, register signals; Phase 7d: website signals
@@ -798,11 +798,11 @@ async def _page(db: AsyncSession, where, f: Dict[str, Any], used: str, broadened
 BROADEN_BELOW = 5
 DIRECTORY_SITES = ("food.gov.uk", "facebook.com", "yell.com", "tripadvisor.", "linkedin.com", "instagram.com", "twitter.com", "companieshouse.gov.uk",
                    "company-information.service.gov.uk", "google.com/maps", "192.com", "yelp.")
-_NEEDS_ONE_OF = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "name_contains", "near", "signals")
+_NEEDS_ONE_OF = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "name_contains", "near", "signals", "site")
 SIGNAL_KEYS = ("new_director", "accounts_due", "filed_late", "new_company")
 # The windows offered for "New company" and "New director" (plan 16, step 1.2). Without one, fit_score's defaults stay (365 and 90 days).
 SIGNAL_WINDOWS = {"new_company": ("new_company_days", (30, 90, 365)), "new_director": ("new_director_days", (30, 90))}
-SITE_KEYS = ("mtd", "hiring", "software")
+SITE_KEYS = ("mtd", "hiring", "software", "bcorp")
 _DISTRICT = re.compile(r"[A-Z]{1,2}\d[A-Z\d]?")
 MAX_DISTRICTS = 120
 
@@ -864,7 +864,10 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
                 "company_types"):
         values = _as_list((filters or {}).get(key))
         if key == "sic_codes":
+            from app.services import sic2003
+
             values = [re.sub(r"\D", "", v) for v in values if re.sub(r"\D", "", v)]
+            values = list(dict.fromkeys(n for v in values for n in (sic2003.modern(v) or [v])))  # a typed SIC 2003 code is searched as its 2007 code
         if key == "size_bands":
             values = [v for v in values if v in {"micro", "small", "medium_large", "dormant"}]
         if key == "company_types":
@@ -886,6 +889,12 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
     kinds = [v[:120] for v in dict.fromkeys(_as_list((filters or {}).get("industry_types"))) if "|" not in v and len(re.sub(r"[^0-9A-Za-z]", "", v)) >= 2][:20]
     if kinds:
         out["industry_types"] = kinds
+    wide = []
+    for w in ((filters or {}).get("widened_from") or [])[:5]:  # what a search was widened by, kept so the chip can undo it; it never reaches the query
+        if isinstance(w, dict) and str(w.get("term") or "").strip():
+            wide.append({"term": str(w["term"])[:80], "sic_codes": [re.sub(r"\D", "", str(c)) for c in (w.get("sic_codes") or [])[:10] if re.sub(r"\D", "", str(c))]})
+    if wide:
+        out["widened_from"] = wide
     picked = [v for v in dict.fromkeys(_as_list((filters or {}).get("record_sources"))) if v in RECORD_SOURCES]
     if picked:
         out["record_sources"] = picked
@@ -910,7 +919,7 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
     picked = [v for v in dict.fromkeys(x.lower() for x in _as_list((filters or {}).get("data_from"))) if v in DATA_FROM]
     if picked:
         out["data_from"] = picked
-    for key in ("has_website", "has_email", "has_phone", "has_email_or_phone", "tps_checked", "has_google_data", "include_non_business", "include_secondary_activity", "name_whole_word", "complete_commercial", "not_complete_commercial", "complete_first",
+    for key in ("has_website", "has_email", "has_phone", "has_email_or_phone", "tps_checked", "has_google_data", "include_non_business", "include_holding", "include_secondary_activity", "name_whole_word", "complete_commercial", "not_complete_commercial", "complete_first",
                 "exclude_charities"):
         if (filters or {}).get(key):
             out[key] = True
@@ -948,6 +957,21 @@ _NB_NAME = r"\m(school|academy|church|nursery|college|community centre|food ?ban
 MAX_AGE_YEARS = 200.0
 # Whole words (and their plurals): "healthcare" or "Templeton" must not count as asking for care homes or temples.
 _NB_WORDS = re.compile(r"\b(?:school|college|university|nursery|childcare|care|hospital|community|church|charity|food ?bank|academy|chapel|mosque|temple|place of worship)(?:s|es)?\b", re.I)
+
+
+# Left out unless asked for (AI-8): head offices, holding companies, residents' management companies and dormant companies, by main activity.
+DEFAULT_LEFT_OUT_SIC = ("70100", "64209", "64205", "98000", "99999")
+_HOLDING_WORDS = re.compile(r"\b(?:head ?offices?|holding|holdings|dormant|residents?|management compan(?:y|ies)|rtm|resident management)\b", re.I)
+
+
+def wants_holding(f: Dict[str, Any]) -> bool:
+    """Head offices, holding, dormant and residents' management companies are left out unless the person asks: the switch, a SIC code of theirs, a word, or the Dormant size."""
+    if f.get("include_holding") or "dormant" in (f.get("size_bands") or []):
+        return True
+    if any(str(c)[:5] in DEFAULT_LEFT_OUT_SIC for c in f.get("sic_codes") or []):
+        return True
+    typed = " ".join(list(f.get("keyword") or []) + list(f.get("sector") or []) + [str(f.get("name_contains") or "")])
+    return bool(_HOLDING_WORDS.search(typed))
 
 
 def _wants_non_business(f: Dict[str, Any]) -> bool:
@@ -1025,8 +1049,13 @@ def _trade_text(term: str, col: Any, any_activity: bool) -> Any:
 
 def _sic_code(code: str, any_activity: bool) -> Any:
     """sic_codes is "|45112|69201|", main code first: the main code is the one right after the opening bar."""
-    c = _like(code, exact=True)
-    return BusinessRecord.sic_codes.like(f"%|{c}%" if any_activity else f"|{c}%", escape="\\")
+    from app.services import sic2003
+
+    clauses = []
+    for one in [code, *sic2003.OLD_FOR_NEW.get(str(code), [])]:  # a company still filed under the old SIC 2003 code is found by the 2007 one
+        c = _like(one, exact=True)
+        clauses.append(BusinessRecord.sic_codes.like(f"%|{c}%" if any_activity else f"|{c}%", escape="\\"))
+    return or_(*clauses) if len(clauses) > 1 else clauses[0]
 
 
 def _trade_conditions(f: Dict[str, Any], any_activity: bool) -> list:
@@ -1082,7 +1111,8 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
             from app.models.models import PostcodeLookup as PL
 
             by_area = or_(by_area, B.postcode.in_(select(PL.postcode).where(PL.county == county)))
-        conds.append(by_area)
+        trading = or_(*[BusinessRecord.trading_postcode.like(_like(p, prefix_only=True) if " " in p or not p[-1:].isdigit() else _like(p, exact=True) + " %", escape="\\") for p in (x.strip().upper() for x in f["postcode_prefixes"]) if p])
+        conds.append(or_(by_area, trading))
     if f.get("local_authorities"):
         from app.models.models import PostcodeLookup as PL
 
@@ -1146,6 +1176,10 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
         conds.append(func.coalesce(_complete_commercial(), False))
     if f.get("not_complete_commercial"):  # the second half of the opening list when a brand policy stops the cached first half being used
         conds.append(~func.coalesce(_complete_commercial(), False))
+    if not wants_holding(f):
+        conds.append(~func.coalesce(or_(*[_sic_code(c, False) for c in DEFAULT_LEFT_OUT_SIC]), False))
+        conds.append(func.coalesce(B.size_band, "") != "dormant")
+        conds.append(func.lower(func.coalesce(B.status, "")) != "dormant")
     if not _wants_non_business(f):  # a school, nursery, church or community place without a company number is not a business lead
         conds.append(~and_(func.coalesce(B.registration_number, "") == "",
                            or_(func.coalesce(B.industry, "").op("~*")(_NB_INDUSTRY), B.name.op("~*")(_NB_NAME))))

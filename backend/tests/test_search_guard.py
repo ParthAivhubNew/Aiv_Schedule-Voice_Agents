@@ -2,8 +2,30 @@ from app.services.search_guard import guard, summary_line
 
 
 def test_certification_is_refused_not_excluded():
-    g = guard("Bcorp companies in high wycombe", {"not_keyword": ["b corp"], "towns": ["High Wycombe"]})
-    assert g.refuse and "B Corp" in g.refuse
+    g = guard("ISO 9001 companies in high wycombe", {"not_keyword": ["iso 9001"], "towns": ["High Wycombe"]})
+    assert g.refuse and "ISO 9001" in g.refuse
+
+
+def test_b_corp_filters_on_the_websites_own_claim_never_excludes():
+    g = guard("B Corp companies in Oxfordshire", {"not_keyword": ["b corp"], "postcode_prefixes": ["OX"]})
+    assert not g.refuse and g.filters["site"] == ["bcorp"] and "not_keyword" not in g.filters
+    assert any("on their own websites" in c for c in g.changes)
+
+
+def test_site_signals_read_the_b_corp_claim_with_its_page():
+    from app.services import site_signals
+
+    got = site_signals.extract([{"url": "https://a.example/", "text": "Welcome"}, {"url": "https://a.example/about", "text": "We are proud to be a Certified B Corporation."}])
+    assert got["bcorp"] is True and got["bcorp_url"] == "https://a.example/about"
+    assert site_signals.extract([{"url": "https://b.example/", "text": "We are not a corp, just friends."}])["bcorp"] is False
+
+
+def test_b_corp_site_filter_is_kept_and_shown():
+    from app.services import business_records, lead_filters
+
+    n = business_records.normalize_filters({"postcode_prefixes": ["OX"], "site": ["bcorp", "nonsense"]})
+    assert n["site"] == ["bcorp"]
+    assert any("B Corp" in c for c in lead_filters.describe(n))
 
 
 def test_misspelt_certification_asks():
@@ -147,3 +169,49 @@ def test_misspelt_county_is_corrected_and_said():
     assert guard("plumbers in Lancaster", {"towns": ["Lancaster"]}).filters == {"towns": ["Lancaster"]}
     g = guard("bcrop companies in oxfordhisre", {"keyword": ["crop"]})
     assert g.clarify and "B Corp" in g.clarify["question"] and not g.filters.get("sic_codes")
+
+
+def test_under_a_million_turnover_asks_where_and_never_small():
+    g = guard("Companies with under £1 Million in Revenue", {"size_bands": ["micro", "small"]})
+    assert g.filters["size_bands"] == ["micro"]
+    assert g.clarify and "Anywhere in the UK" in g.clarify["options"]
+    assert any("micro-entity" in c for c in g.changes)
+
+
+def test_turnover_with_a_place_runs_micro_only():
+    g = guard("yes use micro only, in Oxfordshire revenue under £1m", {"postcode_prefixes": ["OX"], "size_bands": ["small"]})
+    assert not g.clarify and not g.refuse and g.filters["size_bands"] == ["micro"]
+
+
+def test_other_turnover_amounts_are_refused():
+    assert guard("turnover over £5m", {}).refuse
+    assert guard("revenue under £10 million", {}).refuse
+
+
+def test_a_code_nobody_asked_for_becomes_a_removable_widening():
+    g = guard("cafes in OX1 and OX2", {"sector": ["cafes"], "sic_codes": ["56102", "56101"], "postcode_prefixes": ["OX1", "OX2"]})
+    assert g.filters["widened_from"] == [{"term": "Restaurants (SIC 56101)", "sic_codes": ["56101"]}]
+    assert any("Also including" in c for c in g.changes)
+
+
+def test_asked_trades_are_not_a_widening():
+    g = guard("cafes and restaurants in Leeds", {"sic_codes": ["56102", "56101"]})
+    assert "widened_from" not in g.filters
+
+
+def test_widened_from_survives_normalising_and_shows_as_a_chip():
+    from app.services import business_records, lead_filters
+
+    n = business_records.normalize_filters({"sic_codes": ["56102"], "widened_from": [{"term": "Restaurants (SIC 56101)", "sic_codes": ["56101"]}]})
+    assert n["widened_from"][0]["sic_codes"] == ["56101"]
+    assert any("Also including" in c for c in lead_filters.describe(n))
+
+
+def test_d_and_b_and_b_lab_are_listed_as_not_connected():
+    from app.services import connector_catalog as CC
+
+    ids = {c["id"]: c for c in CC.NOT_CONNECTED}
+    assert set(ids) == {"b_lab", "dun_bradstreet"}
+    e = CC._entry("dun_bradstreet", "x", "data", "not_connected", "d")
+    assert e["statusLabel"] == "Not connected"
+    assert "Dun & Bradstreet" in guard("turnover over £5m", {}).refuse

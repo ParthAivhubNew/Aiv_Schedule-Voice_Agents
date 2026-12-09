@@ -787,7 +787,9 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     if body.area:
         await db.commit()  # keeps the postcode points just looked up, so the next search is instant
         chips.append("Inside the area drawn on the map")
-    cards = [lead_filters.card(r) for r in out["rows"]]
+    from app.services import town_fill
+
+    cards = await town_fill.fill(db, [lead_filters.card(r) for r in out["rows"]])
     mine = await business_records.saved_ids(db, [c["id"] for c in cards])
     shown = await RV.mask(db, cards)  # the page cache below keeps the unmasked cards: it is shared, each organisation is masked on the way out
     shown = _fit_in_order(await _overlay_held(db, await ICP.attach_to_cards(db, shown, fit_ctx)), out.get("sort_used", body.sort))
@@ -801,6 +803,12 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
               "broadened_note": relaxed_note or (lead_filters.broadened_note(out["filters"]) if broadened else ""), "relaxed": relaxed, "query_filters": applied,
               "slow_note": out.get("slow_note", ""), "total_pending": bool(out.get("total_pending"))}  # a broad search shown in register order: the page is there, with this warning
     shown_f = out["filters"]
+    if not out["total"] and not cards:
+        from app.services import contact_gap
+
+        gap = await contact_gap.contact_gap(db, shown_f)
+        if gap and gap["text"]:
+            answer["contact_gap"] = gap
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
         from app.services import accounts_employees
 

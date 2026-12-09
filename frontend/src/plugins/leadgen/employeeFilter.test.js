@@ -19,3 +19,21 @@ describe("employee numbers (AI-6)", () => {
     expect(summaryChips("size", form).map((c) => c.text)).toContain("Employees 11 to 50 (filed accounts)");
   });
 });
+
+describe("phone AND email chip (AI-7)", () => {
+  it("shows one chip when both are asked for, and clearing it clears both", () => {
+    const chips = summaryChips("contact", { ...EMPTY_FORM, hasPhone: true, hasEmail: true });
+    expect(chips.map((c) => c.text)).toEqual(["Has phone AND email"]);
+    expect(chips[0].patch()).toEqual({ hasPhone: false, hasEmail: false });
+  });
+});
+
+describe("head offices and holding companies (AI-8)", () => {
+  it("includeHolding is sent as include_holding and shows its own chip", () => {
+    expect(formToFilters(EMPTY_FORM).include_holding).toBeUndefined();
+    const on = { ...EMPTY_FORM, includeHolding: true };
+    expect(formToFilters(on).include_holding).toBe(true);
+    expect(summaryChips("company", on).map((c) => c.text)).toContain("Including head offices, holding & dormant");
+    expect(filtersToForm({ include_holding: true }).includeHolding).toBe(true);
+  });
+});

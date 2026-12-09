@@ -24,6 +24,30 @@ _ONLY_CODES = re.compile(r"^[0-9 ,]+$")
 _cache: Dict[str, Any] = {"at": 0.0, "terms": []}
 
 
+def modernise(terms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """F-4: only SIC 2007 codes are offered. An old four-digit SIC 2003 code is folded into its 2007 code(s) (counts added), or left out when it has no mapping."""
+    from app.services import sic2003
+
+    out: Dict[str, Dict[str, Any]] = {}
+    rest: List[Dict[str, Any]] = []
+    old: List[Dict[str, Any]] = []
+    for t in terms:
+        if t.get("k") != "sic":
+            rest.append(t)
+        elif sic2003.is_old(t.get("code", "")):
+            old.append(t)
+        else:
+            out[t["code"]] = dict(t)
+    for t in old:
+        for code in sic2003.modern(t["code"]):
+            e = out.setdefault(code, {"k": "sic", "code": code, "label": "", "n": 0})
+            e["n"] = int(e.get("n") or 0) + int(t.get("n") or 0)
+            e["label"] = e.get("label") or t.get("label", "")
+    merged = list(out.values()) + rest
+    merged.sort(key=lambda t: (-int(t.get("n") or 0), t.get("label", "")))
+    return merged
+
+
 def build_terms(rows: List[Tuple[Any, Any]]) -> List[Dict[str, Any]]:
     """(industry value, how many companies) pairs -> the terms to offer, biggest first."""
     sic: Dict[str, Dict[str, Any]] = {}
@@ -61,8 +85,7 @@ def build_terms(rows: List[Tuple[Any, Any]]) -> List[Dict[str, Any]]:
     terms: List[Dict[str, Any]] = [{"k": "sic", "code": c, "label": e["label"], "n": e["n"], **({"hidden": True} if c in _HIDDEN_SIC else {})}
                                    for c, e in sic.items()]
     terms += [{"k": "type", "label": e["label"], "n": e["n"]} for e in types.values()]
-    terms.sort(key=lambda t: (-t["n"], t.get("label", "")))
-    return terms
+    return modernise(terms)
 
 
 async def refresh(db) -> int:
@@ -97,7 +120,7 @@ async def load(db) -> List[Dict[str, Any]]:
         row = (await db.execute(select(AppSetting).where(AppSetting.id == _KEY))).scalars().first()
     except Exception:
         return []
-    terms = list((row.data or {}).get("terms") or []) if row else []
+    terms = modernise(list((row.data or {}).get("terms") or [])) if row else []
     if terms:
         _cache.update(at=time.monotonic(), terms=terms)
     return terms

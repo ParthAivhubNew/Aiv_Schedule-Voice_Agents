@@ -2341,6 +2341,7 @@ class BusinessRecord(Base):
     postcode = Column(String, nullable=True)
     incorporated_on = Column(Date, nullable=True)
     size_band = Column(String, nullable=True)
+    trading_postcode = Column(String, nullable=True)  # where the company trades from, when a licensed source gives it; postcode search matches it as well as the registered office
     employees = Column(Integer, nullable=True, index=True)  # average employees in the filed accounts (iXBRL AverageNumberEmployeesDuringPeriod); null = no figure
     employees_on = Column(Date, nullable=True)  # the accounts date that figure is for
     employees_source = Column(String, nullable=True)  # "filed" (Companies House accounts) or "estimate" (a licensed estimate, labelled as such)

@@ -378,7 +378,7 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
               <div style={{ display: "grid", gap: 8 }}>
                 {signals.length ? signals.map((s) => {
                   const t = TONE[SIGNAL_TONES[s.tone]] || TONE.blue;
-                  return <div key={s.key} style={{ background: t.bg, color: t.ink, borderRadius: 8, padding: "8px 11px", fontSize: 13, lineHeight: 1.45 }}><strong>{s.label}.</strong> {s.detail}</div>;
+                  return <div key={s.key} style={{ background: t.bg, color: t.ink, borderRadius: 8, padding: "8px 11px", fontSize: 13, lineHeight: 1.45 }}><strong>{s.label}.</strong> {s.detail}{s.href ? <> <a href={s.href} target="_blank" rel="noopener noreferrer" style={{ color: "inherit", textDecoration: "underline" }}>{s.href_label || "Check it"}</a></> : null}</div>;
                 }) : <div style={small}>Nothing stands out on the register right now.</div>}
               </div>
             </Collapsible>

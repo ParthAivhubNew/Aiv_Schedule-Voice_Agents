@@ -141,6 +141,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const fillTried = useRef("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [contactGap, setContactGap] = useState(null); // an empty result for a phone/email search: what is held, what could be looked up
   const [noFigure, setNoFigure] = useState(0); // companies a staff-number search left out for having no employee figure
   const [accessNotice, setAccessNotice] = useState(""); // set by the server when this account's areas narrowed or refused the search
   // Phones: which pane shows. Search holds the Filters drop-down; Results holds the companies.
@@ -357,6 +358,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   useEffect(() => {
     if (!incoming || incoming.id === seenIncoming.current) return;
     seenIncoming.current = incoming.id;
+    if (incoming.meta?.reset) { resetSearch(); return; } // a new assistant chat starts the Find Leads page clean too
     const f = filtersToForm(incoming.filters || {});
     // "Give me 20": the table shows exactly those 20, best first, instead of a page of 25.
     const asked = Number(incoming.meta?.asked) || 0;
@@ -417,6 +419,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       setSelKey(JSON.stringify([query.filters, query.sort, query.drop_terms]));
       setAccessNotice(r.access_notice || "");
       setNoFigure(Number(r.no_employee_figure) || 0);
+      setContactGap(r.contact_gap || null);
       setRanked(r.ranked !== false);
       // The slower figures (real total, group counts, saved) arrive a moment after the page is already on screen. They belong to the
       // search, not the page: another page of the same search keeps the figures already shown and doesn't count them again
@@ -607,6 +610,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     if (myRun !== runId.current) return;
     setAccessNotice(r.access_notice || "");
     setNoFigure(0);
+    setContactGap(null);
     setSlowNote(r.slow_note || "");
     setPeople(r.people);
     setPeopleTotal(r.companies_total);
@@ -717,9 +721,24 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     if (tab === "people") searchPeople(null, next, 0); else search(null, next, 0, null, undefined, undefined, true);
   };
   const activeIn = (k) => GROUP_KEYS[k].filter((key) => isOn(form, key)).length;
-  const clearGroup = (k) => setForm((f) => ({ ...f, ...Object.fromEntries(GROUP_KEYS[k].map((key) => [key, EMPTY_FORM[key]])) }));
+  // Removing a chip or clearing a group re-runs the search by itself (300 ms after the last change), once a search has been run.
+  const rerunTimer = useRef(null);
+  const rerunSoon = (next) => {
+    if (!searched) return;
+    clearTimeout(rerunTimer.current);
+    rerunTimer.current = setTimeout(() => {
+      setExcluded([]);
+      if (tab === "people") searchPeople(null, next, 0); else search(null, next, 0, null, undefined, undefined, true);
+    }, 300);
+  };
+  useEffect(() => () => clearTimeout(rerunTimer.current), []);
+  const clearGroup = (k) => {
+    const next = { ...form, ...Object.fromEntries(GROUP_KEYS[k].map((key) => [key, EMPTY_FORM[key]])) };
+    setForm(next);
+    rerunSoon(next);
+  };
   // What a closed group shows under its name: its values as chips, each removing just that value.
-  const chipsFor = (k) => summaryChips(k, form, sicLabels).map((c) => ({ id: c.id, text: c.text, onRemove: () => setForm((f) => ({ ...f, ...c.patch(f) })) }));
+  const chipsFor = (k) => summaryChips(k, form, sicLabels).map((c) => ({ id: c.id, text: c.text, onRemove: () => { const next = { ...form, ...c.patch(form) }; setForm(next); rerunSoon(next); } }));
   companies.forEach((c) => cardsById.current.set(c.id, c));
   // The people ticked on this page, and the companies they work at (a company appears once however many of its people are ticked).
   const pickedPeople = people.filter((p) => peopleSel.ids.has(p.id));
@@ -872,6 +891,18 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
             {searched ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Stop this search" onClick={cancelSearch}><X size={13} /> Cancel</button> : null}
           </div>
           <TableSkeleton rows={12} cols={tab === "people" ? 6 : 7} label={tab === "people" ? "Finding the people at matching companies" : "Searching the company register"} />
+        </div>
+      ) : null}
+      {!busy && contactGap && !companies.length ? (
+        <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          {contactGap.text}
+          {contactGap.offer ? (
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => {
+              const off = new Set(contactGap.remove || []);
+              const next = { ...form, ...(off.has("has_email") ? { hasEmail: false } : {}), ...(off.has("has_phone") ? { hasPhone: false } : {}) };
+              setForm(next); setContactGap(null); search(null, next, 0, null, undefined, undefined, true);
+            }}>{contactGap.offer}</button>
+          ) : null}
         </div>
       ) : null}
       {!busy && noFigure > 0 && !form.includeNoEmployees ? (

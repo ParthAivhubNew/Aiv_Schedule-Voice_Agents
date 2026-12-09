@@ -75,7 +75,7 @@ def test_each_contact_filter_reads_its_own_column():
 async def test_the_report_cases_against_a_real_database(db):
     from app.models.models import BusinessRecord
 
-    def rec(i, name, pc="LS1 4AB", sic="|99999", status="Active"):
+    def rec(i, name, pc="LS1 4AB", sic="|82990", status="Active"):
         return BusinessRecord(id=f"br{i}", identity_hash=f"h{i}", name=name, status=status, postcode=pc, sic_codes=sic, sic_text="", industry="", region="Leeds", website="", email="", phone="")
 
     db.add_all([rec(1, "Stax Ltd"), rec(2, "Mr Taxi"), rec(3, "Leeds Tax Advisers"), rec(4, "Smith Accountancy Ltd", sic="|69201"),
@@ -200,7 +200,7 @@ async def test_main_activity_first_no_community_centres_and_honest_labels(db):
 
     db.add_all([rec(1, "Used Cars Ltd", "Sale of used cars", "|45112|69201|", "45112 - Sale of used cars | 69201 - Accounting", regno="01234567"),
                 rec(2, "Smith Accountants Ltd", "Accounting", "|69201|", "69201 - Accounting and auditing activities", regno="07654321"),
-                rec(3, "Wythenshawe Forum", "Community services - Healthcare", "|99999|", "dentist services"),
+                rec(3, "Wythenshawe Forum", "Community services - Healthcare", "|94990|", "dentist services"),
                 rec(4, "Reading Dental Practice", "Dentist", "|86230|", "86230 - Dental practice activities")])
     await db.commit()
     first = [r.name for r in (await BR.search_filtered(db, {"keyword": ["accountants"]}, limit=5, stats=False, sort="newest"))["rows"]]

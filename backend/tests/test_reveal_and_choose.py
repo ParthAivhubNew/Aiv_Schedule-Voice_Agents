@@ -40,14 +40,14 @@ async def test_registry_contacts_stay_hidden_until_this_organisation_opens_them(
     _, theirs = await make_user(db, "rv2", "Admin", org_id="org_other")
     async with _client(mine) as c, _client(theirs) as o:
         first = await _search(c)
-        assert first["website"] == "" and first["phone"] == "" and first["email"] == ""
-        assert first["held"] == {"website": True, "phone": True, "email": True} and first["closed"]["website"] is True
+        assert first["website"] == "" and first["phone"] and first["email"]  # a held phone and email show in the row (L-1); the website still opens with a click
+        assert first["held"] == {"website": True, "phone": True, "email": True} and first["closed"] == {"website": True}
         r = await c.post(f"/api/leads/companies/{biz.id}/reveal", json={"kind": "website"})
         assert r.status_code == 200 and r.json()["company"]["website"]
         again = await c.post(f"/api/leads/companies/{biz.id}/reveal", json={"kind": "website"})
         assert again.status_code == 200  # opening twice is the same as once
         seen = await _search(c)
-        assert seen["website"] and seen["phone"] == ""  # website stays open, phone is still closed: each opens on its own
+        assert seen["website"] and seen["phone"]
         other = await _search(o)
         assert other["website"] == ""  # another organisation has not opened it
         bad = await c.post(f"/api/leads/companies/{biz.id}/reveal", json={"kind": "linkedin"})

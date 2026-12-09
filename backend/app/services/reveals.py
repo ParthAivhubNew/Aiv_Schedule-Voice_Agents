@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.models import ContactReveal, LeadAccount
 
 KINDS = ("website", "phone", "email")
+MASKED = ("website",)  # a held phone or email shows in the row (with its TPS/ask-first note); only the website is opened with a click
 
 
 async def opened(db: AsyncSession, ids: Iterable[str]) -> Set[Tuple[str, str]]:
@@ -26,14 +27,14 @@ async def opened(db: AsyncSession, ids: Iterable[str]) -> Set[Tuple[str, str]]:
 
 
 def mask_card(card: Dict[str, Any], seen: Set[Tuple[str, str]]) -> Dict[str, Any]:
-    """A copy of a company card with each registry-held contact hidden until opened. `held` says which ones exist, so the screen can offer to open them."""
+    """A copy of a company card with the registry-held website hidden until opened (a phone or email is shown). `held` says which exist, so the screen can offer to open them."""
     out = dict(card)
     held: Dict[str, bool] = {}
     closed: Dict[str, bool] = {}
     for kind in KINDS:
         if out.get(kind):
             held[kind] = True
-            if (out["id"], kind) not in seen:
+            if kind in MASKED and (out["id"], kind) not in seen:
                 out[kind] = ""
                 closed[kind] = True
     out["held"] = held

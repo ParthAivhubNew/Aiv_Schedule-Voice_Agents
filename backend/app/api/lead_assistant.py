@@ -396,6 +396,7 @@ class _Turn:
         self.actor: Dict[str, Any] = {}
         self.said = ""  # a refusal or question written by code: it is the whole reply
         self.changes: List[str] = []
+        self.choices: List[Dict[str, Any]] = []  # buttons for a question written by code
         self.access_notice = ""  # set when the place asked for is outside the person's own areas (services/data_access.py)
 
 
@@ -418,6 +419,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     if checked.refuse or checked.clarify:
         said = checked.refuse or (checked.clarify or {}).get("question", "")
         t.said = said
+        t.choices = [make_choice(f"ask{i}", o, prompt=(f"{t.body.message}, {o}" if checked.clarify.get("append") else o)) for i, o in enumerate((checked.clarify or {}).get("options") or [])]
         t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {said}")
         t.steps.append({"label": "Checked the search", "detail": said, "ms": _ms(t0)})
         return
@@ -453,6 +455,13 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         t.steps.append({"label": "Tried the company register", "detail": res["needs"], "ms": _ms(t0)})
         return
     shown_f = res["filters"]
+    if not res.get("total"):
+        from app.services import contact_gap
+
+        gap = await contact_gap.contact_gap(db, shown_f)
+        if gap and gap["text"]:
+            t.notes.append(f"Nobody matched the contact details asked for. State exactly this, and nothing is spent: {gap['text']} "
+                           f"Offer to show the ones that do have a contact, or to look the rest up (it costs credits and needs their confirmation).")
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
         from app.services import accounts_employees
 
@@ -790,7 +799,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         "found": ({"total": found["total"], "capped": found.get("capped", False), "filters": found["filters"], "top": found["top"], "asked": found.get("asked", 0),
                    "broadened": bool(found.get("broadened")), "summary": found.get("summary", "")} if found else None),
         **({"access_notice": turn.access_notice} if turn.access_notice else {}),
-        "view": found_view(found), "choices": found_choices(found, thin=thin, web=body.web_search), "filters": turn.filters or {},
+        "view": found_view(found), "choices": turn.choices or found_choices(found, thin=thin, web=body.web_search), "filters": turn.filters or {},
         "state": {"last_total": found["total"] if found else last.get("last_total"),
                   # a sized search lists nobody, so "the second one" still means the companies listed before it
                   "last_names": [c["name"] for c in found["top"]] if found and not found.get("sized") else last.get("last_names", [])}}}

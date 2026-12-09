@@ -96,6 +96,16 @@ COMING_SOON: List[Dict[str, Any]] = [
     {"id": "airtable", "name": "Airtable", "group": "yours", "logo": "airtable", "pricing": "airtable", "desc": "Read company lists from an Airtable base.", "provides": ["yours"]},
 ]
 
+# Outside data we plan to plug in. Nothing calls them and nothing is charged until a key or file is added by an admin; each says "Not connected" until then.
+NOT_CONNECTED: List[Dict[str, Any]] = [
+    {"id": "b_lab", "name": "B Corp (B Lab)", "group": "data", "logo": "b_lab",
+     "desc": "B Lab's list of certified B Corps, by API or file. Until it is connected, B Corp searches rest on what companies say on their own websites.",
+     "provides": ["company"]},
+    {"id": "dun_bradstreet", "name": "Dun & Bradstreet", "group": "data", "logo": "dun_bradstreet",
+     "desc": "Company size, employees, turnover and D-U-N-S number, matched on company number. Until it is connected, searches that need an estimate say so.",
+     "provides": ["company", "credit"]},
+]
+
 # The provider keys a company can see. word: what connections.platform_provided() calls it; provider: its app/providers id, when it has
 # one; rule: the company-rules source that can switch it off.
 KEYS: List[Dict[str, Any]] = [
@@ -507,6 +517,9 @@ async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
     for c in COMING_SOON:
         items.append(_entry(c["id"], c["name"], c["group"], "coming_soon", c["desc"], statusText="Not built yet. Ask for it and we'll let you know.",
                             provides=list(c["provides"]), logo=c["logo"], pricing=c.get("pricing") or ""))
+    for c in NOT_CONNECTED:
+        items.append(_entry(c["id"], c["name"], c["group"], "not_connected", c["desc"], statusText="Not connected. Nothing is called and nothing is charged.",
+                            provides=list(c["provides"]), logo=c["logo"], askable=False))
     return {"connectors": items, "groups": [{"id": g, "label": l} for g, l in GROUPS], "kinds": [{"id": k, "label": l} for k, l in KINDS],
             "countsAt": stats.get("at"), "staff": staff}
 

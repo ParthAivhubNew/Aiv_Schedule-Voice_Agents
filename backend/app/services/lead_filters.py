@@ -48,6 +48,7 @@ _SCHEMA = {
         "employees_min": {"type": "integer", "description": "Fewest employees, from the filed accounts: '20 employees and over' -> 20, 'more than 10 employees' -> 11. Never a size band."},
         "employees_max": {"type": "integer", "description": "Most employees: 'under 50 staff' -> 49, 'up to 10 employees' -> 10."},
         "include_no_employees": {"type": "boolean", "description": "True only if the person asks to include companies with no employee figure."},
+        "include_holding": {"type": "boolean", "description": "True only if the person asks to include head offices, holding companies, dormant companies or residents' management companies (all left out by default)."},
         "name_contains": {"type": "string"},
         "not_keyword": {"type": "array", "items": {"type": "string"},
                         "description": "Words to LEAVE OUT: companies whose name or trade has any of them ('exclude churches and "
@@ -180,10 +181,13 @@ def card(biz) -> Dict[str, Any]:
     region = biz.region or ""
     if region.isupper() and len(region) > 3:
         region = region.title()
+    trading = (biz.raw_data or {}).get("trading_address")
+    trading = trading if isinstance(trading, dict) and (trading.get("postcode") or trading.get("address")) else {}  # a trading address we hold (licensed data), used in place of the registered office
     return {
         "id": biz.id, "name": biz.name, "registration_number": biz.registration_number or "",
         "status": biz.status or "", "industry": sic_first, "sic_text": biz.sic_text or "",
-        "region": region, "postcode": biz.postcode or "", "address": biz.address or "",
+        "region": region, "postcode": trading.get("postcode") or biz.trading_postcode or biz.postcode or "", "address": trading.get("address") or biz.address or "",
+        "address_kind": "Trading address" if (trading or biz.trading_postcode) else ("Registered office" if (biz.registration_number or "").strip() else ""),
         "company_category": biz.company_category or "", "incorporation_date": biz.incorporation_date or "",
         "size_band": biz.size_band or "", "website": _own_site(biz), "phone": biz.phone or "",
         "email": biz.email or "", "tier": tier, "source_count": len(biz.sources or []),
@@ -221,6 +225,11 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         from app.services import search_synonyms
 
         chips.append(search_synonyms.sic_label(filters["sic_codes"]))
+    if filters.get("site"):
+        names = {"bcorp": "says it is a B Corp", "mtd": "mentions Making Tax Digital", "hiring": "is hiring", "software": "names accounting software"}
+        chips.append("Own website: " + ", ".join(names.get(k, k) for k in filters["site"]))
+    if filters.get("widened_from"):
+        chips.append("Also including: " + ", ".join(w.get("term", "") for w in filters["widened_from"]))
     if filters.get("industry_types"):
         chips.append("Industry type: " + ", ".join(filters["industry_types"]))
     if filters.get("towns"):
@@ -253,15 +262,20 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips.append(f"Age: {filters['min_age_years']:g}+ years")
     if filters.get("max_age_years") is not None:
         chips.append(f"Age: under {filters['max_age_years']:g} years")
+    if not business_records.wants_holding(filters):
+        chips.append("Excluding head offices, holding & dormant")
     lo_e, hi_e = filters.get("employees_min"), filters.get("employees_max")
     if lo_e is not None or hi_e is not None:
         span = f"{lo_e:,} to {hi_e:,}" if lo_e is not None and hi_e is not None else (f"≥ {lo_e:,}" if lo_e is not None else f"≤ {hi_e:,}")
         chips.append(f"Employees {span} (filed accounts)" + (", and companies with no figure" if filters.get("include_no_employees") else ""))
     if filters.get("name_contains"):
         chips.append("Name has: " + filters["name_contains"])
+    both = bool(filters.get("has_email") and filters.get("has_phone"))
     for key, label in (("has_website", "Has website"), ("has_email", "Has email"), ("has_phone", "Has phone"), ("has_email_or_phone", "Has email or phone")):
-        if filters.get(key):
+        if filters.get(key) and not (both and key in ("has_email", "has_phone")):
             chips.append(label)
+    if both:
+        chips.append("Has phone AND email")
     if filters.get("tps_status"):
         chips.append("Phone is on TPS or CTPS" if filters["tps_status"] == "listed" else "Phone is not on TPS or CTPS")
     elif filters.get("tps_checked"):

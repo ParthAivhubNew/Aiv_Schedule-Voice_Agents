@@ -76,6 +76,7 @@ export function summaryChips(group, form, sicLabels = {}) {
         ...flag("noCharities", "No charities")(form),
         ...fromList(form, "notCategory", "Not "),
         ...fromList(form, "excludeItems", "Not "),
+        ...flag("includeHolding", "Including head offices, holding & dormant")(form),
       ];
     case "sources":
       return [
@@ -86,7 +87,7 @@ export function summaryChips(group, form, sicLabels = {}) {
     case "status":
       return [...one(form, "minAge", `Trading ≥ ${form.minAge} yrs`), ...one(form, "maxAge", `Trading ≤ ${form.maxAge} yrs`), ...flag("includeClosed", "Incl. closed")(form)];
     case "contact":
-      return [...flag("hasWebsite", "Has website")(form), ...flag("hasPhone", "Has phone")(form), ...flag("hasEmail", "Has email")(form),
+      return [...flag("hasWebsite", "Has website")(form), ...(form.hasPhone && form.hasEmail ? [{ id: "hasPhone", text: "Has phone AND email", patch: () => ({ hasPhone: false, hasEmail: false }) }] : [...flag("hasPhone", "Has phone")(form), ...flag("hasEmail", "Has email")(form)]),
         ...(form.tpsChecked || form.tpsStatus ? [{ id: "tpsChecked", text: TPS_NAMES[form.tpsStatus] || "TPS checked", patch: () => ({ tpsChecked: false, tpsStatus: "" }) }] : [])];
     case "lists":
       return form.saved ? [{ id: "saved", text: LISTS_NAMES[form.saved] || form.saved, patch: () => ({ saved: "" }) }] : [];

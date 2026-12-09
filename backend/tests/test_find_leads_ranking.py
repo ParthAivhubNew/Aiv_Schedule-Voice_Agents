@@ -244,7 +244,7 @@ async def test_find_website_tries_the_web_then_the_deeper_search_and_charges_onl
         r = await c.post(f"/api/leads/companies/{ids['Deep Cafe Ltd']}/find-website")
         deep = r.json()
         assert deep["found"] and deep["source"] == "deep" and deep["company"]["website"] == "https://deepcafe.co.uk"
-        assert deep["company"]["phone"] == "" and deep["company"]["held"]["phone"] is True  # the website button opens the website only; the phone it turned up on the way stays closed
+        assert deep["company"]["phone"] == "0113 222 333" and deep["company"]["held"]["phone"] is True  # a held phone shows in the row (L-1)
 
         with org_scope("org_acme"):
             before = await K.wallet_balance(db, "leadgen")

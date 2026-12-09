@@ -599,10 +599,11 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
   };
   const showMemory = () => say([memory.length ? "Here is what I remember. Use the Earlier chats clock, then Remembered, to remove any." : "I haven't been asked to remember anything yet. Use /remember followed by what to remember."]);
   const stop = () => { run.current += 1; sh.aborter?.abort(); setBusy(false); setLive({ status: "", steps: [] }); };
-  const fresh = () => { run.current += 1; sh.aborter?.abort(); setBusy(false); setSuggest([]); setMessages([]); setInput(""); setActs({}); filters.current = {}; turn.current = {}; listed.current = null; chatId.current = `a_${Date.now()}`; setPreset(""); setView("chat"); };
+  const fresh = () => { const keep = Object.keys(filters.current || {}).length > 0 && window.confirm("Keep the current filters for the new chat?"); run.current += 1; sh.aborter?.abort(); setBusy(false); setSuggest([]); setMessages([]); setInput(""); setActs({}); if (!keep) filters.current = {}; turn.current = {}; listed.current = null; chatId.current = `a_${Date.now()}`; setPreset(""); setView("chat"); if (!keep) onSearch?.({}, { reset: true }); };
   const showHistory = () => {
     setView("history");
-    api.chatHistory(HISTORY_KEY).then((r) => setHistory(r?.chats || [])).catch(() => setHistory([]));
+    setHistoryReady(false);
+    api.chatHistory(HISTORY_KEY).then((r) => setHistory(r?.chats || [])).catch(() => setHistory([])).finally(() => setHistoryReady(true));
   };
   const openChat = (h) => {
     const back = restoreChat(h);
@@ -612,8 +613,11 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
     chatId.current = h.id; filters.current = back.filters; turn.current = back.state; listed.current = back.listed;
     setMessages(back.messages);
     setView("chat");
-    const shown = back.listed?.filters;
-    if (shown && Object.keys(shown).length) onSearch?.(shown, { asked: back.listed.asked || 0, total: back.listed.total });
+    const shown = back.listed?.filters && Object.keys(back.listed.filters).length ? back.listed.filters : Object.keys(back.filters || {}).length ? back.filters : null;
+    if (shown) {
+      onSearch?.(shown, { asked: back.listed?.asked || 0, total: back.listed?.total });
+      say(["The filters and list are back, searched again just now: results may have changed since this chat. Updated today."]);
+    }
   };
   const forget = (id) => { setHistory((h) => h.filter((x) => x.id !== id)); api.deleteChatHistory(HISTORY_KEY, id).catch(() => {}); };
 
@@ -828,7 +832,10 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
                 <span style={muted}>{h.at ? new Date(h.at).toLocaleDateString([], { day: "numeric", month: "short" }) : ""}</span>
                 <button type="button" className="as-icon" title="Delete this chat" aria-label={`Delete ${h.title}`} onClick={() => forget(h.id)}><Trash2 size={14} /></button>
               </div>
-            )) : <div style={muted}>{historyReady ? "No earlier chats yet." : "Loading earlier chats…"}</div>
+            )) : historyReady ? <div style={muted}>No earlier chats yet.</div> : (
+              <div role="status" aria-label="Loading earlier chats" aria-busy="true" style={{ display: "grid", gap: 8 }}>
+                {[0, 1, 2, 3].map((i) => <div key={i} className="ui-skeleton" style={{ height: 26, borderRadius: 6, background: "var(--c-border-light, #eee)", opacity: 0.7 }} />)}
+              </div>)
           ) : null}
           {view === "history" ? (
             <div>

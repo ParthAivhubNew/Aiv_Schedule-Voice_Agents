@@ -17,7 +17,7 @@ import { IcpPrompt } from "../FitParts";
 import { sortOptions } from "../fitLogic";
 import { SelectAllNotice } from "../../../components/SelectAllNotice";
 import { notice } from "../../../utils/notice";
-import { EMPTY_FORM, FAVOURITES, appliedWords, asAccount, draftTitle, formToFilters } from "./findLogic";
+import { EMPTY_FORM, FAVOURITES, appliedWords, asAccount, draftTitle, formToFilters, splitList } from "./findLogic";
 import { NO_MAP_FILTER, mapFilterWords } from "../mapPins";
 import { offerIfNew } from "../listOffer";
 import { muted, text } from "./findParts";
@@ -93,6 +93,36 @@ export function ResultsCard({
       </div>
       {broadenedNote && !busy ? (
         <div role="status" style={{ ...muted, fontSize: 12.5, padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>{broadenedNote}.</div>
+      ) : null}
+      {searched && tab !== "people" && !form.includeHolding && !(form.sizes || []).includes("dormant") ? (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>
+          <span className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
+            Excluding head offices, holding &amp; dormant
+            <button type="button" aria-label="Include head offices, holding and dormant companies" title="Bring them back" disabled={busy}
+              onClick={() => { const next = { ...form, includeHolding: true }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }}
+              style={{ all: "unset", cursor: "pointer", display: "inline-flex", color: C.slate }}><X size={12} /></button>
+          </span>
+        </div>
+      ) : null}
+      {(form.keep?.widened_from || []).length ? (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>
+          {form.keep.widened_from.map((w) => (
+            <span key={w.term} className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
+              also including {w.term}
+              <button type="button" aria-label={`Stop including ${w.term}`} disabled={busy}
+                onClick={() => {
+                  const gone = new Set(w.sic_codes || []);
+                  const left = form.keep.widened_from.filter((x) => x !== w);
+                  const keep = { ...form.keep, widened_from: left };
+                  if (!left.length) delete keep.widened_from;
+                  const next = { ...form, sic: splitList(form.sic).filter((c) => !gone.has(c)).join(", "), keep };
+                  setForm(next);
+                  search(null, next, 0, null, undefined, undefined, true);
+                }}
+                style={{ all: "unset", cursor: "pointer", display: "inline-flex", color: C.slate }}><X size={12} /></button>
+            </span>
+          ))}
+        </div>
       ) : null}
       {understood.length ? (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>
@@ -270,7 +300,7 @@ export function ResultsCard({
           ) : null}
           <SelectAllNotice sel={sel} pageIds={rows.map((c) => c.id)} total={inArea || mapNarrowed ? rows.length : total} capped={!inArea && !mapNarrowed && capped} reach={selectReach} busy={selecting} onSelectAll={selectAllMatching} quiet />
           {rows.length ? (
-            <CompaniesTable rowStates={rowStates} newOn={newOn} onGetContacts={getContacts} busy={busy} rows={rows} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
+            <CompaniesTable contactOn={{ has_phone: form.hasPhone, has_email: form.hasEmail }} onToggleContact={(key) => { const next = { ...form, [key]: !form[key] }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }} rowStates={rowStates} newOn={newOn} onGetContacts={getContacts} busy={busy} rows={rows} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
               showFit={icpSet} fitSorted={sort === "fit"} onSortFit={area ? undefined : () => changeSort("fit")}
               onPick={sel.toggle}
               onPickAll={() => sel.togglePage(rows.map((c) => c.id))}

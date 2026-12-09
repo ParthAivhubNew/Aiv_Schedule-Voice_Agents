@@ -129,7 +129,7 @@ def _certification(message: str, out: Guarded) -> None:
     """B Corp and the like are not held, and a near-miss of one is asked about rather than guessed (AI-5)."""
     words = re.findall(r"[a-z0-9]+", str(message or "").lower())
     for cand in words + [x + y for x, y in zip(words, words[1:])]:  # "bcorp", "b-corp" and "b corp" all squash to one word
-        if cand in CERTIFICATIONS:
+        if cand in CERTIFICATIONS and cand != "bcorp":
             out.refuse = (f"We do not hold {CERTIFICATIONS[cand]} certification for companies, so I cannot filter by it and have not run a search. "
                           f"I can search by trade, place, size or contacts instead.")
             return
@@ -138,9 +138,21 @@ def _certification(message: str, out: Guarded) -> None:
             continue
         near = difflib.get_close_matches(tok, list(CERTIFICATIONS), n=1, cutoff=0.8)
         if near and not search_synonyms._group_of(tok):
-            out.clarify = {"question": f"Did you mean {CERTIFICATIONS[near[0]]}? We do not hold certification data, so I would not be able to filter by it.",
+            held = " I can search what companies say on their own websites." if near[0] == "bcorp" else " We do not hold certification data, so I would not be able to filter by it."
+            out.clarify = {"question": f"Did you mean {CERTIFICATIONS[near[0]]}?{held}",
                            "options": [CERTIFICATIONS[near[0]], "No, something else"]}
             return
+
+
+_BCORP_WORDS = re.compile(r"\bb[\s-]?corp(?:oration)?s?\b", re.I)
+
+
+def _bcorp(message: str, filters: Dict[str, Any], out: Guarded) -> None:
+    """T-1: "B Corp" is searched on the company's own claim, read from its website. We hold nothing from B Lab, and say so."""
+    if not _BCORP_WORDS.search(str(message or "")):
+        return
+    filters["site"] = list(dict.fromkeys(list(filters.get("site") or []) + ["bcorp"]))
+    out.changes.append("Based on what companies say on their own websites, not yet checked against B Lab's list. Only companies whose site we have read can show")
 
 
 def _staff_numbers(message: str, filters: Dict[str, Any], out: Guarded) -> None:
@@ -175,6 +187,33 @@ def _staff_numbers(message: str, filters: Dict[str, Any], out: Guarded) -> None:
         filters["employees_max"] = hi
     if not _BAND_WORDS.search(low):
         filters.pop("size_bands", None)  # the model's Medium/large guess for a head count; a band the person named is kept
+
+
+_TURNOVER = re.compile(r"\b(?:turnover|revenue|sales)\b", re.I)
+_MONEY = re.compile(r"(?:under|below|less than|up to|upto|max(?:imum)?|over|above|more than|at least|between)?\s*£\s*(\d[\d,]*(?:\.\d+)?)\s*(million|thousand|billion|bn|m|k)?\b", re.I)
+_ANYWHERE = re.compile(r"\b(?:anywhere|nationwide|whole uk|all of the uk|across the uk|my territory)\b", re.I)
+
+
+def _turnover(message: str, filters: Dict[str, Any], current: Dict[str, Any], out: Guarded) -> None:
+    """AI-9: we hold no turnover figure. "Under 1 million" is answered with micro-entity accounts (limit 1m), said so, and never with Small (up to 15m)."""
+    text = str(message or "")
+    if not _TURNOVER.search(text):
+        return
+    m = _MONEY.search(text.replace(",", ""))
+    if not m:
+        return
+    amount = float(m.group(1)) * {"m": 1e6, "million": 1e6, "k": 1e3, "thousand": 1e3, "bn": 1e9, "billion": 1e9}.get((m.group(2) or "").lower(), 1)
+    upper = bool(re.search(r"under|below|less than|up to|upto|max", m.group(0), re.I))
+    if not upper or amount > 1_000_000:
+        out.refuse = ("We do not hold turnover figures for companies, and Dun & Bradstreet is not connected yet, so I cannot filter by revenue and have not run a search. "
+                      "The only turnover limit I can use is micro-entity accounts (turnover under £1 million). I can also search by trade, place or contacts.")
+        return
+    filters["size_bands"] = ["micro"]
+    out.changes.append("Using micro-entity accounts (turnover under £1m) from filed accounts; Dun & Bradstreet is not connected, so there is no turnover estimate")
+    placed = any(filters.get(k) for k in ("towns", "postcode_prefixes", "local_authorities")) or _ANYWHERE.search(text)
+    if not placed and not any((current or {}).get(k) for k in ("towns", "postcode_prefixes", "local_authorities")):
+        out.clarify = {"question": "Where? Turnover is not held, so I can use micro-entity accounts (turnover under £1m). Which area should I search?",
+                       "options": ["My territory", "Anywhere in the UK"], "append": True}
 
 
 def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
@@ -226,6 +265,34 @@ def _trades_to_sic(filters: Dict[str, Any], out: Guarded, message: str = "") -> 
             filters["sector"] = rest
         else:
             filters.pop("sector", None)
+
+
+def _typed_codes(message: str) -> set:
+    low = re.sub(r"[^a-z0-9 ]", " ", str(message or "").lower()).split()
+    codes: set = set()
+    for cand in low + [" ".join(p) for p in zip(low, low[1:])]:
+        codes |= set(search_synonyms.expand(cand)[1])
+    return codes
+
+
+def _widening(message: str, filters: Dict[str, Any], out: Guarded) -> None:
+    """AI-10: a trade code the person did not ask for ("restaurants" on a "cafes" search) stays in the search only as a visible, removable
+    "also including" chip: filters["widened_from"] lists what was added, with its codes, so removing the chip can take exactly those out."""
+    codes = [str(c) for c in filters.get("sic_codes") or []]
+    if not codes or not str(message or "").strip():
+        return
+    typed = _typed_codes(message) | {c for c in codes if re.search(rf"\b{re.escape(c)}\b", str(message))}
+    if not typed:
+        return
+    extra = [c for c in codes if c not in typed]
+    if not extra:
+        return
+    wide = []
+    for c in extra:
+        label = search_synonyms.sic_label([c])
+        wide.append({"term": label, "sic_codes": [c]})
+    filters["widened_from"] = wide
+    out.changes.append("Also including " + ", ".join(w["term"] for w in wide) + " (shown as a chip you can remove)")
 
 
 def county_label(prefixes: List[str]) -> str:
@@ -289,12 +356,17 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     _certification(message, out)
     if out.refuse or out.clarify:
         return out
+    _bcorp(message, f, out)
     _staff_numbers(message, f, out)
     if out.refuse:
+        return out
+    _turnover(message, f, current or {}, out)
+    if out.refuse or out.clarify:
         return out
     _drop_unasked_exclusions(message, f, current or {}, out)
     _contact_logic(message, f, out)
     _trades_to_sic(f, out, message)
+    _widening(message, f, out)
     _county(_county_spelling(message, out), f, out)
     if out.clarify:
         return out
