@@ -452,6 +452,14 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         t.notes.append(f"The search needs more detail: {res['needs']}")
         t.steps.append({"label": "Tried the company register", "detail": res["needs"], "ms": _ms(t0)})
         return
+    shown_f = res["filters"]
+    if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
+        from app.services import accounts_employees
+
+        missing = await accounts_employees.no_figure_count(db, shown_f)
+        if missing:
+            t.notes.append(f"{missing:,} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
+                           f"Tell the person that and ask: include them?")
     before = (t.found or {}).get("filters") or {}
     trade = lambda f: f.get("keyword") or f.get("sector") or f.get("sic_codes")
     if trade(before) and not trade(res["filters"]):

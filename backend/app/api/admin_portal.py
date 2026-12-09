@@ -1432,13 +1432,19 @@ async def registry_feeds_run(body: Dict[str, Any], request: Request):
                 await RF.check_fca(limit=min(max(int(body.get("limit") or 200), 1), 2000))
             elif job == "onspd":
                 await RF.load_onspd(str(body.get("url") or ""), prefix=str(body.get("prefix") or "BN"))
+            elif job == "accounts":
+                from app.services import accounts_employees
+
+                await accounts_employees.load_from_url(str(body.get("url") or ""))
         except Exception as err:
             await RF.patch_state(job, status="error", error=str(err)[:200])
 
-    if job not in ("gazette", "fca", "onspd"):
+    if job not in ("gazette", "fca", "onspd", "accounts"):
         raise HTTPException(status_code=400, detail="Unknown job.")
     if job == "onspd" and not str(body.get("url") or "").startswith("http"):
         raise HTTPException(status_code=400, detail="Paste the download link of the ONS Postcode Directory zip.")
+    if job == "accounts" and not str(body.get("url") or "").startswith("http"):
+        raise HTTPException(status_code=400, detail="Paste the download link of a Companies House accounts zip (Free Accounts Data Product).")
     asyncio.create_task(_run())
     return {"ok": True, "started": job}
 

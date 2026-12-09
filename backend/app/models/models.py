@@ -2341,6 +2341,9 @@ class BusinessRecord(Base):
     postcode = Column(String, nullable=True)
     incorporated_on = Column(Date, nullable=True)
     size_band = Column(String, nullable=True)
+    employees = Column(Integer, nullable=True, index=True)  # average employees in the filed accounts (iXBRL AverageNumberEmployeesDuringPeriod); null = no figure
+    employees_on = Column(Date, nullable=True)  # the accounts date that figure is for
+    employees_source = Column(String, nullable=True)  # "filed" (Companies House accounts) or "estimate" (a licensed estimate, labelled as such)
     # The register's own filing dates, copied out of its file so "due soon" can be filtered and sorted on (see fit_score.signals).
     accounts_due_on = Column(Date, nullable=True)
     last_accounts_on = Column(Date, nullable=True)

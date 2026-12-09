@@ -67,7 +67,7 @@ export function summaryChips(group, form, sicLabels = {}) {
     case "signals":
       return fromArray(form, "signals", Object.fromEntries(SIGNAL_OPTIONS.map(([k]) => [k, signalName(form, k)])));
     case "size":
-      return fromArray(form, "sizes", SIZE_NAMES);
+      return [...fromArray(form, "sizes", SIZE_NAMES), ...employeeChip(form)];
     case "company":
       return [
         ...fromList(form, "category"),
@@ -95,4 +95,12 @@ export function summaryChips(group, form, sicLabels = {}) {
     default:
       return [];
   }
+}
+
+function employeeChip(form) {
+  const lo = String(form.minEmployees || "").trim();
+  const hi = String(form.maxEmployees || "").trim();
+  if (!lo && !hi) return [];
+  const span = lo && hi ? `${lo} to ${hi}` : lo ? `≥ ${lo}` : `≤ ${hi}`;
+  return [{ id: "minEmployees", text: `Employees ${span} (filed accounts)`, patch: () => ({ minEmployees: "", maxEmployees: "", includeNoEmployees: false }) }];
 }

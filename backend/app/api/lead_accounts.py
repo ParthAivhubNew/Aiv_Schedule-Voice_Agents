@@ -800,6 +800,11 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
               "timing_ms": out.get("timing_ms"), "broadened": broadened or bool(relaxed),
               "broadened_note": relaxed_note or (lead_filters.broadened_note(out["filters"]) if broadened else ""), "relaxed": relaxed, "query_filters": applied,
               "slow_note": out.get("slow_note", ""), "total_pending": bool(out.get("total_pending"))}  # a broad search shown in register order: the page is there, with this warning
+    shown_f = out["filters"]
+    if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
+        from app.services import accounts_employees
+
+        answer["no_employee_figure"] = await accounts_employees.no_figure_count(db, shown_f)
     from app.services import search_towns
 
     guess = search_towns.suggest((body.filters or {}).get("towns") or [])

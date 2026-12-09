@@ -141,6 +141,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const fillTried = useRef("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [noFigure, setNoFigure] = useState(0); // companies a staff-number search left out for having no employee figure
   const [accessNotice, setAccessNotice] = useState(""); // set by the server when this account's areas narrowed or refused the search
   // Phones: which pane shows. Search holds the Filters drop-down; Results holds the companies.
   const [pane, setPane] = useState("chat");
@@ -415,6 +416,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       lastQuery.current = query;
       setSelKey(JSON.stringify([query.filters, query.sort, query.drop_terms]));
       setAccessNotice(r.access_notice || "");
+      setNoFigure(Number(r.no_employee_figure) || 0);
       setRanked(r.ranked !== false);
       // The slower figures (real total, group counts, saved) arrive a moment after the page is already on screen. They belong to the
       // search, not the page: another page of the same search keeps the figures already shown and doesn't count them again
@@ -604,6 +606,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     }
     if (myRun !== runId.current) return;
     setAccessNotice(r.access_notice || "");
+    setNoFigure(0);
     setSlowNote(r.slow_note || "");
     setPeople(r.people);
     setPeopleTotal(r.companies_total);
@@ -869,6 +872,15 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
             {searched ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Stop this search" onClick={cancelSearch}><X size={13} /> Cancel</button> : null}
           </div>
           <TableSkeleton rows={12} cols={tab === "people" ? 6 : 7} label={tab === "people" ? "Finding the people at matching companies" : "Searching the company register"} />
+        </div>
+      ) : null}
+      {!busy && noFigure > 0 && !form.includeNoEmployees ? (
+        <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          {noFigure.toLocaleString()} {noFigure === 1 ? "company has" : "companies have"} no employee figure, so {noFigure === 1 ? "it is" : "they are"} left out. Include them?
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => {
+            const next = { ...form, includeNoEmployees: true };
+            setForm(next); setNoFigure(0); search(null, next, 0, null, undefined, undefined, true);
+          }}>Include them</button>
         </div>
       ) : null}
       {!busy && Object.keys(didYouMean).length ? (

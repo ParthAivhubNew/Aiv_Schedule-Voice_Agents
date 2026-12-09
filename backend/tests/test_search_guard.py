@@ -14,7 +14,7 @@ def test_misspelt_certification_asks():
 def test_staff_count_is_not_a_size_band():
     g = guard("companies with 20 and over staff in Reading", {"size_bands": ["Medium"], "towns": ["Reading"]})
     assert not g.refuse and "size_bands" not in g.filters and g.filters["towns"] == ["Reading"]
-    assert any("Staff numbers are not held" in c for c in g.changes)
+    assert g.filters["employees_min"] == 20
 
 
 def test_unasked_exclusion_dropped_and_asked_one_kept():
@@ -138,3 +138,12 @@ def test_a_county_is_one_chip():
     assert "Oxfordshire (by postcode area)" in chips and not any(c.startswith("Postcode") or c.startswith("Town") for c in chips)
     assert search_guard.county_label(["OX"]) == "Oxfordshire (by postcode area)" and search_guard.county_label(["EC1", "M1"]) == ""
     assert search_guard.county_label(["LE"]) == ""  # Leicestershire and Rutland share LE: no guess
+
+
+def test_misspelt_county_is_corrected_and_said():
+    g = guard("plumbers in oxfordhisre", {"sector": ["plumber"], "towns": ["Oxfordhisre"]})
+    assert g.filters["postcode_prefixes"] == ["OX"] and "towns" not in g.filters
+    assert any('Searching for Oxfordshire (you typed "oxfordhisre")' in c for c in g.changes)
+    assert guard("plumbers in Lancaster", {"towns": ["Lancaster"]}).filters == {"towns": ["Lancaster"]}
+    g = guard("bcrop companies in oxfordhisre", {"keyword": ["crop"]})
+    assert g.clarify and "B Corp" in g.clarify["question"] and not g.filters.get("sic_codes")

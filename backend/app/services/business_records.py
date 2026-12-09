@@ -592,7 +592,7 @@ async def lookup(db: AsyncSession, *, name: str = "", domain: str = "", registra
 
 
 FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "status", "company_category", "size_bands",
-               "min_age_years", "max_age_years", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
+               "min_age_years", "max_age_years", "employees_min", "employees_max", "include_no_employees", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
                "not_keyword", "not_towns", "not_company_category", "saved", "include_non_business", "include_secondary_activity",
                "company_types", "exclude_charities", "legal_form", "record_sources", "exclude_items", "industry_types",
                # Phase 4: radius, register signals; Phase 7d: website signals
@@ -896,6 +896,15 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
             continue
         if 0 <= value <= MAX_AGE_YEARS:  # also rejects nan and inf, which would crash the date sum
             out[key] = value
+    for key in ("employees_min", "employees_max"):
+        try:
+            value = int(float((filters or {}).get(key)))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if 0 <= value <= 10_000_000:
+            out[key] = value
+    if (filters or {}).get("include_no_employees") and ("employees_min" in out or "employees_max" in out):
+        out["include_no_employees"] = True
     if str((filters or {}).get("tps_status") or "").strip().lower() in TPS_STATUSES:  # On TPS / Not on TPS: a result is needed to say either
         out["tps_status"] = str(filters["tps_status"]).strip().lower()
     picked = [v for v in dict.fromkeys(x.lower() for x in _as_list((filters or {}).get("data_from"))) if v in DATA_FROM]
@@ -974,6 +983,12 @@ def check_filters(filters: Dict[str, Any]) -> None:
         given = _as_list(raw.get(key))
         if given and not [t for t in given if len(re.sub(r"[^0-9A-Za-z]", "", t)) >= 2]:
             raise ValueError("Type at least two letters or digits to search.")
+    lo_e, hi_e = raw.get("employees_min"), raw.get("employees_max")
+    try:
+        if lo_e not in (None, "") and hi_e not in (None, "") and float(lo_e) > float(hi_e):
+            raise ValueError("The fewest employees can't be more than the most.")
+    except TypeError:
+        pass
     lo, hi = raw.get("min_age_years"), raw.get("max_age_years")
     for v in (lo, hi):
         try:
@@ -1104,6 +1119,10 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
         conds.append(B.incorporated_on <= years_ago(f["min_age_years"]))
     if f.get("max_age_years") is not None:  # no older than this
         conds.append(B.incorporated_on >= years_ago(f["max_age_years"]))
+    if f.get("employees_min") is not None or f.get("employees_max") is not None:  # a company with no filed figure is left out, unless the person chose to include those
+        spans = [c for c in (B.employees >= f["employees_min"] if f.get("employees_min") is not None else None,
+                             B.employees <= f["employees_max"] if f.get("employees_max") is not None else None) if c is not None]
+        conds.append(or_(and_(*spans), B.employees.is_(None)) if f.get("include_no_employees") else and_(*spans))
     if f.get("name_contains"):
         conds.append(_by_name_or_number(f["name_contains"], B.name, words=bool(f.get("name_whole_word"))))
     for key, col in (("has_email", B.email), ("has_phone", B.phone)):
@@ -1659,6 +1678,7 @@ RELAX_STEPS = (
     ("must-have email, phone and website", ("has_email", "has_phone", "has_email_or_phone", "has_website")),
     ("leave-out filters", ("not_keyword", "not_towns", "not_company_category")),
     ("company age", ("min_age_years", "max_age_years")),
+    ("staff numbers", ("employees_min", "employees_max", "include_no_employees")),
     ("company size and type", ("size_bands", "company_category")),
     ("postcode", ("postcode_prefixes",)),
     ("the full company name", ("name_contains",)),

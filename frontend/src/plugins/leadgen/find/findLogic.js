@@ -7,9 +7,9 @@ export const SELECT_ALL_LIMIT = 2000;
 export const FAVOURITES = "Favourites";
 
 export const SIZE_OPTIONS = [["micro", "Micro"], ["small", "Small"], ["medium_large", "Medium / large"], ["dormant", "Dormant"]];
-export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", title: "", nearPostcode: "", nearMiles: "5", near: null, nearError: "", signals: [], newCompanyDays: "365", newDirectorDays: "90", keep: {} };
+export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minEmployees: "", maxEmployees: "", includeNoEmployees: false, minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", title: "", nearPostcode: "", nearMiles: "5", near: null, nearError: "", signals: [], newCompanyDays: "365", newDirectorDays: "90", keep: {} };
 export const FIRST_KEY = "aivhub_find_first";
-export const GROUP_KEYS = { name: ["name"], industry: ["sector", "sic", "industryTypes", "notSector", "includeSecondary", "includeNonBusiness"], location: ["town", "postcode", "notTown", "nearPostcode", "near", "nearError"], signals: ["signals", "newCompanyDays", "newDirectorDays"], size: ["sizes"], company: ["category", "types", "noCharities", "excludeItems", "legalForm", "notCategory"], sources: ["recordSources", "googleData", "dataFrom"], status: ["minAge", "maxAge", "includeClosed"], contact: ["hasWebsite", "hasPhone", "hasEmail", "tpsChecked", "tpsStatus"], lists: ["saved"], person: ["title"] };
+export const GROUP_KEYS = { name: ["name"], industry: ["sector", "sic", "industryTypes", "notSector", "includeSecondary", "includeNonBusiness"], location: ["town", "postcode", "notTown", "nearPostcode", "near", "nearError"], signals: ["signals", "newCompanyDays", "newDirectorDays"], size: ["sizes", "minEmployees", "maxEmployees", "includeNoEmployees"], company: ["category", "types", "noCharities", "excludeItems", "legalForm", "notCategory"], sources: ["recordSources", "googleData", "dataFrom"], status: ["minAge", "maxAge", "includeClosed"], contact: ["hasWebsite", "hasPhone", "hasEmail", "tpsChecked", "tpsStatus"], lists: ["saved"], person: ["title"] };
 export const isOn = (form, k) => (k === "nearPostcode" || k === "nearError" || k === "newCompanyDays" || k === "newDirectorDays" ? false : k === "tpsStatus" ? false : k === "near" ? Boolean(form.near?.districts?.length) : Array.isArray(form[k]) ? form[k].length > 0 : typeof form[k] === "boolean" ? form[k] : String(form[k] || "").trim() !== "");
 export const FORM_OPTIONS = [["", "Any"], ["company", "Registered company"], ["sole", "Sole trader / no company number"]];
 export const SOURCE_OPTIONS = [["ch", "Companies House"], ["charity", "Charity Commission"], ["oscr", "Scottish Charity Regulator"], ["food", "Food hygiene register"], ["care", "Care register (CQC)"], ["ico", "Data protection register (ICO)"], ["nhs", "NHS practices"], ["gpg", "Gender pay gap"], ["other", "Imported or web-found"]];
@@ -40,6 +40,9 @@ export function formToFilters(f) {
   if (splitList(f.town).length) out.towns = splitList(f.town);
   if (splitList(f.postcode).length) out.postcode_prefixes = splitList(f.postcode);
   if (f.sizes.length) out.size_bands = f.sizes;
+  if (num(f.minEmployees) !== undefined) out.employees_min = Math.round(num(f.minEmployees));
+  if (num(f.maxEmployees) !== undefined) out.employees_max = Math.round(num(f.maxEmployees));
+  if (f.includeNoEmployees && (out.employees_min !== undefined || out.employees_max !== undefined)) out.include_no_employees = true;
   if (num(f.minAge) !== undefined) out.min_age_years = num(f.minAge);
   if (num(f.maxAge) !== undefined) out.max_age_years = num(f.maxAge);
   if (f.includeClosed) out.status = "any";
@@ -86,6 +89,7 @@ export function filtersToForm(fl) {
     name: fl.name_contains || "", sector: [...(fl.keyword || []), ...(fl.sector || [])].join(", "), sic: (fl.sic_codes || []).join(", "), industryTypes: fl.industry_types || [],
     types: fl.company_types || [], noCharities: !!fl.exclude_charities, excludeItems: (fl.exclude_items || []).join(", "), legalForm: fl.legal_form || "", recordSources: fl.record_sources || [], town: (fl.towns || []).map((t) => t.replace(/\b\w/g, (m) => m.toUpperCase())).join(", "),
     postcode: (fl.postcode_prefixes || []).join(", "), sizes: fl.size_bands || [],
+    minEmployees: fl.employees_min != null ? String(fl.employees_min) : "", maxEmployees: fl.employees_max != null ? String(fl.employees_max) : "", includeNoEmployees: Boolean(fl.include_no_employees),
     minAge: fl.min_age_years != null ? String(fl.min_age_years) : "", maxAge: fl.max_age_years != null ? String(fl.max_age_years) : "",
     includeClosed: String(fl.status || "").toLowerCase() === "any", category: fl.company_category || "",
     includeNonBusiness: !!fl.include_non_business, includeSecondary: !!fl.include_secondary_activity, hasWebsite: !!fl.has_website, hasPhone: !!fl.has_phone, hasEmail: !!fl.has_email,

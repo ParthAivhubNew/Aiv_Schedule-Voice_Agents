@@ -144,13 +144,37 @@ def _certification(message: str, out: Guarded) -> None:
 
 
 def _staff_numbers(message: str, filters: Dict[str, Any], out: Guarded) -> None:
-    """AI-6: a staff count is not a size band ("20 and over" is never mapped to Medium/large). The rest of the search runs, with a note."""
-    if not _STAFF_COUNT.search(str(message or "")):
+    """AI-6: a staff count is an employee filter (employees_min / employees_max, from filed accounts), never a size band: "20 and over" is not Medium/large."""
+    low = str(message or "").lower().replace(",", "")
+    if not _STAFF_COUNT.search(low):
         return
-    if _BAND_WORDS.search(str(message or "")):
-        return  # they also named a band: that part is a real filter
-    filters.pop("size_bands", None)
-    out.changes.append("Staff numbers are not held, so the search ran without a staff-size filter. Size bands (micro, small, medium, large) come from filed accounts: pick one if you want it")
+    num = r"(\d+)"
+    lo = hi = None
+    if m := re.search(rf"between {num} and {num}\s*{_STAFF}", low):
+        lo, hi = sorted((int(m.group(1)), int(m.group(2))))
+    elif m := re.search(rf"(?:fewer than|less than|under|below)\s+{num}\s*{_STAFF}", low):
+        hi = int(m.group(1)) - 1
+    elif m := re.search(rf"{num}\s*(?:{_STAFF}\s*)?(?:or fewer|or less|and under|and below|or under)", low):
+        hi = int(m.group(1))
+    elif m := re.search(rf"up to {num}\s*{_STAFF}", low):
+        hi = int(m.group(1))
+    elif m := re.search(rf"(?:more than|over|above|greater than)\s+{num}\s*{_STAFF}", low):
+        lo = int(m.group(1)) + 1
+    elif m := re.search(rf"(?:at least)\s+{num}\s*{_STAFF}|{num}\s*(?:{_STAFF}\s*)?(?:\+|plus|and over|and above|or more|or over|and more)", low):
+        lo = int(next(g for g in m.groups() if g))
+    elif m := re.search(rf"{num}\s*{_STAFF}|{_STAFF}\s*(?:of|:)?\s*{num}", low):
+        lo = int(next(g for g in m.groups() if g))
+        out.changes.append(f"Read \"{lo} employees\" as {lo} or more")
+    if lo is None and hi is None:
+        return
+    for key in ("employees_min", "employees_max", "include_no_employees"):
+        filters.pop(key, None)
+    if lo is not None:
+        filters["employees_min"] = lo
+    if hi is not None:
+        filters["employees_max"] = hi
+    if not _BAND_WORDS.search(low):
+        filters.pop("size_bands", None)  # the model's Medium/large guess for a head count; a band the person named is kept
 
 
 def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
@@ -238,6 +262,26 @@ def _county(message: str, filters: Dict[str, Any], out: Guarded) -> None:
     out.changes.append(f"Searched {', '.join(c.title() for c in named)} by postcode area ({', '.join(areas)}), not by a list of towns")
 
 
+def _county_spelling(message: str, out: Guarded) -> str:
+    """AI-5: a misspelt county ("oxfordhisre") is matched against our county list before anything runs. Close enough: corrected, and said. Less close: one question."""
+    from app.services import search_towns
+
+    one_word = [c for c in COUNTIES if " " not in c]
+    fixed = str(message or "")
+    for tok in dict.fromkeys(re.findall(r"[a-z]{6,}", fixed.lower())):
+        if tok in COUNTIES or tok in search_towns._LOWER or any(c.startswith(tok) for c in one_word) or search_synonyms._group_of(tok):
+            continue
+        best = max(one_word, key=lambda c: difflib.SequenceMatcher(None, tok, c).ratio())
+        score = difflib.SequenceMatcher(None, tok, best).ratio()
+        if score >= 0.85:
+            fixed = re.sub(rf"(?i)(?<![a-z]){tok}(?![a-z])", best, fixed)
+            out.changes.append(f'Searching for {best.title()} (you typed "{tok}")')
+        elif score >= 0.78:
+            out.clarify = {"question": f'Did you mean {best.title()}? I could not find "{tok}".', "options": [best.title(), "No, something else"]}
+            return fixed
+    return fixed
+
+
 def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any]] = None) -> Guarded:
     """Check one search before it runs. `filters` is what the model produced (already in the filter shape); `current` is the search already on screen."""
     f = {k: (list(v) if isinstance(v, list) else v) for k, v in (filters or {}).items()}
@@ -251,7 +295,9 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     _drop_unasked_exclusions(message, f, current or {}, out)
     _contact_logic(message, f, out)
     _trades_to_sic(f, out, message)
-    _county(message, f, out)
+    _county(_county_spelling(message, out), f, out)
+    if out.clarify:
+        return out
     return out
 
 

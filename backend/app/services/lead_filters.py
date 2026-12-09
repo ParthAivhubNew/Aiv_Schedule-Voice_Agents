@@ -45,6 +45,9 @@ _SCHEMA = {
                        "description": "From the company's filed accounts. 'small business' -> micro+small."},
         "min_age_years": {"type": "number", "description": "'established', 'for 10+ years' -> 10"},
         "max_age_years": {"type": "number", "description": "'new', 'startups', 'recently founded' -> 2"},
+        "employees_min": {"type": "integer", "description": "Fewest employees, from the filed accounts: '20 employees and over' -> 20, 'more than 10 employees' -> 11. Never a size band."},
+        "employees_max": {"type": "integer", "description": "Most employees: 'under 50 staff' -> 49, 'up to 10 employees' -> 10."},
+        "include_no_employees": {"type": "boolean", "description": "True only if the person asks to include companies with no employee figure."},
         "name_contains": {"type": "string"},
         "not_keyword": {"type": "array", "items": {"type": "string"},
                         "description": "Words to LEAVE OUT: companies whose name or trade has any of them ('exclude churches and "
@@ -250,6 +253,10 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips.append(f"Age: {filters['min_age_years']:g}+ years")
     if filters.get("max_age_years") is not None:
         chips.append(f"Age: under {filters['max_age_years']:g} years")
+    lo_e, hi_e = filters.get("employees_min"), filters.get("employees_max")
+    if lo_e is not None or hi_e is not None:
+        span = f"{lo_e:,} to {hi_e:,}" if lo_e is not None and hi_e is not None else (f"≥ {lo_e:,}" if lo_e is not None else f"≤ {hi_e:,}")
+        chips.append(f"Employees {span} (filed accounts)" + (", and companies with no figure" if filters.get("include_no_employees") else ""))
     if filters.get("name_contains"):
         chips.append("Name has: " + filters["name_contains"])
     for key, label in (("has_website", "Has website"), ("has_email", "Has email"), ("has_phone", "Has phone"), ("has_email_or_phone", "Has email or phone")):

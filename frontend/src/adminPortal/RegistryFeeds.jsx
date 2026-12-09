@@ -22,6 +22,7 @@ export function RegistryFeeds({ canEdit }) {
   const [fcaKey, setFcaKey] = useState("");
   const [fcaEmail, setFcaEmail] = useState("");
   const [onspdUrl, setOnspdUrl] = useState("");
+  const [accountsUrl, setAccountsUrl] = useState("");
   const [pcProgress, setPcProgress] = useState(null);
 
   const load = useCallback(async () => {
@@ -93,6 +94,8 @@ export function RegistryFeeds({ canEdit }) {
             <button type="button" style={btn(false, !data?.keys?.fca)} disabled={!data?.keys?.fca} onClick={() => start({ job: "fca", limit: 200 }, "FCA check started for 200 finance companies.")}>Run the FCA check</button>
             <input style={{ ...input, flex: "1 1 260px" }} aria-label="ONS Postcode Directory download link" placeholder="Link to the ONS Postcode Directory zip" value={onspdUrl} onChange={(e) => setOnspdUrl(e.target.value)} />
             <button type="button" style={btn(false, !onspdUrl.trim())} disabled={!onspdUrl.trim()} onClick={() => start({ job: "onspd", url: onspdUrl.trim(), prefix: "ALL" }, "Postcode load started for every UK postcode.")}>Load all UK postcodes from the link</button>
+            <input style={{ ...input, flex: "1 1 260px" }} aria-label="Companies House accounts download link" placeholder="Link to a Companies House accounts zip (employee numbers)" value={accountsUrl} onChange={(e) => setAccountsUrl(e.target.value)} />
+            <button type="button" style={btn(false, !accountsUrl.trim())} disabled={!accountsUrl.trim()} onClick={() => start({ job: "accounts", url: accountsUrl.trim() }, "Accounts load started: employee numbers from filed accounts.")}>Load employee numbers from the link</button>
             <label style={{ ...btn(false, pcProgress !== null), display: "inline-block", cursor: pcProgress !== null ? "default" : "pointer" }}>
               {pcProgress !== null ? `Uploading ${Math.round(pcProgress * 100)}%` : "Upload the postcode zip"}
               <input type="file" accept=".zip,.csv" aria-label="Upload the ONS Postcode Directory file" disabled={pcProgress !== null} style={{ display: "none" }}

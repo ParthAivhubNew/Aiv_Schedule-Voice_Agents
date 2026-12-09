@@ -135,6 +135,13 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
                 style={form.sizes.includes(id) ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>
             ))}
           </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <label style={field} title="Only companies whose filed accounts show at least this many employees (average over the year)"><span style={label}>Employees ≥</span>
+              <input className="ui-input" inputMode="numeric" value={form.minEmployees} onChange={(e) => setField("minEmployees", e.target.value)} placeholder="e.g. 20" /></label>
+            <label style={field} title="Only companies whose filed accounts show no more than this many employees"><span style={label}>Employees ≤</span>
+              <input className="ui-input" inputMode="numeric" value={form.maxEmployees} onChange={(e) => setField("maxEmployees", e.target.value)} placeholder="e.g. 50" /></label>
+          </div>
+          {(form.minEmployees || form.maxEmployees) ? check("includeNoEmployees", "Include companies with no employee figure") : null}
         </FilterGroup>
         <FilterGroup title="Company" active={activeIn("company")} open={groups.company} onToggle={() => setGroup("company")} onClear={() => clearGroup("company")} chips={chipsFor("company")}>
           {form.legalForm !== "sole" ? (<>
