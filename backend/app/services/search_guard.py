@@ -35,6 +35,25 @@ COUNTIES: Dict[str, List[str]] = {
     "durham": ["DH", "DL"], "north yorkshire": ["YO", "DL", "HG"], "west yorkshire": ["LS", "BD", "HD", "WF", "HX"], "south yorkshire": ["S", "DN"],
     "merseyside": ["L", "CH", "WA"], "greater manchester": ["M", "OL", "SK", "BL", "WN"], "isle of wight": ["PO"],
 }
+# ONS county codes (the ONSPD "cty" column) of counties that still have a county council. A postcode the ONS puts in one of these is in the county,
+# village or not. Counties that became unitary areas (Cumbria, North Yorkshire, Somerset, Buckinghamshire, Northamptonshire, Dorset) have no code
+# here and keep using their postcode areas. Check the codes against the loaded file: SELECT county, count(*) FROM postcode_lookup GROUP BY 1.
+COUNTY_CODES: Dict[str, str] = {
+    "cambridgeshire": "E10000003", "derbyshire": "E10000007", "devon": "E10000008", "east sussex": "E10000011", "essex": "E10000012",
+    "gloucestershire": "E10000013", "hampshire": "E10000014", "hertfordshire": "E10000015", "kent": "E10000016", "lancashire": "E10000017",
+    "leicestershire": "E10000018", "lincolnshire": "E10000019", "norfolk": "E10000020", "nottinghamshire": "E10000024", "oxfordshire": "E10000025",
+    "staffordshire": "E10000028", "suffolk": "E10000029", "surrey": "E10000030", "warwickshire": "E10000031", "west sussex": "E10000032",
+    "worcestershire": "E10000034",
+}
+
+
+def county_of_prefixes(prefixes: List[str]) -> str:
+    """The county whose postcode areas are exactly these, or "" (also "" when two counties share them)."""
+    have = sorted({str(p).strip().upper() for p in prefixes or [] if str(p).strip()})
+    hits = [c for c, areas in COUNTIES.items() if have and sorted(areas) == have]
+    return hits[0] if len(hits) == 1 else ""
+
+
 _CUE = r"(?:not|no|exclude|excluding|except|without|leave out|leaving out|omit|ignore|other than|apart from|but not)"
 _STAFF = r"(?:staff|employees|employee|people|workers|headcount|team members)"
 _BAND_WORDS = re.compile(r"\b(micro|small|medium|large|big|dormant)\b", re.I)
@@ -125,16 +144,13 @@ def _certification(message: str, out: Guarded) -> None:
 
 
 def _staff_numbers(message: str, filters: Dict[str, Any], out: Guarded) -> None:
-    """AI-6: a staff count is not a size band. Company size here comes from filed accounts, so "20 and over" is never mapped to Medium/large."""
+    """AI-6: a staff count is not a size band ("20 and over" is never mapped to Medium/large). The rest of the search runs, with a note."""
     if not _STAFF_COUNT.search(str(message or "")):
         return
     if _BAND_WORDS.search(str(message or "")):
         return  # they also named a band: that part is a real filter
-    if filters.get("size_bands"):
-        filters.pop("size_bands", None)
-        out.changes.append("Dropped the size filter: staff numbers are not held, and size bands come from filed accounts")
-    out.refuse = ("We do not hold staff numbers for most companies, so I cannot filter by them and have not run a search. "
-                  "Company size here comes from filed accounts (micro, small, medium, large), which is not the same thing. Tell me which size you want.")
+    filters.pop("size_bands", None)
+    out.changes.append("Staff numbers are not held, so the search ran without a staff-size filter. Size bands (micro, small, medium, large) come from filed accounts: pick one if you want it")
 
 
 def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
@@ -156,7 +172,7 @@ def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
         filters["has_email"] = True
 
 
-def _trades_to_sic(filters: Dict[str, Any], out: Guarded) -> None:
+def _trades_to_sic(filters: Dict[str, Any], out: Guarded, message: str = "") -> None:
     """AI-3: a trade word we have SIC codes for is searched by those codes (the company's main activity), not as a word in names and trade
     text: that is how "electricians" used to bring in manufacturers of electrical equipment."""
     sectors = [str(s) for s in filters.get("sector") or []]
@@ -175,10 +191,27 @@ def _trades_to_sic(filters: Dict[str, Any], out: Guarded) -> None:
             rest.append(word)
     if codes != list(filters.get("sic_codes") or []):
         filters["sic_codes"] = codes
+        # The model adds its own synonyms of the trade ("heating" for plumbers). The codes already cover the trade, so a word the person did
+        # not type is dropped: kept, it would narrow the search to companies that also carry that word.
+        low = " " + re.sub(r"\s+", " ", str(message or "").lower()) + " "
+        typed = [w for w in rest if re.search(rf"[^a-z]{re.escape(w.strip().lower())}", low)] if message else rest
+        if len(typed) < len(rest):
+            out.changes.append("Left out words the person did not type: " + ", ".join(w for w in rest if w not in typed))
+        rest = typed
         if rest:
             filters["sector"] = rest
         else:
             filters.pop("sector", None)
+
+
+def county_label(prefixes: List[str]) -> str:
+    """"Oxfordshire (by postcode area)" when the postcode areas are exactly one county's, else "". One chip for a county, not a chip per town.
+    Postcode areas do not follow county lines exactly, so the chip says "by postcode area"."""
+    have = sorted({str(p).strip().upper() for p in prefixes or [] if str(p).strip()})
+    if not have:
+        return ""
+    hits = [c for c, areas in COUNTIES.items() if sorted(areas) == have]
+    return f"{hits[0].title()} (by postcode area)" if len(hits) == 1 else ""
 
 
 def _county(message: str, filters: Dict[str, Any], out: Guarded) -> None:
@@ -186,12 +219,21 @@ def _county(message: str, filters: Dict[str, Any], out: Guarded) -> None:
     low = " " + re.sub(r"\s+", " ", str(message or "").lower()) + " "
     named = [c for c in sorted(COUNTIES, key=len, reverse=True) if re.search(rf"[^a-z]{c}(?![a-z])", low)]
     named = [c for c in named if not any(c != o and c in o for o in named)]
-    if not named or len(filters.get("towns") or []) < 3:
-        return  # one or two towns were named by the person: those are kept
+    if not named:
+        return
+    # Towns the person typed themselves are kept. Any other town (Oxford and Banbury invented for "Oxfordshire", or "Oxfordshire" itself as a town)
+    # is the model's guess at the county, so the county's postcode areas replace it.
+    towns = [str(t) for t in filters.get("towns") or []]
+    typed = [t for t in towns if t.strip().lower() not in COUNTIES and re.search(rf"[^a-z]{re.escape(t.strip().lower())}(?![a-z])", low)]
+    if towns and len(typed) == len(towns):
+        return
     areas: List[str] = []
     for c in named:
         areas += [a for a in COUNTIES[c] if a not in areas]
-    filters.pop("towns", None)
+    if typed:
+        filters["towns"] = typed
+    else:
+        filters.pop("towns", None)
     filters["postcode_prefixes"] = list(dict.fromkeys(list(filters.get("postcode_prefixes") or []) + areas))
     out.changes.append(f"Searched {', '.join(c.title() for c in named)} by postcode area ({', '.join(areas)}), not by a list of towns")
 
@@ -208,7 +250,7 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
         return out
     _drop_unasked_exclusions(message, f, current or {}, out)
     _contact_logic(message, f, out)
-    _trades_to_sic(f, out)
+    _trades_to_sic(f, out, message)
     _county(message, f, out)
     return out
 
@@ -253,3 +295,13 @@ def reply_text(summary: str, changes: List[str], extras: List[str], ai_text: str
     kept = [x.strip() for x in re.split(r"(?<=[.!?])\s+", str(ai_text or "")) if x.strip() and not re.search(r"\d", x)]
     lines = [f"{summary}."] + [f"{c}." if not c.endswith(".") else c for c in changes] + [e for e in extras if e]
     return " ".join(lines + kept[:2])
+
+
+def thin_contacts(total: int, with_phone: Optional[int]) -> str:
+    """When few of the companies found have a phone held, say so, so a short contact column is not mistaken for a broken search."""
+    if not with_phone and with_phone != 0 or not total:
+        return ""
+    share = with_phone / total
+    if share >= 0.1:
+        return ""
+    return f"Only {share:.0%} of these have a phone number on file; use Get contacts on the ones you want to look for the rest."

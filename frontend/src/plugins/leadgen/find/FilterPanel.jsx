@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Spinner } from "../../../app/Loader";
 import { RotateCcw, Search, Sparkles, X } from "lucide-react";
 import { C } from "../../../tokens";
@@ -6,14 +6,34 @@ import { FilterGroup, LabelTip } from "../FindLeadsParts";
 import ExclusionBox from "../ExclusionBox";
 import IndustryPicker from "../IndustryPicker";
 import { RADIUS_MILES, SIGNAL_OPTIONS, SIGNAL_WINDOWS, coversText, signalName, toggleIn } from "../savedSearchLogic";
-import { DATA_FROM_OPTIONS, TPS_OPTIONS } from "../filterSummary";
+import { COUNTY_NAMES, DATA_FROM_OPTIONS, TPS_OPTIONS, countyNamed, countyPostcode, currentCounty } from "../filterSummary";
 import { FORM_OPTIONS, SIZE_OPTIONS, SOURCE_OPTIONS, TYPE_OPTIONS, splitList } from "./findLogic";
 import { CHECK_TIPS, DistrictPicker, muted, text } from "./findParts";
+import { TOWN_NAMES } from "../townNames";
 import { StandingChip } from "../../../brand/StandingChip";
 
 // Find Leads' filter panel (the left column): name, trade, place, size, signals and the rest, with Search and Clear. Moved out of FindLeadsSearch unchanged; every value it uses comes in as a prop of the same name.
 // On a wide screen it is a panel that slides over the page from the left (plan 13, step 6): open, onClose. On a phone it is the
 // Search pane, as before.
+// County / region: type to pick from the counties; it fills the Postcode box with that county's postcode areas, so villages are included
+// (the same lookup the AI Assistant and the Describe box use).
+function CountyField({ postcode, onPick, field, label }) {
+  const current = currentCounty(postcode);
+  const [text, setText] = useState(current);
+  useEffect(() => { setText(current); }, [current]);
+  const change = (v) => {
+    setText(v);
+    if (countyNamed(v)) onPick(countyPostcode(v));
+    else if (!v.trim() && current) onPick("");
+  };
+  return (
+    <label style={field} title="A whole county, villages included. It fills the postcode areas that cover it"><span style={label}>County / region</span>
+      <input className="ui-input" list="fl-counties" value={text} onChange={(e) => change(e.target.value)} placeholder="Oxfordshire, Kent" />
+      <datalist id="fl-counties">{COUNTY_NAMES.map((n) => <option key={n} value={n} />)}</datalist>
+    </label>
+  );
+}
+
 export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = false, onSeeRules, activeIn, busy, check, chipsFor, clearGroup, field, fillFromWords, filterCount, form, groups, label, lookRadius, resetSearch, search, searchPeople, setExcluded, setField, setForm, setGroup, setSicLabels, setWords, sicLabels, tab, toggleSize, words, wordsBusy }) {
   return (
     <aside data-pane="chat" aria-label="Filters" className="ui-card fl-filters" data-open={open} style={{ padding: "4px 14px 0", display: "flex", flexDirection: "column" }}>
@@ -28,11 +48,11 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
           <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
             <Sparkles size={14} aria-hidden="true" color={C.cobalt} style={{ position: "absolute", left: 10, pointerEvents: "none" }} />
             <input className="ui-input" aria-label="Describe what you want in words" style={{ flex: 1, minWidth: 0, paddingLeft: 30, paddingRight: words.trim() ? 64 : undefined }} value={words} disabled={wordsBusy}
-              title="Type it as a sentence and press Enter. The filters below are filled in for you, including what to leave out"
+              title="Type it as a sentence and press Enter. The filters below are filled in for you, including what to leave out, and the search runs"
               onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") fillFromWords(e); }}
               placeholder="Describe who you're after" />
             {words.trim() || wordsBusy ? (
-              <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" style={{ position: "absolute", right: 4, height: 28 }} disabled={wordsBusy} aria-busy={wordsBusy} title="Fill the filters from your sentence. It does not run the search" onClick={fillFromWords}>
+              <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" style={{ position: "absolute", right: 4, height: 28 }} disabled={wordsBusy} aria-busy={wordsBusy} title="Fill the filters from your sentence and run the search" onClick={fillFromWords}>
                 {wordsBusy ? "Reading…" : "Fill"}
               </button>
             ) : null}
@@ -58,9 +78,17 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
         <FilterGroup title="Location" active={activeIn("location")} open={groups.location} onToggle={() => setGroup("location")} onClear={() => clearGroup("location")} chips={chipsFor("location")}>
           <div style={field}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4 }} title="One or more towns, separated by commas"><span style={label}>Town / city</span>
-              <input className="ui-input" value={form.town} onChange={(e) => setField("town", e.target.value)} placeholder="London, Leeds" /></label>
+              <input className="ui-input" list="fl-towns" value={form.town} onChange={(e) => setField("town", e.target.value)} placeholder="London, Leeds" /></label>
+            <datalist id="fl-towns">{TOWN_NAMES.map((n) => <option key={n} value={n} />)}</datalist>
+            {splitList(form.town).map((t) => ({ t, c: countyNamed(t) })).filter((x) => x.c).map(({ t, c }) => (
+              <div key={t} role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <span>This looks like a county, so results may be incomplete. Did you mean {COUNTY_NAMES.find((n) => n.toLowerCase() === c)} (county)?</span>
+                <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => setForm((f) => ({ ...f, town: splitList(f.town).filter((x) => x !== t).join(", "), postcode: countyPostcode(c) }))}>Use the county</button>
+              </div>
+            ))}
             <DistrictPicker town={form.town} includeClosed={form.includeClosed} postcode={form.postcode} onChange={(v) => setField("postcode", v)} />
           </div>
+          <CountyField postcode={form.postcode} onPick={(v) => setField("postcode", v)} field={field} label={label} />
           <label style={field} title="Only companies whose postcode begins with this, like EC1 or M1"><span style={label}>Postcode starts with</span>
             <input className="ui-input" value={form.postcode} onChange={(e) => setField("postcode", e.target.value)} placeholder="EC1, M1" /></label>
           <label style={field} title="Leave out companies in these towns"><span style={label}>Leave out towns</span>

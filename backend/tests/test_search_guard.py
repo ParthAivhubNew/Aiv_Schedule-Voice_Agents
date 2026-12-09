@@ -13,7 +13,8 @@ def test_misspelt_certification_asks():
 
 def test_staff_count_is_not_a_size_band():
     g = guard("companies with 20 and over staff in Reading", {"size_bands": ["Medium"], "towns": ["Reading"]})
-    assert g.refuse
+    assert not g.refuse and "size_bands" not in g.filters and g.filters["towns"] == ["Reading"]
+    assert any("Staff numbers are not held" in c for c in g.changes)
 
 
 def test_unasked_exclusion_dropped_and_asked_one_kept():
@@ -63,3 +64,77 @@ def test_why_matched_names_trade_place_and_contact():
     card = {"industry": "Plumbing", "postcode": "OX1 2AB", "phone": "01865 000000", "region": "Oxford"}
     out = why_matched(card, {"sic_codes": ["43220"], "postcode_prefixes": ["OX"], "has_phone": True})
     assert "Plumbing" in out and "OX1 2AB" in out and "has a phone" in out
+
+
+def test_local_authority_filter_is_known_and_described():
+    from app.services import business_records, lead_filters
+    f = business_records.normalize_filters({"sector": ["plumber"], "local_authorities": ["Cherwell"]})
+    assert f["local_authorities"] == ["Cherwell"]
+    assert "Local authority: Cherwell" in lead_filters.describe(f)
+
+
+def test_contact_notes_show_tps_and_sole_trader():
+    from app.api.lead_accounts import contact_notes
+    assert contact_notes({"phone": "01865 1", "registration_number": "123", "phone_screening": {"status": "listed"}})["phone"].startswith("On the TPS")
+    assert contact_notes({"phone": "01865 1", "email": "a@b.c", "registration_number": ""}) == {"phone": "Sole trader: ask first", "email": "Sole trader: ask first"}
+    assert contact_notes({"phone": "01865 1", "registration_number": "123"}) == {}
+
+
+def test_thin_contacts_message():
+    from app.services.search_guard import thin_contacts
+    assert "Only 3%" in thin_contacts(1000, 30)
+    assert thin_contacts(1000, 400) == "" and thin_contacts(0, 0) == "" and thin_contacts(10, None) == ""
+
+
+def test_count_slices_cover_every_postcode_letter_and_the_rest():
+    from app.services import business_records
+    assert business_records.COUNT_PARTS[:2] == ["A", "B"] and business_records.COUNT_PARTS[-1] == "" and len(business_records.COUNT_PARTS) == 27
+
+
+def test_searched_mark_uses_the_research_check_or_a_missed_lookup():
+    from datetime import datetime
+    from types import SimpleNamespace
+    from app.services.reveals import searched_of
+    acct = SimpleNamespace(researched_at=datetime(2026, 12, 8, 12, 44), verification={"checked_at": "2026-12-09T09:00:00Z"})
+    got = searched_of({"missed": {"website": "2026-12-07T10:00:00Z"}}, acct)
+    assert got["at"] == "2026-12-09T09:00:00Z" and got["researched"] and got["checked"]
+    assert searched_of({"missed": {"phone": "2026-12-07T10:00:00Z"}})["researched"] is False
+    assert searched_of({}) is None
+
+
+def test_a_county_the_model_turned_into_towns_becomes_postcode_areas():
+    g = guard("plumbers in oxfordshire", {"sector": ["plumber"], "towns": ["Oxford", "Oxfordshire"]})
+    assert g.filters["postcode_prefixes"] == ["OX"] and "towns" not in g.filters  # was Town "Oxford, Oxfordshire"
+    g = guard("plumbers in oxfordshire", {"sector": ["plumber"]})
+    assert g.filters["postcode_prefixes"] == ["OX"]  # a county with no town at all is still a place
+    g = guard("plumbers in Oxford, Oxfordshire", {"sector": ["plumber"], "towns": ["Oxford"]})
+    assert g.filters["towns"] == ["Oxford"] and "postcode_prefixes" not in g.filters  # the town they typed is kept
+
+
+def test_trade_words_become_sic_codes_with_a_named_chip():
+    from app.services import lead_filters, search_synonyms
+
+    g = guard("plumbers in Reading", {"sector": ["plumber", "plumbing", "heating"], "towns": ["Reading"]})
+    assert g.filters["sic_codes"] == ["43220"] and "sector" not in g.filters  # "heating" was the model's own synonym
+    assert "Plumbers (SIC 43220)" in lead_filters.describe(g.filters)
+    g = guard("electricians in Oxford", {"sector": ["electrician", "electrical"], "towns": ["Oxford"]})
+    assert g.filters["sic_codes"] == ["43210"]
+    assert search_synonyms.sic_label(["56102"]) == "Cafes (SIC 56102)"
+    assert search_synonyms.sic_label(["12345"]) == "SIC: 12345"
+    g = guard("plumbers and gardeners in Leeds", {"sector": ["plumber", "gardener"]})
+    assert set(g.filters["sic_codes"]) == {"43220", "81300"}
+
+
+def test_a_trade_with_no_entry_keeps_the_words_the_person_typed():
+    g = guard("yoga studios in Leeds", {"sector": ["yoga studio", "yoga"]})
+    assert g.filters["sector"] == ["yoga studio", "yoga"] and "sic_codes" not in g.filters
+
+
+def test_a_county_is_one_chip():
+    from app.services import lead_filters, search_guard
+
+    g = guard("plumbers in oxfordshire", {"sector": ["plumber"], "towns": ["Oxford", "Banbury", "Witney"]})
+    chips = lead_filters.describe(g.filters)
+    assert "Oxfordshire (by postcode area)" in chips and not any(c.startswith("Postcode") or c.startswith("Town") for c in chips)
+    assert search_guard.county_label(["OX"]) == "Oxfordshire (by postcode area)" and search_guard.county_label(["EC1", "M1"]) == ""
+    assert search_guard.county_label(["LE"]) == ""  # Leicestershire and Rutland share LE: no guess

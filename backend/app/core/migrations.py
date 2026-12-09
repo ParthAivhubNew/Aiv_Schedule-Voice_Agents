@@ -440,6 +440,25 @@ async def _business_record_postcode_index(conn: AsyncConnection) -> None:
         "CREATE INDEX IF NOT EXISTS ix_business_records_postcode_prefix ON business_records (postcode varchar_pattern_ops)"))
 
 
+async def _postcode_lookup_authority_index(conn: AsyncConnection) -> None:
+    """Local authority searches read the postcodes of a council; this keeps that lookup instant once the national postcode file is loaded."""
+    if conn.dialect.name != "postgresql":
+        return
+    if (await conn.execute(text("SELECT to_regclass('public.postcode_lookup')"))).scalar() is None:
+        return
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_postcode_lookup_authority ON postcode_lookup (lower(local_authority))"))
+
+
+async def _postcode_lookup_county(conn: AsyncConnection) -> None:
+    """The ONS county code on each postcode, so a county is searched by the postcodes the ONS puts in it (villages included)."""
+    if conn.dialect.name != "postgresql":
+        return
+    if (await conn.execute(text("SELECT to_regclass('public.postcode_lookup')"))).scalar() is None:
+        return
+    await conn.execute(text("ALTER TABLE postcode_lookup ADD COLUMN IF NOT EXISTS county VARCHAR DEFAULT ''"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_postcode_lookup_county ON postcode_lookup (county)"))
+
+
 async def _lead_account_verification_column(conn: AsyncConnection) -> None:
     """Saved Accounts > Check companies keeps its result in its own column, apart from what the
     user imported (see models.py)."""
@@ -1789,6 +1808,8 @@ async def _one_credits_ledger(conn: AsyncConnection) -> None:
 
 
 STEPS += [
+    ("2026_12_09_postcode_authority_index", _postcode_lookup_authority_index),
+    ("2026_12_10_postcode_county", _postcode_lookup_county),
     ("2026_12_30_fractional_credits", _fractional_credits),
     ("2027_01_03_one_credits_ledger", _one_credits_ledger),
     ("2026_12_31_fsb_freeholder_rules", _fsb_freeholder_rules),

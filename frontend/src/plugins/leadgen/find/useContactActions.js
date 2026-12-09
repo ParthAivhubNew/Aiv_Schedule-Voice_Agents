@@ -7,6 +7,7 @@ import { useCompanyCheck, useLocked } from "../CheckCompanies";
 import { useCallDialog } from "../CallFlow";
 import { useConnection } from "../../../hooks/useConnections";
 import { announceCreditsChanged } from "../CreditsChip";
+import { announceCompanyChanged, mergeChanged, onCompanyChanged } from "../../../api/companySync";
 import { asAccount } from "./findLogic";
 import { numbersToCheck } from "../phoneNumbers";
 
@@ -19,6 +20,12 @@ export function useContactActions({ setCompanies, setOpenCo, setPeople = () => {
   const [pick, setPick] = useState(null); // {company, kind, options}: a lookup that was not sure, waiting for the person to choose
   useEffect(() => { setPick(null); setMarked({}); }, [tab, view]); // a pop-up for a company never follows the person to another view
   const [waiting, setWaiting] = useState({}); // `${company id}:${kind}` -> the matches the person has not chosen from yet
+  // Anything that changed a company anywhere (its page, the drawer, a lookup, a check run) shows on the rows and the open drawer here too.
+  useEffect(() => onCompanyChanged((d) => {
+    setCompanies((rows) => rows.map((x) => mergeChanged(x, d)));
+    setPeople((rows) => rows.map((p) => (p.company && (d.ids || []).includes(p.company.id) ? { ...p, company: mergeChanged(p.company, d) } : p)));
+    setOpenCo((o) => (o ? mergeChanged(o, d) : o));
+  }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const applyCompany = (id, company) => {
     if (!company) return;
     setCompanies((rows) => rows.map((x) => (x.id === id ? { ...x, ...company, saved: x.saved } : x)));
@@ -114,6 +121,8 @@ export function useContactActions({ setCompanies, setOpenCo, setPeople = () => {
       if (appliedValues.current[a.id] === sig) return;
       appliedValues.current[a.id] = sig;
       applyCompany(pairs[a.id], found);
+      const searched = a.researched_at || a.verification?.checked_at ? { at: a.researched_at || a.verification.checked_at, researched: Boolean(a.researched_at), checked: Boolean(a.verification?.checked_at) } : null;
+      announceCompanyChanged([pairs[a.id]], { ...found, ...(searched ? { searched } : {}) }, "check"); // the drawer and the full page for it read again too
     });
   }, [contactCheck.job, store.accounts]); // eslint-disable-line react-hooks/exhaustive-deps
   const [checking, setChecking] = useState(null);

@@ -2935,6 +2935,7 @@ class PostcodeLookup(Base):
     lat = Column(Float, nullable=True)
     lng = Column(Float, nullable=True)
     local_authority = Column(String, default="")  # ONS code
+    county = Column(String, default="", index=True)  # ONS county code (cty), e.g. E10000025 for Oxfordshire; blank where only unitary councils exist
     ward = Column(String, default="")
     region = Column(String, default="")
     country = Column(String, default="")

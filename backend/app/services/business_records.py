@@ -591,7 +591,7 @@ async def lookup(db: AsyncSession, *, name: str = "", domain: str = "", registra
     return await lookup_scrape(db, query=query, scope=scope)
 
 
-FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "status", "company_category", "size_bands",
+FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "status", "company_category", "size_bands",
                "min_age_years", "max_age_years", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
                "not_keyword", "not_towns", "not_company_category", "saved", "include_non_business", "include_secondary_activity",
                "company_types", "exclude_charities", "legal_form", "record_sources", "exclude_items", "industry_types",
@@ -798,7 +798,7 @@ async def _page(db: AsyncSession, where, f: Dict[str, Any], used: str, broadened
 BROADEN_BELOW = 5
 DIRECTORY_SITES = ("food.gov.uk", "facebook.com", "yell.com", "tripadvisor.", "linkedin.com", "instagram.com", "twitter.com", "companieshouse.gov.uk",
                    "company-information.service.gov.uk", "google.com/maps", "192.com", "yelp.")
-_NEEDS_ONE_OF = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "name_contains", "near", "signals")
+_NEEDS_ONE_OF = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "name_contains", "near", "signals")
 SIGNAL_KEYS = ("new_director", "accounts_due", "filed_late", "new_company")
 # The windows offered for "New company" and "New director" (plan 16, step 1.2). Without one, fit_score's defaults stay (365 and 90 days).
 SIGNAL_WINDOWS = {"new_company": ("new_company_days", (30, 90, 365)), "new_director": ("new_director_days", (30, 90))}
@@ -860,7 +860,7 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     from app.services.fit_score import COMPANY_TYPES
 
-    for key in ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "size_bands", "not_keyword", "not_towns", "not_company_category",
+    for key in ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "size_bands", "not_keyword", "not_towns", "not_company_category",
                 "company_types"):
         values = _as_list((filters or {}).get(key))
         if key == "sic_codes":
@@ -1059,7 +1059,19 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     if f.get("towns"):
         conds.append(or_(*[B.region.ilike(_like(t, exact=True), escape="\\") for t in f["towns"]]))
     if f.get("postcode_prefixes"):
-        conds.append(or_(*[_postcode_match(p) for p in f["postcode_prefixes"]]))
+        by_area = or_(*[_postcode_match(p) for p in f["postcode_prefixes"]])
+        from app.services import search_guard as SG
+
+        county = SG.COUNTY_CODES.get(SG.county_of_prefixes(f["postcode_prefixes"]), "")
+        if county:  # a whole county: its postcode areas, plus every postcode the ONS file puts in it (villages in a neighbouring area)
+            from app.models.models import PostcodeLookup as PL
+
+            by_area = or_(by_area, B.postcode.in_(select(PL.postcode).where(PL.county == county)))
+        conds.append(by_area)
+    if f.get("local_authorities"):
+        from app.models.models import PostcodeLookup as PL
+
+        conds.append(B.postcode.in_(select(PL.postcode).where(func.lower(PL.local_authority).in_([x.lower() for x in f["local_authorities"]]))))
     if f.get("company_category"):
         conds.append(B.company_category.ilike(_like(f["company_category"]), escape="\\"))
     if f.get("size_bands"):
@@ -1831,6 +1843,24 @@ async def exact_total(db: AsyncSession, where, f: Dict[str, Any], exclude_ids: O
         _TOTALS.clear()
     _TOTALS[key] = (time.monotonic(), n)
     return n
+
+
+COUNT_PARTS = [chr(c) for c in range(ord("A"), ord("Z") + 1)] + [""]  # postcodes by first letter, then companies with no usable postcode
+
+
+async def count_part(db: AsyncSession, filters: Dict[str, Any], part: int, broadened: bool = False) -> int:
+    """How many companies match in one slice of the register (postcodes starting with one letter), so a big count can be added up slice by slice
+    and shown growing while it runs. Slices are disjoint and together cover every company; each has its own time limit."""
+    check_filters(filters)
+    f = normalize_filters(filters)
+    letter = COUNT_PARTS[part]
+    B = BusinessRecord
+    chunk = B.postcode.like(f"{letter}%") if letter else or_(B.postcode.is_(None), ~B.postcode.op("~")("^[A-Za-z]"))
+    where = and_(*_filter_conditions(f, any_activity=broadened), *(await TP.effective(db)).conditions(), chunk)
+    async with db.begin_nested():
+        if db.get_bind().dialect.name == "postgresql":
+            await db.execute(text("SET LOCAL statement_timeout = '25s'"))
+        return int((await db.execute(select(func.count()).select_from(B).where(where))).scalar() or 0)
 
 
 async def saved_ids(db: AsyncSession, ids: List[str]) -> set:

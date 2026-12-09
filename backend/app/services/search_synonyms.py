@@ -11,17 +11,62 @@ from typing import Dict, List, Tuple
 # group name -> (words, SIC codes)
 GROUPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "accounting": (("accountancy", "accounting", "accountant", "accountants", "bookkeeping", "bookkeeper", "bookkeepers", "tax", "taxation"), ("69201", "69202", "69203")),
-    "plumbing": (("plumber", "plumbers", "plumbing", "heating engineer", "heating engineers"), ("43220",)),
+    "plumbing": (("plumber", "plumbers", "plumbing", "heating engineer", "heating engineers", "gas engineer", "gas engineers"), ("43220",)),
     "dental": (("dentist", "dentists", "dental", "dentistry", "orthodontist", "orthodontics"), ("86230",)),
     "legal": (("solicitor", "solicitors", "legal", "law firm", "conveyancing"), ("69101", "69102")),
     "electrical": (("electrician", "electricians", "electrical"), ("43210",)),
     "estate agents": (("estate agent", "estate agents", "letting agent", "letting agents", "property agent"), ("68310", "68320")),
-    "hairdressing": (("hairdresser", "hairdressers", "hairdressing", "barber", "barbers"), ("96020",)),
-    "restaurants": (("restaurant", "restaurants", "cafe", "cafes", "takeaway", "takeaways"), ("56101", "56102", "56103")),
+    "hairdressing": (("hairdresser", "hairdressers", "hairdressing", "barber", "barbers", "beautician", "beauticians", "beauty salon", "beauty salons", "nail salon", "nail salons"), ("96020",)),
+    "restaurants": (("restaurant", "restaurants"), ("56101",)),
+    "cafes": (("cafe", "cafes", "coffee shop", "coffee shops"), ("56102",)),
+    "takeaways": (("takeaway", "takeaways", "fast food"), ("56103",)),
     "architecture": (("architect", "architects", "architectural"), ("71111",)),
     "builders": (("builder", "builders", "building contractor", "construction"), ("41201", "41202", "43999")),
     "recruitment": (("recruiter", "recruiters", "recruitment", "employment agency"), ("78109", "78200")),
     "physiotherapy": (("physio", "physiotherapist", "physiotherapists", "physiotherapy"), ("86900",)),
+    "roofing": (("roofer", "roofers", "roofing"), ("43910",)),
+    "plastering": (("plasterer", "plasterers", "plastering"), ("43310",)),
+    "joinery": (("joiner", "joiners", "carpenter", "carpenters", "joinery", "carpentry"), ("43320",)),
+    "flooring": (("flooring", "floor fitter", "floor fitters", "carpet fitter", "carpet fitters"), ("43330",)),
+    "painting": (("painter", "painters", "decorator", "decorators", "painting and decorating"), ("43341",)),
+    "glazing": (("glazier", "glaziers", "glazing"), ("43342",)),
+    "scaffolding": (("scaffolder", "scaffolders", "scaffolding"), ("43991",)),
+    "landscaping": (("landscaper", "landscapers", "landscaping", "landscape gardener", "landscape gardeners", "gardener", "gardeners"), ("81300",)),
+    "cleaning": (("cleaner", "cleaners", "cleaning", "cleaning company", "cleaning companies", "window cleaner", "window cleaners"), ("81210", "81221", "81222", "81229")),
+    "pest control": (("pest control", "pest controller", "pest controllers"), ("81291",)),
+    "veterinary": (("vet", "vets", "veterinary", "veterinarian", "veterinarians"), ("75000",)),
+    "opticians": (("optician", "opticians", "optometrist", "optometrists"), ("47782",)),
+    "pharmacy": (("pharmacy", "pharmacies", "chemist", "chemists"), ("47730",)),
+    "fitness": (("gym", "gyms", "fitness centre", "fitness centres", "personal trainer", "personal trainers"), ("93130",)),
+    "driving schools": (("driving instructor", "driving instructors", "driving school", "driving schools"), ("85530",)),
+    "taxis": (("taxi", "taxis", "cab firm", "minicab", "minicabs"), ("49320",)),
+    "removals": (("removals", "removal company", "removal companies", "removal firm"), ("49420",)),
+    "garages": (("garage", "garages", "car mechanic", "car mechanics", "car repair"), ("45200",)),
+    "insurance brokers": (("insurance broker", "insurance brokers"), ("66220",)),
+    "marketing": (("marketing agency", "marketing agencies", "advertising agency", "advertising agencies"), ("73110",)),
+    "photography": (("photographer", "photographers", "photography"), ("74201", "74202")),
+    "catering": (("caterer", "caterers", "catering"), ("56210", "56290")),
+    "pubs": (("pub", "pubs", "public house", "public houses"), ("56302",)),
+    "hotels": (("hotel", "hotels"), ("55100",)),
+    "care homes": (("care home", "care homes", "nursing home", "nursing homes"), ("87100", "87300")),
+    "childcare": (("nursery", "nurseries", "childminder", "childminders", "day nursery"), ("88910",)),
+    "florists": (("florist", "florists"), ("47760",)),
+    "butchers": (("butcher", "butchers"), ("47220",)),
+    "funeral directors": (("funeral director", "funeral directors", "undertaker", "undertakers"), ("96030",)),
+    "software": (("software company", "software companies", "software developer", "software developers"), ("62011", "62012")),
+    "it consultancy": (("it consultant", "it consultants", "it support", "it consultancy"), ("62020",)),
+}
+# How a trade is named on the chip: "Plumbers (SIC 43220)".
+LABELS: Dict[str, str] = {
+    "accounting": "Accountants", "plumbing": "Plumbers", "dental": "Dentists", "legal": "Solicitors", "electrical": "Electricians",
+    "estate agents": "Estate agents", "hairdressing": "Hairdressers and beauty", "restaurants": "Restaurants", "cafes": "Cafes", "takeaways": "Takeaways", "architecture": "Architects",
+    "builders": "Builders", "recruitment": "Recruitment agencies", "physiotherapy": "Physiotherapists", "roofing": "Roofers", "plastering": "Plasterers",
+    "joinery": "Joiners and carpenters", "flooring": "Floor fitters", "painting": "Painters and decorators", "glazing": "Glaziers", "scaffolding": "Scaffolders",
+    "landscaping": "Landscapers and gardeners", "cleaning": "Cleaners", "pest control": "Pest control", "veterinary": "Vets", "opticians": "Opticians",
+    "pharmacy": "Pharmacies", "fitness": "Gyms and trainers", "driving schools": "Driving schools", "taxis": "Taxis", "removals": "Removals",
+    "garages": "Garages", "insurance brokers": "Insurance brokers", "marketing": "Marketing agencies", "photography": "Photographers", "catering": "Caterers",
+    "pubs": "Pubs", "hotels": "Hotels", "care homes": "Care homes", "childcare": "Nurseries and childminders", "florists": "Florists", "butchers": "Butchers",
+    "funeral directors": "Funeral directors", "software": "Software companies", "it consultancy": "IT consultants",
 }
 _BY_WORD: Dict[str, str] = {w: g for g, (words, _) in GROUPS.items() for w in words}
 
@@ -49,3 +94,18 @@ def expand(term: str) -> Tuple[List[str], List[str]]:
         return [t], []
     words, sics = GROUPS[group]
     return [t] + [w for w in words if w != t], list(sics)
+
+
+def sic_label(codes: List[str]) -> str:
+    """The chip for a set of SIC codes: "Plumbers (SIC 43220)" when they are a trade's codes, else "SIC: 43220, 43210"."""
+    have = [str(c) for c in codes or []]
+    named = []
+    covered: set = set()
+    for group, (_words, sics) in GROUPS.items():
+        if sics and set(sics) <= set(have) and not (set(sics) <= covered):
+            named.append(f"{LABELS.get(group, group.title())} (SIC {', '.join(sics)})")
+            covered |= set(sics)
+    rest = [c for c in have if c not in covered]
+    if named and not rest:
+        return " · ".join(named)
+    return "SIC: " + ", ".join(have)

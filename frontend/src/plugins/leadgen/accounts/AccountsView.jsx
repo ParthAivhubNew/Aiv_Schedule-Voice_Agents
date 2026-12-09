@@ -12,6 +12,7 @@ import { api } from "../../../api/apiClient";
 import { ExportDialog } from "../ExportDialog";
 import { FieldMark, hasGoogleData } from "../SourceMark";
 import { SourceBadge } from "../SourceBadge";
+import { SearchedMark } from "../SearchedMark";
 import { OriginSelect, SourceSelect, TpsChip, TpsNote } from "../ListFilterBar";
 import { CountTabs, FilterChips, FilterPopover } from "../../../components/FilterPopover";
 import { hasSource, hasTpsCheck, screeningOf, sourceOptions } from "../listFilters";
@@ -426,7 +427,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                       {a.registration_number ? <span title="Verified registration" style={{ color: C.success, marginLeft: 4, fontWeight: 700 }}>✓</span> : null}
                       {legalTag(a.registry?.company_category, a.registration_number) ? <div className="fl-co-sub">{legalTag(a.registry?.company_category, a.registration_number)}</div> : null}
                     </div>
-                    <div onClick={stop}><SourceBadge account={a} /></div>
+                    <div onClick={stop} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><SourceBadge account={a} /><SearchedMark company={a} /></div>
                     {a.signals?.length ? <SignalTags signals={a.signals} /> : null}
                     {fitShown ? <FitBadge fit={a.fit} /> : null}
                     <div className="fl-co-reach" onClick={stop}>
@@ -505,7 +506,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                     {legalTag(a.registry?.company_category, a.registration_number) ? <span style={{ ...text, marginLeft: 6, fontSize: 10.5, fontWeight: 600, color: C.slate, background: C.paperSoft, borderRadius: 4, padding: "1px 5px" }}>{legalTag(a.registry?.company_category, a.registration_number)}</span> : null}
                     <span style={{ marginLeft: 4 }}><NotesButton companyId={a.id} name={a.name} /></span>
                     {a.kind === "person" ? <span title="A person with no company on the row. Only their phone and email are checked." style={{ ...text, fontSize: 11, color: C.slate, background: C.paperSoft, borderRadius: 999, padding: "1px 7px", marginLeft: 6 }}>Person</span> : null}
-                    <div style={{ marginTop: 2 }}><SourceBadge account={a} /></div>
+                    <div style={{ marginTop: 2, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><SourceBadge account={a} /><SearchedMark company={a} /></div>
                     {a.signals?.length || flags[a.id] ? (
                       <div style={{ marginTop: 3, display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
                         <SignalTags signals={a.signals} />

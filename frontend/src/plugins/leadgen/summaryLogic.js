@@ -42,8 +42,16 @@ export function summaryRows({ profile, account } = {}) {
   if (savedPhone) phone = { value: savedPhone, source: savedSource(account, "phone"), checked: when(phoneChecked) };
   else if (profile?.contact?.phone?.value) phone = { value: profile.contact.phone.value, source: contactSourceWord(profile.contact.phone.source), checked: "" };
 
+  const savedSite = account?.website || mine?.website || "";
+  let website = null;
+  if (savedSite) website = { value: savedSite, source: savedSource(account, "website"), checked: "" };
+  else if (profile?.contact?.website?.value) website = { value: profile.contact.website.value, source: contactSourceWord(profile.contact.website.source), checked: "" };
+
+  if (website) website.href = /^https?:/i.test(website.value) ? website.value : `https://${website.value}`;
+
   return {
     fit: account?.fit ?? profile?.fit ?? null,
+    website,
     who: who ? { ...who, name: personName(who.name) || niceName(who.name) } : null,
     email,
     phone,

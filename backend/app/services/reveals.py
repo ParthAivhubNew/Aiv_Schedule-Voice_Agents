@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import ContactReveal
+from app.models.models import ContactReveal, LeadAccount
 
 KINDS = ("website", "phone", "email")
 
@@ -41,9 +41,35 @@ def mask_card(card: Dict[str, Any], seen: Set[Tuple[str, str]]) -> Dict[str, Any
     return out
 
 
+def _iso(value: Any) -> str:
+    return value.isoformat() + ("Z" if getattr(value, "tzinfo", None) is None else "") if hasattr(value, "isoformat") else str(value or "")
+
+
+def searched_of(card: Dict[str, Any], account: Any = None) -> Any:
+    """When this company was last researched or looked up by this organisation, from what it saved: the research run, the company check, or a
+    lookup that found nothing. {at, researched, checked} or None when nothing has been searched. Free to read, so every screen can show it."""
+    researched = _iso(getattr(account, "researched_at", None)) if account is not None else ""
+    checked = str(((getattr(account, "verification", None) or {}) if account is not None else {}).get("checked_at") or "")
+    missed = sorted(str(v) for v in (card.get("missed") or {}).values() if v)
+    latest = max([x for x in [researched, checked, *(missed[-1:])] if x] or [""])
+    if not latest:
+        return None
+    return {"at": latest, "researched": bool(researched), "checked": bool(checked)}
+
+
 async def mask(db: AsyncSession, cards: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     seen = await opened(db, (c["id"] for c in cards))
-    return [mask_card(c, seen) for c in cards]
+    ids = [c["id"] for c in cards if c.get("id")]
+    saved = {}
+    if ids:
+        for a in (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id.in_(ids)))).scalars().all():
+            saved.setdefault(a.business_record_id, a)
+    out = []
+    for c in cards:
+        m = mask_card(c, seen)
+        m["searched"] = searched_of(c, saved.get(c.get("id")))
+        out.append(m)
+    return out
 
 
 async def mask_one(db: AsyncSession, card: Dict[str, Any]) -> Dict[str, Any]:

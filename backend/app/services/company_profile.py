@@ -208,9 +208,12 @@ def _origin_detail(source_url: Any) -> Dict[str, str]:
 
 
 async def _saved(db: AsyncSession, biz: BusinessRecord) -> Dict[str, Any]:
+    from app.services.reveals import searched_of
+
     lead = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id).limit(1))).scalars().first()
+    searched = searched_of({"missed": dict((biz.raw_data or {}).get("lookups_missed") or {})}, lead)
     if not lead:
-        return {"saved": False, "lead_id": "", "stage": "", "lists": [], "journeys": [], "activity": [], "mine": None}
+        return {"saved": False, "lead_id": "", "stage": "", "lists": [], "journeys": [], "activity": [], "mine": None, "searched": searched}
     lists: List[str] = []
     try:
         from app.api import lead_lists as LL
@@ -236,7 +239,7 @@ async def _saved(db: AsyncSession, biz: BusinessRecord) -> Dict[str, Any]:
         "check": {"verdict": verdict.get("verdict", ""), "reasons": verdict.get("reasons") or [], "checked_at": verdict.get("checked_at", "")} if verdict else None,
         "added": lead.created_at.isoformat() + "Z" if lead.created_at else None,
     }
-    return {"saved": True, "lead_id": lead.id, "stage": lead.stage or "new", "lists": lists, "journeys": journeys, "activity": activity, "mine": mine}
+    return {"saved": True, "lead_id": lead.id, "stage": lead.stage or "new", "lists": lists, "journeys": journeys, "activity": activity, "mine": mine, "searched": searched}
 
 
 async def build(db: AsyncSession, biz: BusinessRecord, today: Optional[date] = None) -> Dict[str, Any]:

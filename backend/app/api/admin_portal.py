@@ -1376,6 +1376,44 @@ async def registry_feeds_set_key(body: Dict[str, Any], request: Request):
     return {"ok": True}
 
 
+@router.put("/registry-feeds/postcode-file")
+async def registry_postcode_file(request: Request, name: str = "postcodes.zip", prefix: str = "ALL"):
+    """The ONS Postcode Directory as the raw request body (streamed to disk, never held in memory). It is loaded in the background; progress
+    shows in the feed list. `prefix` ALL loads every live postcode."""
+    import asyncio
+    import tempfile
+
+    from app.services import registry_feeds as RF
+
+    _admin_only(request)
+    prefix = re.sub(r"[^A-Za-z0-9 ]", "", prefix).upper() or "ALL"
+    tmp = tempfile.NamedTemporaryFile(suffix=".upload", delete=False)
+    written = 0
+    try:
+        async for chunk in request.stream():
+            written += len(chunk)
+            if written > MAX_IMPORT_BYTES:
+                raise HTTPException(status_code=413, detail=f"That file is over the {MAX_IMPORT_BYTES >> 30} GB upload limit.")
+            tmp.write(chunk)
+    except BaseException:
+        tmp.close()
+        os.unlink(tmp.name)
+        raise
+    tmp.close()
+    if not written:
+        os.unlink(tmp.name)
+        raise HTTPException(status_code=400, detail="The upload was empty.")
+
+    async def _run():
+        try:
+            await RF.load_onspd(path=tmp.name, prefix=prefix, url=name)
+        except Exception as err:
+            await RF.patch_state("onspd", status="error", error=str(err)[:200])
+
+    asyncio.create_task(_run())
+    return {"ok": True, "started": "onspd", "bytes": written}
+
+
 @router.post("/registry-feeds/run")
 async def registry_feeds_run(body: Dict[str, Any], request: Request):
     """Start a one-off job in the background: the Gazette now, the FCA check, or the postcode file load. Progress shows in the feed list."""

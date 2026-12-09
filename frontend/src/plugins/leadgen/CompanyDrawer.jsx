@@ -7,6 +7,8 @@ import { LeadActivity } from "./LeadActivity";
 import { filledSummary } from "./profileState";
 import { legalTag, niceName } from "./companyLogic";
 import { GoogleView } from "./GoogleView";
+import { SearchedMark } from "./SearchedMark";
+import { searchedLabel, searchedOf } from "./searchedLogic";
 import { FindContactButton, SummaryTab, useCompanyProfile } from "./SummaryParts";
 
 // The Find Leads profile drawer: the same tabs, folding sections and bottom bar as the saved company panel.
@@ -33,7 +35,7 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
   const sub = openCo ? [plainSector(openCo.industry), openCo.region].filter(Boolean).join(" · ") : "";
   return (
     <Drawer open={Boolean(openCo)} onClose={onClose} avatar={openCo ? <CompanyAvatar c={openCo} size={40} /> : null} title={person ? personTitle : niceName(openCo?.name || "")}
-      sub={openCo ? <>{person ? <div>{personSub}</div> : null}{sub ? <div>{person ? `At ${niceName(openCo.name)} · ${sub}` : sub}</div> : null}<LatestNote note={notesApi.notes[0]} onOpen={() => setTab("notes")} style={{ marginTop: 3, maxWidth: "100%" }} /></> : ""}
+      sub={openCo ? <>{person ? <div>{personSub}</div> : null}{sub ? <div>{person ? `At ${niceName(openCo.name)} · ${sub}` : sub}</div> : null}<div style={{ marginTop: 3 }}><SearchedMark company={openCo} account={saved} /></div><LatestNote note={notesApi.notes[0]} onOpen={() => setTab("notes")} style={{ marginTop: 3, maxWidth: "100%" }} /></> : ""}
       actions={actions}
       footer={openCo ? <BottomBar note={notesApi.notes[0]} onOpenNotes={() => setTab("notes")} journey={<JourneyControl companyId={openCo.id} accountId={saved?.id || ""} companyName={openCo.name} />} actions={saveAction} /> : null}>
       {openCo ? (
@@ -55,7 +57,7 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
             </Collapsible>
           </TabPanel>
           <TabPanel idBase={base} id="research" value={tab}>
-            <Collapsible id="drawer:research" defaultOpen title="Research" summary={saved?.researched_at ? "Researched" : "Not researched yet"}>
+            <Collapsible id="drawer:research" defaultOpen title="Research" summary={searchedLabel(searchedOf(openCo, saved)) || "Not researched yet"}>
               <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
                 <div style={muted}>{saved ? "The research on this company, and the tools to improve it, are on its full page." : "Save this company to research it and keep what is found."}</div>
                 {saved ? <FindContactButton store={store} account={saved} /> : null}

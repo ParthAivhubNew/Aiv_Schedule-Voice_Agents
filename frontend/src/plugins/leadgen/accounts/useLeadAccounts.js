@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { screeningNote } from "../tpsCheck";
 import { api } from "../../../api/apiClient";
 import { announceCreditsChanged } from "../CreditsChip";
+import { onCompanyChanged } from "../../../api/companySync";
 import { ICP_EVENT } from "../FitParts";
 import { hasFindings } from "./accountsLogic";
 
@@ -29,6 +30,10 @@ export function useLeadAccounts(onToast, onListsChanged) {
   useEffect(() => {
     reload();
   }, [reload]);
+  useEffect(() => onCompanyChanged(() => { // a lookup anywhere changed a company: the saved lists read again (once, however many changes arrive together)
+    clearTimeout(window.__aivhubSavedReload);
+    window.__aivhubSavedReload = setTimeout(reload, 700);
+  }), [reload]);
   useEffect(() => { // the fit scores come with the list: a saved ideal customer reads it again
     window.addEventListener(ICP_EVENT, reload);
     return () => window.removeEventListener(ICP_EVENT, reload);

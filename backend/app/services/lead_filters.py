@@ -37,6 +37,7 @@ _SCHEMA = {
                   "description": "UK towns/cities exactly as the registry spells them (London, Manchester). "
                                  "Expand a region only if the user named one (e.g. 'Greater Manchester')."},
         "postcode_prefixes": {"type": "array", "items": {"type": "string"}, "description": "e.g. EC1, M1, SW"},
+        "local_authorities": {"type": "array", "items": {"type": "string"}, "description": "a council or local authority the person named, exactly as the council is called, e.g. Cherwell, Oxford, Westminster. Not a county."},
         "status": {"type": "string", "description": "Leave empty for Active. 'any' only if the user asks to include "
                                                      "closed/dissolved companies."},
         "company_category": {"type": "string", "description": "e.g. 'Private Limited Company', 'PLC', 'LLP'"},
@@ -214,13 +215,19 @@ def describe(filters: Dict[str, Any]) -> List[str]:
     if filters.get("sector"):
         chips.append("Sector: " + ", ".join(filters["sector"]))
     if filters.get("sic_codes"):
-        chips.append("SIC: " + ", ".join(filters["sic_codes"]))
+        from app.services import search_synonyms
+
+        chips.append(search_synonyms.sic_label(filters["sic_codes"]))
     if filters.get("industry_types"):
         chips.append("Industry type: " + ", ".join(filters["industry_types"]))
     if filters.get("towns"):
         chips.append("Town: " + ", ".join(t.title() for t in filters["towns"]))
+    if filters.get("local_authorities"):
+        chips.append("Local authority: " + ", ".join(filters["local_authorities"]))
     if filters.get("postcode_prefixes"):
-        chips.append("Postcode: " + ", ".join(p.upper() for p in filters["postcode_prefixes"]))
+        from app.services import search_guard
+
+        chips.append(search_guard.county_label(filters["postcode_prefixes"]) or "Postcode: " + ", ".join(p.upper() for p in filters["postcode_prefixes"]))
     chips.append("Status: " + ("any" if str(filters.get("status", "")).lower() == "any" else filters.get("status", "Active")))
     if filters.get("company_category"):
         chips.append("Type: " + filters["company_category"])

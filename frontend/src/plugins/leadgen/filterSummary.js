@@ -1,6 +1,7 @@
 import { SIGNAL_OPTIONS, coversText, signalName } from "./savedSearchLogic";
 import { SOURCE_LABELS } from "./SourceMark";
 import { SOURCE_OPTIONS } from "./find/findLogic";
+import { COUNTY_AREAS } from "./countyAreas";
 
 // What a closed filter group shows under its name: one small chip per value that is on, each able to remove just that value.
 // A chip is { id, text, patch }: patch(form) returns the part of the form to change to remove it.
@@ -26,6 +27,25 @@ const fromArray = (form, key, names, prefix = "") => (form[key] || []).map((v) =
 const flag = (key, text) => (form) => (form[key] ? [{ id: key, text, patch: () => ({ [key]: false }) }] : []);
 const one = (form, key, text) => (String(form[key] || "").trim() ? [{ id: key, text, patch: () => ({ [key]: "" }) }] : []);
 
+// Postcode areas that are exactly one county's show as one chip, "Oxfordshire (by postcode area)"; any other postcodes are listed as typed.
+export function countyOf(postcode) {
+  const have = [...new Set(split(postcode).map((p) => p.toUpperCase()))].sort().join(",");
+  const hits = have ? Object.entries(COUNTY_AREAS).filter(([, areas]) => [...areas].sort().join(",") === have) : [];
+  return hits.length === 1 ? `${hits[0][0].split(" ").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")} (by postcode area)` : "";
+}
+const titled = (name) => name.split(" ").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+export const COUNTY_NAMES = Object.keys(COUNTY_AREAS).map(titled);
+// The county whose name is this text ("oxfordshire", "East Sussex"), or "".
+export const countyNamed = (text) => { const t = String(text || "").trim().toLowerCase(); return COUNTY_AREAS[t] ? t : ""; };
+// The postcode text that stands for a county: its areas, as typed in the Postcode box.
+export const countyPostcode = (name) => (COUNTY_AREAS[countyNamed(name)] || []).join(", ");
+// The county the Postcode box currently stands for, in plain words, or "".
+export const currentCounty = (postcode) => countyOf(postcode).replace(" (by postcode area)", "");
+const postcodeChips = (form) => {
+  const county = countyOf(form.postcode);
+  return county ? [{ id: "county", text: county, patch: () => ({ postcode: "" }) }] : fromList(form, "postcode");
+};
+
 export function summaryChips(group, form, sicLabels = {}) {
   switch (group) {
     case "industry":
@@ -40,7 +60,7 @@ export function summaryChips(group, form, sicLabels = {}) {
     case "location":
       return [
         ...fromList(form, "town"),
-        ...fromList(form, "postcode"),
+        ...postcodeChips(form),
         ...fromList(form, "notTown", "Not "),
         ...(form.near?.districts?.length ? [{ id: "near", text: `${form.near.miles || ""} mi of ${form.near.postcode || "postcode"} · ${coversText(form.near).replace("Covers ", "")}`, patch: () => ({ near: null, nearPostcode: "", nearError: "" }) }] : []),
       ];

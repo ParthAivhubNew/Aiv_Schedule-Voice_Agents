@@ -191,7 +191,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const setField = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const [words, setWords] = useState("");
   const [wordsBusy, setWordsBusy] = useState(false);
-  // A sentence fills the filter boxes below (including the leave-out ones); the person checks them and presses Find companies.
+  // A sentence fills the filter boxes below (including the leave-out ones) and runs the search; the filters stay editable.
   const fillFromWords = async (e) => {
     e.preventDefault();
     const t = words.trim();
@@ -200,10 +200,12 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     try {
       const r = await api.understandFilters(t, formToFilters(form));
       if (!r.understood) { notice(r.message || "I couldn't turn that into filters. Try something like: accountants in Leeds, leave out charities."); return; }
-      setForm((f) => ({ ...filtersToForm(r.filters), title: f.title }));
+      const next = { ...filtersToForm(r.filters), title: form.title };
+      setForm(next);
       setGroups((g) => ({ ...g, industry: true, location: true, company: true, sources: true, status: true, size: true, contact: true }));
       setWords("");
-      notice(`Filled in: ${(r.chips || []).join(" · ") || "your filters"}. Check them, then press Find companies.`);
+      notice(`Searching: ${(r.chips || []).join(" · ") || "your filters"}. ${(r.changes || []).join(". ")}${(r.changes || []).length ? ". " : ""}Change any filter and search again.`);
+      if (tab === "people") searchPeople(null, next, 0); else search(null, next, 0, null, undefined, undefined, true); // Enter runs the search, like the AI Assistant
     } catch (err) {
       notice(err.message || "Couldn't read that. Try again.");
     } finally {
@@ -393,6 +395,8 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     // error shows, not results that belong to something else.
     let r;
     const query = { filters: formToFilters(f), exclude_ids: fresh ? [] : excluded, drop_terms: drop, sort: sortOverride || sort };
+    // A search for something different empties the old list at once (the loading rows show), so results of the last search never sit under the new one.
+    if (!offset && JSON.stringify(lastQuery.current?.filters || {}) !== JSON.stringify(query.filters)) { setCompanies([]); setTotal(0); }
     try {
       r = await api.searchCompanies({ ...query, limit: pageRef.current, offset });
     } catch (err) {
@@ -425,7 +429,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
         setTotal(r.total_all ?? r.total);
         setCapped(r.total_all == null && r.total_capped);
         setCounting(true);
-        loadSummary(sumFilters, sumExclude);
+        loadSummary(sumFilters, sumExclude, Boolean(r.broadened), r.total_all == null && Boolean(r.total_capped));
       }
       setApplied(r.filters);
       setChips(r.chips || []);
@@ -461,18 +465,38 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   };
 
   const sumRun = useRef(0);
-  const loadSummary = async (filtersObj, excludeIds = []) => {
+  // A big count is added up slice by slice, and the figure on screen grows with it until the real total is known.
+  const sliceStop = useRef(0); // the run whose slices are no longer needed (the summary already gave the real total)
+  const slicing = useRef(0); // the run whose slices are still being added up
+  const countInSlices = async (filtersObj, mine, broadened) => {
+    slicing.current = mine;
+    let sum = 0;
+    try {
+      for (let part = 0; mine === sumRun.current && sliceStop.current !== mine; part += 1) {
+        const r = await api.searchCountPart({ filters: filtersObj, part, broadened });
+        if (mine !== sumRun.current || sliceStop.current === mine || r.count == null) return;
+        sum += r.count;
+        if (part + 1 >= r.parts) { setTotal(sum); setCapped(false); return; }
+        if (sum > 10000) setTotal(sum);
+      }
+    } catch { /* the summary's own count, or "over 10,000", stays */ } finally {
+      if (slicing.current === mine) slicing.current = 0;
+      if (mine === sumRun.current) setCounting(false);
+    }
+  };
+  const loadSummary = async (filtersObj, excludeIds = [], broadened = false, capped = false) => {
     const mine = ++sumRun.current;
+    if (capped && !excludeIds.length && !filtersObj.saved) countInSlices(filtersObj, mine, broadened);
     try {
       const r = await api.searchSummary({ filters: filtersObj, exclude_ids: excludeIds });
       if (mine !== sumRun.current) return;
       if (r.tiers) setTiers(r.tiers);
       if (r.saved_total != null) setSavedTotal(r.saved_total);
-      if (r.total_all != null) { setTotal(r.total_all); setCapped(false); }
+      if (r.total_all != null) { sliceStop.current = mine; setTotal(r.total_all); setCapped(false); }
       // The page's own count ran out of time and stood at "10,000+": the summary's count is the real one, however small.
-      else if (r.total != null && !r.total_capped) { setTotal(r.total); setCapped(false); }
+      else if (r.total != null && !r.total_capped) { sliceStop.current = mine; setTotal(r.total); setCapped(false); }
     } catch { /* the page is already there; the extra figures just stay as they were */ }
-    if (mine === sumRun.current) setCounting(false);
+    if (mine === sumRun.current && slicing.current !== mine) setCounting(false);
   };
 
   const cancelSearch = () => {

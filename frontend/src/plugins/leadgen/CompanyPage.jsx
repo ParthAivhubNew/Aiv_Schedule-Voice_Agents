@@ -21,6 +21,8 @@ import { LatestNote, NotesButton, NotesTab, useNotes } from "./Notes";
 import { LeadActivity } from "./LeadActivity";
 import { originWords } from "./originLabels";
 import { WhereFrom } from "./WhereFrom";
+import { SearchedMark } from "./SearchedMark";
+import { onCompanyChanged } from "../../api/companySync";
 
 // The register-led tabs, plus the team's notes. Research and editable details live on the saved company's panel, not here.
 const PAGE_TABS = [...TABS.filter(([k]) => k !== "activity"), ["notes", "Notes"], ...TABS.filter(([k]) => k === "activity")];
@@ -157,6 +159,7 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
     try { const r = await api.companyProfile(id); setC(r.company); setErr(""); setDenied(false); } catch (e) { setErr(e.message || "Couldn't open this company."); setDenied(isOutsideAccess(e)); }
   }, [id]);
   useEffect(() => { setC(null); setFound({}); setMsg({ text: "", error: false }); load(); }, [id, load]);
+  useEffect(() => onCompanyChanged((d) => { if ((d.ids || []).includes(id)) load(); }), [id, load]); // changed from the drawer, a row or a check run: read it again
 
   if (!c) {
     return (
@@ -287,6 +290,7 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
               <h2 style={{ margin: 0, fontSize: 21, lineHeight: 1.25, overflowWrap: "anywhere" }}>{name}</h2>
               {c.status ? <Pill tone={STATUS_PILL[c.status_tone]}>{c.status}</Pill> : null}
               <ProfileBadge profile={c.profile} />
+              <SearchedMark company={c} />
             </div>
             <div style={small}>{subLine(c)}</div>
             {first ? <div style={small}>{first.text}</div> : null}

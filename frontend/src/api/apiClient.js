@@ -11,6 +11,7 @@ import {
 } from "./authStore";
 import { postEventStream } from "./sseStream";
 import { announceDuplicates } from "../utils/duplicateNotice";
+import { announceCompanyChanged } from "./companySync";
 
 const API_BASE = "/api";
 
@@ -399,6 +400,7 @@ export const api = {
   industries: () => apiRequest('/leads/industries', { timeoutMs: 30000 }),
   exclusionSuggestions: () => apiRequest('/leads/exclusion-suggestions'),
   understandFilters: (text, filters) => apiRequest('/leads/understand', { method: 'POST', body: { text, filters }, timeoutMs: 40000 }),
+  searchCountPart: (body) => apiRequest('/leads/search/count-part', { method: 'POST', body, timeoutMs: 40000 }),
   searchSummary: (body) => apiRequest('/leads/search/summary', { method: 'POST', body, timeoutMs: 40000 }),
   geocodePostcode: (postcode) => apiRequest(`/leads/geocode-postcode?postcode=${encodeURIComponent(postcode)}`),
   accountLogo: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}/logo`, { asBlob: true, timeoutMs: 20000 }),
@@ -532,6 +534,7 @@ export const api = {
   removeExclusion: (id) => apiRequest(`/org/exclusions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   previewExclusions: (body) => apiRequest('/org/exclusions/preview', { method: 'POST', body, timeoutMs: 60000 }),
   getExclusionHistory: () => apiRequest('/org/exclusions/history'),
+  getSearchLog: () => apiRequest('/leads/assistant/search-log'),
   getRecordImportRows: (id, { status = '', limit = 50, offset = 0 } = {}) =>
     apiRequest(`/records/imports/${encodeURIComponent(id)}/rows?status=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`),
   downloadRecordDuplicates: (id) => apiRequest(`/records/imports/${encodeURIComponent(id)}/duplicates.csv`, { asBlob: true, timeoutMs: 120000 }),
@@ -1000,4 +1003,30 @@ export const api = {
   disconnectPartnerConnection: (id) => apiRequest(`/partner/connections/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
-
+// Anything that looks something up, opens a contact or saves a pick changes the company for every screen showing it: say so once, here.
+const CHANGES_COMPANY = {
+  findCompanyWebsite: (a, r) => ({ ids: [a[0]], company: r?.company }),
+  findSocial: (a, r) => ({ ids: [a[0]], company: r?.company }),
+  findLinkedin: (a, r) => ({ ids: [a[0]], company: r?.company }),
+  findPersonEmail: (a, r) => ({ ids: [a[0]], company: r?.company }),
+  chooseContact: (a, r) => ({ ids: [a[0]], company: r?.company }),
+  revealContact: (a, r) => ({ ids: [a[0]], company: r?.company }),
+  companyContacts: (a) => (a[1] && a[1].include_web ? { ids: [a[0]] } : null),
+  getGoogleView: (a, r) => (r && r.credits_charged > 0 ? { ids: [a[0]] } : null),
+};
+Object.entries(CHANGES_COMPANY).forEach(([name, changed]) => {
+  const original = api[name];
+  if (typeof original !== "function") return;
+  api[name] = async (...args) => {
+    const result = await original(...args);
+    const c = changed(args, result);
+    if (c) announceCompanyChanged(c.ids, c.company || null, name);
+    return result;
+  };
+});
+const revealManyOriginal = api.revealMany;
+api.revealMany = async (...args) => {
+  const result = await revealManyOriginal(...args);
+  (result?.companies || []).forEach((co) => announceCompanyChanged([co.id], co, "revealMany"));
+  return result;
+};

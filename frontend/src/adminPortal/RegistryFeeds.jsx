@@ -22,6 +22,7 @@ export function RegistryFeeds({ canEdit }) {
   const [fcaKey, setFcaKey] = useState("");
   const [fcaEmail, setFcaEmail] = useState("");
   const [onspdUrl, setOnspdUrl] = useState("");
+  const [pcProgress, setPcProgress] = useState(null);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -43,6 +44,12 @@ export function RegistryFeeds({ canEdit }) {
   const saveFca = async (e) => {
     e.preventDefault();
     if (await run(() => adminApi.saveRegistryKey({ which: "fca", key: fcaKey.trim(), email: fcaEmail.trim() }), "FCA key saved.")) { setFcaKey(""); setFcaEmail(""); }
+  };
+  const uploadPostcodes = async (file) => {
+    if (!file) return;
+    setPcProgress(0);
+    await run(() => adminApi.uploadPostcodeFile(file, "ALL", (pct) => setPcProgress(pct)), "Postcode file received. Loading every UK postcode now; watch the ONS Postcode Directory row above.");
+    setPcProgress(null);
   };
   const start = (body, text) => run(() => adminApi.runRegistryJob(body), text);
 
@@ -85,7 +92,12 @@ export function RegistryFeeds({ canEdit }) {
             <button type="button" style={btn(false)} onClick={() => start({ job: "gazette", days: 14 }, "Gazette pull started: the last 14 days.")}>Pull the Gazette now</button>
             <button type="button" style={btn(false, !data?.keys?.fca)} disabled={!data?.keys?.fca} onClick={() => start({ job: "fca", limit: 200 }, "FCA check started for 200 finance companies.")}>Run the FCA check</button>
             <input style={{ ...input, flex: "1 1 260px" }} aria-label="ONS Postcode Directory download link" placeholder="Link to the ONS Postcode Directory zip" value={onspdUrl} onChange={(e) => setOnspdUrl(e.target.value)} />
-            <button type="button" style={btn(false, !onspdUrl.trim())} disabled={!onspdUrl.trim()} onClick={() => start({ job: "onspd", url: onspdUrl.trim(), prefix: "BN" }, "Postcode load started for BN.")}>Load BN postcodes</button>
+            <button type="button" style={btn(false, !onspdUrl.trim())} disabled={!onspdUrl.trim()} onClick={() => start({ job: "onspd", url: onspdUrl.trim(), prefix: "ALL" }, "Postcode load started for every UK postcode.")}>Load all UK postcodes from the link</button>
+            <label style={{ ...btn(false, pcProgress !== null), display: "inline-block", cursor: pcProgress !== null ? "default" : "pointer" }}>
+              {pcProgress !== null ? `Uploading ${Math.round(pcProgress * 100)}%` : "Upload the postcode zip"}
+              <input type="file" accept=".zip,.csv" aria-label="Upload the ONS Postcode Directory file" disabled={pcProgress !== null} style={{ display: "none" }}
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; uploadPostcodes(f); }} />
+            </label>
           </div>
         </div>
       ) : null}

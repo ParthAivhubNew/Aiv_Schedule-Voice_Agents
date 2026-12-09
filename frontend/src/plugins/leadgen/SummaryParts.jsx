@@ -8,6 +8,7 @@ import { FitBadge } from "./FitParts";
 import { nextTarget, summaryRows } from "./summaryLogic";
 import { AccessNotice } from "./AccessNotice";
 import { isOutsideAccess } from "./accessLogic";
+import { onCompanyChanged } from "../../api/companySync";
 
 // The Summary tab of the company drawer and the saved-company panel: the fit, who to contact, the best email and phone with where
 // each came from, and the one next step.
@@ -22,6 +23,7 @@ const asked = new Map(); // company id -> profile promise, so the tab asks the s
 export function useCompanyProfile(id, active) {
   const [state, setState] = useState({ id: "", data: null, error: "", denied: false });
   const [tick, setTick] = useState(0); // bumped after a pick, so the profile is read again
+  useEffect(() => onCompanyChanged((d) => { if (id && (d.ids || []).includes(id)) { asked.delete(id); setTick((n) => n + 1); } }), [id]);
   useEffect(() => {
     if (!id || !active) return undefined;
     let live = true;
@@ -30,7 +32,7 @@ export function useCompanyProfile(id, active) {
     return () => { live = false; };
   }, [id, active, tick]);
   const mine = state.id === id;
-  return { profile: mine ? state.data : null, loading: Boolean(id && active && !(mine && (state.data || state.error))), error: mine ? state.error : "", denied: mine ? state.denied : false, reload: () => setTick((n) => n + 1) };
+  return { profile: mine ? state.data : null, loading: Boolean(id && active && !(mine && (state.data || state.error))), error: mine ? state.error : "", denied: mine ? state.denied : false, reload: () => { asked.delete(id); setTick((n) => n + 1); } };
 }
 
 function NewsLine({ companyId }) {
@@ -69,7 +71,7 @@ function Contact({ c, none }) {
   if (!c) return <span style={{ color: C.slateLight }}>{none}</span>;
   return (
     <>
-      <span style={{ overflowWrap: "anywhere" }}>{c.value}</span>
+      <span style={{ overflowWrap: "anywhere" }}>{c.href ? <a href={c.href} target="_blank" rel="noreferrer" style={{ color: C.cobalt }}>{c.value}</a> : c.value}</span>
       <Source word={c.source} />
       {c.checked ? <span style={{ ...muted, fontSize: 11.5 }}>checked {c.checked}</span> : null}
     </>
@@ -161,10 +163,10 @@ export function SummaryTab({ profile, account, loading, error, denied = false, o
         {rows.who ? <><strong>{rows.who.name}</strong>{rows.who.role ? <span style={{ color: C.slate }}>{rows.who.role}</span> : null}<Source word={rows.who.source} /></>
           : <span style={{ color: C.slateLight }}>{loading ? "Reading…" : "No named person yet"}</span>}
       </Row>
-      {["email", "phone"].map((k) => {
+      {["website", "email", "phone"].map((k) => {
         const waiting = !rows[k] && companyId ? profile?.pending?.[k] || [] : [];
         return (
-          <Row key={k} label={k === "email" ? "Best email" : "Best phone"}>
+          <Row key={k} label={k === "email" ? "Best email" : k === "phone" ? "Best phone" : "Website"}>
             {waiting.length ? <PendingPick companyId={companyId} kind={k} options={waiting} onPicked={onPicked} />
               : !rows[k] && closed?.[k] && onReveal ? <HeldReveal kind={k} onReveal={onReveal} />
               : <Contact c={rows[k]} none={loading ? "Reading…" : "Not found yet"} />}

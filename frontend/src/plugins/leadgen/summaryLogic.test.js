@@ -30,3 +30,12 @@ describe("the Summary tab rows", () => {
     expect(nextTarget({ key: "skip" })).toBeNull();
   });
 });
+
+describe("the website row", () => {
+  it("takes the saved website, else the one on the company page, and links to it", () => {
+    expect(summaryRows({ account: { website: "acme.co.uk" } }).website).toMatchObject({ value: "acme.co.uk", href: "https://acme.co.uk" });
+    const fromProfile = summaryRows({ profile: { contact: { website: { value: "https://taxivo.co.uk", source: "register" } } } }).website;
+    expect(fromProfile.href).toBe("https://taxivo.co.uk");
+    expect(summaryRows({ profile: { contact: { website: { value: "", source: "missing" } } } }).website).toBeNull();
+  });
+});

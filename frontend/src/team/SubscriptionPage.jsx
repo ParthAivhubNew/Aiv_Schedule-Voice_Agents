@@ -6,8 +6,9 @@ import { api } from "../api/apiClient";
 import { BILLING_CHANGED, takeBillingParam } from "../hub/BillingReturnBanner";
 import { goExternal } from "../utils/goExternal";
 import { useBrand } from "../brand/BrandContext";
-import { priceWord } from "../app/usePrice";
-import { btn, day, fmt, heading, money, MonthlyUsage, WalletCard, WALLET_COLOUR } from "./CreditsTab";
+import { usageCount } from "./usageUnits";
+import { BalanceCard, CostGrid, Estimator, Ledger, cheapestCredit, sectionBox, sectionSub, sectionTitle } from "./PlanCreditsParts";
+import { btn, day, fmt, heading, money, MonthlyUsage, WALLET_COLOUR } from "./CreditsTab";
 
 const card = { border: `1px solid ${C.border}`, borderRadius: 14, padding: "14px 16px", background: "#fff" };
 const stepBtn = { width: 30, height: 32, border: "none", background: C.paperSoft, color: C.textInk, fontSize: 16, fontWeight: 700, cursor: "pointer" };
@@ -87,6 +88,14 @@ export function SubscriptionPage({ wallet, back }) {
   const about = (p) => (p.description ? ` · ${p.description}` : "");
   const worth = (credits) => (perMinute === 1 ? callTime(credits) : perMinute ? `${callTime(credits)} (${fmt(credits)} credits)` : `${fmt(credits)} credits`);
 
+  const perCredit = (p) => (p.credits > 0 ? p.priceUsdCents / p.credits : 0);
+  const cheapest = cheapestCredit(plans);
+  const dearest = Math.max(0, ...plans.map(perCredit));
+  const bestId = plans.length > 1 && cheapest ? cheapest.plan.id : "";
+  // What the balance buys, in the plugin's main action (a lead researched, a post written, minutes of calls).
+  const main = perMinute ? null : data.rates.lead_lookup?.wallet === wallet ? data.rates.lead_lookup : rates[0];
+  const buys = !w ? "" : perMinute ? callTime(w.balance) : main ? usageCount(Math.floor(w.balance / main.credits), main.unit).text : "";
+
   const run = async (key, fn) => {
     setBusy(key);
     setError("");
@@ -149,40 +158,68 @@ export function SubscriptionPage({ wallet, back }) {
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
-        {w && <WalletCard w={w} />}
-        <div style={card}>
-          <div style={{ fontSize: 12.5, color: C.slate, fontWeight: 600 }}>Your plan</div>
-          {current ? (
-            <>
-              <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 20, color: C.textInk, margin: "4px 0 2px" }}>{current.name}</div>
-              <div style={{ fontSize: 12.5, color: C.slate }}>
-                {money(current.priceUsdCents, current.currency)}/month{vat} · {worth(current.credits)} every month
+      <div style={{ display: "grid", gap: 28 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start" }}>
+          {w && <BalanceCard w={w} wallet={wallet} buys={buys} onTopUp={topups.length ? () => document.getElementById("topups")?.scrollIntoView({ behavior: "smooth" }) : null} />}
+          <div style={{ display: "grid", gap: 12 }}>
+            {hidePlans ? null : current ? (
+              <div style={{ ...card, borderWidth: 2, borderColor: WALLET_COLOUR[wallet] }}>
+                <div style={{ fontSize: 12.5, color: C.slate, fontWeight: 600 }}>Your plan</div>
+                <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 20, color: C.textInk, margin: "4px 0 2px" }}>{current.name}</div>
+                <div style={{ fontSize: 12.5, color: C.slate }}>{money(current.priceUsdCents, current.currency)}/month{vat} · {worth(current.credits)} every month</div>
+                <div style={{ fontSize: 12.5, color: mine.ending ? C.red : C.slate, marginTop: 2 }}>{mine.ending ? `Cancelled: ends ${day(mine.periodEnd)}` : `Renews ${day(mine.periodEnd)}`}</div>
+                <div style={{ marginTop: 10 }}>
+                  {mine.ending
+                    ? <button type="button" style={btn(true, busy === "cancel")} disabled={busy === "cancel"} onClick={() => setEnding(false)}>Keep my plan</button>
+                    : <button type="button" style={btn(false, busy === "cancel")} disabled={busy === "cancel"} onClick={() => setEnding(true)}>Cancel plan</button>}
+                </div>
               </div>
-              <div style={{ fontSize: 12.5, color: mine.ending ? C.red : C.slate, marginTop: 2 }}>
-                {mine.ending ? `Cancelled: ends ${day(mine.periodEnd)}` : `Renews ${day(mine.periodEnd)}`}
+            ) : (
+              <div>
+                <h2 style={sectionTitle}>Pick a monthly plan</h2>
+                <p style={sectionSub}>No plan yet. Unused credits don't carry over. They are replaced when the plan renews.</p>
               </div>
-              <div style={{ marginTop: 10 }}>
-                {mine.ending
-                  ? <button type="button" style={btn(true, busy === "cancel")} disabled={busy === "cancel"} onClick={() => setEnding(false)}>Keep my plan</button>
-                  : <button type="button" style={btn(false, busy === "cancel")} disabled={busy === "cancel"} onClick={() => setEnding(true)}>Cancel plan</button>}
+            )}
+            {!hidePlans && data.stripeReady && plans.length === 0 && <div style={{ fontSize: 13, color: C.slate }}>No plans on sale yet.</div>}
+            {!hidePlans && data.stripeReady && plans.map((p) => {
+              const isMine = current?.id === p.id;
+              const best = bestId === p.id;
+              return (
+                <div key={p.id} style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "4px 12px", alignItems: "center", padding: "16px 18px", borderRadius: 14, background: "#fff",
+                  border: `1px solid ${best ? WALLET_COLOUR[wallet] : C.border}`, boxShadow: best ? `0 0 0 3px ${C.paperSoft}` : "none" }}>
+                  <div>
+                    <b style={{ fontSize: 16 }}>{p.name}</b>
+                    {best && <span style={{ fontSize: 11, fontWeight: 700, background: C.paperSoft, color: WALLET_COLOUR[wallet], borderRadius: 99, padding: "2px 9px", marginLeft: 6 }}>Best value</span>}
+                    <div style={{ fontSize: 13, color: C.slate }}>{worth(p.credits)} every month{about(p)}</div>
+                  </div>
+                  <div style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 700 }}>{money(p.priceUsdCents, p.currency)}<small style={{ fontSize: 12, fontWeight: 500, color: C.slate }}>/month{vat}</small></div>
+                  <div style={{ fontSize: 12, color: C.slate }}>{best && dearest > 0 && perCredit(p) < dearest ? `${Math.round((1 - perCredit(p) / dearest) * 100)}% cheaper per credit` : ""}</div>
+                  <div>
+                    {isMine ? (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: WALLET_COLOUR[wallet] }}><Check size={14} /> Your plan</span>
+                    ) : current ? (
+                      <button type="button" style={btn(false, busy === p.id)} disabled={Boolean(busy)} onClick={() => change(p)}>
+                        {busy === p.id ? "Working…" : p.priceUsdCents > current.priceUsdCents ? "Upgrade" : "Downgrade"}
+                      </button>
+                    ) : (
+                      <button type="button" style={btn(true, busy === p.id)} disabled={Boolean(busy)} onClick={() => toStripe(p.id, () => api.startCheckout([p.id], [], back))}>
+                        <CreditCard size={13} /> {busy === p.id ? "Opening checkout…" : "Subscribe"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {!hidePlans && data.stripeReady && <div style={{ fontSize: 12, color: C.slate }}>Paid securely by card. Cards from other countries see and pay in their own currency.</div>}
+            {data.stripeReady && data.subscription.hasCustomer && !hidePlans && (
+              <div>
+                <button type="button" style={btn(false, busy === "portal")} disabled={busy === "portal"} onClick={() => toStripe("portal", () => api.openBillingPortal(back))}>
+                  <CreditCard size={13} /> Card & invoices <ExternalLink size={11} />
+                </button>
               </div>
-            </>
-          ) : (
-            <>
-              <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 20, color: C.textInk, margin: "4px 0 2px" }}>No plan yet</div>
-              <div style={{ fontSize: 12.5, color: C.slate }}>Subscribe to a monthly plan below, or buy a one-off top-up when you need more.</div>
-            </>
-          )}
+            )}
+          </div>
         </div>
-      </div>
-
-      {rates.length > 0 && (
-        <div style={{ fontSize: 12, color: C.slate, marginTop: 8 }}>
-          Credits are used like this: {rates.map((r) => `${r.label} = ${priceWord(r)}${r.charged ? "" : " (not charged yet)"}`).join(" · ")}.
-          {perMinute > 1 && w && w.balance > 0 && ` You have ${callTime(w.balance)} left.`}
-        </div>
-      )}
 
       {leaving && current && (
         <div role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setLeaving(null); }}
@@ -228,38 +265,10 @@ export function SubscriptionPage({ wallet, back }) {
       {error && <div role="alert" style={{ color: C.red, fontSize: 12.5, marginTop: 8 }}>{error}</div>}
 
       {!data.stripeReady ? (
-        <div style={{ fontSize: 13, color: C.slate, background: C.paperSoft, padding: "10px 12px", borderRadius: 10, marginTop: 16 }}>Online payments are coming soon. Until then the Outreach team adds credits for you.</div>
-      ) : (
-        <>
-          {!hidePlans && <div style={heading}>Monthly plans</div>}
-          {!hidePlans && plans.length === 0 && <div style={{ fontSize: 13, color: C.slate }}>No plans on sale yet.</div>}
-          <div style={{ display: hidePlans ? "none" : "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
-            {plans.map((p) => {
-              const isMine = current?.id === p.id;
-              return (
-                <div key={p.id} style={{ ...card, borderWidth: 2, borderColor: isMine ? WALLET_COLOUR[wallet] : C.border }}>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>{p.name}</div>
-                  <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 22, marginTop: 2 }}>{money(p.priceUsdCents, p.currency)}<span style={{ fontSize: 12, color: C.slate, fontWeight: 500 }}> /month{vat}</span></div>
-                  <div style={{ fontSize: 12.5, color: C.slate, minHeight: 34 }}>{worth(p.credits)} every month{about(p)}<div style={{ marginTop: 3 }}>Unused credits don't carry over. They are replaced when the plan renews.</div></div>
-                  <div style={{ marginTop: 10 }}>
-                    {isMine ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: WALLET_COLOUR[wallet] }}><Check size={14} /> Your plan</span>
-                    ) : current ? (
-                      <button type="button" style={btn(false, busy === p.id)} disabled={Boolean(busy)} onClick={() => change(p)}>
-                        {busy === p.id ? "Working…" : p.priceUsdCents > current.priceUsdCents ? "Upgrade" : "Downgrade"}
-                      </button>
-                    ) : (
-                      <button type="button" style={btn(true, busy === p.id)} disabled={Boolean(busy)} onClick={() => toStripe(p.id, () => api.startCheckout([p.id], [], back))}>
-                        <CreditCard size={13} /> {busy === p.id ? "Opening checkout…" : "Subscribe"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {topups.length > 0 && <div style={heading}>One-off top-ups</div>}
+        <div style={{ fontSize: 13, color: C.slate, background: C.paperSoft, padding: "10px 12px", borderRadius: 10 }}>Online payments are coming soon. Until then the Outreach team adds credits for you.</div>
+      ) : topups.length > 0 ? (
+        <section style={sectionBox}>
+          {topups.length > 0 && <div id="topups" style={{ ...heading, margin: "0 0 12px" }}>One-off top-ups</div>}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
             {topups.map((p) => {
               const n = qty[p.id] || 1;
@@ -286,33 +295,18 @@ export function SubscriptionPage({ wallet, back }) {
             })}
           </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
-            {hidePlans ? <div /> : <div style={{ fontSize: 12, color: C.slate }}>Paid securely by card. Cards from other countries see and pay in their own currency.</div>}
-            {data.subscription.hasCustomer && !hidePlans && (
-              <button type="button" style={btn(false, busy === "portal")} disabled={busy === "portal"} onClick={() => toStripe("portal", () => api.openBillingPortal(back))}>
-                <CreditCard size={13} /> Card & invoices <ExternalLink size={11} />
-              </button>
-            )}
-          </div>
-        </>
-      )}
+        </section>
+      ) : null}
 
-      <MonthlyUsage wallets={data.wallets} only={wallet} />
+      <CostGrid rates={data.rates ? Object.fromEntries(Object.entries(data.rates).filter(([, r]) => r.wallet === wallet)) : {}} wallet={wallet} cheapest={cheapest} currency={cheapest?.plan.currency} />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start" }}>
+        <Estimator rates={Object.fromEntries(Object.entries(data.rates || {}).filter(([, r]) => r.wallet === wallet))} balance={w?.balance || 0} wallet={wallet} />
+      </div>
 
-      <div style={heading}>Latest activity</div>
-      {history.length === 0 ? (
-        <div style={{ fontSize: 13, color: C.slate }}>Nothing yet.</div>
-      ) : (
-        <div style={{ border: `1px solid ${C.border}`, borderRadius: 10, overflow: "hidden", maxHeight: 260, overflowY: "auto", background: "#fff" }}>
-          {history.map((h) => (
-            <div key={h.id} style={{ display: "grid", gridTemplateColumns: "120px 1fr 80px", gap: 10, padding: "7px 12px", borderTop: `1px solid ${C.border}`, fontSize: 12.5 }}>
-              <span style={{ color: C.slate }}>{h.at ? new Date(h.at + "Z").toLocaleDateString() : ""}</span>
-              <span style={{ color: C.textInk }}>{h.note || h.kind}{h.by ? ` · ${h.by}` : ""}</span>
-              <span style={{ fontFamily: FONT_MONO, textAlign: "right", color: h.amount < 0 ? C.red : C.teal }}>{h.amount > 0 ? "+" : ""}{fmt(h.amount)}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      <section style={sectionBox}><MonthlyUsage wallets={data.wallets} only={wallet} /></section>
+
+      <Ledger history={history} />
+      </div>
     </div>
   );
 }

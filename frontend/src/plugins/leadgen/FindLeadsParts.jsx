@@ -15,6 +15,7 @@ import { FieldMark } from "./SourceMark";
 import { SourceBadge } from "./SourceBadge";
 import { displayName, legalTag } from "./companyLogic";
 import { CARDS_CSS, useNarrow } from "./cardsLayout";
+import { SearchedMark } from "./SearchedMark";
 import { regNumberLabel } from "./regNumber";
 
 const text = { fontFamily: FONT_BODY };
@@ -100,7 +101,7 @@ export function Avatar({ name, size = 32, logo = "" }) {
 const firstMissing = (c) => ["website", "phone", "email"].find((k) => !c[k] && !(c.closed || {})[k] && !c[`web_${k}`] && !c[`confirmed_${k}`] && !(k === "website" && c.listing_page?.url)) || "";
 
 // A count for the results: the exact number, "Counting…" while the real total is on its way, or "over N" when it could not be worked out.
-export const countText = (n, capped, counting) => (!capped ? Number(n).toLocaleString() : counting ? "counting…" : `over ${Number(n).toLocaleString()}`);
+export const countText = (n, capped, counting) => (!capped ? Number(n).toLocaleString() : counting ? (Number(n) > 10000 ? `${Number(n).toLocaleString()} so far…` : "counting…") : `over ${Number(n).toLocaleString()}`);
 
 export function CountTiles({ total, capped, counting = false, saved, filter, onPick, busy }) {
   const plus = capped ? "+" : "";
@@ -119,7 +120,7 @@ export function CountTiles({ total, capped, counting = false, saved, filter, onP
           <button key={label} type="button" title={tip} aria-pressed={on} disabled={busy} onClick={() => onPick(id)}
             style={{ all: "unset", cursor: "pointer", boxSizing: "border-box", height: 32, padding: "0 12px", display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", borderRadius: 8, margin: "6px 0", background: on ? "var(--ui-hover)" : "transparent", ...text, fontSize: 13.5, opacity: busy ? 0.6 : 1 }}>
             <span style={{ color: on ? C.ink : C.slate, fontWeight: on ? 600 : 500 }}>{label}</span>
-            <span style={{ color: on ? C.ink : C.slate, fontVariantNumeric: "tabular-nums" }}>{n == null ? "…" : extra && counting ? "Counting…" : extra ? `Over ${Number(n).toLocaleString()}` : Number(n).toLocaleString()}</span>
+            <span style={{ color: on ? C.ink : C.slate, fontVariantNumeric: "tabular-nums" }}>{n == null ? "…" : extra && counting ? (Number(n) > 10000 ? `${Number(n).toLocaleString()} so far…` : "Counting…") : extra ? `Over ${Number(n).toLocaleString()}` : Number(n).toLocaleString()}</span>
           </button>
         );
       })}
@@ -271,8 +272,9 @@ function link(url) {
 }
 
 // Where the contact is on file: shown as-is when we hold it, otherwise a button that opens the profile to look for it.
-export function Reach({ value, kind, onFind, web, state, missed, closed, onOpen, confirmed, who, listing, quiet, first, onGet }) {
+export function Reach({ value, kind, onFind, web, state, missed, closed, onOpen, confirmed, who, listing, quiet, first, onGet, note }) {
   const price = useLookupPrice();
+  if (value && note && kind !== "website") return <span title={note} style={{ whiteSpace: "nowrap" }}><Reach value={value} kind={kind} who={who} quiet={quiet} /> <span style={{ ...text, fontSize: 10.5, color: C.red }}>{note.startsWith("On the TPS") ? "TPS" : "Ask first"}</span></span>;
   // No website of its own, but the company's exact page on a directory or social site: shown as that, with the site's name.
   if (!value && !web && kind === "website" && listing && listing.url) {
     return <span style={{ whiteSpace: "nowrap" }} title={`${listing.why || ""}. This is the company's page on ${listing.site}, not a website of its own.`}>
@@ -402,7 +404,7 @@ function CompanyCards({ rows, picked, onPick, onOpen, isSaved, onSave, tiers, gr
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <button type="button" className="fl-co-name" onClick={(e) => { e.stopPropagation(); onOpen(c); }}>{displayName(c.name)}</button>
                     {c.registration_number || legalTag(c.company_category, c.registration_number) ? <div className="fl-co-sub">{[legalTag(c.company_category, c.registration_number), c.registration_number ? regNumberLabel(c.registration_number) : ""].filter(Boolean).join(" · ")}</div> : null}
-                    <div onClick={(e) => e.stopPropagation()} style={{ marginTop: 1 }}><SourceBadge account={c} /></div>
+                    <div onClick={(e) => e.stopPropagation()} style={{ marginTop: 1, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><SourceBadge account={c} /><SearchedMark company={c} /></div>
                   </div>
                   <SaveCell saved={isSaved(c)} onSave={() => onSave(c)} />
                 </div>
@@ -410,8 +412,8 @@ function CompanyCards({ rows, picked, onPick, onOpen, isSaved, onSave, tiers, gr
                 {showFit ? <FitBadge fit={c.fit} /> : null}
                 {c.signals?.length ? <SignalTags signals={c.signals} /> : null}
                 <div className="fl-co-reach" onClick={(e) => e.stopPropagation()}>
-                  <span data-reach={`${c.id}:phone`}><Reach value={c.phone} who={c.name} kind="phone" quiet first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" /></span>
-                  <span data-reach={`${c.id}:email`}><Reach value={c.email} kind="email" quiet first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>
+                  <span data-reach={`${c.id}:phone`}><Reach note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" quiet first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" /></span>
+                  <span data-reach={`${c.id}:email`}><Reach note={(c.contact_notes || {}).email} value={c.email} kind="email" quiet first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>
                   {c.website ? <span>{link(c.website)}<FieldMark flags={c.restricted} field="website" /></span> : null}
                 </div>
               </div>
@@ -507,7 +509,7 @@ export function CompaniesTable({ rowStates = {}, newOn = {}, onGetContacts, rows
                         {/* The company number and where its details came from share one line, so a row is two lines, not three. */}
                         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, marginTop: 1 }}>
                           {c.registration_number ? <span style={{ ...muted, fontSize: 11, lineHeight: 1.25, whiteSpace: "nowrap" }}>{regNumberLabel(c.registration_number)}</span> : null}
-                          <span onClick={(e) => e.stopPropagation()} style={{ display: "inline-flex", minWidth: 0 }}><SourceBadge account={c} /></span>
+                          <span onClick={(e) => e.stopPropagation()} style={{ display: "inline-flex", minWidth: 0, gap: 8, alignItems: "center" }}><SourceBadge account={c} /><SearchedMark company={c} /></span>
                         </div>
                         {c.signals?.length ? <div style={{ marginTop: 3 }}><SignalTags signals={c.signals} /></div> : null}
                       </div>
@@ -517,8 +519,8 @@ export function CompaniesTable({ rowStates = {}, newOn = {}, onGetContacts, rows
                   <Cell style={{ maxWidth: 210, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={c.why ? `Why it matched: ${c.why}` : plainSector(c.industry)}>{plainSector(c.industry) || "–"}</Cell>
                   <Cell style={{ whiteSpace: "nowrap" }}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}</Cell>
                   <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:website`}>{link(c.website) || <Reach value="" kind="website" quiet first={firstMissing(c) === "website"} onGet={() => onGetContacts?.([c])} listing={c.listing_page} web={c.confirmed_website || c.web_website} confirmed={Boolean(c.confirmed_website)} closed={(c.closed || {}).website} onOpen={() => onReveal(c, "website")} state={(lookups || {})[`${c.id}:website`]} missed={(c.missed || {}).website} onFind={() => onFindSite(c, "website")} />}<FieldMark flags={c.restricted} field="website" /></span>{(newOn[c.id] || []).includes("website") ? <NewTag /> : null}</Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach value={c.phone} who={c.name} kind="phone" quiet first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" /></span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}</Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:email`}><Reach value={c.email} kind="email" quiet first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>{(newOn[c.id] || []).includes("email") ? <NewTag /> : null}</Cell>
+                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" quiet first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" /></span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}</Cell>
+                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:email`}><Reach note={(c.contact_notes || {}).email} value={c.email} kind="email" quiet first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>{(newOn[c.id] || []).includes("email") ? <NewTag /> : null}</Cell>
                   <Cell style={{ whiteSpace: "nowrap" }}><LinksCell c={c} onFind={onFindSite} onReveal={onReveal} lookups={lookups} /></Cell>
                   <Cell>{c.size_band && c.size_band !== "unknown" ? SIZE_LABEL[c.size_band] || c.size_band : "–"}</Cell>
                   <Cell style={{ textAlign: "right", whiteSpace: "nowrap" }}>
@@ -563,7 +565,7 @@ function PersonCards({ rows, onOpen, isSaved, onSave, picked, onPick, found = {}
               {where ? <div className="fl-co-sub">{where}</div> : null}
               <div className="fl-co-reach" onClick={(e) => e.stopPropagation()}>
                 <PersonEmail state={found[personKey(p)]} onFind={() => onFindEmail?.(p)} />
-                {c.phone ? <Reach value={c.phone} who={c.name} kind="phone" onFind={() => onOpen(c, p)} /> : null}
+                {c.phone ? <Reach note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" onFind={() => onOpen(c, p)} /> : null}
               </div>
             </div>
           </article>
@@ -620,7 +622,7 @@ export function PeopleTable({ rows, onOpen, isSaved, onSave, picked = new Set(),
                 <Cell style={{ whiteSpace: "nowrap" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{c.name} <ProfileBadge profile={c.profile} />{state ? <span className="fl-state" style={{ ...text, fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 7px", background: ROW_TONE[state].chipBg, color: ROW_TONE[state].ink, whiteSpace: "nowrap" }}>{ROW_TONE[state].label}</span> : null}</span></Cell>
                 <Cell style={{ whiteSpace: "nowrap" }}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}</Cell>
                 <Cell style={{ whiteSpace: "nowrap" }}><PersonEmail state={found[personKey(p)] || (p.work_email ? { email: p.work_email, status: p.work_email_status || "" } : null)} onFind={() => onFindEmail?.(p)} /></Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}><Reach value={c.phone} who={c.name} kind="phone" quiet onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal?.(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite?.(c, "phone")} /></Cell>
+                <Cell style={{ whiteSpace: "nowrap" }}><Reach note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" quiet onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal?.(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite?.(c, "phone")} /></Cell>
                 <Cell>{p.appointed_on || "–"}</Cell>
                 <Cell style={{ textAlign: "right" }}><SaveCell saved={isSaved(p)} onSave={() => onSave(p)} /></Cell>
               </tr>

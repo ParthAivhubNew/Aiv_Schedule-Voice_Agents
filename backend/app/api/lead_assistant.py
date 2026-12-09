@@ -34,7 +34,7 @@ from app.services import workflows as WF
 from app.services import journey_assistant as JA
 from app.services import agent_runs, business_records, credits, lead_filters, llm_gateway, phrase_understanding
 from app.services import data_access as DA
-from app.services import search_guard
+from app.services import audit, search_guard
 from app.services.safe_fetch import FetchRefused, fetch_text
 
 logger = logging.getLogger("lead_assistant")
@@ -171,6 +171,18 @@ async def _business_line(db: AsyncSession, request: Request) -> str:
     return "About the business the person works for (their own words from About your business; use it to judge which companies fit and to write for them):\n" + W._profile_prompt(p)
 
 
+async def _exact_total(db: AsyncSession, filters: Dict[str, Any], total: int, capped: bool) -> tuple:
+    """The real number of matches past the 10,000 the fast count stops at, so the chat says what we hold, not "10,000+". If the exact count
+    takes too long it stays the capped figure, shown with a plus."""
+    if not capped:
+        return total, False
+    try:
+        got = (await business_records.search_summary(db, filters)).get("total_all")
+    except Exception:
+        got = None
+    return (int(got), False) if got else (total, True)
+
+
 async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
     from app.services import reveals as RV
 
@@ -191,11 +203,19 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
             db, filters, None, lambda f: business_records.search_filtered(db, f, limit=shown, exclude_ids=[], stats=False))
     except ValueError as err:
         return {"needs": str(err), "filters": filters, "total": 0, "top": []}
+    found["total"], found["total_capped"] = await _exact_total(db, filters, found["total"], bool(found["total_capped"]))
     out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "asked": asked,
            "broadened": bool(found.get("broadened")), "top": await RV.mask(db, [lead_filters.card(r) for r in found["rows"]])}
     for c in out["top"]:
         c["why"] = search_guard.why_matched(c, out["filters"])
-    out["summary"] = search_guard.summary_line(out["filters"], found["total"], bool(found["total_capped"]))
+    with_phone = None
+    if found["total"] and not out["filters"].get("has_phone"):
+        try:
+            with_phone = (await business_records.search_filtered(db, {**out["filters"], "has_phone": True}, limit=1, exclude_ids=[], stats=False, broaden=False))["total"]
+        except Exception:
+            with_phone = None  # the count line is left out rather than shown wrong
+    out["with_phone"] = with_phone
+    out["summary"] = search_guard.summary_line(out["filters"], found["total"], bool(found["total_capped"]), with_phone)
     if relaxed:  # the same closest companies the panel shows, with what was changed, so the assistant says "closest", not "none found"
         out["closest_match"] = lead_filters.closest_note(relaxed)
     return out
@@ -244,6 +264,7 @@ async def _market(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
     filters = business_records.normalize_filters(args)
     out: Dict[str, Any] = {"filters": filters}
     base = await business_records.search_filtered(db, filters, limit=1, exclude_ids=[], stats=True)
+    base["total"], base["total_capped"] = await _exact_total(db, filters, base["total"], bool(base["total_capped"]))
     out.update(total=base["total"], capped=base["total_capped"], tiers=base.get("tiers"), saved=base.get("saved_total"), broadened=base["broadened"])
     # The website/email/phone figures count within the same companies as the total: the same main-activity rule, never
     # broadened on their own.
@@ -420,7 +441,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         # A sized search is still a search: the Find Leads list and the chat's card follow it, with no companies listed in the chat.
         # One that lost the trade of an earlier search this turn only answers the count; the list keeps the trade.
         before = (t.found or {}).get("filters") or {}
-        if (before.get("keyword") or before.get("sector")) and not (m["filters"].get("keyword") or m["filters"].get("sector")):
+        if (before.get("keyword") or before.get("sector") or before.get("sic_codes")) and not (m["filters"].get("keyword") or m["filters"].get("sector") or m["filters"].get("sic_codes")):
             return
         t.found = {"filters": m["filters"], "total": m["total"], "capped": m["capped"], "asked": 0, "broadened": bool(m.get("broadened")),
                    "top": [], "sized": True,
@@ -432,7 +453,8 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         t.steps.append({"label": "Tried the company register", "detail": res["needs"], "ms": _ms(t0)})
         return
     before = (t.found or {}).get("filters") or {}
-    if (before.get("keyword") or before.get("sector")) and not (res["filters"].get("keyword") or res["filters"].get("sector")):
+    trade = lambda f: f.get("keyword") or f.get("sector") or f.get("sic_codes")
+    if trade(before) and not trade(res["filters"]):
         # A later search lost the trade the person asked for (it would show every company in the area): keep the earlier answer.
         t.steps.append({"label": "Skipped a search that lost the trade", "detail": "It would have listed every company in the area", "ms": _ms(t0)})
         t.notes.append("That search left out the trade the person asked for, so it was not used. Say plainly that nothing matched their trade, and offer to try other words. Never drop the trade to get results.")
@@ -741,7 +763,16 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         extras = [f"{str(found['closest_match']).rstrip('.')}."] if found.get("closest_match") else []
         if found.get("broadened"):
             extras.append(f"{lead_filters.broadened_note(found['filters'])}.")
+        extras.append(search_guard.thin_contacts(found["total"], found.get("with_phone")))
         reply = search_guard.reply_text(found["summary"], turn.changes, extras, reply)
+    if found or turn.said:
+        try:
+            await audit.record(db, "search.ai", target=body.message[:200], actor_id=str(ctx_auth.get("operator_id") or ""), actor_name=str(ctx_auth.get("email") or ""),
+                               detail={"filters": json.loads(json.dumps((found or {}).get("filters") or turn.filters or {}, default=str)), "total": (found or {}).get("total"),
+                                       "refused": bool(turn.said), "changes": turn.changes[:6]})
+            await db.commit()
+        except Exception as err:
+            logger.warning(f"[assistant] search not logged: {err}")
     has_profile = not context.startswith("The business profile is not filled in")
     thin = bool(found is not None and found["total"] <= THIN)
     yield {"type": "final", "result": {
@@ -755,6 +786,15 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         "state": {"last_total": found["total"] if found else last.get("last_total"),
                   # a sized search lists nobody, so "the second one" still means the companies listed before it
                   "last_names": [c["name"] for c in found["top"]] if found and not found.get("sized") else last.get("last_names", [])}}}
+
+
+@router.get("/search-log")
+async def search_log(request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """Who searched for what and how many it found, for an account admin. The audit log is already limited to this organisation by row-level security."""
+    ctx = current(request)
+    if ctx.get("type") == "api_key" or not ctx.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only an account admin can see the search log.")
+    return {"searches": await audit.recent(db, action="search.ai", limit=100)}
 
 
 @router.post("/ask")

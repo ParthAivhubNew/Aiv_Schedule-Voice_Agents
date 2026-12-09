@@ -36,6 +36,24 @@ export function signOut() {
   window.dispatchEvent(new Event(STAFF_SIGNED_OUT));
 }
 
+function putFile(path, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", `/api/admin-api${path}`);
+    const token = read(TOKEN_KEY);
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText || "{}"); } catch (_) { /* not JSON, e.g. a proxy error page */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new Error(data.detail || (xhr.status === 413 ? "The server or a proxy in front of it refused a file that large. Put it in the server's imports folder instead." : `Upload failed (${xhr.status})`)));
+    };
+    xhr.onerror = () => reject(new Error("The upload was interrupted. For very large files, put them in the server's imports folder instead."));
+    xhr.send(file);
+  });
+}
+
 async function request(path, { method = "GET", body } = {}) {
   const headers = { "Content-Type": "application/json" };
   const token = read(TOKEN_KEY);
@@ -214,21 +232,9 @@ export const adminApi = {
   deleteDataSourceFile: (id, name) => request(`/data-sources/${q(id)}/files/${q(name)}`, { method: "DELETE" }),
   previewDataSource: (id) => request(`/data-sources/${q(id)}/preview`, { method: "POST" }),
   // Streams the file as the raw body (XHR, for upload progress): register files run to gigabytes.
-  uploadDataSourceFile: (id, file, onProgress) => new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", `/api/admin-api/data-sources/${q(id)}/files?name=${q(file.name)}`);
-    const token = read(TOKEN_KEY);
-    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
-    xhr.onload = () => {
-      let data = {};
-      try { data = JSON.parse(xhr.responseText || "{}"); } catch (_) { /* not JSON, e.g. a proxy error page */ }
-      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-      else reject(new Error(data.detail || (xhr.status === 413 ? "The server or a proxy in front of it refused a file that large. Put it in the server's imports folder instead." : `Upload failed (${xhr.status})`)));
-    };
-    xhr.onerror = () => reject(new Error("The upload was interrupted. For very large files, put them in the server's imports folder instead."));
-    xhr.send(file);
-  }),
+  uploadDataSourceFile: (id, file, onProgress) => putFile(`/data-sources/${q(id)}/files?name=${q(file.name)}`, file, onProgress),
+  uploadPostcodeFile: (file, prefix, onProgress) => putFile(`/registry-feeds/postcode-file?name=${q(file.name)}&prefix=${q(prefix)}`, file, onProgress),
+
   brands: () => request("/brands"),
   createBrand: (body) => request("/brands", { method: "POST", body }),
   editBrand: (id, body) => request(`/brands/${q(id)}`, { method: "PATCH", body }),

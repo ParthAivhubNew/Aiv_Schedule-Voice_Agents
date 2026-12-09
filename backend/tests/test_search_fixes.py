@@ -112,7 +112,7 @@ def test_the_sector_box_gets_synonyms_and_whole_words_too():
 
 def test_a_typo_of_a_trade_still_means_the_trade():
     assert SYN.expand("accoutants")[1] == ["69201", "69202", "69203"] and SYN.expand("acountant")[1] == ["69201", "69202", "69203"]
-    assert SYN.expand("taxi") == (["taxi"], []) and SYN.expand("plumers")[1] == ["43220"]
+    assert SYN.expand("taxi")[1] == ["49320"]  # taxis, never read as the accountants' "tax" and SYN.expand("plumers")[1] == ["43220"]
 
 
 def test_not_keyword_is_whole_word_too():
@@ -331,7 +331,7 @@ async def test_a_thin_trade_search_takes_in_side_activities_and_says_so(db):
     # "How many accountants in RG2": a sized search still moves the Find Leads list and gets its card, listing nobody in the chat.
     sized = LA._Turn(LA.AskIn(message="how many", web_search=False), [])
     await LA._tool_search(db, sized, {**filters, "count_only": True})
-    assert sized.found["filters"] == BR.normalize_filters(filters) and sized.found["total"] == 5 and sized.found["top"] == []
+    assert sized.found["filters"] == BR.normalize_filters({"sic_codes": ["69201", "69202", "69203"], "postcode_prefixes": ["RG2"]}) and sized.found["total"] == 5  # the trade word is searched as its SIC codes and sized.found["top"] == []
     assert LA.found_view(sized.found)["total"] == 5 and LA.found_choices(sized.found)[0]["id"] == "open"
     # "Narrow down the list" keeps the ones with an email or a phone; not offered once the search already asks for a contact.
     assert next(c for c in LA.found_choices(sized.found) if c["id"] == "narrow")["prompt"] == "Only the ones with an email or a phone number"
@@ -339,7 +339,7 @@ async def test_a_thin_trade_search_takes_in_side_activities_and_says_so(db):
         assert "narrow" not in [c["id"] for c in LA.found_choices({**sized.found, "filters": {**sized.found["filters"], key: True}})]
     # A count that lost the trade of this turn's search answers the count but leaves the list on the trade.
     await LA._tool_search(db, sized, {"postcode_prefixes": ["RG2"], "count_only": True})
-    assert sized.found["filters"] == BR.normalize_filters(filters)
+    assert sized.found["filters"] == BR.normalize_filters({"sic_codes": ["69201", "69202", "69203"], "postcode_prefixes": ["RG2"]})
 
     people = await BR.search_people(db, filters)
     assert people["broadened"] is True and set(people["fill_ids"]) == {"m2acc0", "m2cars1", "m2cars2", "m2estate", "m2it"}

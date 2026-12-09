@@ -14,6 +14,7 @@ import csv
 import io
 import json
 import logging
+import os
 import re
 import time
 import zipfile
@@ -408,58 +409,104 @@ async def check_fca(limit: int = 200) -> Dict[str, int]:
 
 # ---------- ONS Postcode Directory ----------
 
-async def load_onspd(url: str, prefix: str = AREA) -> Dict[str, int]:
-    """Loads the ONS Postcode Directory (the zip from the ONS Open Geography portal, or a CSV) for postcodes starting with `prefix`.
-    Downloads to a temp file, reads the main CSV row by row, and replaces the rows for those postcodes."""
+async def load_onspd(url: str = "", prefix: str = AREA, path: str = "") -> Dict[str, int]:
+    """Loads the ONS Postcode Directory (the zip from the ONS Open Geography portal, or a CSV) from a link or an uploaded file.
+    `prefix` "ALL" loads every live postcode in the file; otherwise only postcodes starting with it. Rows are read one by one and written in batches,
+    so the whole of the UK never sits in memory. The local authority is stored by name, taken from the file's own names list."""
     import tempfile
 
+    await patch_state("onspd", status="running", error="")
+    if not path:
+        tmp = tempfile.NamedTemporaryFile(suffix=".dl", delete=False)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30, read=300, write=30, pool=30), headers=UA, follow_redirects=True) as client:
+            async with client.stream("GET", url) as r:
+                if r.status_code != 200:
+                    await patch_state("onspd", status="error", error=f"The download answered {r.status_code}.")
+                    return {"loaded": 0}
+                async for chunk in r.aiter_bytes(1 << 20):
+                    tmp.write(chunk)
+        tmp.close()
+        path = tmp.name
+    try:
+        return await _load_onspd_file(path, prefix, (url or "uploaded file")[-120:])
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _la_names(zf: "zipfile.ZipFile") -> Dict[str, str]:
+    """{local authority code: name} from the names file the ONS zip carries (columns like LAD25CD, LAD25NM)."""
+    for n in zf.namelist():
+        low = n.lower().replace("\\", "/")
+        if low.endswith(".csv") and "la_ua" in low and "names" in low:
+            with io.TextIOWrapper(zf.open(n), encoding="utf-8-sig", errors="replace") as fh:
+                rd = csv.DictReader(fh)
+                cd = next((c for c in rd.fieldnames or [] if c.upper().startswith("LAD") and c.upper().endswith("CD")), "")
+                nm = next((c for c in rd.fieldnames or [] if c.upper().startswith("LAD") and c.upper().endswith("NM")), "")
+                if cd and nm:
+                    return {str(r[cd]).strip(): str(r[nm]).strip() for r in rd if r.get(cd)}
+    return {}
+
+
+async def _load_onspd_file(path: str, prefix: str, source: str) -> Dict[str, int]:
     from app.database import AsyncSessionLocal
     from app.models.models import PostcodeLookup
 
-    await patch_state("onspd", status="running", error="")
-    prefix = prefix.upper()
-    tmp = tempfile.NamedTemporaryFile(suffix=".dl", delete=False)
-    async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30, read=300, write=30, pool=30), headers=UA, follow_redirects=True) as client:
-        async with client.stream("GET", url) as r:
-            if r.status_code != 200:
-                await patch_state("onspd", status="error", error=f"The download answered {r.status_code}.")
-                return {"loaded": 0}
-            async for chunk in r.aiter_bytes(1 << 20):
-                tmp.write(chunk)
-    tmp.close()
-    handle = None
-    if zipfile.is_zipfile(tmp.name):
-        zf = zipfile.ZipFile(tmp.name)
+    prefix = "" if prefix.upper() == "ALL" else prefix.upper()
+    names: Dict[str, str] = {}
+    if zipfile.is_zipfile(path):
+        zf = zipfile.ZipFile(path)
         csvs = [n for n in zf.namelist() if n.lower().endswith(".csv")]
         if not csvs:
             await patch_state("onspd", status="error", error="No CSV file in that zip.")
             return {"loaded": 0}
-        # the full directory has one big CSV and, in a multi_csv folder, one per postcode area (..._BN.csv): the area's own file is far quicker
-        area = [n for n in csvs if re.search(rf"_{re.escape(re.sub(r'[^A-Z]', '', prefix)[:2])}\.csv$", n, re.I)]
-        pick = area or [n for n in csvs if "multi_csv" not in n.lower().replace("\\", "/")] or csvs
+        names = _la_names(zf)
+        area = [n for n in csvs if prefix and re.search(rf"_{re.escape(re.sub(r'[^A-Z]', '', prefix)[:2])}\.csv$", n, re.I)]
+        data = [n for n in csvs if "multi_csv" not in n.lower().replace("\\", "/") and "documents" not in n.lower().replace("\\", "/")]
+        pick = area or data or csvs
         handle = io.TextIOWrapper(zf.open(pick[0]), encoding="utf-8-sig", errors="replace")
     else:
-        handle = open(tmp.name, encoding="utf-8-sig", errors="replace")
+        handle = open(path, encoding="utf-8-sig", errors="replace")
     reader = csv.DictReader(handle)
     cols = {c.lower(): c for c in (reader.fieldnames or [])}
     pc_col = cols.get("pcds") or cols.get("pcd") or cols.get("pcd2")
     if not pc_col:
         await patch_state("onspd", status="error", error="This file has no postcode column (pcds).")
         return {"loaded": 0}
-    rows = []
+
+    def num(rec: Dict[str, Any], key: str):
+        try:
+            return float(rec.get(cols.get(key, ""), "") or 0) or None
+        except ValueError:
+            return None
+
+    loaded, batch = 0, []
+
+    async def flush() -> None:
+        async with AsyncSessionLocal() as s:
+            stmt = pg_insert(PostcodeLookup).values(batch)
+            await s.execute(stmt.on_conflict_do_update(index_elements=["postcode"], set_={k: stmt.excluded[k] for k in (
+                "district", "lat", "lng", "local_authority", "county", "ward", "region", "country", "loaded_from")}))
+            await s.commit()
+
     for rec in reader:
         pc = str(rec.get(pc_col) or "").upper().strip()
-        if not pc.startswith(prefix) or rec.get(cols.get("doterm", ""), "x") not in ("", "x", None):
+        if not pc or not pc.startswith(prefix) or rec.get(cols.get("doterm", ""), "x") not in ("", "x", None):
             continue  # postcodes that have been terminated carry a termination date
-        rows.append({"postcode": pc, "district": pc.split(" ")[0],
-                     "lat": float(rec.get(cols.get("lat", ""), "") or 0) or None, "lng": float(rec.get(cols.get("long", ""), "") or 0) or None,
-                     "local_authority": rec.get(cols.get("oslaua", ""), "") or "", "ward": rec.get(cols.get("osward", ""), "") or "",
-                     "region": rec.get(cols.get("rgn", ""), "") or "", "country": rec.get(cols.get("ctry", ""), "") or "", "loaded_from": url[-120:]})
+        code = rec.get(cols.get("oslaua", ""), "") or ""
+        batch.append({"postcode": pc, "district": pc.split(" ")[0], "lat": num(rec, "lat"), "lng": num(rec, "long"),
+                      "local_authority": names.get(code, code), "county": (rec.get(cols.get("cty", ""), "") or "").strip(), "ward": rec.get(cols.get("osward", ""), "") or "",
+                      "region": rec.get(cols.get("rgn", ""), "") or "", "country": rec.get(cols.get("ctry", ""), "") or "", "loaded_from": source})
+        if len(batch) >= 5000:
+            await flush()
+            loaded += len(batch)
+            batch = []
+            await patch_state("onspd", status="running", seen=loaded, kept=loaded)
     handle.close()
-    async with AsyncSessionLocal() as s:
-        await s.execute(text("DELETE FROM postcode_lookup WHERE postcode LIKE :p"), {"p": prefix + "%"})
-        for i in range(0, len(rows), 2000):
-            await s.execute(pg_insert(PostcodeLookup).values(rows[i:i + 2000]).on_conflict_do_nothing())
-        await s.commit()
-    await patch_state("onspd", status="idle", last_run_at=datetime.utcnow().isoformat() + "Z", seen=len(rows), kept=len(rows), error="")
-    return {"loaded": len(rows)}
+    if batch:
+        await flush()
+        loaded += len(batch)
+    await patch_state("onspd", status="idle", last_run_at=datetime.utcnow().isoformat() + "Z", seen=loaded, kept=loaded, error="")
+    return {"loaded": loaded}

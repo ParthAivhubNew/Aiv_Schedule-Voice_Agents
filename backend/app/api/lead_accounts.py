@@ -358,6 +358,19 @@ async def with_screening(db: AsyncSession, cards: List[Dict[str, Any]]) -> List[
     return cards
 
 
+def contact_notes(card: Dict[str, Any]) -> Dict[str, str]:
+    """Why a phone or email carries a warning on the row: shown, never hidden. TPS/CTPS from the shared screening result, and sole traders ask first."""
+    notes: Dict[str, str] = {}
+    screen = card.get("phone_screening") or {}
+    if card.get("phone") and (screen.get("status") == "listed" or screen.get("ctps")):
+        notes["phone"] = "On the TPS/CTPS register: do not call for sales"
+    if not str(card.get("registration_number") or "").strip():  # the same meaning as the Sole traders filter: no company number
+        for kind in ("phone", "email"):
+            if card.get(kind) and kind not in notes:
+                notes[kind] = "Sole trader: ask first"
+    return notes
+
+
 async def _screened(db: AsyncSession, card: Dict[str, Any]) -> Dict[str, Any]:
     return (await with_screening(db, [card]))[0]
 
@@ -778,7 +791,8 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     mine = await business_records.saved_ids(db, [c["id"] for c in cards])
     shown = await RV.mask(db, cards)  # the page cache below keeps the unmasked cards: it is shared, each organisation is masked on the way out
     shown = _fit_in_order(await _overlay_held(db, await ICP.attach_to_cards(db, shown, fit_ctx)), out.get("sort_used", body.sort))
-    answer = {"companies": [{**c, "saved": c["id"] in mine, "why": search_guard.why_matched(c, out["filters"])} for c in shown], "total": out["total"], "icp_set": bool(fit_ctx),
+    shown = await with_screening(db, shown)
+    answer = {"companies": [{**c, "saved": c["id"] in mine, "why": search_guard.why_matched(c, out["filters"]), "contact_notes": contact_notes(c)} for c in shown], "total": out["total"], "icp_set": bool(fit_ctx),
               "sort_used": out.get("sort_used", body.sort),
               "total_capped": out.get("total_capped", False), "filters": out["filters"], "chips": chips, "points": out.get("points", {}),
               "next_scan": out.get("next_scan"), "understood": understood,
@@ -796,6 +810,29 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
             and not out.get("total_pending"):  # nor one whose count ran out: its "10,000+" is a stand-in, not a figure to keep
         await _keep(key, {**answer, "companies": cards}, _BROWSE_TTL if default_on else _PAGE_TTL)
     return await DA.with_notice(db, answer, shown_filters, answer.get("total"))  # access_notice only when a personal area limit hid what was asked for
+
+
+class CountPartIn(BaseModel):
+    filters: Dict[str, Any] = {}
+    part: int = 0
+    broadened: bool = False
+
+
+@router.post("/search/count-part")
+async def search_count_part(body: CountPartIn, db: AsyncSession = Depends(get_db)):
+    """One slice of a big count: the screen asks for each slice in turn and shows the running total until it has the real one."""
+    parts = len(business_records.COUNT_PARTS)
+    if not 0 <= body.part < parts:
+        raise HTTPException(status_code=422, detail="That slice does not exist.")
+    try:
+        filters = business_records.with_default_browse(body.filters)[0]
+        return {"part": body.part, "parts": parts, "count": await business_records.count_part(db, filters, body.part, body.broadened)}
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err))
+    except Exception as err:
+        if "statement timeout" in str(err).lower():
+            return {"part": body.part, "parts": parts, "count": None}  # this slice ran out of time: the screen stops adding and keeps what it has
+        raise
 
 
 @router.post("/search/summary")

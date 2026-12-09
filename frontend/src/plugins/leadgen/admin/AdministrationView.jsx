@@ -1,13 +1,14 @@
 import React, { useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useHeadSlot } from "../../../hub/headSlot";
-import { Ban, Building2, Shield, ShieldCheck, Users } from "lucide-react";
+import { Ban, Building2, ScrollText, Shield, ShieldCheck, Users } from "lucide-react";
 import { C } from "../../../tokens";
 import { DataAccess } from "../DataAccess";
 import { isAdminOperator } from "../importMatchLogic";
 import { UserManagement } from "./UserManagement";
 import { RoleManagement } from "./RoleManagement";
 import { ExclusionRules } from "./ExclusionRules";
+import { SearchLog } from "./SearchLog";
 import { ADMIN_CSS, muted, text } from "./adminUi";
 
 export const ADMIN_TABS = [
@@ -15,6 +16,7 @@ export const ADMIN_TABS = [
   { id: "roles", label: "Role management", icon: ShieldCheck },
   { id: "access", label: "Data access", icon: Shield },
   { id: "exclusions", label: "Exclusions", icon: Ban },
+  { id: "searches", label: "Search log", icon: ScrollText },
 ];
 // A phone has no room for the name in the top bar: there it goes back above the tabs, in full.
 const BAR_ROOM = "(min-width: 760px)";
@@ -73,6 +75,7 @@ export function AdministrationView({ operator, initialTab = "users" }) {
       {tab === "roles" ? <RoleManagement /> : null}
       {tab === "access" ? <DataAccess /> : null}
       {tab === "exclusions" ? <ExclusionRules /> : null}
+      {tab === "searches" ? <SearchLog /> : null}
     </AdministrationBody>
   );
 }
