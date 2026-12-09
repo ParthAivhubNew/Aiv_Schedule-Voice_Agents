@@ -439,6 +439,7 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
   const [nudgeOff, setNudgeOff] = useState(readNudgeOff);
   const [view, setView] = useState("chat"); // chat | history | context | memory
   const [history, setHistory] = useState([]);
+  const [historyReady, setHistoryReady] = useState(false);
   const [memory, setMemory] = useState([]); // [{ id, text }]: what the person asked me to remember
   const [slashIx, setSlashIx] = useState(0);
   const [preset, setPreset] = useState(""); // which preset group is open on the start screen
@@ -471,14 +472,14 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
     api.emailGetWritingProfile().then((r) => { setNeedsProfile(profileIsThin(r)); setGaps(profileGaps(r)); }).catch(() => {});
   }, []);
   useEffect(() => { if (cfg.leads) loadProfile(); }, [loadProfile, cfg.leads, session]);
-  const loadHistory = useCallback(() => { api.chatHistory(HISTORY_KEY).then((r) => setHistory(r?.chats || [])).catch(() => {}); }, [HISTORY_KEY]);
+  const loadHistory = useCallback(() => { api.chatHistory(HISTORY_KEY).then((r) => setHistory(r?.chats || [])).catch(() => {}).finally(() => setHistoryReady(true)); }, [HISTORY_KEY]);
   useEffect(() => { if (page) loadHistory(); }, [page, loadHistory, session]);
   useEffect(() => {
     setMemory([]);
     api.chatHistory(MEMORY_KEY).then((r) => setMemory((r?.chats || []).map((c) => ({ id: c.id, text: c.text || c.title })))).catch(() => {});
   }, [MEMORY_KEY, session]);
   // someone else signed in: nothing the last person typed or opened stays on screen
-  useEffect(() => { if (session) { setInput(""); setView("chat"); setHistory([]); setPreset(""); } }, [session]);
+  useEffect(() => { if (session) { setInput(""); setView("chat"); setHistory([]); setHistoryReady(false); setPreset(""); } }, [session]);
   useEffect(() => {
     if (open) { setRender(true); setLeaving(false); return undefined; }
     if (!render) return undefined;
@@ -611,6 +612,8 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
     chatId.current = h.id; filters.current = back.filters; turn.current = back.state; listed.current = back.listed;
     setMessages(back.messages);
     setView("chat");
+    const shown = back.listed?.filters;
+    if (shown && Object.keys(shown).length) onSearch?.(shown, { asked: back.listed.asked || 0, total: back.listed.total });
   };
   const forget = (id) => { setHistory((h) => h.filter((x) => x.id !== id)); api.deleteChatHistory(HISTORY_KEY, id).catch(() => {}); };
 
@@ -825,7 +828,7 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
                 <span style={muted}>{h.at ? new Date(h.at).toLocaleDateString([], { day: "numeric", month: "short" }) : ""}</span>
                 <button type="button" className="as-icon" title="Delete this chat" aria-label={`Delete ${h.title}`} onClick={() => forget(h.id)}><Trash2 size={14} /></button>
               </div>
-            )) : <div style={muted}>No earlier chats yet.</div>
+            )) : <div style={muted}>{historyReady ? "No earlier chats yet." : "Loading earlier chats…"}</div>
           ) : null}
           {view === "history" ? (
             <div>

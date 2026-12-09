@@ -34,6 +34,7 @@ from app.services import workflows as WF
 from app.services import journey_assistant as JA
 from app.services import agent_runs, business_records, credits, lead_filters, llm_gateway, phrase_understanding
 from app.services import data_access as DA
+from app.services import search_guard
 from app.services.safe_fetch import FetchRefused, fetch_text
 
 logger = logging.getLogger("lead_assistant")
@@ -192,6 +193,9 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
         return {"needs": str(err), "filters": filters, "total": 0, "top": []}
     out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "asked": asked,
            "broadened": bool(found.get("broadened")), "top": await RV.mask(db, [lead_filters.card(r) for r in found["rows"]])}
+    for c in out["top"]:
+        c["why"] = search_guard.why_matched(c, out["filters"])
+    out["summary"] = search_guard.summary_line(out["filters"], found["total"], bool(found["total_capped"]))
     if relaxed:  # the same closest companies the panel shows, with what was changed, so the assistant says "closest", not "none found"
         out["closest_match"] = lead_filters.closest_note(relaxed)
     return out
@@ -369,6 +373,8 @@ class _Turn:
         self.filters: Dict[str, Any] = body.filters or {}
         self.web_asked = False
         self.actor: Dict[str, Any] = {}
+        self.said = ""  # a refusal or question written by code: it is the whole reply
+        self.changes: List[str] = []
         self.access_notice = ""  # set when the place asked for is outside the person's own areas (services/data_access.py)
 
 
@@ -386,6 +392,19 @@ async def _area_note(db: AsyncSession, t: _Turn, filters: Dict[str, Any], total:
 async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None:
     t0 = time.time()
     count_only = bool(args.pop("count_only", False))
+    kept = {k: args.pop(k) for k in ("limit",) if k in args}
+    checked = search_guard.guard(t.body.message, args, t.body.filters)  # ordinary code checks what the model made of the sentence, before anything runs
+    if checked.refuse or checked.clarify:
+        said = checked.refuse or (checked.clarify or {}).get("question", "")
+        t.said = said
+        t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {said}")
+        t.steps.append({"label": "Checked the search", "detail": said, "ms": _ms(t0)})
+        return
+    args = {**checked.filters, **kept}
+    t.changes += checked.changes
+    if checked.changes:
+        t.steps.append({"label": "Adjusted the search", "detail": "; ".join(checked.changes), "ms": _ms(t0)})
+        t.notes.append("The search was adjusted by the system: " + "; ".join(checked.changes) + ". Mention this briefly.")
     if count_only:
         m = await _market(db, args)
         t.filters = m["filters"]  # "save the top 10" after "how many plumbers in Manchester" means Manchester plumbers
@@ -404,7 +423,8 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         if (before.get("keyword") or before.get("sector")) and not (m["filters"].get("keyword") or m["filters"].get("sector")):
             return
         t.found = {"filters": m["filters"], "total": m["total"], "capped": m["capped"], "asked": 0, "broadened": bool(m.get("broadened")),
-                   "top": [], "sized": True}
+                   "top": [], "sized": True,
+                   "summary": search_guard.summary_line(m["filters"], m["total"], bool(m["capped"]), m["has_phone"])}
         return
     res = await _run_search(db, args)
     if res.get("needs"):
@@ -715,6 +735,13 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     reply = AE.check_reply(reply, system)
 
     found = turn.found
+    if turn.said and not found:
+        reply = turn.said
+    elif found and found.get("summary") and not found.get("sized"):
+        extras = [f"{str(found['closest_match']).rstrip('.')}."] if found.get("closest_match") else []
+        if found.get("broadened"):
+            extras.append(f"{lead_filters.broadened_note(found['filters'])}.")
+        reply = search_guard.reply_text(found["summary"], turn.changes, extras, reply)
     has_profile = not context.startswith("The business profile is not filled in")
     thin = bool(found is not None and found["total"] <= THIN)
     yield {"type": "final", "result": {
@@ -722,7 +749,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         "suggestions": suggestions(found=bool(found and found["total"]), proposals=bool(turn.proposals), lists=lists, has_profile=has_profile,
                                    asked=body.message, thin=thin, web=body.web_search),
         "found": ({"total": found["total"], "capped": found.get("capped", False), "filters": found["filters"], "top": found["top"], "asked": found.get("asked", 0),
-                   "broadened": bool(found.get("broadened"))} if found else None),
+                   "broadened": bool(found.get("broadened")), "summary": found.get("summary", "")} if found else None),
         **({"access_notice": turn.access_notice} if turn.access_notice else {}),
         "view": found_view(found), "choices": found_choices(found, thin=thin, web=body.web_search), "filters": turn.filters or {},
         "state": {"last_total": found["total"] if found else last.get("last_total"),

@@ -95,6 +95,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const [companies, setCompanies] = useState([]);
   const [total, setTotal] = useState(0);
   const [capped, setCapped] = useState(false);
+  const [counting, setCounting] = useState(false); // the real total is still being worked out, so the tiles say so instead of "10,000+"
   const excludedRef = useRef([]); // declared before the first line that assigns it: a ref used earlier crashes the page
   const selKeyRef = useRef("");
   const [excluded, setExcluded] = useState([]);
@@ -423,6 +424,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
         setSavedTotal(r.saved_total ?? null);
         setTotal(r.total_all ?? r.total);
         setCapped(r.total_all == null && r.total_capped);
+        setCounting(true);
         loadSummary(sumFilters, sumExclude);
       }
       setApplied(r.filters);
@@ -470,6 +472,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       // The page's own count ran out of time and stood at "10,000+": the summary's count is the real one, however small.
       else if (r.total != null && !r.total_capped) { setTotal(r.total); setCapped(false); }
     } catch { /* the page is already there; the extra figures just stay as they were */ }
+    if (mine === sumRun.current) setCounting(false);
   };
 
   const cancelSearch = () => {
@@ -874,7 +877,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
       </div>
       </div>

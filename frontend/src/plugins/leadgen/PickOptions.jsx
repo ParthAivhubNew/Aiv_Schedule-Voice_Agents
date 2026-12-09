@@ -36,7 +36,7 @@ function Candidate({ o, index, chosen, only, busy, disabled, onSelect }) {
       border: `1.5px solid ${chosen ? C.cobalt : C.border}`, background: chosen ? C.cobaltSoft : C.surface }}>
       <input type="radio" name="po-choice" checked={chosen} disabled={disabled} onChange={() => onSelect(o.value)} aria-label={o.title || shortSource(o.value)} style={{ position: "absolute", opacity: 0, width: 1, height: 1 }} />
       <span className="po-dot" aria-hidden="true" style={{ width: 20, height: 20, borderRadius: 999, marginTop: 1, display: "grid", placeItems: "center", boxSizing: "border-box",
-        border: `1.5px solid ${chosen ? C.cobalt : C.border}`, background: chosen ? C.cobalt : "transparent", color: "#fff" }}>
+        border: `1.5px solid ${chosen ? C.cobalt : C.border}`, background: chosen ? C.cobalt : "transparent", color: C.onAccent }}>
         {chosen ? <Check className="po-tick" size={12} strokeWidth={3} /> : null}
       </span>
       <span style={{ display: "grid", gap: 4, minWidth: 0 }}>

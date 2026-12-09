@@ -26,7 +26,7 @@ export function filtersText(n) {
 // A search answer from before the server sent a card (or a restored one) still gets a card, built from the search it holds.
 export function viewFromFound(found) {
   if (!found || !found.total) return null;
-  return { kind: "companies", title: "Companies view", summary: "", filter_count: 0, total: found.total, capped: Boolean(found.capped), asked: found.asked || 0, screen: "find_leads" };
+  return { kind: "companies", title: "Companies view", summary: found.summary || "", filter_count: 0, total: found.total, capped: Boolean(found.capped), asked: found.asked || 0, screen: "find_leads" };
 }
 
 // "Customize your AI": one sentence naming what is missing, at most two things so it stays short.

@@ -99,7 +99,10 @@ export function Avatar({ name, size = 32, logo = "" }) {
 // The first of website, phone and email this row has nothing for (and nothing held back behind Reveal), or "".
 const firstMissing = (c) => ["website", "phone", "email"].find((k) => !c[k] && !(c.closed || {})[k] && !c[`web_${k}`] && !c[`confirmed_${k}`] && !(k === "website" && c.listing_page?.url)) || "";
 
-export function CountTiles({ total, capped, saved, filter, onPick, busy }) {
+// A count for the results: the exact number, "Counting…" while the real total is on its way, or "over N" when it could not be worked out.
+export const countText = (n, capped, counting) => (!capped ? Number(n).toLocaleString() : counting ? "counting…" : `over ${Number(n).toLocaleString()}`);
+
+export function CountTiles({ total, capped, counting = false, saved, filter, onPick, busy }) {
   const plus = capped ? "+" : "";
   const known = saved != null; // the saved count arrives a moment after the page: until then a dash, never a wrong 0
   const net = Math.max(total - (saved || 0), 0);
@@ -116,7 +119,7 @@ export function CountTiles({ total, capped, saved, filter, onPick, busy }) {
           <button key={label} type="button" title={tip} aria-pressed={on} disabled={busy} onClick={() => onPick(id)}
             style={{ all: "unset", cursor: "pointer", boxSizing: "border-box", height: 32, padding: "0 12px", display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", borderRadius: 8, margin: "6px 0", background: on ? "var(--ui-hover)" : "transparent", ...text, fontSize: 13.5, opacity: busy ? 0.6 : 1 }}>
             <span style={{ color: on ? C.ink : C.slate, fontWeight: on ? 600 : 500 }}>{label}</span>
-            <span style={{ color: on ? C.ink : C.slate, fontVariantNumeric: "tabular-nums" }}>{n == null ? "…" : `${Number(n).toLocaleString()}${extra}`}</span>
+            <span style={{ color: on ? C.ink : C.slate, fontVariantNumeric: "tabular-nums" }}>{n == null ? "…" : extra && counting ? "Counting…" : extra ? `Over ${Number(n).toLocaleString()}` : Number(n).toLocaleString()}</span>
           </button>
         );
       })}
@@ -364,7 +367,7 @@ function Divider({ profile, count, cols }) {
       {/* A quiet group header (plan 13): grey like the table's own header, with the group's colour only in its dot. */}
       <td colSpan={cols} style={{ ...text, padding: "8px 12px", background: C.paperSoft, color: C.textInk, fontSize: 12.5, fontWeight: 600, borderBottom: `1px solid ${C.border}`, borderTop: `1px solid ${C.border}` }}>
         <span aria-hidden="true" style={{ display: "inline-block", width: 7, height: 7, borderRadius: 999, background: p.fg, marginRight: 8, verticalAlign: "middle" }} />
-        {p.label}{count != null ? <span style={{ color: C.slate, fontWeight: 500 }}> · {Number(count.n).toLocaleString()}{count.plus}</span> : ""} <span style={{ fontWeight: 400, color: C.slate }}>· {p.note}</span>
+        {p.label}{count != null ? <span style={{ color: C.slate, fontWeight: 500 }}> · {count.plus ? "over " : ""}{Number(count.n).toLocaleString()}</span> : ""} <span style={{ fontWeight: 400, color: C.slate }}>· {p.note}</span>
       </td>
     </tr>
   );
@@ -381,7 +384,7 @@ function CompanyCards({ rows, picked, onPick, onOpen, isSaved, onSave, tiers, gr
         last = c.profile;
         const first = head && !seen.has(head);
         if (head) seen.add(head);
-        const count = first && tiers && tiers[head] != null ? ` · ${Number(tiers[head]).toLocaleString()}${tiers.capped && tiers[head] >= 10000 ? "+" : ""}` : "";
+        const count = first && tiers && tiers[head] != null ? ` · ${tiers.capped && tiers[head] >= 10000 ? "over " : ""}${Number(tiers[head]).toLocaleString()}` : "";
         const p = head ? PROFILE[head] || PROFILE.basic : null;
         const on = picked.has(c.id);
         const where = [c.region, c.postcode].filter(Boolean).join(" ");
@@ -477,7 +480,7 @@ export function CompaniesTable({ rowStates = {}, newOn = {}, onGetContacts, rows
             const firstOfGroup = head && !seen.has(head);
             if (head) seen.add(head);
             const groupCount = head && tiers ? tiers[head] : null; // null when it can't be known (past the 10,000 counted)
-            const tier = firstOfGroup && groupCount != null ? { n: groupCount, plus: tiers.capped && groupCount >= 10000 ? "+" : "" } : null;
+            const tier = firstOfGroup && groupCount != null ? { n: groupCount, plus: tiers.capped && groupCount >= 10000 ? "over" : "" } : null;
             const on = picked.has(c.id);
             const state = rowStates[c.id];
             const bg = state ? ROW_TONE[state].bg : activeId === c.id ? C.cobaltSoft : on ? C.cobaltSoft : C.surface;
@@ -511,7 +514,7 @@ export function CompaniesTable({ rowStates = {}, newOn = {}, onGetContacts, rows
                     </div>
                   </Cell>
                   {showFit ? <Cell style={{ maxWidth: 240 }}><FitBadge fit={c.fit} /></Cell> : null}
-                  <Cell style={{ maxWidth: 210, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={plainSector(c.industry)}>{plainSector(c.industry) || "–"}</Cell>
+                  <Cell style={{ maxWidth: 210, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={c.why ? `Why it matched: ${c.why}` : plainSector(c.industry)}>{plainSector(c.industry) || "–"}</Cell>
                   <Cell style={{ whiteSpace: "nowrap" }}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}</Cell>
                   <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:website`}>{link(c.website) || <Reach value="" kind="website" quiet first={firstMissing(c) === "website"} onGet={() => onGetContacts?.([c])} listing={c.listing_page} web={c.confirmed_website || c.web_website} confirmed={Boolean(c.confirmed_website)} closed={(c.closed || {}).website} onOpen={() => onReveal(c, "website")} state={(lookups || {})[`${c.id}:website`]} missed={(c.missed || {}).website} onFind={() => onFindSite(c, "website")} />}<FieldMark flags={c.restricted} field="website" /></span>{(newOn[c.id] || []).includes("website") ? <NewTag /> : null}</Cell>
                   <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach value={c.phone} who={c.name} kind="phone" quiet first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" /></span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}</Cell>

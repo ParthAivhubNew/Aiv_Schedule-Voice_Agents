@@ -12,7 +12,7 @@ import { PAGE_SIZES, amountChoices, typedAmount } from "../drawShape";
 import { SearchStatus } from "../SearchStatus";
 import { askList } from "../Dialogs";
 import { CallButton } from "../CallFlow";
-import { CompaniesTable, CountTiles, Pager, PeopleTable, MoreMenu, SelectionBar, ViewMenu } from "../FindLeadsParts";
+import { CompaniesTable, CountTiles, Pager, countText, PeopleTable, MoreMenu, SelectionBar, ViewMenu } from "../FindLeadsParts";
 import { IcpPrompt } from "../FitParts";
 import { sortOptions } from "../fitLogic";
 import { SelectAllNotice } from "../../../components/SelectAllNotice";
@@ -25,7 +25,7 @@ import { muted, text } from "./findParts";
 // Find Leads' results card: the draft strip, the companies and people tables, the map and the pager. Moved out of FindLeadsSearch unchanged. What it uses comes in five groups (results, searching, mapArea, selection, contacts), unpacked
 // here under the same names, so the body reads as it did inside the screen.
 export function ResultsCard({
-  results: { companies, rows, total, capped, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
+  results: { companies, rows, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
@@ -58,7 +58,7 @@ export function ResultsCard({
         <div role="status" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "9px 14px", borderBottom: `1px solid ${C.border}`, background: C.cobaltSoft }}>
           <span style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink }}>{draftTitle(draft)}</span>
           <span style={{ ...muted, fontSize: 12.5 }}>
-            {draft.asked && draft.asked < total ? `The ${draft.asked.toLocaleString()} you asked for, best matches first. ${total.toLocaleString()}${capped ? "+" : ""} match in all.` : `${total.toLocaleString()}${capped ? "+" : ""} match.`}
+            {draft.asked && draft.asked < total ? `The ${draft.asked.toLocaleString()} you asked for, best matches first. ${countText(total, capped, counting)} match in all.` : `${countText(total, capped, counting)} match.`}
           </span>
           <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!rows.length || busy} onClick={() => sel.selectAll(rows.map((c) => c.id))}>Select all {rows.length.toLocaleString()}</button>
@@ -75,9 +75,9 @@ export function ResultsCard({
         <span aria-hidden="true" style={{ width: 1, height: 22, background: C.border, margin: "0 4px" }} />
         <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.ink, display: "flex", alignItems: "center", minWidth: 0 }}>
           {areaPending ? (areaStep.phase === "counting" ? "Looking at your area…" : "Your area is ready") : tab === "people" ? (
-            <>{people.length.toLocaleString()} {people.length === 1 ? "person" : "people"} on this page <span style={{ fontWeight: 400, color: C.slate }}>&nbsp;· {peopleTotal.toLocaleString()}{capped ? "+" : ""}{peopleOf != null && peopleOf > peopleTotal ? ` of ${peopleOf.toLocaleString()}` : ""} {peopleOf != null ? (peopleOf === 1 ? "company has" : "companies have") : (peopleTotal === 1 ? "company has" : "companies have")} people on file</span></>
+            <>{people.length.toLocaleString()} {people.length === 1 ? "person" : "people"} on this page <span style={{ fontWeight: 400, color: C.slate }}>&nbsp;· {capped ? "over " : ""}{peopleTotal.toLocaleString()}{peopleOf != null && peopleOf > peopleTotal ? ` of ${peopleOf.toLocaleString()}` : ""} {peopleOf != null ? (peopleOf === 1 ? "company has" : "companies have") : (peopleTotal === 1 ? "company has" : "companies have")} people on file</span></>
           ) : searched && !area ? (
-            <CountTiles total={total} capped={capped} saved={savedTotal} filter={form.saved} onPick={(v) => pickSaved(form.saved === v ? "" : v)} busy={busy} />
+            <CountTiles total={total} capped={capped} counting={counting} saved={savedTotal} filter={form.saved} onPick={(v) => pickSaved(form.saved === v ? "" : v)} busy={busy} />
           ) : null}
         </div>
         {tab === "companies" && !icp.loading && !icp.isSet && onSetIcp ? <IcpPrompt onSet={onSetIcp} compact /> : null}
@@ -248,7 +248,7 @@ export function ResultsCard({
                 : `No current directors or officers are listed for these companies${form.title ? ` with "${form.title}" in their role` : ""}. Try another role word, or widen the search.`}
             </div>
           ) : null}
-          {peopleTotal > 0 || people.length ? <Pager page={page} size={pageSize} total={peopleTotal} capped={capped} shown={new Set(people.map((x) => x.company.id)).size} onPage={goPage} busy={busy} unit="Companies" /> : null}
+          {peopleTotal > 0 || people.length ? <Pager page={page} size={pageSize} total={peopleTotal} capped={capped} counting={counting} pageable={Infinity} shown={new Set(people.map((x) => x.company.id)).size} onPage={goPage} busy={busy} unit="Companies" /> : null}
         </>
       ) : (
         <>
@@ -289,7 +289,7 @@ export function ResultsCard({
               ) : <div>No companies match these filters. Try a wider town, a broader industry word, or tick "Include closed".</div>}
             </div>
           ) : null}
-          {companies.length && !area && !(draft?.asked && draft.asked < total) ? <Pager page={page} size={pageSize} total={total} capped={capped} shown={companies.length} onPage={goPage} busy={busy} sizes={PAGE_SIZES} onSize={changePageSize} /> : null}
+          {companies.length && !area && !(draft?.asked && draft.asked < total) ? <Pager page={page} size={pageSize} total={total} capped={capped} counting={counting} pageable={Infinity} shown={companies.length} onPage={goPage} busy={busy} sizes={PAGE_SIZES} onSize={changePageSize} /> : null}
         </>
       )}
     </div>

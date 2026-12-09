@@ -25,6 +25,7 @@ from app.models.models import BusinessRecord, LeadAccount
 from app.services import company_check, lead_cleaner, next_action, normalise, send_readiness
 from app.services import business_lookup, business_records, site_check, source_catalog
 from app.services import data_access as DA
+from app.services import search_guard
 from app.services import tenant_policy as TP
 from app.services import contact_points as CP
 from app.services import reveals as RV
@@ -777,7 +778,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     mine = await business_records.saved_ids(db, [c["id"] for c in cards])
     shown = await RV.mask(db, cards)  # the page cache below keeps the unmasked cards: it is shared, each organisation is masked on the way out
     shown = _fit_in_order(await _overlay_held(db, await ICP.attach_to_cards(db, shown, fit_ctx)), out.get("sort_used", body.sort))
-    answer = {"companies": [{**c, "saved": c["id"] in mine} for c in shown], "total": out["total"], "icp_set": bool(fit_ctx),
+    answer = {"companies": [{**c, "saved": c["id"] in mine, "why": search_guard.why_matched(c, out["filters"])} for c in shown], "total": out["total"], "icp_set": bool(fit_ctx),
               "sort_used": out.get("sort_used", body.sort),
               "total_capped": out.get("total_capped", False), "filters": out["filters"], "chips": chips, "points": out.get("points", {}),
               "next_scan": out.get("next_scan"), "understood": understood,
@@ -943,12 +944,14 @@ async def understand_filters(body: UnderstandIn, db: AsyncSession = Depends(get_
         raise HTTPException(status_code=422, detail="Type what you are looking for.")
     plan = await lead_filters.interpret(db, text, body.filters or None, force=True)
     if plan["action"] != "search":
-        return {"understood": False, "filters": body.filters or {}, "chips": []}
+        said = plan.get("refuse") or ((plan.get("clarify") or {}).get("question") or "")
+        return {"understood": False, "filters": body.filters or {}, "chips": [], **({"message": said} if said else {})}
     try:  # the same checks /search makes, so the panel is never filled with a state that then fails to run
         business_records.check_filters(plan["filters"])
     except ValueError as err:
         return {"understood": False, "filters": body.filters or {}, "chips": [], "message": str(err)}
-    return {"understood": True, "filters": plan["filters"], "chips": [c for c in lead_filters.describe(plan["filters"]) if c != "Status: Active"]}
+    return {"understood": True, "filters": plan["filters"], "chips": [c for c in lead_filters.describe(plan["filters"]) if c != "Status: Active"],
+            "changes": plan.get("changes") or []}
 
 
 @router.get("/companies/{company_id}/logo")

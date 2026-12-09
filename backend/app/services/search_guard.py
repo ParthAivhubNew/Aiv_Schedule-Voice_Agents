@@ -1,0 +1,255 @@
+"""The code that checks what the AI turned a sentence into, before any search runs.
+
+The model fills the filter shape and nothing else; this module is ordinary, tested code that fixes what it is known to get wrong. Same
+sentence and same model output give the same filters, every time. Every change is returned as a plain sentence in `changes`, so the screen
+can show it and the person can see exactly what was searched.
+
+  guard(message, filters, current) -> Guarded(filters, changes, clarify, refuse)
+
+- refuse: something asked for cannot be done with the data held (a certification, a staff count). The search is not run: the person is told
+  why and what can be done instead. Nothing is ever widened to "everyone" to make up for it.
+- clarify: a word that is probably a misspelling of something we know ("bcrop"). The person is asked, not guessed at.
+"""
+from __future__ import annotations
+
+import difflib
+import re
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+from app.services import search_synonyms
+
+# A certification or accreditation we hold no data for: asking for one must never turn into a word search or an exclusion.
+CERTIFICATIONS: Dict[str, str] = {"bcorp": "B Corp", "iso9001": "ISO 9001", "iso14001": "ISO 14001", "cyberessentials": "Cyber Essentials",
+                                  "investorsinpeople": "Investors in People", "fairtrade": "Fairtrade"}
+# County -> the postcode areas that cover most of it. Postcode areas do not follow county lines exactly, so the screen says "by postcode area".
+COUNTIES: Dict[str, List[str]] = {
+    "oxfordshire": ["OX"], "buckinghamshire": ["HP", "MK"], "berkshire": ["RG", "SL"], "hertfordshire": ["AL", "SG", "WD", "EN"],
+    "bedfordshire": ["LU", "MK"], "cambridgeshire": ["CB", "PE"], "suffolk": ["IP"], "norfolk": ["NR"], "essex": ["CM", "CO", "SS", "RM"],
+    "kent": ["CT", "ME", "TN", "DA", "BR"], "surrey": ["GU", "KT", "RH", "CR", "SM"], "sussex": ["BN", "RH", "TN"], "east sussex": ["BN", "TN"],
+    "west sussex": ["BN", "RH", "PO"], "hampshire": ["SO", "PO", "GU", "RG", "SP"], "dorset": ["BH", "DT"], "wiltshire": ["SN", "SP", "BA"],
+    "somerset": ["BA", "TA"], "devon": ["EX", "PL", "TQ"], "cornwall": ["TR", "PL"], "gloucestershire": ["GL"], "worcestershire": ["WR"],
+    "herefordshire": ["HR"], "shropshire": ["SY", "TF"], "staffordshire": ["ST", "WS"], "warwickshire": ["CV"], "northamptonshire": ["NN"],
+    "leicestershire": ["LE"], "rutland": ["LE"], "nottinghamshire": ["NG"], "derbyshire": ["DE", "SK"], "lincolnshire": ["LN", "PE"],
+    "cheshire": ["CW", "WA", "SK", "CH"], "lancashire": ["PR", "BB", "FY", "LA"], "cumbria": ["CA", "LA"], "northumberland": ["NE", "TD"],
+    "durham": ["DH", "DL"], "north yorkshire": ["YO", "DL", "HG"], "west yorkshire": ["LS", "BD", "HD", "WF", "HX"], "south yorkshire": ["S", "DN"],
+    "merseyside": ["L", "CH", "WA"], "greater manchester": ["M", "OL", "SK", "BL", "WN"], "isle of wight": ["PO"],
+}
+_CUE = r"(?:not|no|exclude|excluding|except|without|leave out|leaving out|omit|ignore|other than|apart from|but not)"
+_STAFF = r"(?:staff|employees|employee|people|workers|headcount|team members)"
+_BAND_WORDS = re.compile(r"\b(micro|small|medium|large|big|dormant)\b", re.I)
+_STAFF_COUNT = re.compile(
+    rf"(?:\b\d[\d,]*\s*(?:\+|plus|and over|and above|or more|or fewer|or less|and under)?\s*{_STAFF}\b"
+    rf"|\b(?:more than|over|under|fewer than|less than|at least|up to|around|about)\s+\d[\d,]*\s*{_STAFF}\b"
+    rf"|\b{_STAFF}\s*(?:of|:)?\s*(?:more than|over|under|at least)?\s*\d[\d,]*\+?)", re.I)
+
+
+@dataclass
+class Guarded:
+    filters: Dict[str, Any]
+    changes: List[str] = field(default_factory=list)  # one plain sentence per thing the code changed, shown to the person
+    clarify: Optional[Dict[str, Any]] = None  # {"question": ..., "options": [...]}
+    refuse: str = ""  # why the search was not run
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
+
+
+def _stem(word: str) -> str:
+    w = word.lower().strip()
+    return w[:-1] if len(w) > 3 and w.endswith("s") else w
+
+
+def asked_to_exclude(term: str, message: str) -> bool:
+    """True when the message itself says to leave `term` out: an exclusion word followed, in the same clause, by the term ("not churches")."""
+    t = _stem(re.sub(r"\s+", " ", str(term or "").strip().lower()))
+    if not t:
+        return False
+    for clause in re.split(r"[.;\n]|,(?!\s*\d)", str(message or "").lower()):
+        for cue in re.finditer(_CUE + r"\b", clause):
+            tail = clause[cue.end():]
+            # "not churches or schools": the cue covers the rest of its clause, up to the next "but" or "and only"
+            tail = re.split(r"\b(?:but|and only|only)\b", tail)[0]
+            if re.search(r"\b" + re.escape(t) + r"[a-z]{0,2}\b", tail):
+                return True
+    return False
+
+
+def _positive_words(filters: Dict[str, Any], message: str) -> List[str]:
+    words: List[str] = []
+    for key in ("keyword", "sector", "sic_codes"):
+        words += [str(w).lower() for w in filters.get(key) or []]
+    if filters.get("name_contains"):
+        words.append(str(filters["name_contains"]).lower())
+    return words
+
+
+def _drop_unasked_exclusions(message: str, filters: Dict[str, Any], current: Dict[str, Any], out: Guarded) -> None:
+    """AI-1: an exclusion the person did not ask for, or one that repeats what they did ask for, is dropped ("Bcorp companies" is never "not b corp")."""
+    positive = _positive_words(filters, message)
+    for key in ("not_keyword", "exclude_items"):
+        kept: List[str] = []
+        carried = {str(t).lower() for t in current.get(key) or []}  # asked for on an earlier turn: stays
+        for term in filters.get(key) or []:
+            low = str(term).lower()
+            repeats = any(_squash(low) and (_squash(low) in _squash(p) or _squash(p) in _squash(low)) for p in positive if _squash(p))
+            if low in carried and not repeats:
+                kept.append(term)
+            elif asked_to_exclude(low, message) and not repeats:
+                kept.append(term)
+            else:
+                out.changes.append(f"Did not leave out \"{term}\": you did not ask for that" if not repeats else f"Did not leave out \"{term}\": it is what you asked to find")
+        if kept:
+            filters[key] = kept
+        else:
+            filters.pop(key, None)
+
+
+def _certification(message: str, out: Guarded) -> None:
+    """B Corp and the like are not held, and a near-miss of one is asked about rather than guessed (AI-5)."""
+    words = re.findall(r"[a-z0-9]+", str(message or "").lower())
+    for cand in words + [x + y for x, y in zip(words, words[1:])]:  # "bcorp", "b-corp" and "b corp" all squash to one word
+        if cand in CERTIFICATIONS:
+            out.refuse = (f"We do not hold {CERTIFICATIONS[cand]} certification for companies, so I cannot filter by it and have not run a search. "
+                          f"I can search by trade, place, size or contacts instead.")
+            return
+    for tok in re.findall(r"[a-z0-9]+", str(message or "").lower()):
+        if len(tok) < 5 or tok in CERTIFICATIONS:
+            continue
+        near = difflib.get_close_matches(tok, list(CERTIFICATIONS), n=1, cutoff=0.8)
+        if near and not search_synonyms._group_of(tok):
+            out.clarify = {"question": f"Did you mean {CERTIFICATIONS[near[0]]}? We do not hold certification data, so I would not be able to filter by it.",
+                           "options": [CERTIFICATIONS[near[0]], "No, something else"]}
+            return
+
+
+def _staff_numbers(message: str, filters: Dict[str, Any], out: Guarded) -> None:
+    """AI-6: a staff count is not a size band. Company size here comes from filed accounts, so "20 and over" is never mapped to Medium/large."""
+    if not _STAFF_COUNT.search(str(message or "")):
+        return
+    if _BAND_WORDS.search(str(message or "")):
+        return  # they also named a band: that part is a real filter
+    if filters.get("size_bands"):
+        filters.pop("size_bands", None)
+        out.changes.append("Dropped the size filter: staff numbers are not held, and size bands come from filed accounts")
+    out.refuse = ("We do not hold staff numbers for most companies, so I cannot filter by them and have not run a search. "
+                  "Company size here comes from filed accounts (micro, small, medium, large), which is not the same thing. Tell me which size you want.")
+
+
+def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
+    """AI-7: "phone and email" means both; "phone or email" means either. What the message says decides, not what the model picked."""
+    low = str(message or "").lower()
+    wants_phone = bool(re.search(r"\b(phone|phones|telephone|number|mobile|landline)\b", low))
+    wants_email = bool(re.search(r"\be-?mails?\b", low))
+    if not (wants_phone and wants_email):
+        return
+    either = bool(re.search(r"\b(phone|phones|telephone|number|mobile)\b\s*(?:number)?\s*or\s*(?:an?\s*)?e-?mail|\be-?mails?\b\s*or\s*(?:an?\s*)?(phone|telephone|number|mobile)", low)) and not re.search(r"\bboth\b", low)
+    if either:
+        for key in ("has_phone", "has_email"):
+            filters.pop(key, None)
+        filters["has_email_or_phone"] = True
+    else:
+        if filters.pop("has_email_or_phone", None):
+            out.changes.append("Read \"phone and email\" as both, not either")
+        filters["has_phone"] = True
+        filters["has_email"] = True
+
+
+def _trades_to_sic(filters: Dict[str, Any], out: Guarded) -> None:
+    """AI-3: a trade word we have SIC codes for is searched by those codes (the company's main activity), not as a word in names and trade
+    text: that is how "electricians" used to bring in manufacturers of electrical equipment."""
+    sectors = [str(s) for s in filters.get("sector") or []]
+    if not sectors or filters.get("include_secondary_activity"):
+        return
+    rest: List[str] = []
+    codes: List[str] = list(filters.get("sic_codes") or [])
+    for word in sectors:
+        _words, sics = search_synonyms.expand(word)
+        if sics:
+            for c in sics:
+                if c not in codes:
+                    codes.append(c)
+            out.changes.append(f"Searched \"{word}\" by its SIC codes ({', '.join(sics)}), the company's main activity")
+        else:
+            rest.append(word)
+    if codes != list(filters.get("sic_codes") or []):
+        filters["sic_codes"] = codes
+        if rest:
+            filters["sector"] = rest
+        else:
+            filters.pop("sector", None)
+
+
+def _county(message: str, filters: Dict[str, Any], out: Guarded) -> None:
+    """AI-4: a county is searched by its postcode areas, not by a list of towns the model made up (which misses villages)."""
+    low = " " + re.sub(r"\s+", " ", str(message or "").lower()) + " "
+    named = [c for c in sorted(COUNTIES, key=len, reverse=True) if re.search(rf"[^a-z]{c}(?![a-z])", low)]
+    named = [c for c in named if not any(c != o and c in o for o in named)]
+    if not named or len(filters.get("towns") or []) < 3:
+        return  # one or two towns were named by the person: those are kept
+    areas: List[str] = []
+    for c in named:
+        areas += [a for a in COUNTIES[c] if a not in areas]
+    filters.pop("towns", None)
+    filters["postcode_prefixes"] = list(dict.fromkeys(list(filters.get("postcode_prefixes") or []) + areas))
+    out.changes.append(f"Searched {', '.join(c.title() for c in named)} by postcode area ({', '.join(areas)}), not by a list of towns")
+
+
+def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any]] = None) -> Guarded:
+    """Check one search before it runs. `filters` is what the model produced (already in the filter shape); `current` is the search already on screen."""
+    f = {k: (list(v) if isinstance(v, list) else v) for k, v in (filters or {}).items()}
+    out = Guarded(filters=f)
+    _certification(message, out)
+    if out.refuse or out.clarify:
+        return out
+    _staff_numbers(message, f, out)
+    if out.refuse:
+        return out
+    _drop_unasked_exclusions(message, f, current or {}, out)
+    _contact_logic(message, f, out)
+    _trades_to_sic(f, out)
+    _county(message, f, out)
+    return out
+
+
+def summary_line(filters: Dict[str, Any], total: int, capped: bool = False, with_phone: Optional[int] = None) -> str:
+    """The one line under a search, built from the filters and the count, never written by the model: "Plumbers ... · 415 companies · 12 with a phone"."""
+    from app.services import lead_filters
+
+    parts = lead_filters.describe(filters)
+    parts.append(f"{int(total):,}{'+' if capped else ''} {'company' if total == 1 and not capped else 'companies'}")
+    if with_phone is not None:
+        parts.append(f"{int(with_phone):,} with a phone")
+    return " · ".join(parts)
+
+
+def why_matched(card: Dict[str, Any], filters: Dict[str, Any]) -> str:
+    """N-1: the reasons one row is in the list, built from the filters and the row's own stored fields."""
+    why: List[str] = []
+    industry = f"{card.get('industry') or ''} {card.get('sic_text') or ''}".lower()
+    words = [str(w).lower() for w in (filters.get("sector") or []) + (filters.get("keyword") or [])]
+    hit = [w for w in words if w and w in industry]
+    if filters.get("sic_codes"):
+        why.append("Main activity: " + (str(card.get("industry") or "").split(",")[0] or ", ".join(filters["sic_codes"])))
+    elif hit:
+        why.append("Activity matches " + ", ".join(hit))
+    pc = str(card.get("postcode") or "").upper().replace(" ", "")
+    area = [p for p in filters.get("postcode_prefixes") or [] if pc.startswith(str(p).upper().replace(" ", ""))]
+    if area:
+        why.append("Postcode " + str(card.get("postcode") or area[0]))
+    elif filters.get("towns") and card.get("region"):
+        why.append("Town: " + str(card["region"]))
+    if filters.get("has_phone") and card.get("phone"):
+        why.append("has a phone")
+    if filters.get("has_email") and card.get("email"):
+        why.append("has an email")
+    return " · ".join(why)
+
+
+def reply_text(summary: str, changes: List[str], extras: List[str], ai_text: str = "") -> str:
+    """The answer to a search, written by code: the count and the filters come from the query, never from the model. Only sentences of the
+    model's own wording that carry no number are kept, so a count can never disagree with the card."""
+    kept = [x.strip() for x in re.split(r"(?<=[.!?])\s+", str(ai_text or "")) if x.strip() and not re.search(r"\d", x)]
+    lines = [f"{summary}."] + [f"{c}." if not c.endswith(".") else c for c in changes] + [e for e in extras if e]
+    return " ".join(lines + kept[:2])

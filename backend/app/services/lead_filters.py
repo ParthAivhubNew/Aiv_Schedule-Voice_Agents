@@ -117,7 +117,12 @@ async def interpret(db: AsyncSession, message: str, current: Optional[Dict[str, 
     if not data.get("status") and current.get("status") not in (None, "", "Active"):
         filters["status"] = current["status"]
     # "any status" is a deliberate ask; a blank status from the model must never widen the search.
-    return {"action": "search", "filters": filters, "remove_names": []}
+    from app.services import search_guard
+
+    checked = search_guard.guard(message, filters, current)  # the same code check the chat assistant uses: one set of rules for every way of searching
+    if checked.refuse or checked.clarify:
+        return {"action": "chat", "filters": current, "remove_names": [], "refuse": checked.refuse, "clarify": checked.clarify}
+    return {"action": "search", "filters": business_records.normalize_filters(checked.filters), "remove_names": [], "changes": checked.changes}
 
 
 def _own_site(biz) -> str:
