@@ -829,6 +829,7 @@ class CountPartIn(BaseModel):
     filters: Dict[str, Any] = {}
     part: int = 0
     broadened: bool = False
+    prefix: str = ""  # a finer slice (two or three postcode characters) when a whole letter ran out of time
 
 
 @router.post("/search/count-part")
@@ -839,7 +840,7 @@ async def search_count_part(body: CountPartIn, db: AsyncSession = Depends(get_db
         raise HTTPException(status_code=422, detail="That slice does not exist.")
     try:
         filters = business_records.with_default_browse(body.filters)[0]
-        return {"part": body.part, "parts": parts, "count": await business_records.count_part(db, filters, body.part, body.broadened)}
+        return {"part": body.part, "parts": parts, "count": await business_records.count_part(db, filters, body.part, body.broadened, body.prefix)}
     except ValueError as err:
         raise HTTPException(status_code=422, detail=str(err))
     except Exception as err:

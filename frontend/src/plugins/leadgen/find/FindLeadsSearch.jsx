@@ -476,14 +476,24 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   const countInSlices = async (filtersObj, mine, broadened) => {
     slicing.current = mine;
     let sum = 0;
+    let partial = false; // a slice that ran out of time even when cut finer: the figure is then "over N", never presented as exact
+    const SPLIT = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+    const queue = Array.from({ length: 27 }, (_, part) => ({ part, prefix: "" }));
     try {
-      for (let part = 0; mine === sumRun.current && sliceStop.current !== mine; part += 1) {
-        const r = await api.searchCountPart({ filters: filtersObj, part, broadened });
-        if (mine !== sumRun.current || sliceStop.current === mine || r.count == null) return;
+      while (queue.length && mine === sumRun.current && sliceStop.current !== mine) {
+        const { part, prefix } = queue.shift();
+        const r = await api.searchCountPart({ filters: filtersObj, part, broadened, prefix });
+        if (mine !== sumRun.current || sliceStop.current === mine) return;
+        if (r.count == null) {
+          // A letter that took too long is cut by its next character; one already cut that finely is left out and the figure stays "over".
+          if (part < 26 && prefix.length < 2) queue.unshift(...SPLIT.map((c) => ({ part, prefix: (prefix || String.fromCharCode(65 + part)) + c })));
+          else partial = true;
+          continue;
+        }
         sum += r.count;
-        if (part + 1 >= r.parts) { setTotal(sum); setCapped(false); return; }
         if (sum > 10000) setTotal(sum);
       }
+      if (mine === sumRun.current && sliceStop.current !== mine) { setTotal(Math.max(sum, 10000)); setCapped(partial); }
     } catch { /* the summary's own count, or "over 10,000", stays */ } finally {
       if (slicing.current === mine) slicing.current = 0;
       if (mine === sumRun.current) setCounting(false);

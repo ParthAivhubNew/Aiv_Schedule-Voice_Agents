@@ -1902,14 +1902,17 @@ async def exact_total(db: AsyncSession, where, f: Dict[str, Any], exclude_ids: O
 COUNT_PARTS = [chr(c) for c in range(ord("A"), ord("Z") + 1)] + [""]  # postcodes by first letter, then companies with no usable postcode
 
 
-async def count_part(db: AsyncSession, filters: Dict[str, Any], part: int, broadened: bool = False) -> int:
+async def count_part(db: AsyncSession, filters: Dict[str, Any], part: int, broadened: bool = False, prefix: str = "") -> int:
     """How many companies match in one slice of the register (postcodes starting with one letter), so a big count can be added up slice by slice
     and shown growing while it runs. Slices are disjoint and together cover every company; each has its own time limit."""
     check_filters(filters)
     f = normalize_filters(filters)
     letter = COUNT_PARTS[part]
     B = BusinessRecord
-    chunk = B.postcode.like(f"{letter}%") if letter else or_(B.postcode.is_(None), ~B.postcode.op("~")("^[A-Za-z]"))
+    fine = str(prefix or "").upper()
+    if fine and not re.fullmatch(r"[A-Z][A-Z0-9]{0,2}", fine):
+        raise ValueError("That slice does not exist.")
+    chunk = B.postcode.like(f"{fine}%") if fine else B.postcode.like(f"{letter}%") if letter else or_(B.postcode.is_(None), ~B.postcode.op("~")("^[A-Za-z]"))
     where = and_(*_filter_conditions(f, any_activity=broadened), *(await TP.effective(db)).conditions(), chunk)
     async with db.begin_nested():
         if db.get_bind().dialect.name == "postgresql":
