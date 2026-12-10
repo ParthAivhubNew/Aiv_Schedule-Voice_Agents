@@ -7,7 +7,7 @@ const render = (props) => renderToStaticMarkup(<SummaryTab profile={null} accoun
 
 describe("Summary tab for a contact the register holds but has not opened", () => {
   it("shows Held with a Reveal button, not 'Not found yet'", () => {
-    const html = render({ closed: { email: true, phone: true }, onReveal: () => {} });
+    const html = render({ closed: { email: true, phone: true, website: true }, onReveal: () => {} });
     expect(html).toContain("Held");
     expect(html).toContain("Reveal");
     expect(html).not.toContain("Not found yet");

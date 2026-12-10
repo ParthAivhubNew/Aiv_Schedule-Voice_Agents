@@ -83,6 +83,8 @@ async def _seed(db):
                        status="Active", region="LEEDS", incorporated_on=date(2020, 1, 1), confidence_tier="verified_registry"),
         BusinessRecord(id="biz_2", identity_hash="h2", name="Corner Cafe", sic_text="56102 - Unlicensed restaurants and cafes", industry="Unlicensed restaurants and cafes",
                        status="Active", region="LEEDS", incorporated_on=date(2019, 1, 1), confidence_tier="verified_registry"),
+        BusinessRecord(id="biz_3", identity_hash="h3", name="Red Lion Inn", sic_text="56302 - Public houses and bars", industry="Public house",
+                       status="Active", region="LEEDS", incorporated_on=date(2020, 1, 1), confidence_tier="verified_registry"),
     ])
     await db.commit()
 
@@ -92,14 +94,14 @@ async def test_the_search_finds_the_nearest_matches_and_shows_what_was_typed(db,
     await _seed(db)
     _, token = await make_user(db, "finder", "Admin")
     async with _client(token) as c:
-        r = await c.post("/api/leads/search", json={"filters": {"keyword": ["plasterer"]}})
+        r = await c.post("/api/leads/search", json={"filters": {"keyword": ["pub"]}})
         assert r.status_code == 200, r.text
         body = r.json()
-        assert [x["name"] for x in body["companies"]] == ["Plaster Co"]  # 'plasterer' appears nowhere in the data; 'plastering' does
-        assert body["filters"]["keyword"] == ["plasterer"]  # the box keeps showing what the user typed
-        assert body["understood"] == [{"phrase": "plasterer", "terms": ["plastering", "plaster contractors", "plasterers"]}]
+        assert [x["name"] for x in body["companies"]] == ["Red Lion Inn"]  # 'pub' appears nowhere in the data; 'public house' does
+        assert body["filters"]["keyword"] == ["pub"]  # the box keeps showing what the user typed
+        assert body["understood"] == [{"phrase": "pub", "terms": ["public house", "licensed premises"]}]
         # the user removes the reading: nothing else matches the typed word
-        r = await c.post("/api/leads/search", json={"filters": {"keyword": ["plasterer"]}, "drop_terms": ["plastering", "plaster contractors", "plasterers"]})
+        r = await c.post("/api/leads/search", json={"filters": {"keyword": ["pub"]}, "drop_terms": ["public house", "licensed premises"]})
         assert r.json()["companies"] == [] and r.json()["understood"] == []
         # a word that needs no help still works
         r = await c.post("/api/leads/search", json={"filters": {"keyword": ["cafe"]}})
@@ -143,11 +145,11 @@ async def test_the_ai_is_only_asked_when_the_typed_words_find_nothing(db, ai):
         r = await c.post("/api/leads/search", json={"filters": {"keyword": ["cafe"]}})
         assert [x["name"] for x in r.json()["companies"]] == ["Corner Cafe"] and r.json()["understood"] == []
         assert ai["asked"] == []
-        # "plasterer" is not in the data as typed: now the AI is asked, once
-        r = await c.post("/api/leads/search", json={"filters": {"keyword": ["plasterer"]}})
-        assert [x["name"] for x in r.json()["companies"]] == ["Plaster Co"] and ai["asked"] == ["plasterer"]
+        # "pub" is not in the data as typed (and doesn't stem to "public"): now the AI is asked, once
+        r = await c.post("/api/leads/search", json={"filters": {"keyword": ["pub"]}})
+        assert [x["name"] for x in r.json()["companies"]] == ["Red Lion Inn"] and ai["asked"] == ["pub"]
         # an area count follows the same rule: the seeded companies have no postcodes, so nothing is counted for
         # "cafe" as typed and only then is the AI asked (it knows no nearby words for it, so nothing is widened)
         area = [[53.78, -1.58], [53.78, -1.52], [53.82, -1.52], [53.82, -1.58]]
         r = await c.post("/api/leads/search/area-count", json={"filters": {"keyword": ["cafe"]}, "area": area})
-        assert r.status_code == 200 and r.json()["widened"] is False and ai["asked"] == ["plasterer", "cafe"]
+        assert r.status_code == 200 and r.json()["widened"] is False and ai["asked"] == ["pub", "cafe"]

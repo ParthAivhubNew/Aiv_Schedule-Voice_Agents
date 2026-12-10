@@ -26,10 +26,10 @@ def _card(**over):
 
 def test_contacts_the_register_holds_stay_masked_until_opened():
     held = held_values(RV.mask_card(_card(), set()))
-    assert "website" not in held and "phone" not in held and "email" not in held
+    assert "website" not in held and held["phone"] == "0113 496 0101" and held["email"] == "info@acme.co.uk"
     assert held["industry"] == "Plumbing" and held["address"] == "1 Main St" and held["registration_number"] == "01234567"
-    opened = held_values(RV.mask_card(_card(), {("b1", "phone")}))
-    assert opened["phone"] == "0113 496 0101" and "email" not in opened
+    opened = held_values(RV.mask_card(_card(), {("b1", "website")}))
+    assert opened["website"] == "https://acme.co.uk"
 
 
 def test_a_paid_find_is_used_when_the_register_has_none():

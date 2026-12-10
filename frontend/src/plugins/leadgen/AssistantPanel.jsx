@@ -834,7 +834,7 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
               </div>
             )) : historyReady ? <div style={muted}>No earlier chats yet.</div> : (
               <div role="status" aria-label="Loading earlier chats" aria-busy="true" style={{ display: "grid", gap: 8 }}>
-                {[0, 1, 2, 3].map((i) => <div key={i} className="ui-skeleton" style={{ height: 26, borderRadius: 6, background: "var(--c-border-light, #eee)", opacity: 0.7 }} />)}
+                {[0, 1, 2, 3].map((i) => <div key={i} className="ui-skeleton" style={{ height: 26, borderRadius: 6, background: C.borderLight, opacity: 0.7 }} />)}
               </div>)
           ) : null}
           {view === "history" ? (

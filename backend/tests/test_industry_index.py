@@ -84,9 +84,9 @@ def test_the_assistant_keeps_a_picked_type_when_the_model_returns_the_rest(monke
         return {"action": "search", "sector": ["dental"]}
 
     monkeypatch.setattr(lead_filters.llm_gateway, "extract_structured", fake)
-    out = asyncio.run(lead_filters.interpret(None, "only dental please", {"industry_types": ["Dentist"], "towns": ["leeds"]}))
+    out = asyncio.run(lead_filters.interpret(None, "only dental please", {"industry_types": ["Dentist"], "towns": ["leeds"]}, force=True))
     assert out["filters"]["industry_types"] == ["Dentist"]
-    assert out["filters"]["sector"] == ["dental"]
+    assert out["filters"]["sic_codes"] == ["86230"]
 
 
 def test_families_list_the_trade_words_with_their_codes():

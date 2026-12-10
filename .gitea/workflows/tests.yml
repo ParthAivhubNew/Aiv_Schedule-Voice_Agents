@@ -8,7 +8,13 @@ name: tests
 
 on:
   push:
+    branches:
+      - main
+      - mobile-ux
   pull_request:
+    branches:
+      - main
+      - mobile-ux
 
 jobs:
   backend:
