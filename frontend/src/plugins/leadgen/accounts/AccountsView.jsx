@@ -17,6 +17,7 @@ import { OriginSelect, SourceSelect, TpsChip, TpsNote } from "../ListFilterBar";
 import { CountTabs, FilterChips, FilterPopover } from "../../../components/FilterPopover";
 import { hasSource, hasTpsCheck, screeningOf, sourceOptions } from "../listFilters";
 import { allNumbers } from "../phoneNumbers";
+import { MoreContacts, otherValues } from "../MoreContacts";
 import { tpsKey } from "../tpsCheck";
 import { numbersToCheck } from "../phoneNumbers";
 import { C } from "../../../tokens";
@@ -37,7 +38,7 @@ import { MISSING, bucket, completenessOf, duplicateFlags, FLAG_WORDS, firstSeen,
 import { AccountAvatar, SelectionBar } from "../FindLeadsParts";
 import { originKey, originOptions } from "../originLabels";
 import { EmptyState } from "../../../app/ui";
-import { HIDDEN_KEY, checkState, checkedOn, completeFirst, nothingNew, contactFor, customColumns, emailFor, foundCount, isNew, lastRunId, openFixes, phoneFor, readHidden, readiness, wasLookedUp } from "./accountsLogic";
+import { HIDDEN_KEY, checkState, checkedOn, completeFirst, nothingNew, contactFor, customColumns, emailFor, foundCount, isNew, lastRunId, openFixes, otherEmails, phoneFor, readHidden, readiness, wasLookedUp } from "./accountsLogic";
 import { Completeness, Empty, Loading, MoreMenu, NewTag, QualityBar, SiteLink, ViewsMenu, muted, text } from "./accountParts";
 import { NeedsChoiceTable } from "./ImportView";
 
@@ -543,12 +544,13 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                           {a.verification?.phone?.state === "invalid" ? <span title={a.verification.phone.note || "Not a usable number"} style={{ color: C.red }}> ✕</span> : null}
                           {phoneFor(a).fromResearch ? <span style={{ color: C.slateLight, fontSize: 11.5 }}> · from research</span> : null}
                           {isNew(a, "phone") ? <NewTag /> : null}
+                          <MoreContacts kind="phone" values={otherValues(allNumbers(a).map((n) => n.text), phoneFor(a).text, "phone")} />
                         </>
                       ) : <Empty a={a} field="phone" />}
                     </td>
                   ) : null}
                   {showing("email") ? <td style={{ maxWidth: 240, whiteSpace: "nowrap" }} title={emailFor(a)?.text || ""}>
-                    {emailFor(a) ? (
+                    {emailFor(a) ? (<>
                       <div style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{emailFor(a).text}</span>
                         <FieldMark flags={a.restricted} notes={a.restricted_note} sources={a.field_sources} field="email" />
@@ -557,7 +559,8 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                         {emailFor(a).fromResearch ? <span style={{ color: C.slateLight, fontSize: 11.5, flex: "none" }}>&nbsp;· from research</span> : null}
                         {isNew(a, "email") ? <span style={{ flex: "none" }}><NewTag /></span> : null}
                       </div>
-                    ) : <Empty a={a} field="email" />}</td> : null}
+                      <MoreContacts kind="email" values={otherEmails(a)} />
+                    </>) : <Empty a={a} field="email" />}</td> : null}
                   {showing("contact") ? (
                     <td>
                       {contactFor(a)

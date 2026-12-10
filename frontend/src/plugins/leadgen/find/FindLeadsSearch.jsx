@@ -718,7 +718,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       if (gone.length) sel.drop(gone);
     }
   };
-  const { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ setCompanies, setOpenCo, setPeople, store, tab, view });
+  const { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ companies, setCompanies, setOpenCo, setPeople, store, tab, view });
   // Favourites are an ordinary list called Favourites, so they can be enriched and emailed like any other.
   const { isFavourite } = useFavourites({ listsStore, store });
   const statusOf = (c) => ({ saved: isSaved(c), favourite: isFavourite(c) });
@@ -1001,7 +1001,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
           : <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Save this company to your Unsorted list" onClick={() => saveOne(openCo)}><Plus size={14} /> Save</button>) : null}
         actions={openCo ? (
           <>
-            {onOpenCompany ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="The full page: why now, people and contact details" onClick={() => { const id = openCo.id; setOpenCo(null); onOpenCompany(id); }}>Open page</button> : null}
+            {onOpenCompany ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="The full page: why now, people and contact details" onClick={() => { const id = openCo.id; setOpenCo(null); onOpenCompany(id); }}>Full summary</button> : null}
             {Object.keys(moreLikeThis(openCo)).length ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Search for companies with the same main activity, size and area. You can change it before it runs." onClick={() => { const f = moreLikeThis(openCo); setOpenCo(null); setOpenPerson(null); applySaved(f); }}><Search size={14} /> More like this</button> : null}
             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Save this company to your Favourites list" onClick={() => store.save([asAccount(openCo)], FAVOURITES)}><Star size={14} /> Favourite</button>
             {openCo.phone ? <CallButton label="Save & call" lockedLabel="Call · add Voice" variant="ghost" title="Save it to your Unsorted list and have your AI caller phone them" onClick={() => (canCall ? callOne(openCo) : call.open({ kind: "one", id: "", name: openCo.name }, true))} onLocked={() => call.open({ kind: "one", id: "", name: openCo.name }, true)} /> : null}

@@ -336,7 +336,7 @@ async def test_finding_emails_uses_saved_providers_and_charges_only_verified_fin
     assert await _charges(db) == 1
 
     again = (await client.post("/api/email/find", json=body)).json()
-    assert again["source"] == "cache" and len(calls) == 2 and await _charges(db) == 2
+    assert again["source"] == "cache" and len(calls) == 2 and await _charges(db) == 1  # the same company pays once
 
     miss = (await client.post("/api/email/find", json={"first_name": "Bo", "last_name": "Nobody", "domain": "x.com"})).json()
     assert miss["found"] is False or miss["verification_status"] == "catch_all"

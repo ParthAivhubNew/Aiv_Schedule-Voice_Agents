@@ -82,9 +82,9 @@ def test_no_supplier_names_reach_the_reasons():
 
 
 def test_a_run_is_priced_per_step_and_rounded_up_once():
-    rates = {"check_registry": {"credits": 1}, "google_deep_search": {"credits": 2}, "check_email": {"credits": 2.5}}
+    rates = {"check_registry": {"credits": 1}, "google_deep_search": {"credits": 2}, "check_email": {"credits": 5}}
     p = cc.price_parts(rates, 1000, 3, registry=True, deep=True, email=True)
-    assert p == {"registry": 0, "deep": 2000, "email": 8, "web": 0, "phone": 0, "social": 0, "tps": 0, "total": 2008}  # register free; 3 emails x 2.5 = 7.5 -> 8
+    assert p == {"registry": 0, "deep": 2000, "email": 15, "web": 0, "phone": 0, "social": 0, "tps": 0, "total": 2015}  # register free; 3 companies x 5 = 15
     rates["lead_lookup"] = {"credits": 5}
     assert cc.price_parts(rates, 10, 0, registry=False, deep=False, email=False, web_rows=4)["web"] == 20
     assert cc.price_parts(rates, 10, 10, registry=False, deep=False, email=False)["total"] == 0
@@ -213,7 +213,7 @@ async def test_a_selected_list_is_checked_charged_once_and_nothing_saved_is_over
 
         est = (await c.post("/api/leads/checks/estimate", json={"ids": ids, "include_email": True})).json()
         assert est["companies"] == 4 and est["with_contact"] == 1
-        assert est["max_credits"] == {"registry": 4, "deep": 8, "email": 3, "web": 0, "phone": 0, "total": 15}  # 1 email x 2.5 -> 3
+        assert est["max_credits"] == {"registry": 4, "deep": 8, "email": 5, "web": 0, "phone": 0, "total": 17}  # 1 company x 5
 
         started = await c.post("/api/leads/checks", json={"ids": ids, "include_email": True})
         assert started.status_code == 200, started.text
@@ -222,9 +222,9 @@ async def test_a_selected_list_is_checked_charged_once_and_nothing_saved_is_over
         done = await _wait(c)
         assert done["status"] == "done" and done["done"] == 4
         assert done["counts"]["verified"] == 1 and done["counts"]["problem"] == 1 and done["counts"]["looks_ok"] == 1 and done["counts"]["not_found"] == 1
-        # 4 register questions at 1; two web searches but only Cafe Nero found anything (2); one email found, 2.5 -> 3
+        # 4 register questions at 1; two web searches but only Cafe Nero found anything (2); one email found, 5
         assert done["recent"] and done["now"] == []  # the screen is told who was checked, and nothing is left "in progress"
-        assert done["charged"]["registry"] == 4 and done["charged"]["deep"] == 2 and done["charged"]["email"] == 3
+        assert done["charged"]["registry"] == 4 and done["charged"]["deep"] == 2 and done["charged"]["email"] == 5
         assert fake_world["email"] == 1
 
         listed = {a["name"]: a for a in (await c.get("/api/leads/accounts")).json()["accounts"]}

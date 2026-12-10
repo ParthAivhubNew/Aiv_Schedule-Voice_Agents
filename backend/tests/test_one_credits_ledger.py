@@ -27,10 +27,10 @@ async def lines(db):
 
 async def test_a_retried_charge_with_the_same_key_charges_once(db):
     await fund(db)
-    assert await K.charge(db, "check_email", 1, "mail:x", "Email check", idem="mail:x:check_email") == 2.5
+    assert await K.charge(db, "check_email", 1, "mail:x", "Email check", idem="mail:x:check_email") == 5
     assert await K.charge(db, "check_email", 1, "mail:x", "Email check", idem="mail:x:check_email") == 0  # the retry
     await db.commit()
-    assert len(await lines(db)) == 1 and await K.wallet_balance(db, "leadgen") == 97.5  # nothing was taken from the batch the second time
+    assert len(await lines(db)) == 1 and await K.wallet_balance(db, "leadgen") == 95  # nothing was taken from the batch the second time
     assert (await K.reconcile(db, "leadgen"))[0]["ok"]
 
 

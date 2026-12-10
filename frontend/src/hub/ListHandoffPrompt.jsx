@@ -1,3 +1,5 @@
+import { Toast } from "../app/ui";
+import { toneOf } from "../app/notify";
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../api/apiClient";
 import { declineOffer, getOpenList, justHandedOff, LISTS_CHANGED, stageCallList, wasDeclined } from "../utils/leadToVoice";
@@ -32,7 +34,7 @@ export function ListHandoffPrompt({ plugin }) {
   }, [plugin]);
 
   if (!offer) {
-    return note ? <div role="status" style={{ position: "fixed", left: "50%", bottom: 24, transform: "translateX(-50%)", zIndex: 1000, background: C.ink, color: C.onAccent, padding: "10px 16px", borderRadius: 10, fontFamily: FONT_BODY, fontSize: 13, maxWidth: "calc(100vw - 32px)" }}>{note}</div> : null;
+    return <Toast message={note} tone={toneOf(note)} />;
   }
   const { from, to, list } = offer;
   const close = () => setOffer(null);

@@ -111,7 +111,7 @@ export const accountDoc = {
             ["Leads", "A social page found", "2 per page"],
             ["Leads", "An email sent", "1 per email"],
             ["Leads", "A registry check", "1 per company"],
-            ["Leads", "A contact email check", "2.5 per email found"],
+            ["Leads", "A contact email check", "5 per company, however many emails it has"],
             ["Leads", "Personalised email lines", "1 per 5 lines"],
             ["Leads", "A phone check", "1 per 5 numbers"],
             ["Social", "An AI-written post", "2 per post"],

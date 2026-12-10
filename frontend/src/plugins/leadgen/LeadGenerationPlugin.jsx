@@ -79,6 +79,7 @@ import { takeOpenLead } from "../../connections/ConnectedHome";
 import { openWorkflows } from "../../workflows/openWorkflows";
 import { EmbedPlanNotice, onlyEmbedViews, useEmbedViews } from "../../embed/EmbedContext";
 import { Banner, Toast } from "../../app/ui";
+import { toneOf, toastMs } from "../../app/notify";
 
 const LEADS_ACCENT = APPS.find((a) => a.id === "leadgen")?.accent; // the app's own colour, on its icon only (hub/apps.js)
 
@@ -268,10 +269,12 @@ export default function LeadGenerationPlugin({
   }, []);
 
   const toastTimer = useRef(0);
-  const showToast = useCallback((msg) => {
+  const showToast = useCallback((msg, opt) => {
     clearTimeout(toastTimer.current);
-    setToastMessage(msg);
-    toastTimer.current = setTimeout(() => setToastMessage(null), 3500);
+    if (!msg) { setToastMessage(null); return; }
+    const tone = toneOf(msg, opt);
+    setToastMessage({ text: msg, tone });
+    toastTimer.current = setTimeout(() => setToastMessage(null), toastMs(msg, tone));
   }, []);
   useEffect(() => {
     const onNotice = (e) => showToast(e.detail);
@@ -548,7 +551,7 @@ export default function LeadGenerationPlugin({
 
       {/* Toast */}
       <DialogHost />
-      <Toast message={toastMessage} />
+      <Toast message={toastMessage?.text} tone={toastMessage?.tone} onClose={() => setToastMessage(null)} />
 
     </div>
   );

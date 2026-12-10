@@ -2,7 +2,7 @@ import { detailMissing } from "../searchGuard";
 import { useEffect, useRef, useState } from "react";
 import { SOCIAL } from "../PickOptions";
 import { api } from "../../../api/apiClient";
-import { domainOf } from "../accounts/accountsLogic";
+import { domainOf, emailFor, phoneFor } from "../accounts/accountsLogic";
 import { useCompanyCheck, useLocked } from "../CheckCompanies";
 import { useCallDialog } from "../CallFlow";
 import { useConnection } from "../../../hooks/useConnections";
@@ -12,7 +12,7 @@ import { asAccount } from "./findLogic";
 import { numbersToCheck } from "../phoneNumbers";
 
 // Find Leads contact actions: free reveals, one-click web look-ups for a missing website or phone, calling, and Enrich contact for many companies. Moved out of FindLeadsSearch unchanged; it takes what it uses and returns what the screen uses.
-export function useContactActions({ setCompanies, setOpenCo, setPeople = () => {}, store, tab, view }) {
+export function useContactActions({ companies = [], setCompanies, setOpenCo, setPeople = () => {}, store, tab, view }) {
   const saveOne = (c) => store.save([asAccount(c)]);
   // One click on an empty website or phone: look on the web (and, if that finds no website, the deeper search), fill the row.
   const [lookups, setLookups] = useState({}); // `${company id}:${website|phone}` -> "busy" | "none": each button has its own lookup
@@ -125,6 +125,40 @@ export function useContactActions({ setCompanies, setOpenCo, setPeople = () => {
       announceCompanyChanged([pairs[a.id]], { ...found, ...(searched ? { searched } : {}) }, "check"); // the drawer and the full page for it read again too
     });
   }, [contactCheck.job, store.accounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const heldValue = (a, k) => a[k] || (k === "phone" ? phoneFor(a)?.text : k === "email" ? emailFor(a)?.text : "") || "";
+  const enrichedAccounts = store.accounts.filter((a) => (a.researched_at || a.verification?.checked_at) && ["phone", "email", "website"].some((k) => heldValue(a, k)));
+  useEffect(() => {
+    if (!enrichedAccounts.length) return;
+    const byRecord = new Map(enrichedAccounts.filter((a) => a.business_record_id).map((a) => [a.business_record_id, a]));
+    const byDomain = new Map(enrichedAccounts.filter((a) => a.domain).map((a) => [a.domain, a]));
+    const byName = new Map(enrichedAccounts.map((a) => [String(a.name || "").toLowerCase(), a]));
+    setCompanies((rows) => {
+      let changed = false;
+      const next = rows.map((c) => {
+        const a = byRecord.get(c.id) || (domainOf(c.website) && byDomain.get(domainOf(c.website))) || byName.get(String(c.name || "").toLowerCase());
+        if (!a) return c;
+        const fill = {};
+        ["phone", "email", "website"].forEach((k) => { const v = heldValue(a, k); if (!c[k] && v) fill[k] = v; });
+        if (!Object.keys(fill).length) return c;
+        changed = true;
+        return { ...c, ...fill };
+      });
+      return changed ? next : rows;
+    });
+  }, [store.accounts, companies]); // eslint-disable-line react-hooks/exhaustive-deps
+  const autoOpened = useRef(new Set());
+  // A company that has been enriched has nothing "Held" any more: what the register holds for it is opened too (free), so the whole contact is visible.
+  useEffect(() => {
+    if (!enrichedAccounts.length) return;
+    const recordIds = new Set(enrichedAccounts.map((a) => a.business_record_id).filter(Boolean));
+    const names = new Set(enrichedAccounts.map((a) => String(a.name || "").toLowerCase()));
+    const ids = companies
+      .filter((c) => Object.keys(c.closed || {}).length && !autoOpened.current.has(c.id) && (recordIds.has(c.id) || names.has(String(c.name || "").toLowerCase())))
+      .map((c) => c.id);
+    if (!ids.length) return;
+    ids.forEach((id) => autoOpened.current.add(id));
+    api.revealMany(ids).then((r) => (r.companies || []).forEach((co) => applyCompany(co.id, co))).catch(() => ids.forEach((id) => autoOpened.current.delete(id)));
+  }, [store.accounts, companies]); // eslint-disable-line react-hooks/exhaustive-deps
   const [checking, setChecking] = useState(null);
   const [lastRun, setLastRun] = useState(null); // { ids } of the last Enrich run, so more data sources can be added to it
   const [preparing, setPreparing] = useState(false);

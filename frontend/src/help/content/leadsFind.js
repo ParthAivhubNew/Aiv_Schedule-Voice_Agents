@@ -26,7 +26,7 @@ export const leadsFindDoc = {
             ["Size (accounts)", "Micro, Small, Medium / large or Dormant. This comes from the accounts the company files. It is not a headcount."],
           ],
         },
-        p("Click a company name to open its profile in a side panel. “Open page” in the panel opens the full page for that company."),
+        p("Click a company name to open its profile in a side panel. “Full summary” in the panel opens the full page for that company."),
       ],
     },
     {
@@ -342,7 +342,7 @@ export const leadsFindDoc = {
             ["LinkedIn, Facebook, X, Instagram icons", "Look for that one page.", "Charged only when a page is found. Pages cost less than a website, phone or email."],
           ],
         },
-        p("At the standard rates, a website, phone or email found on the web costs 5 credits. The deep web search costs 5 credits when it finds something, the same as the web search, so the price never depends on which step answered. A social page costs 2. In the Enrich contact box, each verified email found costs 2.5 credits, and phone numbers are checked at 1 credit per 5 numbers, with numbers checked in the last 30 days free. These are the standard rates. The box and the button always show the price you will actually pay, and “Plan & credits” shows your own price list."),
+        p("At the standard rates, a website, phone or email found on the web costs 5 credits. The deep web search costs 5 credits when it finds something, the same as the web search, so the price never depends on which step answered. A social page costs 2. In the Enrich contact box, each company whose email is found or confirmed costs 5 credits, however many emails it has, and phone numbers are checked at 1 credit per 5 numbers, with numbers checked in the last 30 days free. These are the standard rates. The box and the button always show the price you will actually pay, and “Plan & credits” shows your own price list."),
         {
           type: "callout",
           tone: "note",
@@ -369,7 +369,7 @@ export const leadsFindDoc = {
             ["Found on the web", "What a web search found, always labelled as web and kept apart from register facts."],
           ],
         },
-        p("The panel also has “Open page”, “Favourite”, “Save”, and “Save & call”. “Note” lets you leave a note that everyone in your organisation sees. Registry facts are labelled “(verified)”. Anything from the web is labelled so you never mistake a web guess for a register fact."),
+        p("The panel also has “Full summary”, “Favourite”, “Save”, and “Save & call”. “Note” lets you leave a note that everyone in your organisation sees. Registry facts are labelled “(verified)”. Anything from the web is labelled so you never mistake a web guess for a register fact."),
       ],
     },
     {

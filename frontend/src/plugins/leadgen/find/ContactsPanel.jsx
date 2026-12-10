@@ -52,6 +52,14 @@ export function ContactsPanel({ company }) {
     }
   };
 
+  const findAll = async () => {
+    for (const o of data.officers) {
+      if (!personEmail(emails, o).email) await findEmail(o);
+    }
+  };
+  const anyBusy = (data?.officers || []).some((o) => personEmail(emails, o).busy);
+  const anyFound = (data?.officers || []).some((o) => personEmail(emails, o).email);
+
   return (
     <div style={{ marginTop: 10, padding: 12, background: C.paper, borderRadius: 8, display: "flex", flexDirection: "column", gap: 10 }}>
       {error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null}
@@ -68,20 +76,31 @@ export function ContactsPanel({ company }) {
             <div style={{ ...text, fontSize: 12.5, fontWeight: 600, color: C.ink, display: "flex", alignItems: "center", gap: 6 }}>
               <Users size={13} /> People on the public register {data.officers.length ? <span style={{ fontWeight: 400, color: C.green }}>(verified)</span> : null}
             </div>
+            {data.officers.length > 1 && !data.officers.every((x) => personEmail(emails, x).email) ? (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "8px 0 4px" }}>
+                <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={anyBusy} onClick={findAll}
+                  title="Look for every person's work email in one go. The price covers the whole company">
+                  {anyBusy ? <Spinner size={13} /> : null} Find all emails · {anyFound ? "free, paid for this company" : <>{lookupPrice || "5 credits"} for all if found</>}
+                </button>
+                <span style={{ ...muted, fontSize: 12 }}>Or find one person at a time below. Same price: once per company.</span>
+              </div>
+            ) : null}
             {data.officers.length ? data.officers.map((o) => {
               const e = personEmail(emails, o);
+              const paidAlready = data.officers.some((x) => personEmail(emails, x).email);
               return (
                 <div key={o.name} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "6px 0", borderBottom: `1px solid ${C.borderLight}` }}>
                   <span style={{ ...text, fontSize: 13, flex: "1 1 200px", minWidth: 0 }}>
                     {o.first_name} {o.last_name} <NotesButton companyId={company.id} person={o.name} name={`${o.first_name} ${o.last_name}`.trim() || o.name} /> <span style={{ color: C.slate }}>· {o.role || "Officer"}</span>
                     {personLine(o) ? <span style={{ ...muted, fontSize: 12, display: "block", marginTop: 1 }}>{personLine(o)}</span> : null}
+                    {e.email ? <span style={{ ...text, fontSize: 12.5, color: C.green, display: "block", marginTop: 2, overflowWrap: "anywhere" }}>{e.email} ({e.status})</span> : null}
                   </span>
-                  {e.email ? <span style={{ ...text, fontSize: 12.5, color: C.green }}>{e.email} ({e.status})</span>
+                  {e.email ? null
                     : e.none ? <span style={{ ...muted, fontSize: 12.5 }}>No email found for this person. Nothing charged.</span>
                     : <>
                         {e.error ? <span style={{ ...muted, fontSize: 12.5, color: C.red }}>{e.error}</span> : null}
                         <button type="button" title={`Look for this person's work email. ${lookupPrice || "Charged"} only if one is found`} className="ui-btn ui-btn--secondary ui-btn--sm" disabled={e.busy} onClick={() => findEmail(o)}>
-                          {e.busy ? <Spinner size={13} /> : null} Find email · <LookupCost />
+                          {e.busy ? <Spinner size={13} /> : null} Find email · {paidAlready ? "free, paid for this company" : <LookupCost />}
                         </button>
                       </>}
                 </div>
@@ -92,7 +111,7 @@ export function ContactsPanel({ company }) {
                 Left in the last year: {data.recent_leavers.map((l) => `${l.name.includes(",") ? l.name.split(",").reverse().map((x) => x.trim()).join(" ") : l.name} (${l.role}, ${l.resigned_on})`).join("; ")}
               </div>
             ) : null}
-            {domain ? <div style={{ ...muted, fontSize: 12.5, marginTop: 8 }}>Work emails are looked up on {domain}.</div> : null}
+            {domain ? <div style={{ ...muted, fontSize: 12.5, marginTop: 8 }}>Work emails are looked up on {domain}. {lookupPrice || "The price"} covers every person at this company, not each one.</div> : null}
           </div>
           {(data.controllers || []).length ? (
             <div>

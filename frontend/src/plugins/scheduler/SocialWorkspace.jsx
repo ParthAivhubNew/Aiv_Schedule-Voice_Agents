@@ -41,7 +41,8 @@ import {
   Wallet,
   Workflow,
 } from "lucide-react";
-import { AppChrome } from "../../app/ui";
+import { AppChrome, Toast } from "../../app/ui";
+import { toneOf } from "../../app/notify";
 import { PluginHeader, PluginSidebar } from "../../hub/PluginShell";
 import { api } from "../../api/apiClient";
 import { NAV_TEXT,
@@ -4526,11 +4527,7 @@ export function SocialWorkspace({
       />
       <style>{`.aiv-hide-scrollbar::-webkit-scrollbar{display:none;height:0;width:0}`}</style>
 
-      {toast ? (
-        <div className="app-toast" style={{ position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", background: C.ink, color: C.onAccent, padding: "10px 16px", borderRadius: 10, fontSize: 13, zIndex: 80 }}>
-          {toast}
-        </div>
-      ) : null}
+      <Toast message={toast} tone={toneOf(toast)} onClose={() => setToast("")} />
     </div>
   );
 }

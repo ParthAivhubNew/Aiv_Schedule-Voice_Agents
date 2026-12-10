@@ -1,11 +1,14 @@
 import { ago } from "../utils/notificationTime";
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowRight,
   Bell,
   CalendarCheck,
+  CheckCircle2,
   ChevronLeft,
   History,
+  Info,
   KeyRound,
   PlusCircle,
   Radio,
@@ -15,6 +18,7 @@ import { createPortal } from "react-dom";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dedupeNotifications, notificationActionLabel, notificationFingerprint, resolveNotificationTarget } from "../tokens";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER, STATUS_MAP } from "./constants";
+import { anchorRect, panelBox } from "./notify";
 
 export function AppChrome() {
   return (
@@ -640,14 +644,52 @@ export function Pill({ tone = "slate", children, title, dot = false, pulse = fal
   );
 }
 
-// The short "done" message at the bottom of the screen after an action. Read aloud politely; nothing to press.
-export function Toast({ message }) {
+// A short result message, shown next to the control that was just used (top of the page when there is none).
+const TOAST_TONE = {
+  success: { color: "#1a7f4b", soft: "#eaf7f0", Icon: CheckCircle2 },
+  error: { color: "#c0392b", soft: "#fdeeec", Icon: AlertCircle },
+  info: { color: "#3457D5", soft: "#eef2fd", Icon: Info },
+};
+export function Toast({ message, tone = "info", onClose }) {
+  const ref = useRef(null);
+  const [pos, setPos] = useState(null);
+  useLayoutEffect(() => {
+    if (!message) return undefined;
+    const place = () => {
+      const w = Math.min(360, window.innerWidth - 24);
+      const h = ref.current ? ref.current.offsetHeight : 56;
+      const a = anchorRect();
+      if (!a) {
+        const main = document.querySelector(".app-main");
+        const m = main ? main.getBoundingClientRect() : { left: 0, width: window.innerWidth };
+        setPos({ top: 16, left: Math.max(12, m.left + (m.width - w) / 2) });
+        return;
+      }
+      if (a.bottom > window.innerHeight * 0.7) {
+        const pb = panelBox();
+        if (pb) { setPos({ top: Math.max(12, pb.top + 12), left: Math.max(12, pb.left + (pb.width - w) / 2) }); return; }
+      }
+      const below = a.bottom + 8 + h <= window.innerHeight - 12;
+      const top = below ? a.bottom + 8 : Math.max(12, a.top - 8 - h);
+      const left = Math.max(12, Math.min(a.left, window.innerWidth - w - 12));
+      setPos({ top, left });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+  }, [message]);
   if (!message) return null;
+  const t = TOAST_TONE[tone] || TOAST_TONE.info;
+  const Icon = t.Icon;
   return (
-    <div role="status" aria-live="polite" className="app-toast"
-      style={{ position: "fixed", bottom: 24, right: 24, background: C.ink, color: "#fff", padding: "10px 18px", borderRadius: 8, fontSize: 12.5, fontWeight: 600,
-        boxShadow: "0 8px 24px rgba(0,0,0,0.2)", zIndex: 9999, maxWidth: "calc(100vw - 48px)", fontFamily: FONT_BODY }}>
-      {message}
+    <div role={tone === "error" ? "alert" : "status"} aria-live="polite" className="app-toast" ref={ref}
+      style={{ position: "fixed", top: pos ? pos.top : 16, left: pos ? pos.left : 12, visibility: pos ? "visible" : "hidden", width: "max-content", maxWidth: "min(360px, calc(100vw - 24px))",
+        display: "flex", alignItems: "flex-start", gap: 10, background: t.soft, color: C.textInk, border: `1px solid ${t.color}33`, borderLeft: `4px solid ${t.color}`,
+        padding: "10px 12px", borderRadius: 10, fontSize: 13, lineHeight: 1.4, fontWeight: 500, boxShadow: "0 8px 24px rgba(20,24,40,0.16)", zIndex: 9999, fontFamily: FONT_BODY }}>
+      <Icon aria-hidden="true" size={17} color={t.color} style={{ flex: "none", marginTop: 1 }} />
+      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{message}</span>
+      {onClose ? <button type="button" aria-label="Dismiss" onClick={onClose} style={{ all: "unset", cursor: "pointer", color: C.slate, display: "inline-flex", padding: 2 }}><X size={14} aria-hidden="true" /></button> : null}
     </div>
   );
 }

@@ -1012,6 +1012,7 @@ button, input, select, textarea {
   }
   /* Notes and the install card sit above the tab bar, not over it. */
   .has-phone-tabs .app-toast {
+    top: auto !important;
     bottom: calc(70px + env(safe-area-inset-bottom)) !important;
     left: 16px !important;
     right: 16px !important;

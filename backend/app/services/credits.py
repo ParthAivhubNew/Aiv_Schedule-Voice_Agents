@@ -84,7 +84,7 @@ DEFAULT_RATES: Dict[str, Dict[str, Any]] = {
     # Checks against our own records are free, so they have no item. A half credit is allowed: a run
     # adds up what it used and rounds the total up once (see charge()).
     "check_registry": {"label": "Registry check", "unit": "company", "credits": 1, "wallet": "leadgen", "charged": True},
-    "check_email": {"label": "Contact email check", "unit": "email found", "credits": 2.5, "wallet": "leadgen", "charged": True},
+    "check_email": {"label": "Contact email check", "unit": "company", "credits": 5, "wallet": "leadgen", "charged": True},
     # Telnyx charges us about $1 (79p) a month per number. 15 credits keeps at least a 60% margin on every plan (13.3p to 20p a credit);
     # it was 1 credit (13p to 20p), below cost on every number.
     "phone_number_month": {"label": "Phone number, per month", "unit": "number a month", "credits": 15, "wallet": "voice", "charged": True},

@@ -101,6 +101,7 @@ function People({ c, onFindEmail, onOpenPerson, found, onOverview }) {
           <div style={{ padding: "12px 14px", fontWeight: 700, fontSize: 14 }}>Directors and officers <span style={{ ...small, fontWeight: 500 }}>verified from the register</span></div>
           {officers.map((o) => {
             const f = personEmail(found, o);
+            const paidAlready = officers.some((x) => personEmail(found, x).email);
             return (
               <div key={o.name} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "10px 14px", borderTop: `1px solid ${C.borderLight}` }}>
                 <div style={{ minWidth: 0, flex: "1 1 220px" }}>
@@ -115,7 +116,7 @@ function People({ c, onFindEmail, onOpenPerson, found, onOverview }) {
                   : <>
                       {f.error ? <span style={{ ...small, color: C.red }}>{f.error}</span> : null}
                       <button type="button" style={btn(false, f.busy)} disabled={f.busy} title={`Look for this person's work email. ${lookupPrice || "Charged"} only if one is found`}
-                        onClick={() => onFindEmail(o)}>{f.busy ? <Spinner size={12} /> : <Mail size={13} />} Find email · <LookupCost /></button>
+                        onClick={() => onFindEmail(o)}>{f.busy ? <Spinner size={12} /> : <Mail size={13} />} Find email · {paidAlready ? "free, paid for this company" : <LookupCost />}</button>
                     </>}
               </div>
             );

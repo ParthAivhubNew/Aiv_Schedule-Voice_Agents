@@ -26,7 +26,7 @@ export function creditsLine(appId, credits, { monthly = true } = {}) {
   return `${n.toLocaleString("en-GB")} credits${per}`;
 }
 
-// "1 credit per minute", "2.5 credits per e-mail found", "Free".
+// "1 credit per minute", "5 credits per company", "Free".
 export function actionPrice(action) {
   const word = priceWord({ credits: action.credits, unit: action.unit });
   return word ? word.charAt(0).toUpperCase() + word.slice(1) : creditWord(action.credits);

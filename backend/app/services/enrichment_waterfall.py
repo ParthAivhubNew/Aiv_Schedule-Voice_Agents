@@ -222,6 +222,17 @@ def _same_person(q, p: Dict[str, str]):
     return q.where(PersonCache.domain == p["domain"]) if p["domain"] else q.where(PersonCache.company_name.ilike(p["company"]))
 
 
+
+async def _charge_company_email(db, p: Dict[str, str], query: str) -> None:
+    """One "Email found" per company, however many of its people are looked up: a company that already paid it in the last 90 days pays nothing more."""
+    from app.services.credits import charged_recently
+
+    ref = f"lead:emailco:{(p['domain'] or p['company']).lower()}"
+    if await charged_recently(db, ref, "lead_email"):
+        return
+    await charge(db, "lead_email", 1, ref, f"Email found: {query}")
+
+
 async def _hard_bounced(db: AsyncSession, email_addr: str) -> bool:
     from app.models.models import EmailSuppression
 
@@ -330,7 +341,7 @@ async def lookup_person_waterfall(
         db.add(EnrichmentAttempt(id=str(uuid.uuid4()), org_id=org_id, query=query, provider="cache",
                                  found_email=cached.email, cost_usd=0.0, latency_ms=0, hit=True))
         if bill:
-            await charge(db, "lead_email", 1, f"lead:{uuid.uuid4().hex[:16]}", f"Email found: {query}")
+            await _charge_company_email(db, p, query)
         await _auto_enroll_prospect(db, org_id, cached.email, p, mission_id, prospect_id)
         await db.commit()
         return _person_out(cached.email, p, cached.entity_type, cached.verification_status, "cache")
@@ -411,7 +422,7 @@ async def lookup_person_waterfall(
                            domain=p["domain"] or found_email.split("@")[-1].lower(), entity_type=entity,
                            entity_verified=False, verification_status=status, verified_at=now, source=winner))
     if bill and not await _own_key_found(winner):  # an address found with the company's own key costs it no credits
-        await charge(db, "lead_email", 1, f"lead:{uuid.uuid4().hex[:16]}", f"Email found: {query}")
+        await _charge_company_email(db, p, query)
     await _auto_enroll_prospect(db, org_id, found_email, p, mission_id, prospect_id)
     await db.commit()
     return _person_out(found_email.lower(), p, entity, status, winner)

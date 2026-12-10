@@ -179,7 +179,7 @@ export function SummaryTab({ profile, account, loading, error, denied = false, o
             {target && saved
               ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title={next.why} onClick={() => onGoTab?.(target.tab)}>{next.label}</button>
               : <strong>{next.label}</strong>}
-            <span style={{ ...muted, fontSize: 12 }}>{target && !saved ? "Save this company to take this step." : next.why}</span>
+            <span style={{ ...muted, fontSize: 12 }}>{target && !saved ? "Save this company first. After saving, this becomes a button you can click." : next.why}</span>
           </>
         ) : <span style={{ color: C.slateLight }}>{loading ? "Reading…" : next?.why || "Nothing to do here"}</span>}
       </Row>

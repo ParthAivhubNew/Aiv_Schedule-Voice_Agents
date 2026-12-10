@@ -174,6 +174,25 @@ def _provenance(biz) -> Dict[str, Any]:
     return {"field_sources": sources, "restricted_note": DP.payload_flags(biz)["note"]}
 
 
+def _more_contacts(biz, kind: str, shown: str) -> List[str]:
+    """The other phones or emails a web lookup found (after the guardrail), not the one already shown, at most ten."""
+    cw = (biz.raw_data or {}).get("contacts_web") or {}
+    if not cw.get("guardrail"):
+        return []
+
+    def key(v: str) -> str:
+        return re.sub(r"\D", "", v)[-10:] if kind == "phones" else v.strip().lower()
+
+    seen = {key(str(shown))} if shown else set()
+    out: List[str] = []
+    for v in cw.get(kind) or []:
+        v = str(v or "").strip()
+        if v and key(v) not in seen:
+            seen.add(key(v))
+            out.append(v)
+    return out[:10]
+
+
 def card(biz) -> Dict[str, Any]:
     """One company as the Find Leads table shows it. Every field is copied from the stored record
     (nothing computed by a model), and `tier` says how far to trust it."""
@@ -207,6 +226,8 @@ def card(biz) -> Dict[str, Any]:
         # Only a phone the guardrail passed is shown. A lookup from before it existed (no `guardrail` mark) holds phones nobody checked.
         "web_email": (lambda cw: str(next(iter(cw.get("emails") or []), "") or "") if cw.get("guardrail") else "")((biz.raw_data or {}).get("contacts_web") or {}),
         "web_phone": (lambda cw: str(next(iter(cw.get("phones") or []), "") or "") if cw.get("guardrail") else "")((biz.raw_data or {}).get("contacts_web") or {}),
+        "more_phones": (lambda cw, own: _more_contacts(biz, "phones", own or str(next(iter(cw.get("phones") or []), "") or "")))((biz.raw_data or {}).get("contacts_web") or {}, biz.phone or str((((biz.raw_data or {}).get("business_confirmed") or {}).get("phone")) or "")),
+        "more_emails": (lambda cw, own: _more_contacts(biz, "emails", own or str(next(iter(cw.get("emails") or []), "") or "")))((biz.raw_data or {}).get("contacts_web") or {}, biz.email or ""),
         # A phone or website the business itself gave through a form we emailed it (only where that question was marked to be shared).
         "confirmed_phone": str(((biz.raw_data or {}).get("business_confirmed") or {}).get("phone") or ""),
         "confirmed_website": str(((biz.raw_data or {}).get("business_confirmed") or {}).get("website") or ""),

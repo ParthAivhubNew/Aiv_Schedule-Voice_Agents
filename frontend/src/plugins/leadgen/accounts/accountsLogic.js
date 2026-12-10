@@ -120,6 +120,13 @@ export function emailFor(a) {
   const found = (r.emails || [])[0] || (r.team || []).map((t) => t.email).find(Boolean);
   return found ? { text: found, fromResearch: true } : null;
 }
+export function otherEmails(a) {
+  const r = a?.research || {};
+  const all = [a?.email, ...(r.emails || []), ...(r.team || []).map((t) => t?.email), ...(r.people || []).map((t) => t?.email)];
+  const shown = emailFor(a)?.text;
+  const seen = new Set([String(shown || "").trim().toLowerCase()]);
+  return all.map((e) => String(e || "").trim()).filter((e) => e && !seen.has(e.toLowerCase()) && seen.add(e.toLowerCase()));
+}
 export const HIDDEN_KEY = "aivhub_accounts_hidden_columns";
 // Column hiding now lives only in the grid's "Columns" menu. Drop what the old top-row button saved so nothing stays hidden with no way back.
 export const readHidden = () => {

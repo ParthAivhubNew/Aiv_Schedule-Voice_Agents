@@ -5,7 +5,7 @@ For every company, cheapest first:
   B. The company register, asked directly (1 credit): only when our own records can't settle it.
   C. Website, email and phone checks (free), run alongside the others.
   D. Deep web search (2 credits): only when no register or record knows the company.
-  E. Contact email finder (optional, 2.5 credits when a verified email is found).
+  E. Contact email finder (optional, 5 credits per company when a verified email is found or confirmed, however many emails it has).
 
 Nothing here overwrites what the user saved: the answer goes in LeadAccount.verification, with the
 evidence and the stages that actually ran. A register answer is saved back to the shared store (at the

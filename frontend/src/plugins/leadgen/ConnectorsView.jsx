@@ -298,7 +298,7 @@ export function ConnectorsView({ initialData = null }) {
               </label>
               <span style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
                 <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, color: C.slateLight }} />
-                <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search connectors" aria-label="Search connectors"
+                <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search connectors" aria-label="Search connectors" name="connector-search" autoComplete="off"
                   style={{ ...text, fontSize: 13, minHeight: 34, borderRadius: 8, border: `1px solid ${C.border}`, padding: "0 10px 0 30px", width: 200, maxWidth: "100%" }} />
               </span>
             </div>

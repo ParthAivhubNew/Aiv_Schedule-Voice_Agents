@@ -37,6 +37,71 @@ function titleSupportFrame() {
   setTimeout(() => watch.disconnect(), 15000);
 }
 
+const POS_KEY = "aivhub_support_pos";
+const SIZE = 54;
+
+const clampPos = (x, y) => ({
+  x: Math.min(Math.max(8, x), Math.max(8, window.innerWidth - SIZE - 8)),
+  y: Math.min(Math.max(8, y), Math.max(8, window.innerHeight - SIZE - 8)),
+});
+
+function placeLauncher(btn, x, y) {
+  const p = clampPos(x, y);
+  Object.assign(btn.style, { left: `${p.x}px`, top: `${p.y}px`, right: "auto", bottom: "auto" });
+  return p;
+}
+
+// The launcher is drawn by the widget, so the drag is added from outside: press and move to drag, a plain click still opens support.
+function attachDrag(btn) {
+  if (btn.dataset.movable) return;
+  btn.dataset.movable = "1";
+  btn.style.touchAction = "none";
+  try {
+    const saved = JSON.parse(localStorage.getItem(POS_KEY) || "null");
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) placeLauncher(btn, saved.x, saved.y);
+  } catch (_) { /* no saved spot */ }
+  let start = null;
+  let moved = false;
+  btn.addEventListener("pointerdown", (e) => {
+    const r = btn.getBoundingClientRect();
+    start = { px: e.clientX, py: e.clientY, x: r.left, y: r.top };
+    moved = false;
+    btn.setPointerCapture?.(e.pointerId);
+  });
+  btn.addEventListener("pointermove", (e) => {
+    if (!start) return;
+    const dx = e.clientX - start.px;
+    const dy = e.clientY - start.py;
+    if (!moved && Math.hypot(dx, dy) < 5) return;
+    moved = true;
+    placeLauncher(btn, start.x + dx, start.y + dy);
+  });
+  const end = () => {
+    if (start && moved) {
+      const r = btn.getBoundingClientRect();
+      try { localStorage.setItem(POS_KEY, JSON.stringify({ x: r.left, y: r.top })); } catch (_) { /* not saved */ }
+    }
+    start = null;
+  };
+  btn.addEventListener("pointerup", end);
+  btn.addEventListener("pointercancel", end);
+  btn.addEventListener("click", (e) => { if (moved) { e.stopImmediatePropagation(); e.preventDefault(); moved = false; } }, true);
+  window.addEventListener("resize", () => {
+    if (!btn.style.left) return;
+    const r = btn.getBoundingClientRect();
+    placeLauncher(btn, r.left, r.top);
+  });
+}
+
+function makeLauncherMovable() {
+  if (typeof document === "undefined") return;
+  const find = () => { const b = document.getElementById("aiv-support-launcher-btn"); if (b) attachDrag(b); return Boolean(b); };
+  if (find() || typeof MutationObserver === "undefined") return;
+  const watch = new MutationObserver(() => { if (find()) watch.disconnect(); });
+  watch.observe(document.body, { childList: true, subtree: true });
+  setTimeout(() => watch.disconnect(), 15000);
+}
+
 // Tells the widget who is signed in. Only the three fields the widget takes; nothing is read from the address bar.
 export function initSupportWidget({ email, name, company }) {
   const w = widget();
@@ -46,6 +111,7 @@ export function initSupportWidget({ email, name, company }) {
     w.init({ email, name: name || "", company: company || "" });
     readyFor = email;
     titleSupportFrame();
+    makeLauncherMovable();
     return true;
   } catch (_) {
     return false;

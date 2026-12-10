@@ -499,6 +499,20 @@ async def _yours(by_origin: Dict[str, int]) -> List[Dict[str, Any]]:
     ]
 
 
+_LIVE_PEOPLE = {"at": 0.0, "n": None}
+
+
+async def _live_people(db, fallback: Optional[int]) -> Optional[int]:
+    if time.monotonic() - _LIVE_PEOPLE["at"] < 60 and _LIVE_PEOPLE["n"] is not None:
+        return _LIVE_PEOPLE["n"]
+    try:
+        n = int((await db.execute(text("SELECT count(*) FROM business_records WHERE people_checked_at IS NOT NULL"))).scalar() or 0)
+    except Exception:
+        return fallback
+    _LIVE_PEOPLE.update(at=time.monotonic(), n=n)
+    return n
+
+
 async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
     """Every connector the company can see, with its real status and counts."""
     stats = await _stats(db)
@@ -508,7 +522,7 @@ async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
     uses = await _uses_30d(db, org_id)
     empty = await _empty_balances(db)
     items: List[Dict[str, Any]] = []
-    items += await _registers(db, records, leads, staff, stats.get("people"), own_ch=await _own_ch(org_id))
+    items += await _registers(db, records, leads, staff, await _live_people(db, stats.get("people")), own_ch=await _own_ch(org_id))
     items += _datasets(records, leads, staff)
     items += await _services(org_id, records, stats, uses, staff, empty)
     items += await _keys(org_id, uses, staff, empty)
