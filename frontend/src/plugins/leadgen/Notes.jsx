@@ -196,7 +196,7 @@ export function LatestNote({ note, onOpen, style }) {
   if (!note) {
     return (
       <button type="button" onClick={onOpen} title="Open the notes on this company" aria-label="No notes yet. Open the notes"
-        style={{ all: "unset", cursor: "pointer", ...muted, fontSize: 12.5, display: "flex", alignItems: "center", gap: 6, minWidth: 0, ...style }}>
+        style={{ all: "unset", cursor: "pointer", ...muted, fontSize: 12.5, display: "flex", alignItems: "center", gap: 6, minWidth: 0, minHeight: 24, ...style }}>
         <StickyNote size={13} aria-hidden="true" /> No notes yet
       </button>
     );

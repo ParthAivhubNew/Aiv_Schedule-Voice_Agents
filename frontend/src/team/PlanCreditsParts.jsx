@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Pager } from "../components/Pager";
 import { C, FONT_BODY, FONT_DISPLAY, FONT_MONO } from "../tokens";
 import { day, fmt, money, WALLET_COLOUR } from "./CreditsTab";
 
@@ -159,12 +160,17 @@ export function Estimator({ rates, balance, wallet }) {
 }
 
 const kindOf = (h) => (h.amount > 0 ? "a" : /expir/i.test(h.kind || "") ? "e" : "u");
+const PAGE_SIZES = [10, 25, 50];
 const FILTERS = [["all", "All"], ["u", "Used"], ["a", "Added"], ["e", "Expired"]];
 
 // Every credit in and out, newest first, by day.
 export function Ledger({ history }) {
   const [f, setF] = useState("all");
-  const rows = history.filter((h) => f === "all" || kindOf(h) === f);
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(PAGE_SIZES[0]);
+  const all = history.filter((h) => f === "all" || kindOf(h) === f);
+  const at = Math.min(page, Math.max(1, Math.ceil(all.length / size)));
+  const rows = all.slice((at - 1) * size, at * size);
   const days = [];
   rows.forEach((h) => {
     const d = h.at ? new Date(h.at + "Z").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : "";
@@ -176,7 +182,7 @@ export function Ledger({ history }) {
     <section style={box}>
       <div style={sectionHead}>
         <div><h2 style={title}>Latest activity</h2><p style={sub}>Every credit in and out, newest first.</p></div>
-        <Seg label="Filter activity" value={f} onChange={setF} options={FILTERS} />
+        <Seg label="Filter activity" value={f} onChange={(x) => { setF(x); setPage(1); }} options={FILTERS} />
       </div>
       {days.length === 0 && <div style={{ fontSize: 13, color: C.slate }}>Nothing yet.</div>}
       {days.map(({ d, items }) => {
@@ -199,6 +205,11 @@ export function Ledger({ history }) {
           </div>
         );
       })}
+      {all.length > PAGE_SIZES[0] ? (
+        <div style={{ margin: "12px -20px -20px" }}>
+          <Pager page={at} size={size} total={all.length} shown={rows.length} onPage={setPage} sizes={PAGE_SIZES} onSize={(n) => { setSize(n); setPage(1); }} unit="Entries" />
+        </div>
+      ) : null}
     </section>
   );
 }

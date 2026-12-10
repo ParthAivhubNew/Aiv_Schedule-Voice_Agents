@@ -42,6 +42,7 @@ class Operator(Base):
     last_login_at = Column(DateTime, nullable=True)
     notify_prefs = Column(JSON, nullable=True)  # {event_key: bool}; missing keys use the defaults
     monthly_cap = Column(Integer, nullable=True)  # most credits this person may use in a calendar month (UTC); None = no limit
+    daily_cap = Column(Integer, nullable=True)  # most credits this person may use in one day (UTC); None = no limit
     email_verified = Column(Boolean, default=False)
     google_sub = Column(String, nullable=True, index=True)
     phone = Column(String, default="")  # rings for "Call my phone" tests and when taking over a call

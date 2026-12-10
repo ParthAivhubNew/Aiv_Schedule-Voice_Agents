@@ -22,7 +22,7 @@ export function signalName(form, key) {
   return `${w.base} (${picked[1]})`;
 }
 
-export const RADIUS_MILES = [1, 3, 5, 10, 25];
+export const RADIUS_MILES = [1, 3, 5, 10, 15, 20, 25, 50];
 
 // What a radius lookup answered, as the form's `near` value (kept with the typed text so it can be shown again).
 export function nearFromReply(postcode, miles, reply) {

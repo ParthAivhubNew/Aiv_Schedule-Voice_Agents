@@ -185,9 +185,8 @@ async def refresh_stats() -> Dict[str, Any]:
                 "SELECT k, count(*) FROM business_records, LATERAL jsonb_object_keys(CASE WHEN json_typeof(raw_data) = 'object' "
                 "THEN raw_data::jsonb ELSE '{}'::jsonb END) k GROUP BY k"))).all()
             postcodes = (await s.execute(text("SELECT count(*) FROM postcode_geo WHERE lat IS NOT NULL"))).scalar() or 0
-            # Companies whose directors and owners the Companies House API has been read for (kept as a list on the record).
-            people = (await s.execute(text(
-                "SELECT count(*) FROM business_records WHERE officers IS NOT NULL AND officers::text NOT IN ('[]', 'null')"))).scalar() or 0
+            # Companies the Companies House API has been read for; the admin "read so far" figure counts the same thing.
+            people = (await s.execute(text("SELECT count(*) FROM business_records WHERE people_checked_at IS NOT NULL"))).scalar() or 0
             doc = {"at": datetime.utcnow().isoformat(), "records": {k: int(n) for k, n in rows}, "postcodes": int(postcodes), "people": int(people),
                    "seconds": round(time.monotonic() - started, 1)}
             await _put_doc(s, STATS_KEY, doc)

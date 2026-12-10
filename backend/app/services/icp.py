@@ -41,6 +41,18 @@ async def load(db: AsyncSession) -> Dict[str, Any]:
         return FS.clean_icp({k: v for k, v in (getattr(cp, "icp", None) or {}).items() if k != "areas"})
 
 
+async def _ring_districts(lat: float, lng: float, miles: float) -> List[str]:
+    """Every district the ring of `miles` around a point touches, not only those whose centre is inside it: the same lookup a drawn area uses.
+    (The one-call "districts near a point" service stops at 100 results and about 15 miles, which lost districts at both ends.)"""
+    from app.services import geocoding
+
+    km = miles * 1.609344
+    d_lat = km / 111.32
+    d_lng = km / (111.32 * max(0.2, math.cos(math.radians(lat))))
+    ring = [(lat + d_lat * math.sin(2 * math.pi * i / 36), lng + d_lng * math.cos(2 * math.pi * i / 36)) for i in range(36)]
+    return [str(c).upper() for c in await geocoding.outcodes_for_area(ring)]
+
+
 async def _districts_within(postcode: str, miles: float) -> List[str]:
     """The postcode districts whose centre is within `miles` of this postcode, from the free public postcode service."""
     from app.services import geocoding
@@ -53,13 +65,7 @@ async def _districts_within(postcode: str, miles: float) -> List[str]:
         lat, lng = centre.get("latitude"), centre.get("longitude")
         if lat is None or lng is None:
             raise IcpError(f"{pc} wasn't found.")
-        # Every district the ring itself touches, not only those whose centre is inside it: the same lookup a drawn area uses.
-        # (The one-call "districts near a point" service stops at 100 results and about 15 miles, which lost districts at both ends.)
-        km = miles * 1.609344
-        d_lat = km / 111.32
-        d_lng = km / (111.32 * max(0.2, math.cos(math.radians(lat))))
-        ring = [(lat + d_lat * math.sin(2 * math.pi * i / 36), lng + d_lng * math.cos(2 * math.pi * i / 36)) for i in range(36)]
-        found = [str(c).upper() for c in await geocoding.outcodes_for_area(ring)]
+        found = await _ring_districts(lat, lng, miles)
     except IcpError:
         raise
     except ValueError as err:
@@ -69,6 +75,42 @@ async def _districts_within(postcode: str, miles: float) -> List[str]:
         raise IcpError("The postcode lookup didn't answer just now. Try again in a moment, or add postcode areas instead.")
     own = pc.split(" ")[0]
     return list(dict.fromkeys([own] + found))
+
+
+_DISTRICT_RE = re.compile(r"^[A-Z]{1,2}\d[A-Z\d]?$")
+
+
+async def districts_near(place: str, miles: float) -> Dict[str, Any]:
+    """"Within `miles` of Banbury" / "near OX16": a full postcode, a postcode district or a town (from the free OS Open Names data behind the
+    postcode service) turned into the districts inside the radius. Returns the label to show and the districts."""
+    from app.services import geocoding
+
+    text = " ".join(str(place or "").split())
+    if not text:
+        raise IcpError("Say where the distance is from: a town or a postcode.")
+    miles = min(50.0, max(0.5, float(miles or 10)))
+    if geocoding.norm_postcode(text):
+        pc = geocoding.norm_postcode(text)
+        return {"label": pc, "miles": miles, "districts": await _districts_within(pc, miles)}
+    try:
+        if _DISTRICT_RE.match(text.upper().replace(" ", "")):
+            code = text.upper().replace(" ", "")
+            hit = (await geocoding._get(f"/outcodes/{code}", {})).get("result") or {}
+            label, own = code, [code]
+        else:
+            rows = (await geocoding._get("/places", {"q": text, "limit": 1})).get("result") or []
+            hit = rows[0] if rows else {}
+            label, own = str(hit.get("name_1") or text), []
+        lat, lng = hit.get("latitude"), hit.get("longitude")
+        if lat is None or lng is None:
+            raise IcpError(f"I couldn't find “{text}”. Try a town or a postcode.")
+        found = await _ring_districts(lat, lng, miles)
+    except IcpError:
+        raise
+    except Exception as err:
+        logger.warning("[icp] place lookup failed for %s: %s", text, err)
+        raise IcpError("The place lookup didn't answer just now. Try again in a moment, or use a postcode.")
+    return {"label": label, "miles": miles, "districts": list(dict.fromkeys(own + found))}
 
 
 async def save(db: AsyncSession, raw: Dict[str, Any]) -> Dict[str, Any]:

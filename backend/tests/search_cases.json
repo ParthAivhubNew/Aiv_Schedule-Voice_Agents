@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "about": "Test searches. q is what the person types; model is the filters the AI is expected to read from it (used offline, so no model or database is needed); expect is what the checked search must be; count is the range the live register should return (null = not checked live).",
+  "cases": [
+    {
+      "id": "plumbers-oxfordshire",
+      "q": "plumbers in oxfordshire",
+      "model": {"sector": ["plumber", "plumbing"], "towns": ["oxfordshire"]},
+      "expect": {"filters": {"sic_codes": ["43220"], "postcode_prefixes": ["OX"]}, "absent": ["towns"]},
+      "count": [380, 600]
+    },
+    {
+      "id": "accountants-leeds-over-10-staff",
+      "q": "accountants with more than 10 employees in Leeds",
+      "model": {"sector": ["accountants"], "towns": ["leeds"], "employees_min": 11},
+      "expect": {"filters": {"sic_codes": {"has": ["69201"]}, "towns": ["leeds"], "employees_min": 11}},
+      "count": null
+    },
+    {
+      "id": "plumbers-reading-5-to-20-staff",
+      "q": "plumbers with between 5 and 20 staff in Reading",
+      "model": {"sector": ["plumber"], "towns": ["reading"], "employees_min": 5, "employees_max": 20},
+      "expect": {"filters": {"sic_codes": ["43220"], "towns": ["reading"], "employees_min": 5, "employees_max": 20}},
+      "count": null
+    },
+    {
+      "id": "restaurants-bath",
+      "q": "restaurants in Bath",
+      "model": {"sector": ["restaurant"], "towns": ["bath"]},
+      "expect": {"filters": {"sic_codes": {"has": ["56101"]}, "towns": ["bath"]}},
+      "count": null
+    },
+    {
+      "id": "bcorp-cafes",
+      "q": "B Corp certified cafes",
+      "model": {"sector": ["cafe"]},
+      "expect": {"filters": {"site": ["bcorp"], "sic_codes": {"has": ["56102"]}}, "changes_contain": "not yet checked against B Lab"},
+      "count": null
+    },
+    {
+      "id": "iso-9001-refused",
+      "q": "ISO 9001 certified manufacturers",
+      "model": {"sector": ["manufacturer"]},
+      "expect": {"refuse": true},
+      "count": null
+    },
+    {
+      "id": "turnover-under-1m-asks-where",
+      "q": "companies with under £1 Million in Revenue",
+      "model": {},
+      "expect": {"clarify": true, "changes_contain": "micro-entity"},
+      "count": null
+    }
+  ]
+}

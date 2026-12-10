@@ -8,8 +8,8 @@ from app.services import credits as K
 
 
 class FakeDb:
-    def __init__(self, cap):
-        self.op = SimpleNamespace(monthly_cap=cap)
+    def __init__(self, cap, daily=None):
+        self.op = SimpleNamespace(monthly_cap=cap, daily_cap=daily)
 
     async def get(self, _model, _id):
         return self.op
@@ -91,3 +91,35 @@ def test_credit_line_is_stamped_with_the_acting_person():
     grant = CreditEntry(id="z", kind="grant", wallet="leadgen", amount=5, org_id="o1")
     EM._stamp_credit_line(None, None, grant)
     assert grant.user_id is None  # only usage is attributed to a person
+
+
+def with_day_used(monkeypatch, used):
+    async def fake(_db, _uid, now=None):
+        return used
+    monkeypatch.setattr(K, "person_day_used", fake)
+
+
+def test_daily_limit_blocks_even_with_no_monthly_limit(monkeypatch):
+    with_used(monkeypatch, 0)
+    with_day_used(monkeypatch, 18)
+    ok, why = run(K._cap_check(FakeDb(None, 20), "op1", 3, {}))
+    assert not ok and "daily limit of 20" in why and "tomorrow" in why
+    assert run(K._cap_check(FakeDb(None, 20), "op1", 2, {}))[0]
+
+
+def test_the_tighter_of_the_two_limits_wins(monkeypatch):
+    with_used(monkeypatch, 90)
+    with_day_used(monkeypatch, 0)
+    ok, why = run(K._cap_check(FakeDb(100, 50), "op1", 20, {}))
+    assert not ok and "monthly limit" in why
+    with_used(monkeypatch, 0)
+    with_day_used(monkeypatch, 45)
+    ok, why = run(K._cap_check(FakeDb(100, 50), "op1", 20, {}))
+    assert not ok and "daily limit" in why
+
+
+def test_room_left_is_the_smaller_of_month_and_day(monkeypatch):
+    with_used(monkeypatch, 10)
+    with_day_used(monkeypatch, 45)
+    assert run(K.cap_room(FakeDb(100, 50), "op1", {})) == 5
+    assert run(K.cap_room(FakeDb(None, 50), "op1", {})) == 5

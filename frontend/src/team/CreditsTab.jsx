@@ -21,7 +21,8 @@ export const money = (cents, currency) => new Intl.NumberFormat(undefined, { sty
 export const day = (iso) => (iso ? new Date(iso + (iso.endsWith("Z") ? "" : "Z")).toLocaleDateString([], { day: "numeric", month: "short" }) : "");
 
 export const loadPeople = (days, userId) => api.getCreditPeople(days, userId);
-export const saveCap = (userId, cap) => api.setCreditCap(userId, cap);
+export const loadHistory = (userId, page, size) => api.getCreditHistory(userId, page, size);
+export const saveCap = (userId, cap, kind) => api.setCreditCap(userId, cap, kind);
 
 const WALLET_ICON = { voice: PhoneCall, leadgen: Search, email: Mail, scheduler: CalendarDays };
 export const WALLET_COLOUR = { voice: C.cobalt, leadgen: "#8B5CF6", email: "#F59E0B", scheduler: C.teal };
@@ -155,7 +156,7 @@ export function CreditsTab() {
 
       <MonthlyUsage wallets={data.wallets} />
 
-      <PeopleUsage load={loadPeople} saveCap={saveCap} />
+      <PeopleUsage load={loadPeople} saveCap={saveCap} loadHistory={loadHistory} />
 
       {data.nightly && Object.keys(data.nightly.latest || {}).length ? (
         <div style={{ fontSize: 12.5, color: data.nightly.days_failed ? C.red : C.slate, margin: "6px 0 2px" }}>

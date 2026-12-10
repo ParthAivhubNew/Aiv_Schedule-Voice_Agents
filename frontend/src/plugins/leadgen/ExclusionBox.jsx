@@ -130,7 +130,7 @@ function ChipInput({ value, onChange, placeholder, label, list, cats, tall }) {
           <span aria-hidden="true" style={{ ...FONT, position: "absolute", left: 0, top: 0, bottom: 0, display: "flex", alignItems: "center", whiteSpace: "pre", overflow: "hidden", maxWidth: "100%", pointerEvents: "none" }}>
             <span style={{ visibility: "hidden" }}>{draft}</span><span style={FAINT}>{ghost ? ghost.slice(lead.length) : ""}</span>
           </span>
-          <input ref={inputRef} aria-label={label} aria-autocomplete="list" aria-expanded={found.length > 0} value={draft} spellCheck={false} autoComplete="off"
+          <input ref={inputRef} role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={found.length > 0} value={draft} spellCheck={false} autoComplete="off"
             placeholder={placeholder}
             onChange={(e) => { setDraft(e.target.value.replace(/^\s+/, "")); setOpen(true); setActive(-1); }}
             onFocus={() => setOpen(true)}

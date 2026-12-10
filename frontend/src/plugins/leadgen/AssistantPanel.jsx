@@ -411,7 +411,7 @@ function ProfileSetup({ onSaved, editable = false }) {
   );
 }
 
-export function AssistantPanel({ open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline }) {
+export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline }) {
   const cfg = PLUGINS[plugin] || PLUGINS.leads;
   const sh = storeFor(cfg.id);
   const [render, setRender] = useState(open);
@@ -468,6 +468,10 @@ export function AssistantPanel({ open, onClose, store, lists, onShowResults, onS
     boxRef.current?.focus();
   };
 
+  // The filters on the Find Leads screen are the search: edit one by hand and the next follow-up ("only ones with a phone") refines that, not an older one.
+  useEffect(() => {
+    if (screenFilters && JSON.stringify(screenFilters) !== JSON.stringify(filters.current || {})) filters.current = screenFilters;
+  }, [screenFilters]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadProfile = useCallback(() => {
     api.emailGetWritingProfile().then((r) => { setNeedsProfile(profileIsThin(r)); setGaps(profileGaps(r)); }).catch(() => {});
   }, []);

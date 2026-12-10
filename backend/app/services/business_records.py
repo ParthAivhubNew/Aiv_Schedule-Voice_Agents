@@ -18,6 +18,7 @@ import logging
 import re
 import uuid
 from datetime import datetime, timedelta
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import JSON, String, and_, case, cast, func, literal, literal_column, or_, select, text
@@ -592,7 +593,7 @@ async def lookup(db: AsyncSession, *, name: str = "", domain: str = "", registra
 
 
 FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "status", "company_category", "size_bands",
-               "min_age_years", "max_age_years", "employees_min", "employees_max", "include_no_employees", "include_holding", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
+               "min_age_years", "max_age_years", "employees_min", "employees_max", "include_no_employees", "include_holding", "include_contacted", "contacted_days", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
                "not_keyword", "not_towns", "not_company_category", "saved", "include_non_business", "include_secondary_activity",
                "company_types", "exclude_charities", "legal_form", "record_sources", "exclude_items", "industry_types",
                # Phase 4: radius, register signals; Phase 7d: website signals
@@ -743,7 +744,7 @@ _ORDERED: Dict[str, Tuple[float, Optional[List[str]]]] = {}  # search + order + 
 _ORDERED_TTL = 300.0
 
 
-SORT_WORDS = {"best": "best match", "newest": "newest first", "name": "A to Z", "fit": "best fit"}
+SORT_WORDS = {"best": "best match", "newest": "newest first", "name": "A to Z", "fit": "best fit", "employees": "most employees", "age": "oldest first", "distance": "nearest first"}
 
 
 def slow_order_note(sort: str) -> str:
@@ -798,6 +799,7 @@ async def _page(db: AsyncSession, where, f: Dict[str, Any], used: str, broadened
 BROADEN_BELOW = 5
 DIRECTORY_SITES = ("food.gov.uk", "facebook.com", "yell.com", "tripadvisor.", "linkedin.com", "instagram.com", "twitter.com", "companieshouse.gov.uk",
                    "company-information.service.gov.uk", "google.com/maps", "192.com", "yelp.")
+_POSTCODE_LIKE = re.compile(r"^[A-Z]{1,2}\d[A-Z\d]?( ?\d[A-Z]{2})?$")
 _NEEDS_ONE_OF = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "name_contains", "near", "signals", "site")
 SIGNAL_KEYS = ("new_director", "accounts_due", "filed_late", "new_company")
 # The windows offered for "New company" and "New director" (plan 16, step 1.2). Without one, fit_score's defaults stay (365 and 90 days).
@@ -912,6 +914,12 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
             continue
         if 0 <= value <= 10_000_000:
             out[key] = value
+    try:
+        days = int(float((filters or {}).get("contacted_days")))
+        if 1 <= days <= 3650 and days != CONTACTED_DAYS:
+            out["contacted_days"] = days
+    except (TypeError, ValueError, OverflowError):
+        pass
     if (filters or {}).get("include_no_employees") and ("employees_min" in out or "employees_max" in out):
         out["include_no_employees"] = True
     if str((filters or {}).get("tps_status") or "").strip().lower() in TPS_STATUSES:  # On TPS / Not on TPS: a result is needed to say either
@@ -919,7 +927,7 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
     picked = [v for v in dict.fromkeys(x.lower() for x in _as_list((filters or {}).get("data_from"))) if v in DATA_FROM]
     if picked:
         out["data_from"] = picked
-    for key in ("has_website", "has_email", "has_phone", "has_email_or_phone", "tps_checked", "has_google_data", "include_non_business", "include_holding", "include_secondary_activity", "name_whole_word", "complete_commercial", "not_complete_commercial", "complete_first",
+    for key in ("has_website", "has_email", "has_phone", "has_email_or_phone", "tps_checked", "has_google_data", "include_non_business", "include_holding", "include_contacted", "include_secondary_activity", "name_whole_word", "complete_commercial", "not_complete_commercial", "complete_first",
                 "exclude_charities"):
         if (filters or {}).get(key):
             out[key] = True
@@ -932,7 +940,8 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
         except (TypeError, ValueError):
             miles = 0.0
         if districts and miles:
-            out["near"] = {"postcode": str(near.get("postcode") or "").strip().upper()[:10], "miles": miles, "districts": districts}
+            label = " ".join(str(near.get("postcode") or "").split())[:40]
+            out["near"] = {"postcode": label.upper() if _POSTCODE_LIKE.match(label.upper()) else label, "miles": miles, "districts": districts}
     for key, allowed in (("signals", SIGNAL_KEYS), ("site", SITE_KEYS)):
         picked = [v for v in dict.fromkeys(_as_list((filters or {}).get(key))) if v in allowed]
         if picked:
@@ -1374,7 +1383,7 @@ def _leave_out_words(items: List[str], keep_rx: Optional[str] = None) -> list:
     return conds
 
 
-SORTS = ("best", "newest", "name", "fit")
+SORTS = ("best", "newest", "name", "fit", "employees", "age", "distance")
 
 
 def fit_order(icp: Dict[str, Any], weights: Dict[str, int], today=None) -> Any:
@@ -1445,6 +1454,17 @@ def _order(sort: str, f: Optional[Dict[str, Any]] = None, broadened: bool = Fals
         return [fit_order(*fit).desc(), B.rank_score.desc().nullslast(), B.incorporated_on.desc().nullslast(), B.id]
     if sort == "name":
         return [func.lower(B.name), B.id]
+    if sort == "employees":
+        return [B.employees.desc().nullslast(), B.rank_score.desc().nullslast(), B.id]
+    if sort == "age":
+        return [B.incorporated_on.asc().nullslast(), B.id]
+    if sort == "distance" and (f or {}).get("_centre"):
+        from app.models.models import PostcodeGeo
+
+        lat0, lng0 = f["_centre"]
+        gap = (select((PostcodeGeo.lat - lat0) * (PostcodeGeo.lat - lat0) + (PostcodeGeo.lng - lng0) * (PostcodeGeo.lng - lng0) * math.cos(math.radians(lat0)) ** 2)
+               .where(PostcodeGeo.postcode == func.upper(B.postcode)).scalar_subquery())
+        return [gap.asc().nullslast(), B.id]
     first = _primary_trade_first(f or {})
     if broadened:
         first = [case((and_(*_trade_conditions(f or {}, False)), 0), else_=1)] + first
@@ -1473,6 +1493,51 @@ async def _count_upto(db: AsyncSession, where, n: int = BROADEN_BELOW) -> int:
     return int((await db.execute(select(func.count()).select_from(capped))).scalar() or 0)
 
 
+CONTACTED_DAYS = 90
+
+
+async def near_centre(db: AsyncSession, f: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    """The centre point of the postcode a "near" search is drawn around, or None when the search has no such place."""
+    from app.services import geocoding
+
+    pc = geocoding.norm_postcode(((f or {}).get("near") or {}).get("postcode"))
+    if not pc:
+        return None
+    return (await geocoding.geocode(db, [pc])).get(pc)
+
+
+async def geocode_matches(db: AsyncSession, where, cap: int = 3000) -> None:
+    """Makes sure the postcodes of the matched companies have a point, so a nearest-first order has something to order by."""
+    from app.services import geocoding
+
+    rows = (await db.execute(select(BusinessRecord.postcode).where(where, BusinessRecord.postcode.isnot(None)).distinct().limit(cap))).scalars().all()
+    await geocoding.geocode(db, rows)
+    await db.commit()
+
+
+
+async def contacted_conditions(db: AsyncSession, f: Dict[str, Any]) -> list:
+    """N-3: companies this organisation contacted in the last N days (90 unless adjusted), or has in a campaign, are left out of a search unless the person asks
+    for them (include_contacted). Companies that asked not to be contacted are always left out. Reads the organisation's own contact status and enrolments."""
+    from datetime import datetime, timedelta
+
+    from app.core import tenancy
+    from app.models.models import ContactStatus, EmailEnrollment, LeadAccount
+
+    org = tenancy.current_org()
+    B = BusinessRecord
+    cutoff = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=int(f.get("contacted_days") or CONTACTED_DAYS))
+    asked_not = select(ContactStatus.business_id).where(ContactStatus.org_id == org, ContactStatus.dnc.is_(True))
+    conds = [B.id.notin_(asked_not)]
+    if not f.get("include_contacted"):
+        recent = select(ContactStatus.business_id).where(ContactStatus.org_id == org, ContactStatus.contacted.is_(True), ContactStatus.last_activity_at >= cutoff)
+        in_campaign = (select(LeadAccount.business_record_id).join(EmailEnrollment, EmailEnrollment.lead_id == LeadAccount.id)
+                       .where(EmailEnrollment.org_id == org, LeadAccount.business_record_id.isnot(None),
+                              or_(EmailEnrollment.status.in_(("active", "paused")), EmailEnrollment.created_at >= cutoff)))
+        conds += [B.id.notin_(recent), B.id.notin_(in_campaign)]
+    return conds
+
+
 async def matching(db: AsyncSession, f: Dict[str, Any], extra: Optional[list] = None, *, count=None, broaden: bool = True,
                    apply_policy: bool = True):
     """(where, count, broadened): the one place that decides which companies a set of filters means, so every list, count
@@ -1484,6 +1549,7 @@ async def matching(db: AsyncSession, f: Dict[str, Any], extra: Optional[list] = 
     extra = list(extra or [])
     if apply_policy:
         extra += (await TP.effective(db)).conditions()
+        extra += await contacted_conditions(db, f)
     strict = and_(*_filter_conditions(f), *extra)
     n = await count(db, strict)
     if not broaden or n >= BROADEN_BELOW or not can_broaden(f):
@@ -1957,6 +2023,12 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
 
     t0 = time.monotonic()
     ranked = await ranking_ready(db)
+    if sort == "distance":
+        centre = await near_centre(db, f)
+        if centre:
+            f = {**f, "_centre": centre}
+        else:
+            sort = "best"
     asked = sort
     if sort == "fit" and not (fit and (has_narrowing(f) or (apply_policy and (await TP.effective(db)).user_districts))):
         sort = "best"  # no ICP, or the whole register: scoring every company is not a search, so the best match order stands in.
@@ -1972,6 +2044,8 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
 
     where, total, broadened = await matching(db, f, extra, count=count, broaden=broaden, apply_policy=apply_policy)
     t2 = time.monotonic()
+    if used == "distance":
+        await geocode_matches(db, where)
     import json
 
     slow_key = json.dumps([f, used, broadened, sorted(exclude_ids or []), bool(fit)], sort_keys=True, default=str)

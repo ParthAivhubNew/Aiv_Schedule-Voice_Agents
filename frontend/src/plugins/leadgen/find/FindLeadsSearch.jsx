@@ -31,7 +31,7 @@ import { summaryChips } from "../filterSummary";
 import { filterNarrowed } from "../filterNarrowed";
 import { AccessNotice } from "../AccessNotice";
 import { isOutsideAccess, limitedLine } from "../accessLogic";
-import { appliedWords, asAccount, asPersonAccount, personKey, personName, sameName, EMPTY_FORM, FAVOURITES, filtersToForm, FIRST_KEY, formToFilters, GROUP_KEYS, isOn, SELECT_ALL_LIMIT, splitList, summaryKey } from "./findLogic";
+import { appliedWords, asAccount, asPersonAccount, personKey, personName, sameName, EMPTY_FORM, FAVOURITES, filtersToForm, FIRST_KEY, formToFilters, GROUP_KEYS, isOn, moreLikeThis, SELECT_ALL_LIMIT, splitList, summaryKey } from "./findLogic";
 import { CHECK_TIPS, muted, text } from "./findParts";
 import { ContactsPanel } from "./ContactsPanel";
 import { PersonPanel } from "./PersonPanel";
@@ -88,7 +88,7 @@ const CHAT_CSS = `
 }
 `;
 
-function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, onOpenCompany, onSetIcp, onImport, isAdmin = false, shown = true }) {
+function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAskAssistant, onOpenCompany, onSetIcp, onImport, isAdmin = false, shown = true }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [applied, setApplied] = useState({});
   const [chips, setChips] = useState([]);
@@ -129,6 +129,28 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     const esc = (e) => { if (e.key === "Escape") setFiltersShown(false); };
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
+  }, [filtersShown]);
+  const drawerOpener = useRef(null);
+  const drawerOpen = Boolean(openCo);
+  useEffect(() => {
+    const seen = (e) => { if (!(e.target.closest && e.target.closest("[id^='drawer-'], [role='dialog']"))) drawerOpener.current = e.target; };
+    document.addEventListener("focusin", seen);
+    return () => document.removeEventListener("focusin", seen);
+  }, []);
+  const drawerWas = useRef(false);
+  useEffect(() => {
+    if (drawerOpen) { drawerWas.current = true; return; }
+    if (!drawerWas.current) return;
+    drawerWas.current = false;
+    const back = drawerOpener.current;
+    if (back && back !== document.body && back.isConnected && typeof back.focus === "function") back.focus();
+  }, [drawerOpen]);
+  const filtersOpener = useRef(null);
+  useEffect(() => {
+    if (filtersShown) { filtersOpener.current = document.activeElement; return; }
+    const back = filtersOpener.current;
+    filtersOpener.current = null;
+    if (back && back !== document.body && back.isConnected && typeof back.focus === "function") back.focus();
   }, [filtersShown]);
   const [groups, setGroups] = useState({ industry: true });
   const [allPeople, setPeople] = useState([]);
@@ -352,6 +374,10 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
   useEffect(() => {
     if (busy) setPane("results");
   }, [busy]);
+
+  // The AI assistant reads the filters on screen, so a condition edited here by hand is what its next follow-up refines (N-2).
+  const formFilters = JSON.stringify(formToFilters(form));
+  useEffect(() => { onFilters?.(JSON.parse(formFilters)); }, [formFilters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A search the AI assistant sent over: its filters fill the panel and the search runs, as if they had been typed here.
   const seenIncoming = useRef(null);
@@ -729,6 +755,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
     setForm(next);
     setExcluded([]);
     if (tab === "people") searchPeople(null, next, 0); else search(null, next, 0, null, undefined, undefined, true);
+    setTimeout(() => document.querySelector(".fl-chips-edit")?.focus(), 0);
   };
   const activeIn = (k) => GROUP_KEYS[k].filter((key) => isOn(form, key)).length;
   // Removing a chip or clearing a group re-runs the search by itself (300 ms after the last change), once a search has been run.
@@ -876,8 +903,9 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
         <div className="fl-chips hide-mobile" aria-label="Filters in use">
           {activeChips.map((c) => (
             <span key={c.key} className="fl-chip">
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.text}</span>
-              <button type="button" aria-label={`Remove ${c.text}`} title={`Remove ${c.text}`} disabled={busy} onClick={() => dropChip(c)}><X size={12} /></button>
+              <button type="button" title="Edit this condition" aria-label={`Edit ${c.text}`} onClick={() => { setFiltersShown(true); setGroups({ [c.key.split(":")[0]]: true }); }}
+                style={{ all: "unset", cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.text}</button>
+              <button type="button" aria-label={`Remove filter: ${c.text}`} title={`Remove ${c.text}`} disabled={busy} onClick={() => dropChip(c)}><X size={12} /></button>
             </span>
           ))}
           <button type="button" className="fl-chips-edit" onClick={() => setFiltersShown(true)}>Edit filters</button>
@@ -974,6 +1002,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
         actions={openCo ? (
           <>
             {onOpenCompany ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="The full page: why now, people and contact details" onClick={() => { const id = openCo.id; setOpenCo(null); onOpenCompany(id); }}>Open page</button> : null}
+            {Object.keys(moreLikeThis(openCo)).length ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Search for companies with the same main activity, size and area. You can change it before it runs." onClick={() => { const f = moreLikeThis(openCo); setOpenCo(null); setOpenPerson(null); applySaved(f); }}><Search size={14} /> More like this</button> : null}
             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Save this company to your Favourites list" onClick={() => store.save([asAccount(openCo)], FAVOURITES)}><Star size={14} /> Favourite</button>
             {openCo.phone ? <CallButton label="Save & call" lockedLabel="Call · add Voice" variant="ghost" title="Save it to your Unsorted list and have your AI caller phone them" onClick={() => (canCall ? callOne(openCo) : call.open({ kind: "one", id: "", name: openCo.name }, true))} onLocked={() => call.open({ kind: "one", id: "", name: openCo.name }, true)} /> : null}
           </>
@@ -986,7 +1015,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onAskAssistant, 
 }
 
 const MAP_ALL_LIMIT = 1000; // the most matches "Map all" reads
-export function FindLeadsView({ access, store, listsStore, onGo, incoming, onAskAssistant, importAsk, onOpenCompany, isAdmin = false, shown = true }) {
+export function FindLeadsView({ access, store, listsStore, onGo, incoming, onFilters, onAskAssistant, importAsk, onOpenCompany, isAdmin = false, shown = true }) {
   const [sub, setSub] = useState("search");
   useEffect(() => { if (importAsk) setSub("import"); }, [importAsk]);
   return (
@@ -996,7 +1025,7 @@ export function FindLeadsView({ access, store, listsStore, onGo, incoming, onAsk
           <ArrowLeft size={14} /> Back to Find Leads
         </button>
       ) : null}
-      <div style={sub === "search" ? { display: "contents" } : { display: "none" }}><FindLeadsSearch shown={shown && sub === "search"} access={access} isAdmin={isAdmin} store={store} listsStore={listsStore} incoming={incoming} onAskAssistant={onAskAssistant} onOpenCompany={onOpenCompany} onSetIcp={onGo ? () => onGo("business") : undefined} onImport={() => setSub("import")} /></div>
+      <div style={sub === "search" ? { display: "contents" } : { display: "none" }}><FindLeadsSearch shown={shown && sub === "search"} access={access} isAdmin={isAdmin} store={store} listsStore={listsStore} incoming={incoming} onFilters={onFilters} onAskAssistant={onAskAssistant} onOpenCompany={onOpenCompany} onSetIcp={onGo ? () => onGo("business") : undefined} onImport={() => setSub("import")} /></div>
       {sub === "import" && <ImportView store={store} onGo={onGo} onAskAi={() => setSub("search")} />}
     </div>
   );

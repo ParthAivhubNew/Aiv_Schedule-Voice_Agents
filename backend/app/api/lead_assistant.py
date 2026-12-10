@@ -105,6 +105,8 @@ _SYSTEM = (
     "When the person names a trade (accountants, plumbers), always pass it in sector, with its close synonyms, on every search_companies call, together with the place. "
     "A trade matches companies whose main activity or name is that trade. If a search result says it was broadened, tell the person that few companies have it as "
     "their main activity, so the list also includes companies that list it as a side activity. Set include_secondary_activity only when they ask for side activities too. "
+    "Certifications (B Corp, ISO and the like) and turnover or revenue: never answer these yourself, never say they cannot be searched, and never ask where first. Call search_companies "
+    "straight away with the trade and place if given (leave the place out if not); the system checks the request, asks anything it still needs, and explains what is and is not held. "
     "Never drop the trade the person asked for to get results: if nothing matches, say so and offer other words. When they ask for a number (\"give me 20\"), pass it as limit. "
     "When asked to write emails or a sequence, write them from the business profile with merge fields such as {{first_name}} and {{company}}, never invent facts about a recipient, "
     "and say they can set it up under Outreach. When asked which companies fit best, explain only with the fields a search returned. "
@@ -415,6 +417,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     t0 = time.time()
     count_only = bool(args.pop("count_only", False))
     kept = {k: args.pop(k) for k in ("limit",) if k in args}
+    near_place = args.pop("near_place", None)
     checked = search_guard.guard(t.body.message, args, t.body.filters)  # ordinary code checks what the model made of the sentence, before anything runs
     if checked.refuse or checked.clarify:
         said = checked.refuse or (checked.clarify or {}).get("question", "")
@@ -424,6 +427,22 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         t.steps.append({"label": "Checked the search", "detail": said, "ms": _ms(t0)})
         return
     args = {**checked.filters, **kept}
+    if isinstance(near_place, dict) and str(near_place.get("place") or "").strip():
+        from app.services import icp as ICP
+
+        try:
+            got = await ICP.districts_near(str(near_place["place"]), near_place.get("miles") or 10)
+        except ICP.IcpError as err:
+            t.said = str(err)
+            t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {err}")
+            t.steps.append({"label": "Checked the search", "detail": str(err), "ms": _ms(t0)})
+            return
+        spelled = {str(near_place["place"]).strip().lower(), got["label"].lower()}
+        for key in ("towns", "postcode_prefixes"):
+            if args.get(key):
+                args[key] = [x for x in args[key] if str(x).strip().lower() not in spelled]
+        args["near"] = {"postcode": got["label"], "miles": got["miles"], "districts": got["districts"]}
+        checked.changes.append(f"Within {got['miles']:g} miles of {got['label']}")
     t.changes += checked.changes
     if checked.changes:
         t.steps.append({"label": "Adjusted the search", "detail": "; ".join(checked.changes), "ms": _ms(t0)})
@@ -721,6 +740,14 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
                                            "found": None, "view": None, "choices": [], "filters": body.filters or {},
                                            "state": {"last_total": last.get("last_total"), "last_names": last.get("last_names", [])}}}
         return
+    pre = search_guard.turnover_precheck(body.message, body.filters)
+    if pre:  # a turnover request is answered by the checks, not by the model's own words
+        said = pre.refuse or (pre.clarify or {}).get("question", "")
+        asks = [make_choice(f"ask{i}", o, prompt=(f"{body.message}, {o}" if pre.clarify.get("append") else o)) for i, o in enumerate((pre.clarify or {}).get("options") or [])]
+        yield {"type": "final", "result": {"reply": said, "sig": AE.sign_reply(said), "steps": [{"label": "Checked the search", "detail": said, "ms": 0}], "proposals": [],
+                                           "took_ms": int((time.time() - started) * 1000), "suggestions": [], "found": None, "view": None, "choices": asks,
+                                           "filters": body.filters or {}, "state": {"last_total": last.get("last_total"), "last_names": last.get("last_names", [])}}}
+        return
     context = (await _business_line(db, request)
                + f"\nFilters in use now: {json.dumps(body.filters or {}, default=str)[:2000]}"
                + f"\nThe person's lists: {', '.join(x['name'] for x in lists) or 'none yet'}"
@@ -784,7 +811,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         reply = search_guard.reply_text(found["summary"], turn.changes, extras, reply)
     if found or turn.said:
         try:
-            await audit.record(db, "search.ai", target=body.message[:200], actor_id=str(ctx_auth.get("operator_id") or ""), actor_name=str(ctx_auth.get("email") or ""),
+            await audit.record(db, "search.ai", target=body.message[:200], actor_id=str(ctx_auth.get("operator_id") or ""),
                                detail={"filters": json.loads(json.dumps((found or {}).get("filters") or turn.filters or {}, default=str)), "total": (found or {}).get("total"),
                                        "refused": bool(turn.said), "changes": turn.changes[:6]})
             await db.commit()
@@ -811,7 +838,18 @@ async def search_log(request: Request, db: AsyncSession = Depends(get_db)) -> Di
     ctx = current(request)
     if ctx.get("type") == "api_key" or not ctx.get("is_admin"):
         raise HTTPException(status_code=403, detail="Only an account admin can see the search log.")
-    return {"searches": await audit.recent(db, action="search.ai", limit=100)}
+    return {"searches": await audit.recent(db, action="search.", limit=100)}
+
+
+@router.get("/audit-summary")
+async def audit_summary(request: Request, days: int = 30, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """Searches, reveals, exports and credits per person, for an account admin."""
+    from app.services import usage_audit
+
+    ctx = current(request)
+    if ctx.get("type") == "api_key" or not ctx.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only an account admin can see this.")
+    return await usage_audit.summary(db, days)
 
 
 @router.post("/ask")

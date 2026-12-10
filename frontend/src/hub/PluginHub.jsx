@@ -22,6 +22,7 @@ export function helpForHere(hash = routeHash()) {
   return { plugin, docs };
 }
 import { Avatar } from "./Avatar";
+import { initialsFromName } from "../tokens";
 import { AdminCrown } from "../components/AdminCrown";
 
 // Plan 13: the menu is short. Your profile and Settings (everything else you set up, for you and the company, on one page),
@@ -56,6 +57,7 @@ export function UserProfileMenu({ operator, onLogout, commonAi, onOpenCommonAi, 
     <div ref={menuRef} style={{ position: "relative" }}>
       <button
         onClick={() => setOpen(!open)}
+        aria-label={compact ? `${initialsFromName(operator?.name)} account menu${operator?.name ? ` for ${operator.name}` : ""}` : undefined} aria-haspopup="menu" aria-expanded={open}
         style={{
           display: "flex",
           alignItems: "center",

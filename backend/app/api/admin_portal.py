@@ -3081,6 +3081,13 @@ async def data_source_people_status(source_id: str, request: Request):
             with_people = (await db.execute(select(func.count()).select_from(B).where(B.people_checked_at.isnot(None), B.officers.isnot(None),
                                                                                     func.json_array_length(B.officers) > 0))).scalar() or 0
             waiting = (await db.execute(select(func.count()).select_from(DS._people_todo(set()).order_by(None).subquery()))).scalar() or 0
+        from app.services.connector_catalog import STATS_KEY
+        from app.services.credits import _get_doc, _put_doc
+
+        doc = await _get_doc(db, STATS_KEY)
+        if doc:
+            await _put_doc(db, STATS_KEY, {**doc, "people": int(read)})
+            await db.commit()
     return {"read": read, "withPeople": with_people, "waiting": waiting}
 
 

@@ -94,13 +94,13 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
           <label style={field} title="Leave out companies in these towns"><span style={label}>Leave out towns</span>
             <input className="ui-input" value={form.notTown} onChange={(e) => setField("notTown", e.target.value)} placeholder="Bradford" /></label>
           <div style={field}>
-            <LabelTip style={label} tip="Companies whose registered office is in the postcode districts inside this distance">Within</LabelTip>
+            <LabelTip style={label} tip="Companies whose registered office is in the postcode districts inside this distance of a town or postcode">Within</LabelTip>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <select className="ui-input" aria-label="Miles" style={{ width: 96, flex: "0 0 auto" }} value={form.nearMiles}
                 onChange={(e) => { setField("nearMiles", e.target.value); if (form.nearPostcode.trim()) lookRadius(form.nearPostcode, e.target.value); }}>
-                {RADIUS_MILES.map((m) => <option key={m} value={m}>{m} {m === 1 ? "mile" : "miles"}</option>)}
+                {[...new Set([...RADIUS_MILES, Number(form.nearMiles) || 10])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m} {m === 1 ? "mile" : "miles"}</option>)}
               </select>
-              <input className="ui-input" aria-label="of this postcode" style={{ flex: "1 1 120px", minWidth: 0 }} value={form.nearPostcode} placeholder="of LS1 4AP"
+              <input className="ui-input" aria-label="of this town or postcode" style={{ flex: "1 1 120px", minWidth: 0 }} value={form.nearPostcode} placeholder="of Banbury or LS1 4AP"
                 onChange={(e) => setField("nearPostcode", e.target.value)} onBlur={() => lookRadius(form.nearPostcode, form.nearMiles)} />
             </div>
             {form.near?.districts?.length ? <span style={muted}>{coversText(form.near)}</span> : null}

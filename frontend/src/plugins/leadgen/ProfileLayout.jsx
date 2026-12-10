@@ -185,7 +185,7 @@ export function BottomBar({ journey, note, onOpenNotes, actions }) {
   return (
     <div role="region" aria-label="Email campaign, latest note and save"
       style={{ position: "sticky", bottom: 0, zIndex: 3, background: C.surface, borderTop: `1px solid ${C.border}`, boxShadow: "0 -6px 16px rgba(16,24,40,.06)",
-        padding: "8px 14px calc(8px + env(safe-area-inset-bottom, 0px))", display: "flex", flexDirection: "column", gap: 6 }}>
+        padding: "8px 76px calc(8px + env(safe-area-inset-bottom, 0px)) 14px", display: "flex", flexDirection: "column", gap: 6 }}>
       <LatestNote note={note} onOpen={onOpenNotes} style={{ width: "100%" }} />
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "space-between" }}>
         <div style={{ minWidth: 0, flex: "1 1 200px" }}>{journey}</div>

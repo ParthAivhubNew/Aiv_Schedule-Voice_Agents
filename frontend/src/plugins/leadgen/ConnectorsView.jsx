@@ -59,7 +59,7 @@ function Card({ c, onOpen }) {
   const t = TONE_COLOURS[toneOf(c.status)];
   const counts = countLine(c);
   return (
-    <button type="button" onClick={() => onOpen(c.id)} className="connector-card" aria-label={`${c.name}: ${c.statusLabel}`}
+    <button type="button" onClick={() => onOpen(c.id)} className="connector-card"
       style={{ ...text, textAlign: "left", background: C.surface, border: `1px solid ${c.status === "connected" ? t.border : C.border}`, borderRadius: 8,
         padding: "16px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12, cursor: "pointer", minHeight: 108, boxSizing: "border-box",
         boxShadow: "0 1px 2px rgba(0,0,0,0.03)" }}>

@@ -260,6 +260,52 @@ const pinned = (left, z = 2) => ({ position: "sticky", left, zIndex: z, backgrou
 // Pinned by default through GridTools, so the person can unpin them and the unpin is remembered.
 const COMPANY_PIN = ["Company"];
 const NAME_PIN = ["Name"];
+const HIDDEN_COLUMNS = ["Age"];
+const COLUMN_NAMES = { industry: "Industry", location: "Location", website: "Website", phone: "Phone", email: "Email", links: "Links", size: "Size (accounts)", employees: "Employees", age: "Age", distance: "Distance" };
+const COLUMN_STORE = "aivhub_column_order_find-companies";
+export const DEFAULT_COLUMNS = ["industry", "location", "website", "phone", "email", "links", "size", "employees", "age", "distance"];
+
+// The saved order, kept in this browser;a column added later joins at the end.
+export function columnOrder(saved) {
+  const known = Array.isArray(saved) ? saved.filter((k) => DEFAULT_COLUMNS.includes(k)) : [];
+  const out = [...new Set(known)];
+  return [...out, ...DEFAULT_COLUMNS.filter((k) => !out.includes(k))];
+}
+
+function useColumnOrder(hasDistance) {
+  const [saved, setSaved] = useState(() => { try { return JSON.parse(localStorage.getItem(COLUMN_STORE) || "null"); } catch { return null; } });
+  const set = (next) => { setSaved(next); try { localStorage.setItem(COLUMN_STORE, JSON.stringify(next)); } catch { /* the order just isn't remembered */ } };
+  return [columnOrder(saved).filter((k) => k !== "distance" || hasDistance), set];
+}
+
+export function ageOf(date) {
+  const m = String(date || "").match(/(\d{4})/);
+  if (!m) return "–";
+  const years = new Date().getFullYear() - Number(m[1]);
+  return years < 1 ? "New" : `${years} yr${years === 1 ? "" : "s"}`;
+}
+
+function ColumnOrder({ order, setOrder }) {
+  const [open, setOpen] = useState(false);
+  const move = (k, d) => { const i = order.indexOf(k), j = i + d; if (j < 0 || j >= order.length) return; const next = [...order]; [next[i], next[j]] = [next[j], next[i]]; setOrder(next); };
+  return (
+    <div style={{ position: "relative", display: "flex", justifyContent: "flex-end", padding: "4px 12px 0" }}>
+      <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-expanded={open} onClick={() => setOpen(!open)} title="Change the order of the columns. It is remembered for you">Column order</button>
+      {open ? (
+        <div role="dialog" aria-label="Column order" style={{ position: "absolute", right: 12, top: 30, zIndex: 20, background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 8, minWidth: 220, boxShadow: "0 6px 20px rgba(0,0,0,.12)" }}>
+          {order.map((k, i) => (
+            <div key={k} style={{ display: "flex", alignItems: "center", gap: 6, padding: "2px 0", ...text, fontSize: 13 }}>
+              <span style={{ flex: 1 }}>{COLUMN_NAMES[k]}</span>
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={`Move ${COLUMN_NAMES[k]} left`} disabled={i === 0} onClick={() => move(k, -1)}>←</button>
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={`Move ${COLUMN_NAMES[k]} right`} disabled={i === order.length - 1} onClick={() => move(k, 1)}>→</button>
+            </div>
+          ))}
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ marginTop: 6 }} onClick={() => setOrder(null)}>Reset order</button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function HeaderFilter({ label, on, onClick, tip }) {
   if (!onClick) return label;
@@ -451,16 +497,37 @@ const ROW_CSS = `
 @media (prefers-reduced-motion:reduce){.fl-name-live,.fl-row--enriching .fl-state{animation:none}.fl-name-live{-webkit-text-fill-color:currentColor}}
 `;
 
-export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}, newOn = {}, onGetContacts, rows, picked, onPick, onPickAll, onOpen, isSaved, onSave, tiers, capped, grouped, activeId, onFindSite, onReveal, onRevealRow, lookups, busy, showFit = false, fitSorted = false, onSortFit }) {
+export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}, newOn = {}, onGetContacts, rows, picked, onPick, onPickAll, onOpen, isSaved, onSave, tiers, capped, grouped, activeId, onFindSite, onReveal, onRevealRow, lookups, busy, showFit = false, fitSorted = false, onSortFit, sortKey = "", onSortBy }) {
   const narrow = useNarrow();
+  const hasDistance = rows.some((c) => c.distance_miles != null);
+  const [order, setOrder] = useColumnOrder(hasDistance);
   if (narrow) return <CompanyCards rows={rows} picked={picked} onPick={onPick} onOpen={onOpen} isSaved={isSaved} onSave={onSave} tiers={tiers} grouped={grouped} activeId={activeId} showFit={showFit} onFindSite={onFindSite} onReveal={onReveal} onGetContacts={onGetContacts} lookups={lookups} busy={busy} />;
   const allOn = rows.length > 0 && rows.every((c) => picked.has(c.id));
-  const cols = showFit ? 11 : 10;
+  const cols = (showFit ? 3 : 2) + order.length + 1;
+  const sortHead = (label, key, tip) => (
+    <th style={th} aria-sort={sortKey === key ? (key === "age" || key === "distance" ? "ascending" : "descending") : "none"}>
+      <button type="button" onClick={() => onSortBy?.(key)} disabled={busy || sortKey === key || !onSortBy} title={sortKey === key ? tip : `Sort: ${tip.toLowerCase()}`}
+        style={{ all: "unset", cursor: sortKey === key || !onSortBy ? "default" : "pointer" }}>{label}{sortKey === key ? " ↓" : ""}</button>
+    </th>
+  );
+  const heads = {
+          industry: <th style={th}>Industry</th>,
+          location: <th style={th}>Location</th>,
+          website: <th style={th}>Website</th>,
+          phone: <th style={th} aria-sort="none"><HeaderFilter label="Phone" on={contactOn.has_phone} onClick={onToggleContact ? () => onToggleContact("hasPhone") : null} tip="Only companies with a phone number we hold" /></th>,
+          email: <th style={th} aria-sort="none"><HeaderFilter label="Email" on={contactOn.has_email} onClick={onToggleContact ? () => onToggleContact("hasEmail") : null} tip="Only companies with an email we hold" /></th>,
+          links: <th style={th} title="Website, LinkedIn, Facebook and X. A faint icon means we have not found that page yet: click it to look.">Links</th>,
+          size: <th style={th} title="From the company's filed accounts, not headcount">Size (accounts)</th>,
+          employees: sortHead("Employees", "employees", "Most employees first"),
+          age: sortHead("Age", "age", "Oldest first"),
+          distance: sortHead("Distance", "distance", "Nearest first"),
+        };
   const seen = new Set();
   let last = null; // a divider is drawn whenever the group changes, so no row ever sits under the wrong heading
   return (
     <>
-    <GridTools id="find-companies" pinned={COMPANY_PIN} into="fl-grid-tools" />
+    <GridTools id="find-companies" pinned={COMPANY_PIN} hiddenByDefault={HIDDEN_COLUMNS} into="fl-grid-tools" />
+    <ColumnOrder order={order} setOrder={setOrder} />
     <style>{ROW_CSS}</style>
     <div className="ui-scroll fl-table" aria-busy={busy || undefined} style={{ opacity: busy ? 0.55 : 1, transition: "opacity .15s" }}>
       <table style={{ borderCollapse: "separate", borderSpacing: 0, width: "100%", minWidth: showFit ? 1200 : 1020 }}>
@@ -474,13 +541,7 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
                   style={{ all: "unset", cursor: fitSorted ? "default" : "pointer" }}>Fit{fitSorted ? " ↓" : ""}</button>
               </th>
             ) : null}
-            <th style={th}>Industry</th>
-            <th style={th}>Location</th>
-            <th style={th}>Website</th>
-            <th style={th} aria-sort="none"><HeaderFilter label="Phone" on={contactOn.has_phone} onClick={onToggleContact ? () => onToggleContact("hasPhone") : null} tip="Only companies with a phone number we hold" /></th>
-            <th style={th} aria-sort="none"><HeaderFilter label="Email" on={contactOn.has_email} onClick={onToggleContact ? () => onToggleContact("hasEmail") : null} tip="Only companies with an email we hold" /></th>
-            <th style={th} title="Website, LinkedIn, Facebook and X. A faint icon means we have not found that page yet: click it to look.">Links</th>
-            <th style={th} title="From the company's filed accounts, not headcount">Size (accounts)</th>
+            {order.map((k) => <React.Fragment key={k}>{heads[k]}</React.Fragment>)}
             <th style={{ ...th, textAlign: "right" }} aria-label="Actions" />
           </tr>
         </thead>
@@ -495,10 +556,22 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
             const on = picked.has(c.id);
             const state = rowStates[c.id];
             const bg = state ? ROW_TONE[state].bg : activeId === c.id ? C.cobaltSoft : on ? C.cobaltSoft : C.surface;
+            const cells = {
+              industry: <Cell style={{ maxWidth: 210, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={c.why ? `Why it matched: ${c.why}` : plainSector(c.industry)}>{plainSector(c.industry) || "–"}</Cell>,
+              location: <Cell style={{ whiteSpace: "nowrap" }} title={[c.address_kind, c.region_derived ? "Town worked out from the postcode" : ""].filter(Boolean).join(" · ") || undefined}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}{c.address_kind ? <span style={{ ...text, fontSize: 10.5, color: C.slate, marginLeft: 6 }}>{c.address_kind === "Trading address" ? "Trading" : "Reg. office"}</span> : null}</Cell>,
+              website: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:website`}>{link(c.website) || <Reach value="" kind="website" quiet first={firstMissing(c) === "website"} onGet={() => onGetContacts?.([c])} listing={c.listing_page} web={c.confirmed_website || c.web_website} confirmed={Boolean(c.confirmed_website)} closed={(c.closed || {}).website} onOpen={() => onReveal(c, "website")} state={(lookups || {})[`${c.id}:website`]} missed={(c.missed || {}).website} onFind={() => onFindSite(c, "website")} />}<FieldMark flags={c.restricted} field="website" /></span>{(newOn[c.id] || []).includes("website") ? <NewTag /> : null}</Cell>,
+              phone: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" quiet first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" />{c.restricted?.phone ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Google numbers are not stored: opens the company and shows it live from Google" onClick={(e) => { e.stopPropagation(); onOpen(c); }} style={{ marginLeft: 4 }}>Google · view</button> : null}</span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}</Cell>,
+              email: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:email`}><Reach source={(c.field_sources || {}).email} note={(c.contact_notes || {}).email} value={c.email} kind="email" quiet first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>{(newOn[c.id] || []).includes("email") ? <NewTag /> : null}</Cell>,
+              links: <Cell style={{ whiteSpace: "nowrap" }}><LinksCell c={c} onFind={onFindSite} onReveal={onReveal} lookups={lookups} /></Cell>,
+              size: <Cell>{c.size_band && c.size_band !== "unknown" ? SIZE_LABEL[c.size_band] || c.size_band : "–"}</Cell>,
+              employees: <Cell style={{ whiteSpace: "nowrap" }} title={c.employees_source === "estimate" ? "An estimate" : c.employees_on ? `From accounts to ${c.employees_on}` : undefined}>{c.employees != null ? Number(c.employees).toLocaleString() : "–"}</Cell>,
+              age: <Cell style={{ whiteSpace: "nowrap" }} title={c.incorporation_date || undefined}>{ageOf(c.incorporation_date)}</Cell>,
+              distance: <Cell style={{ whiteSpace: "nowrap" }}>{c.distance_miles != null ? `${c.distance_miles} mi` : "–"}</Cell>,
+            };
             return (
               <React.Fragment key={c.id}>
                 {head ? <Divider profile={head} count={tier} cols={cols} /> : null}
-                <tr className={`fl-row${state ? ` fl-row--${state}` : ""}`} onClick={() => onOpen(c)} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-company-row={c.id} data-state={state || undefined}>
+                <tr className={`fl-row${state ? ` fl-row--${state}` : ""}`} onClick={() => onOpen(c)} tabIndex={0} title="Press Enter to open this company" onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onOpen(c); } }} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-company-row={c.id} data-state={state || undefined}>
                   <Cell style={{ ...pinned(0), width: 48, padding: 0, background: bg }} onClick={(e) => e.stopPropagation()}>
                     <label className="row-tick" title="Select this company"><input type="checkbox" aria-label={`Select ${c.name}`} checked={on} onChange={() => onPick(c.id)} /></label>
                   </Cell>
@@ -520,18 +593,13 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
                           {c.registration_number ? <span style={{ ...muted, fontSize: 11, lineHeight: 1.25, whiteSpace: "nowrap" }}>{regNumberLabel(c.registration_number)}</span> : null}
                           <span onClick={(e) => e.stopPropagation()} style={{ display: "inline-flex", minWidth: 0, gap: 8, alignItems: "center" }}><SourceBadge account={c} /><SearchedMark company={c} /></span>
                         </div>
+                        {c.why ? <div title={c.why_sources || c.why} data-why-matched style={{ ...muted, fontSize: 11, lineHeight: 1.25, marginTop: 1, whiteSpace: "normal", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>Matched: {c.why}</div> : null}
                         {c.signals?.length ? <div style={{ marginTop: 3 }}><SignalTags signals={c.signals} /></div> : null}
                       </div>
                     </div>
                   </Cell>
                   {showFit ? <Cell style={{ maxWidth: 240 }}><FitBadge fit={c.fit} /></Cell> : null}
-                  <Cell style={{ maxWidth: 210, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={c.why ? `Why it matched: ${c.why}` : plainSector(c.industry)}>{plainSector(c.industry) || "–"}</Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }} title={[c.address_kind, c.region_derived ? "Town worked out from the postcode" : ""].filter(Boolean).join(" · ") || undefined}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}{c.address_kind ? <span style={{ ...text, fontSize: 10.5, color: C.slate, marginLeft: 6 }}>{c.address_kind === "Trading address" ? "Trading" : "Reg. office"}</span> : null}</Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:website`}>{link(c.website) || <Reach value="" kind="website" quiet first={firstMissing(c) === "website"} onGet={() => onGetContacts?.([c])} listing={c.listing_page} web={c.confirmed_website || c.web_website} confirmed={Boolean(c.confirmed_website)} closed={(c.closed || {}).website} onOpen={() => onReveal(c, "website")} state={(lookups || {})[`${c.id}:website`]} missed={(c.missed || {}).website} onFind={() => onFindSite(c, "website")} />}<FieldMark flags={c.restricted} field="website" /></span>{(newOn[c.id] || []).includes("website") ? <NewTag /> : null}</Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" quiet first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" />{c.restricted?.phone ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Google numbers are not stored: opens the company and shows it live from Google" onClick={(e) => { e.stopPropagation(); onOpen(c); }} style={{ marginLeft: 4 }}>Google · view</button> : null}</span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}</Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:email`}><Reach source={(c.field_sources || {}).email} note={(c.contact_notes || {}).email} value={c.email} kind="email" quiet first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>{(newOn[c.id] || []).includes("email") ? <NewTag /> : null}</Cell>
-                  <Cell style={{ whiteSpace: "nowrap" }}><LinksCell c={c} onFind={onFindSite} onReveal={onReveal} lookups={lookups} /></Cell>
-                  <Cell>{c.size_band && c.size_band !== "unknown" ? SIZE_LABEL[c.size_band] || c.size_band : "–"}</Cell>
+                  {order.map((k) => <React.Fragment key={k}>{cells[k]}</React.Fragment>)}
                   <Cell style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                     {Object.keys(c.closed || {}).length && onRevealRow ? (
                       <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Show the website, phone and email we hold for this company. Free."

@@ -1,4 +1,4 @@
-import { SIGNAL_WINDOWS } from "../savedSearchLogic";
+﻿import { SIGNAL_WINDOWS } from "../savedSearchLogic";
 
 
 // The most rows one "Select all" ticks across pages; the server holds the same cap (lead_accounts.SELECT_ALL_CAP).
@@ -7,9 +7,9 @@ export const SELECT_ALL_LIMIT = 2000;
 export const FAVOURITES = "Favourites";
 
 export const SIZE_OPTIONS = [["micro", "Micro"], ["small", "Small"], ["medium_large", "Medium / large"], ["dormant", "Dormant"]];
-export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minEmployees: "", maxEmployees: "", includeNoEmployees: false, includeHolding: false, minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", title: "", nearPostcode: "", nearMiles: "5", near: null, nearError: "", signals: [], newCompanyDays: "365", newDirectorDays: "90", keep: {} };
+export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minEmployees: "", maxEmployees: "", includeNoEmployees: false, includeHolding: false, includeContacted: false, contactedDays: "", minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", title: "", nearPostcode: "", nearMiles: "10", near: null, nearError: "", signals: [], newCompanyDays: "365", newDirectorDays: "90", keep: {} };
 export const FIRST_KEY = "aivhub_find_first";
-export const GROUP_KEYS = { name: ["name"], industry: ["sector", "sic", "industryTypes", "notSector", "includeSecondary", "includeNonBusiness"], location: ["town", "postcode", "notTown", "nearPostcode", "near", "nearError"], signals: ["signals", "newCompanyDays", "newDirectorDays"], size: ["sizes", "minEmployees", "maxEmployees", "includeNoEmployees"], company: ["category", "types", "noCharities", "excludeItems", "legalForm", "notCategory", "includeHolding"], sources: ["recordSources", "googleData", "dataFrom"], status: ["minAge", "maxAge", "includeClosed"], contact: ["hasWebsite", "hasPhone", "hasEmail", "tpsChecked", "tpsStatus"], lists: ["saved"], person: ["title"] };
+export const GROUP_KEYS = { name: ["name"], industry: ["sector", "sic", "industryTypes", "notSector", "includeSecondary", "includeNonBusiness"], location: ["town", "postcode", "notTown", "nearPostcode", "near", "nearError"], signals: ["signals", "newCompanyDays", "newDirectorDays"], size: ["sizes", "minEmployees", "maxEmployees", "includeNoEmployees"], company: ["category", "types", "noCharities", "excludeItems", "legalForm", "notCategory", "includeHolding", "includeContacted", "contactedDays"], sources: ["recordSources", "googleData", "dataFrom"], status: ["minAge", "maxAge", "includeClosed"], contact: ["hasWebsite", "hasPhone", "hasEmail", "tpsChecked", "tpsStatus"], lists: ["saved"], person: ["title"] };
 export const isOn = (form, k) => (k === "nearPostcode" || k === "nearError" || k === "newCompanyDays" || k === "newDirectorDays" ? false : k === "tpsStatus" ? false : k === "near" ? Boolean(form.near?.districts?.length) : Array.isArray(form[k]) ? form[k].length > 0 : typeof form[k] === "boolean" ? form[k] : String(form[k] || "").trim() !== "");
 export const FORM_OPTIONS = [["", "Any"], ["company", "Registered company"], ["sole", "Sole trader / no company number"]];
 export const SOURCE_OPTIONS = [["ch", "Companies House"], ["charity", "Charity Commission"], ["oscr", "Scottish Charity Regulator"], ["food", "Food hygiene register"], ["care", "Care register (CQC)"], ["ico", "Data protection register (ICO)"], ["nhs", "NHS practices"], ["gpg", "Gender pay gap"], ["other", "Imported or web-found"]];
@@ -41,6 +41,8 @@ export function formToFilters(f) {
   if (splitList(f.postcode).length) out.postcode_prefixes = splitList(f.postcode);
   if (f.sizes.length) out.size_bands = f.sizes;
   if (f.includeHolding) out.include_holding = true;
+  if (f.includeContacted) out.include_contacted = true;
+  if (Number(f.contactedDays) >= 1) out.contacted_days = Math.floor(Number(f.contactedDays));
   if (num(f.minEmployees) !== undefined) out.employees_min = Math.round(num(f.minEmployees));
   if (num(f.maxEmployees) !== undefined) out.employees_max = Math.round(num(f.maxEmployees));
   if (f.includeNoEmployees && (out.employees_min !== undefined || out.employees_max !== undefined)) out.include_no_employees = true;
@@ -85,19 +87,34 @@ export function appliedWords(f) {
   return [f.sector, f.town, f.postcode ? `postcode ${f.postcode}` : ""].map((s) => String(s || "").trim()).filter(Boolean).join(" · ");
 }
 
+const SIZE_BANDS = ["micro", "small", "medium_large", "dormant"];
+
+// "More like this": a search built from one company's main activity, size band and area, for the person to adjust.
+export function moreLikeThis(c) {
+  const out = {};
+  const code = String(c?.sic_text || c?.industry || "").match(/\b\d{4,5}\b/);
+  if (code) out.sic_codes = [code[0]];
+  if (SIZE_BANDS.includes(c?.size_band)) out.size_bands = [c.size_band];
+  const town = String(c?.region || "").trim();
+  const district = String(c?.postcode || "").trim().toUpperCase().split(/\s+/)[0];
+  if (town) out.towns = [town.toLowerCase()];
+  else if (district) out.postcode_prefixes = [district];
+  return out;
+}
+
 export function filtersToForm(fl) {
   return {
     name: fl.name_contains || "", sector: [...(fl.keyword || []), ...(fl.sector || [])].join(", "), sic: (fl.sic_codes || []).join(", "), industryTypes: fl.industry_types || [],
     types: fl.company_types || [], noCharities: !!fl.exclude_charities, excludeItems: (fl.exclude_items || []).join(", "), legalForm: fl.legal_form || "", recordSources: fl.record_sources || [], town: (fl.towns || []).map((t) => t.replace(/\b\w/g, (m) => m.toUpperCase())).join(", "),
     postcode: (fl.postcode_prefixes || []).join(", "), sizes: fl.size_bands || [],
-    minEmployees: fl.employees_min != null ? String(fl.employees_min) : "", maxEmployees: fl.employees_max != null ? String(fl.employees_max) : "", includeNoEmployees: Boolean(fl.include_no_employees), includeHolding: Boolean(fl.include_holding),
+    minEmployees: fl.employees_min != null ? String(fl.employees_min) : "", maxEmployees: fl.employees_max != null ? String(fl.employees_max) : "", includeNoEmployees: Boolean(fl.include_no_employees), includeHolding: Boolean(fl.include_holding), includeContacted: Boolean(fl.include_contacted), contactedDays: fl.contacted_days != null ? String(fl.contacted_days) : "",
     minAge: fl.min_age_years != null ? String(fl.min_age_years) : "", maxAge: fl.max_age_years != null ? String(fl.max_age_years) : "",
     includeClosed: String(fl.status || "").toLowerCase() === "any", category: fl.company_category || "",
     includeNonBusiness: !!fl.include_non_business, includeSecondary: !!fl.include_secondary_activity, hasWebsite: !!fl.has_website, hasPhone: !!fl.has_phone, hasEmail: !!fl.has_email,
     tpsChecked: !!(fl.tps_checked || fl.tps_status), tpsStatus: fl.tps_status || "", googleData: !!fl.has_google_data, dataFrom: fl.data_from || [],
     notSector: (fl.not_keyword || []).join(", "), notTown: (fl.not_towns || []).join(", "), notCategory: (fl.not_company_category || []).join(", "),
     saved: fl.saved || "", title: "",
-    near: fl.near || null, nearPostcode: fl.near?.postcode || "", nearMiles: fl.near ? String(fl.near.miles) : "5", nearError: "", signals: fl.signals || [],
+    near: fl.near || null, nearPostcode: fl.near?.postcode || "", nearMiles: fl.near ? String(fl.near.miles) : "10", nearError: "", signals: fl.signals || [],
     newCompanyDays: fl.new_company_days ? String(fl.new_company_days) : "365", newDirectorDays: fl.new_director_days ? String(fl.new_director_days) : "90",
     keep: keptFrom(fl),
   };

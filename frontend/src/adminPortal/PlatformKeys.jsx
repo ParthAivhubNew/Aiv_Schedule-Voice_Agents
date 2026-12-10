@@ -811,7 +811,7 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
           </label>
           <label style={label}>Share of the limit
             <select value={share} onChange={(e) => setShare(Number(e.target.value))} style={{ ...input, width: 110 }}>
-              {[50, 75, 90].map((n) => <option key={n} value={n}>{n}%</option>)}
+              {[50, 75, 90, 100].map((n) => <option key={n} value={n}>{n}%</option>)}
             </select>
           </label>
           <label style={{ ...label, display: "flex", alignItems: "center", gap: 6, paddingBottom: 6 }}>

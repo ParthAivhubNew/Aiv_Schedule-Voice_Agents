@@ -1,11 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import { Spinner, TopBar } from "../../../app/Loader";
-import { List, Map as MapIcon, Plus, ShieldCheck, Star, Users, X } from "lucide-react";
+import { ArrowLeft, List, Map as MapIcon, Plus, ShieldCheck, Star, Users, X } from "lucide-react";
 import { C } from "../../../tokens";
 import { CheckDialog, CheckRun } from "../CheckCompanies";
 import { TpsCheckDialog } from "../TpsCheckDialog";
-import { pendingRun } from "../openList";
-import { navigateHash } from "../../../utils/route";
 import { nameAsKeywordTown } from "../companyLogic";
 import { LeadsMap } from "../LeadsMap";
 import { PAGE_SIZES, amountChoices, typedAmount } from "../drawShape";
@@ -24,7 +22,7 @@ import { muted, text } from "./findParts";
 
 // Find Leads' results card: the draft strip, the companies and people tables, the map and the pager. Moved out of FindLeadsSearch unchanged. What it uses comes in five groups (results, searching, mapArea, selection, contacts), unpacked
 // here under the same names, so the body reads as it did inside the screen.
-export function ResultsCard({
+function ResultsCardBody({
   results: { companies, rows, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore },
@@ -33,7 +31,9 @@ export function ResultsCard({
   onSetIcp,
   controls,
   more,
+  enriched,
 }) {
+  const { ids: enrichedIds, found: enrichedBefore, show: setEnrichedIds, remember: setRunFound } = enriched;
   const [runShown, setRunShown] = React.useState(0); // moves on at each Start, which opens the run window
   // The companies the table shows: everything found, or only what the map's legend filter keeps.
   const one = (n) => (n === 1 ? "company" : "companies");
@@ -85,8 +85,8 @@ export function ResultsCard({
         {sort === "best" && !ranked && !area ? <span style={{ ...muted, fontSize: 12 }} title="Best match puts the companies with the most details first. It needs the register to be ranked once on the server (scripts/rank_business_records.py). Until then the newest companies come first. The Details we hold filter still works.">Newest first · ranking not run yet</span> : null}
         <span id="fl-grid-tools" style={{ display: "contents" }} />
         {!area ? (
-          <ViewMenu busy={busy} sortValue={sort} sortOptions={sortOptions(icp.isSet)}
-            sortLabel={(sortOptions(icp.isSet).find(([v]) => v === sort) || sortOptions(icp.isSet)[0])[1]}
+          <ViewMenu busy={busy} sortValue={sort} sortOptions={sortOptions(icp.isSet, Boolean(form.near?.districts?.length))}
+            sortLabel={(sortOptions(icp.isSet, Boolean(form.near?.districts?.length)).find(([v]) => v === sort) || sortOptions(icp.isSet)[0])[1]}
             onSort={changeSort} pageSize={pageSize} pageSizes={PAGE_SIZES} onPageSize={changePageSize} />
         ) : null}
         <MoreMenu items={more} label="More: import, start again" />
@@ -100,6 +100,22 @@ export function ResultsCard({
             Excluding head offices, holding &amp; dormant
             <button type="button" aria-label="Include head offices, holding and dormant companies" title="Bring them back" disabled={busy}
               onClick={() => { const next = { ...form, includeHolding: true }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }}
+              style={{ all: "unset", cursor: "pointer", display: "inline-flex", color: C.slate }}><X size={12} /></button>
+          </span>
+        </div>
+      ) : null}
+      {searched && tab !== "people" && !form.includeContacted ? (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>
+          <span className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
+            Excluding companies contacted in the last
+            <input type="number" min="1" max="3650" aria-label="Days back for already contacted" disabled={busy} value={form.contactedDays || "90"}
+              onChange={(e) => setForm({ ...form, contactedDays: e.target.value })}
+              onBlur={() => search(null, form, 0, null, undefined, undefined, true)}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+              style={{ width: 46, border: `1px solid ${C.borderLight}`, borderRadius: 4, font: "inherit", padding: "0 3px" }} />
+            days or in a campaign
+            <button type="button" aria-label="Include companies already contacted or in a campaign" title="Bring them back" disabled={busy}
+              onClick={() => { const next = { ...form, includeContacted: true }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }}
               style={{ all: "unset", cursor: "pointer", display: "inline-flex", color: C.slate }}><X size={12} /></button>
           </span>
         </div>
@@ -248,7 +264,7 @@ export function ResultsCard({
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!barRows.some((c) => c.phone)} title="Save them and have your AI caller phone the ones with a number" onClick={() => callAll(barRows)}>Call</button>
             <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Hide the ticked companies from this search" onClick={() => { if (onPeople) { removePeople(); return; } const n = pickedRows.length; pickedRows.forEach(removeCompany); sel.clear(); notice(`Hid ${n.toLocaleString()} ${n === 1 ? "company" : "companies"} from this search.`); }}><X size={14} /> Remove</button>
           </SelectionBar>
-      <CheckRun check={contactCheck} openSignal={runShown} title="Enriching" onShowCompanies={(ids) => { pendingRun.ids = ids; navigateHash("#/leadgen/saved_companies"); }}
+      <CheckRun check={contactCheck} openSignal={runShown} title="Enriching" onShowCompanies={() => { const ids = lastRun ? lastRun.ids : []; setRunFound(ids); setEnrichedIds(ids); }}
             onMore={lastRun ? (job) => setChecking({ ids: lastRun.ids, alreadyUsed: job.selected || null }) : undefined} />
           {tpsNumbers ? <TpsCheckDialog numbers={tpsNumbers} wallet="leadgen" onClose={() => setTpsNumbers(null)} onDone={() => store.reload()} /> : null}
           {checking ? <CheckDialog ids={checking.ids} mode="contacts" alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastRun({ ids: b.ids }); setRunShown((k) => k + 1); return contactCheck.start(b); }} onClose={() => setChecking(null)} /> : null}
@@ -282,6 +298,18 @@ export function ResultsCard({
         </>
       ) : (
         <>
+          {enrichedIds ? (
+            <div role="group" aria-label="Which companies" style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}`, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Back to all the results" onClick={() => setEnrichedIds(null)}><ArrowLeft size={14} /> Back</button>
+              <button type="button" aria-pressed="true" className="ui-btn ui-btn--sm ui-btn--primary">Enriched this run · {enrichedIds.length.toLocaleString()}</button>
+              <button type="button" aria-pressed="false" className="ui-btn ui-btn--sm ui-btn--secondary" onClick={() => setEnrichedIds(null)}>All results</button>
+            </div>
+          ) : rows.length && enrichedBefore.length ? (
+            <div role="group" aria-label="Which companies" style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}`, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <button type="button" className="ui-btn ui-btn--sm ui-btn--secondary" onClick={() => setEnrichedIds(enrichedBefore)}>Enriched this run · {enrichedBefore.length.toLocaleString()}</button>
+              <button type="button" aria-pressed="true" className="ui-btn ui-btn--sm ui-btn--primary">All results</button>
+            </div>
+          ) : null}
           {inArea || mapNarrowed ? (
             <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 14px", borderBottom: `1px solid ${C.border}` }}>
               <MapIcon size={14} aria-hidden="true" />
@@ -301,7 +329,7 @@ export function ResultsCard({
           <SelectAllNotice sel={sel} pageIds={rows.map((c) => c.id)} total={inArea || mapNarrowed ? rows.length : total} capped={!inArea && !mapNarrowed && capped} reach={selectReach} busy={selecting} onSelectAll={selectAllMatching} quiet />
           {rows.length ? (
             <CompaniesTable contactOn={{ has_phone: form.hasPhone, has_email: form.hasEmail }} onToggleContact={(key) => { const next = { ...form, [key]: !form[key] }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }} rowStates={rowStates} newOn={newOn} onGetContacts={getContacts} busy={busy} rows={rows} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
-              showFit={icpSet} fitSorted={sort === "fit"} onSortFit={area ? undefined : () => changeSort("fit")}
+              showFit={icpSet} fitSorted={sort === "fit"} onSortFit={area ? undefined : () => changeSort("fit")} sortKey={sort} onSortBy={area ? undefined : changeSort}
               onPick={sel.toggle}
               onPickAll={() => sel.togglePage(rows.map((c) => c.id))}
               onOpen={(c) => { setOpenPerson(null); setOpenCo(c); }} isSaved={(c) => isSaved(c) || c.saved} onSave={saveOne} onFindSite={findSite} onReveal={reveal} onRevealRow={revealRow} lookups={lookups} />
@@ -324,4 +352,14 @@ export function ResultsCard({
       )}
     </div>
   );
+}
+
+export function ResultsCard(props) {
+  const [found, setFound] = useState([]); // the companies the last enrich found, kept so the person can come back to them
+  const [ids, setIds] = useState(null); // set while only those are shown; null shows every result
+  const all = props.results.rows;
+  const saved = ids ? (props.contacts.store.accounts || []).filter((a) => ids.includes(a.id)) : [];
+  const isEnriched = (c) => saved.some((a) => (a.business_record_id && a.business_record_id === c.id) || String(a.name || "").toLowerCase() === String(c.name || "").toLowerCase());
+  const results = ids ? { ...props.results, rows: all.filter(isEnriched) } : props.results;
+  return <ResultsCardBody {...props} results={results} enriched={{ ids, found, show: setIds, remember: setFound }} />;
 }

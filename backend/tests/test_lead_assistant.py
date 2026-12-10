@@ -59,7 +59,8 @@ async def test_a_search_shows_what_it_did_and_returns_stored_companies(db, fakes
         r = (await c.post("/api/leads/assistant/ask", json={"message": "cafes in Leeds"})).json()
     assert "2 companies" in r["reply"] and "Leeds" in r["reply"]
     assert r["found"]["total"] == 2 and [x["name"] for x in r["found"]["top"]] == ["Brew House Ltd", "Corner Cafe Ltd"]
-    assert r["steps"][0]["label"] == "Searched the company register" and "2 found" in r["steps"][0]["detail"]
+    searched = [s for s in r["steps"] if s["label"] == "Searched the company register"]
+    assert searched and "2 found" in searched[0]["detail"]
     assert r["proposals"] == []
 
 

@@ -74,9 +74,10 @@ async def test_matching_sql_is_identical_for_an_org_without_a_brand(monkeypatch)
     f = BR.normalize_filters({"postcode_prefixes": ["BN"], "fsb_exclusions": True, "exclude_items": ["85200"]})
     extra = [B.id.notin_(["a", "b"])]
     got, _, _ = await BR.matching(None, f, extra, count=big)
-    assert sql([got]) == sql([and_(*BR._filter_conditions(f), *extra)])
+    plain = sql([and_(*BR._filter_conditions(f), *extra)])
+    assert sql([got]) == sql([and_(*BR._filter_conditions(f), *extra, *await BR.contacted_conditions(None, f))])  # the only addition is the already-contacted rule
     again, _, _ = await BR.matching(None, f, extra, count=big, apply_policy=False)
-    assert sql([again]) == sql([got])
+    assert sql([again]) == plain
 
 
 # What the hard-coded FSB list said before it became rows ("FSB exclusion rules - for developers"): kept here only as the oracle.

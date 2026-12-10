@@ -217,8 +217,9 @@ export const api = {
   getBillingOverview: () => apiRequest('/billing/overview'),
   getBillingAccess: () => apiRequest('/billing/access'),
   getEmbedSession: () => apiRequest('/embed/session'),
+  getCreditHistory: (userId, page = 1, size = 25) => apiRequest(`/credits/people/${encodeURIComponent(userId)}/history?page=${page}&size=${size}`),
   getCreditPeople: (days = 30, userId = '') => apiRequest(`/credits/people?days=${days}&user_id=${encodeURIComponent(userId)}`),
-  setCreditCap: (userId, monthlyCap) => apiRequest(`/credits/people/${encodeURIComponent(userId)}/cap`, { method: 'PUT', body: { monthly_cap: monthlyCap } }),
+  setCreditCap: (userId, cap, kind = 'monthly') => apiRequest(`/credits/people/${encodeURIComponent(userId)}/cap`, { method: 'PUT', body: kind === 'daily' ? { daily_cap: cap } : { monthly_cap: cap } }),
   getPartnerLinkUsage: (linkId, days = 30, userId = '') => apiRequest(`/partners/links/${encodeURIComponent(linkId)}/usage?days=${days}&user_id=${encodeURIComponent(userId)}`),
   getCreditUsage: (month, wallet = '') => apiRequest(`/credits/usage?month=${encodeURIComponent(month)}&wallet=${encodeURIComponent(wallet)}`),
   startCheckout: (plans, topups, back = '/', quantities = {}) => apiRequest('/billing/checkout', { method: 'POST', body: { plans, topups, back, quantities } }),
@@ -535,6 +536,7 @@ export const api = {
   previewExclusions: (body) => apiRequest('/org/exclusions/preview', { method: 'POST', body, timeoutMs: 60000 }),
   getExclusionHistory: () => apiRequest('/org/exclusions/history'),
   getSearchLog: () => apiRequest('/leads/assistant/search-log'),
+  getAuditSummary: (days = 30) => apiRequest(`/leads/assistant/audit-summary?days=${encodeURIComponent(days)}`),
   getRecordImportRows: (id, { status = '', limit = 50, offset = 0 } = {}) =>
     apiRequest(`/records/imports/${encodeURIComponent(id)}/rows?status=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`),
   downloadRecordDuplicates: (id) => apiRequest(`/records/imports/${encodeURIComponent(id)}/duplicates.csv`, { asBlob: true, timeoutMs: 120000 }),

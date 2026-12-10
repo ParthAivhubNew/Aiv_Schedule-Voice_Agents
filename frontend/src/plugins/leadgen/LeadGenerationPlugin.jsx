@@ -153,6 +153,26 @@ export default function LeadGenerationPlugin({
   const openCompany = (id) => { cameFrom.current = view === "company" ? cameFrom.current : view; setCompanyId(id); setView("company"); };
   const askAbout = (message) => { setAssistantSeed({ id: Date.now(), text: message }); setAssistantOpen(true); };
   const nav = useMobileNav(view);
+  const trail = useRef([]);
+  const prevPage = useRef(view);
+  const goingBack = useRef(false);
+  const [trailLen, setTrailLen] = useState(0);
+  useEffect(() => {
+    if (prevPage.current === view) return;
+    if (!goingBack.current) trail.current = [...trail.current, prevPage.current].slice(-20);
+    goingBack.current = false;
+    prevPage.current = view;
+    setTrailLen(trail.current.length);
+  }, [view]);
+  const goPrev = () => {
+    const v = trail.current[trail.current.length - 1];
+    trail.current = trail.current.slice(0, -1);
+    setTrailLen(trail.current.length);
+    if (!v) return;
+    goingBack.current = true;
+    if (v === "lists") returnToList();
+    setView(v);
+  };
   const embedViews = useEmbedViews(); // set when this app is shown inside a partner's page: only those pages
   // Find Leads keeps its search once opened (its results and a drawn map area are still there when the user comes back from another tab),
   // but it draws nothing while another page is open (see `shown` in find/FindLeadsSearch).
@@ -226,6 +246,7 @@ export default function LeadGenerationPlugin({
   const startJourney = (listId) => { setWizard(null); setJourneyId(""); setJourneyList(listId || ""); setView("outreach"); };
   const openJourney = (id) => { setWizard(null); setJourneyList(""); setJourneyId(id); setView("outreach"); };
   const [importAsk, setImportAsk] = useState(0); // bumped to open the spreadsheet import inside Find Leads
+  const [screenFilters, setScreenFilters] = useState({}); // the filters on the Find Leads screen right now: the assistant's follow-ups refine these
   const [incoming, setIncoming] = useState(null); // a search the assistant sends to Find Leads: { id, filters, meta: { asked, total } }
   useEffect(() => { // the browser extension asks Find Leads to look for the company on the page the person is reading
     const onFind = (e) => {
@@ -407,7 +428,7 @@ export default function LeadGenerationPlugin({
       {/* ----------------- RIGHT WORKSPACE AREA ----------------- */}
       <div className="app-main" style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, height: "100vh" }}>
         
-        <PluginHeader assistant={false} nav={nav} slot={(view === "find_leads" || SAVED_VIEWS.includes(view) || view === "administration" || view === "team" || view === "territory") && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
+        <PluginHeader assistant={false} nav={nav} onBack={trailLen > 0 && view !== "company" && view !== "account" ? goPrev : null} slot={(view === "find_leads" || SAVED_VIEWS.includes(view) || view === "administration" || view === "team" || view === "territory") && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
           accountBar={accountBar ? cloneElement(accountBar, { wallet: !isLocked || view === "subscription" ? "leadgen" : null, app: "Leads", onOpenPlan: () => setView("subscription") }) : null}>
           {!isLocked && !embedViews && !managerOnly && view !== "assistant" ? <AssistantButton open={assistantOpen} onClick={() => setAssistantOpen((v) => !v)} /> : null}
           {(view === "lists" || view === "saved_companies" || view === "saved_people") && (
@@ -432,12 +453,12 @@ export default function LeadGenerationPlugin({
           ) : (
             <>
           {(findOpened || view === "find_leads") && (
-            <div className="fl-host" style={view === "find_leads" ? undefined : { display: "none" }}><FindLeadsView shown={view === "find_leads"} access={access} isAdmin={isAdminOperator(operator)} store={store} listsStore={listsStore} onGo={goTo} incoming={incoming} importAsk={importAsk} onAskAssistant={() => setAssistantOpen(true)} onOpenCompany={openCompany} /></div>
+            <div className="fl-host" style={view === "find_leads" ? undefined : { display: "none" }}><FindLeadsView shown={view === "find_leads"} access={access} isAdmin={isAdminOperator(operator)} store={store} listsStore={listsStore} onGo={goTo} incoming={incoming} onFilters={setScreenFilters} importAsk={importAsk} onAskAssistant={() => setAssistantOpen(true)} onOpenCompany={openCompany} /></div>
           )}
 
 
           {view === "assistant" && !embedViews && (
-            <AssistantPanel webOff={access.limited} page open onClose={() => goTo("find_leads")} onGo={goTo} store={store} onImport={goImport}
+            <AssistantPanel screenFilters={screenFilters} webOff={access.limited} page open onClose={() => goTo("find_leads")} onGo={goTo} store={store} onImport={goImport}
               lists={listsStore.lists.map((l) => ({ id: l.id, name: l.name, count: (l.ids || []).length }))}
               onOpenList={openList} onCampaign={startJourney} onOpenJourney={openJourney} onOpenCompany={openCompany} seed={assistantSeed}
               onShowResults={(filters, meta) => { setIncoming({ id: Date.now(), filters, meta }); setFindOpened(true); setView("find_leads"); }} />
@@ -513,7 +534,7 @@ export default function LeadGenerationPlugin({
       </div>
 
       {!isLocked && !embedViews && !managerOnly && view !== "assistant" ? (
-        <AssistantPanel webOff={access.limited} workspace={() => ({ screen: workflowsOpenNow() ? WORKFLOWS_HEADER[0] : (viewTitles[view]?.title || "") })} open={assistantOpen} onClose={() => setAssistantOpen(false)} onGo={goTo} store={store} onImport={goImport} onExpand={() => { setAssistantOpen(false); setView("assistant"); }}
+        <AssistantPanel screenFilters={screenFilters} webOff={access.limited} workspace={() => ({ screen: workflowsOpenNow() ? WORKFLOWS_HEADER[0] : (viewTitles[view]?.title || "") })} open={assistantOpen} onClose={() => setAssistantOpen(false)} onGo={goTo} store={store} onImport={goImport} onExpand={() => { setAssistantOpen(false); setView("assistant"); }}
           lists={listsStore.lists.map((l) => ({ id: l.id, name: l.name, count: (l.ids || []).length }))}
           onOpenList={openList} onCampaign={startJourney} onOpenJourney={openJourney} onOpenCompany={openCompany} seed={assistantSeed}
           onShowResults={(filters, meta) => { setIncoming({ id: Date.now(), filters, meta }); setFindOpened(true); setView("find_leads"); if (window.innerWidth <= 820) setAssistantOpen(false); }}

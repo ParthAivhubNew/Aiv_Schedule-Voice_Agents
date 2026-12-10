@@ -5,7 +5,7 @@ import { C } from "../../tokens";
 export const SIZE_WORDS = { micro: "Micro", small: "Small", medium_large: "Medium or large" };
 
 // With an ideal customer set, "Best fit" replaces "Best match": the fit score orders the list, the fullest records break ties.
-export const sortOptions = (icpSet) => [icpSet ? ["fit", "Best fit"] : ["best", "Best match"], ["newest", "Newest first"], ["name", "Name A to Z"]];
+export const sortOptions = (icpSet, hasNear = false) => [icpSet ? ["fit", "Best fit"] : ["best", "Best match"], ["newest", "Newest first"], ["age", "Oldest first"], ["name", "Name A to Z"], ["employees", "Most employees"], ...(hasNear ? [["distance", "Nearest first"]] : [])];
 
 export function fitTone(score) {
   if (score == null) return null;

@@ -14,17 +14,17 @@ export const HEX = {
   cobalt: "#3457D5",
   cobaltSoft: "#EEF2FE", // the shared --ui-accent-soft (was #EAEEFC, a near-identical second pale blue)
   cobaltDeep: "#26409E",
-  teal: "#0C8C7D",
+  teal: "#0A6F63",
   tealSoft: "#E4F5F2",
   amber: "#B8760A",
   amberSoft: "#FCEFDA",
-  red: "#C2410C",
+  red: "#B73B0B",
   redSolid: "#DC2626",
   redSoft: "#FBEAE8",
-  green: "#15803D",
+  green: "#13732F",
   greenSoft: "#E7F5EB",
-  slate: "#6B7280",
-  slateLight: "#9CA3AF",
+  slate: "#5A6270",
+  slateLight: "#6A7280",
   textInk: "#1B1D24",
   uiInk: "#111827", // the shared --ui-ink
   // Status colours: a strong ink, the colour itself, a soft fill and a pale background, as the screens already used them.

@@ -216,6 +216,13 @@ def _turnover(message: str, filters: Dict[str, Any], current: Dict[str, Any], ou
                        "options": ["My territory", "Anywhere in the UK"], "append": True}
 
 
+def turnover_precheck(message: str, current: Dict[str, Any]) -> Optional[Guarded]:
+    """The answer to a turnover request that needs no model: the "Where?" question or the refusal, or None when the search can go ahead."""
+    out = Guarded({})
+    _turnover(message, {}, current or {}, out)
+    return out if (out.refuse or out.clarify) else None
+
+
 def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
     """AI-7: "phone and email" means both; "phone or email" means either. What the message says decides, not what the model picked."""
     low = str(message or "").lower()
@@ -349,6 +356,22 @@ def _county_spelling(message: str, out: Guarded) -> str:
     return fixed
 
 
+_WHO = ("keyword", "sector", "sic_codes", "industry_types", "towns", "postcode_prefixes", "local_authorities", "near")
+
+
+def _follow_up(filters: Dict[str, Any], current: Optional[Dict[str, Any]], out: Guarded) -> None:
+    """N-2: a follow-up that names no trade and no place ("only ones with a phone") refines the search on screen instead of starting again.
+    The filters on screen, edited by hand or not, are the base; what the follow-up sets replaces the same condition."""
+    cur = {k: v for k, v in (current or {}).items() if v not in (None, "", [], {})}
+    if not any(cur.get(k) for k in _WHO) or any(filters.get(k) for k in _WHO):
+        return
+    carried = [k for k in cur if k not in filters]
+    for k in carried:
+        filters[k] = list(cur[k]) if isinstance(cur[k], list) else cur[k]
+    if carried:
+        out.changes.append("Kept the search already on screen and added what you asked for")
+
+
 def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any]] = None) -> Guarded:
     """Check one search before it runs. `filters` is what the model produced (already in the filter shape); `current` is the search already on screen."""
     f = {k: (list(v) if isinstance(v, list) else v) for k, v in (filters or {}).items()}
@@ -360,6 +383,7 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     _staff_numbers(message, f, out)
     if out.refuse:
         return out
+    _follow_up(f, current, out)
     _turnover(message, f, current or {}, out)
     if out.refuse or out.clarify:
         return out
@@ -384,27 +408,46 @@ def summary_line(filters: Dict[str, Any], total: int, capped: bool = False, with
     return " · ".join(parts)
 
 
-def why_matched(card: Dict[str, Any], filters: Dict[str, Any]) -> str:
-    """N-1: the reasons one row is in the list, built from the filters and the row's own stored fields."""
-    why: List[str] = []
+def why_parts(card: Dict[str, Any], filters: Dict[str, Any]) -> List[Dict[str, str]]:
+    """N-1: each condition one row met, with the text to show and where that value came from."""
+    parts: List[Dict[str, str]] = []
+    register = "Companies House" if card.get("tier") == "verified_registry" or card.get("registration_number") else "Web or licensed data"
     industry = f"{card.get('industry') or ''} {card.get('sic_text') or ''}".lower()
     words = [str(w).lower() for w in (filters.get("sector") or []) + (filters.get("keyword") or [])]
     hit = [w for w in words if w and w in industry]
     if filters.get("sic_codes"):
-        why.append("Main activity: " + (str(card.get("industry") or "").split(",")[0] or ", ".join(filters["sic_codes"])))
+        sic = str(card.get("sic_text") or "")
+        main = re.search(r"\d{4,5}", sic)
+        code = main.group(0) if main else ", ".join(filters["sic_codes"])
+        parts.append({"text": "SIC " + code if main else "Main activity: " + (str(card.get("industry") or "").split(",")[0] or code), "source": f"Main activity, from {register}"})
     elif hit:
-        why.append("Activity matches " + ", ".join(hit))
+        parts.append({"text": "Activity matches " + ", ".join(hit), "source": f"Activity text, from {register}"})
     pc = str(card.get("postcode") or "").upper().replace(" ", "")
     area = [p for p in filters.get("postcode_prefixes") or [] if pc.startswith(str(p).upper().replace(" ", ""))]
+    where = "trading address" if card.get("address_kind") == "Trading address" else "registered office"
     if area:
-        why.append("Postcode " + str(card.get("postcode") or area[0]))
+        parts.append({"text": "Postcode " + str(card.get("postcode") or area[0]), "source": f"{where.capitalize()} postcode, from {register}"})
     elif filters.get("towns") and card.get("region"):
-        why.append("Town: " + str(card["region"]))
+        parts.append({"text": "Town: " + str(card["region"]), "source": f"{where.capitalize()} town, from {register}"})
+    lo, hi = filters.get("employees_min"), filters.get("employees_max")
+    if (lo is not None or hi is not None) and card.get("employees") is not None:
+        year = str(card.get("employees_on") or "")[:4]
+        est = card.get("employees_source") == "estimate"
+        parts.append({"text": f"{card['employees']} staff" + (f" (accounts {year})" if year and not est else " (estimate)" if est else ""),
+                      "source": ("Licensed estimate, labelled as such" if est else "Average employees in the filed accounts, from Companies House") + (f", for the year to {card['employees_on']}" if card.get("employees_on") else "")})
     if filters.get("has_phone") and card.get("phone"):
-        why.append("has a phone")
+        parts.append({"text": "has a phone", "source": "Phone held on the company record"})
     if filters.get("has_email") and card.get("email"):
-        why.append("has an email")
-    return " · ".join(why)
+        parts.append({"text": "has an email", "source": "Email held on the company record"})
+    return parts
+
+
+def why_matched(card: Dict[str, Any], filters: Dict[str, Any]) -> str:
+    return " · ".join(p["text"] for p in why_parts(card, filters))
+
+
+def why_sources(card: Dict[str, Any], filters: Dict[str, Any]) -> str:
+    return " · ".join(f"{p['text']}: {p['source']}" for p in why_parts(card, filters))
 
 
 def reply_text(summary: str, changes: List[str], extras: List[str], ai_text: str = "") -> str:

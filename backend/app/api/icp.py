@@ -113,14 +113,14 @@ async def draft_icp(body: DraftIn, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/radius-districts")
-async def radius_districts(postcode: str = "", miles: float = 5):
-    """The postcode districts inside a radius, for the Find Leads "within N miles" filter."""
+async def radius_districts(postcode: str = "", miles: float = 10):
+    """The postcode districts inside a radius, for the Find Leads "within N miles" filter. `postcode` can also be a district or a town."""
     miles = min(50.0, max(0.5, miles))
     try:
-        districts = await ICP._districts_within(postcode, miles)
+        got = await ICP.districts_near(postcode, miles)
     except ICP.IcpError as err:
         raise HTTPException(status_code=400, detail=str(err))
-    return {"districts": districts, "postcode": postcode.strip().upper(), "miles": miles}
+    return {"districts": got["districts"], "postcode": got["label"], "miles": miles}
 
 
 @router.get("/sic-codes")

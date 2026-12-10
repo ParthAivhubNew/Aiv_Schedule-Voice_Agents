@@ -22,11 +22,12 @@ export function Tooltips() {
     const bubble = document.createElement("div");
     bubble.setAttribute("role", "tooltip");
     bubble.style.cssText = "position:fixed;z-index:2147483000;pointer-events:none;max-width:300px;padding:8px 12px;border-radius:10px;background:var(--ui-surface,#fff);color:var(--ui-ink,#1F2937);border:1px solid var(--ui-line,#E5E7EB);font:400 12.5px/1.45 system-ui,sans-serif;box-shadow:0 8px 24px rgba(15,23,42,.18);opacity:0;transition:opacity .12s;white-space:normal;overflow-wrap:anywhere";
+    bubble.setAttribute("aria-hidden", "true");
     document.body.appendChild(bubble);
     let timer = 0;
     let current = null;
 
-    const hide = () => { window.clearTimeout(timer); bubble.style.opacity = "0"; current = null; };
+    const hide = () => { window.clearTimeout(timer); bubble.style.opacity = "0"; bubble.setAttribute("aria-hidden", "true"); current = null; };
     const place = (el) => {
       const r = el.getBoundingClientRect();
       const b = bubble.getBoundingClientRect();
@@ -41,6 +42,7 @@ export function Tooltips() {
       const text = el.dataset.tip;
       if (!text || !document.contains(el)) return;
       bubble.textContent = text;
+      bubble.removeAttribute("aria-hidden");
       place(el);
       bubble.style.opacity = "1";
       current = el;

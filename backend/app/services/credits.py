@@ -512,6 +512,20 @@ async def person_month_used(db, user_id: str, now: Optional[datetime] = None) ->
     return -C(total)
 
 
+async def person_day_used(db, user_id: str, now: Optional[datetime] = None) -> int:
+    """Credits one person has used so far today (UTC)."""
+    from app.models.models import CreditEntry
+
+    now = now or datetime.utcnow()
+    total = (await db.execute(select(func.coalesce(func.sum(CreditEntry.amount), 0)).where(
+        CreditEntry.kind == "usage", CreditEntry.user_id == user_id, CreditEntry.created_at >= datetime(now.year, now.month, now.day)))).scalar() or 0
+    return -C(total)
+
+
+def daily_limit_reached(cap: int, used: int, held: int) -> str:
+    return f"USR-03: Your daily limit of {cap} credits, set by your admin, is reached ({used + held} used or reserved today). It starts again tomorrow, or ask an admin to raise it."
+
+
 def limit_reached(cap: int, used: int, held: int) -> str:
     return f"USR-02: Your monthly limit of {cap} credits, set by your admin, is reached ({used + held} used or reserved). Ask an admin to raise it."
 
@@ -524,11 +538,16 @@ async def cap_room(db, actor: str, holds: Dict[str, dict]) -> Optional[int]:
         return None
     try:
         op = await db.get(Operator, actor)
-        cap = getattr(op, "monthly_cap", None) if op else None
-        if cap is None:
+        cap, day_cap = (getattr(op, "monthly_cap", None), getattr(op, "daily_cap", None)) if op else (None, None)
+        if cap is None and day_cap is None:
             return None
         held = C(sum(C(h.get("credits", 0)) for h in holds.values() if h.get("actor") == actor))
-        return max(0, int(cap) - await person_month_used(db, actor) - held)
+        rooms = []
+        if cap is not None:
+            rooms.append(int(cap) - await person_month_used(db, actor) - held)
+        if day_cap is not None:
+            rooms.append(int(day_cap) - await person_day_used(db, actor) - held)
+        return max(0, min(rooms))
     except Exception as err:
         logger.warning(f"[credits] limit room skipped: {err}")
         return None
@@ -543,20 +562,25 @@ async def _cap_check(db, actor: str, cost: int, holds: Dict[str, dict]) -> Tuple
         return True, ""
     try:
         op = await db.get(Operator, actor)
-        cap = getattr(op, "monthly_cap", None) if op else None
+        cap, day_cap = (getattr(op, "monthly_cap", None), getattr(op, "daily_cap", None)) if op else (None, None)
     except Exception as err:
         logger.warning(f"[credits] limit lookup skipped: {err}")
         return True, ""
-    if cap is None:
+    if cap is None and day_cap is None:
         return True, ""
     try:
-        used = await person_month_used(db, actor)
         held = C(sum(C(h.get("credits", 0)) for h in holds.values() if h.get("actor") == actor))
+        if cap is not None:
+            used = await person_month_used(db, actor)
+            if used + held + cost > int(cap):
+                return False, limit_reached(int(cap), used, held)
+        if day_cap is not None:
+            day_used = await person_day_used(db, actor)
+            if day_used + held + cost > int(day_cap):
+                return False, daily_limit_reached(int(day_cap), day_used, held)
     except Exception as err:
         logger.warning(f"[credits] limit check failed, refusing: {err}")
-        return False, "USR-02: Couldn't check your monthly credit limit just now. Try again in a moment."
-    if used + held + cost > int(cap):
-        return False, limit_reached(int(cap), used, held)
+        return False, "USR-02: Couldn't check your credit limit just now. Try again in a moment."
     return True, ""
 
 
@@ -1460,13 +1484,15 @@ async def people_usage(db, viewer: str, is_admin: bool, days: int = 30, user_id:
     out: Dict[str, Any] = {"days": days, "orgTotal": total, "wallets": WALLETS}
     me = per.get(viewer, {"userId": viewer, "name": label(viewer), "used": 0, "byWallet": {}})
     mine = ops.get(viewer)
-    out["me"] = {**me, "cap": getattr(mine, "monthly_cap", None), "monthUsed": await person_month_used(db, viewer) if mine else 0,
+    out["me"] = {**me, "cap": getattr(mine, "monthly_cap", None), "dailyCap": getattr(mine, "daily_cap", None), "dayUsed": await person_day_used(db, viewer) if mine else 0,
+                 "monthUsed": await person_month_used(db, viewer) if mine else 0,
                  "share": round(me["used"] * 100 / total) if total else 0}
     if is_admin:
         people = []
         for uid, o in ops.items():
             p = per.pop(uid, {"userId": uid, "name": label(uid), "used": 0, "lastAt": None, "byWallet": {}})
-            people.append({**p, "username": o.username if org_ids is None else "", "cap": o.monthly_cap if org_ids is None else None,
+            people.append({**p, "username": o.username if org_ids is None else "", "cap": o.monthly_cap if org_ids is None else None, "dailyCap": o.daily_cap if org_ids is None else None,
+                           "dayUsed": await person_day_used(db, uid) if org_ids is None else None,
                            "monthUsed": await person_month_used(db, uid) if org_ids is None else None,
                            "share": round(p["used"] * 100 / total) if total else 0})
         people += [{**p, "username": "", "cap": None, "monthUsed": None, "share": round(p["used"] * 100 / total) if total else 0} for p in per.values()]
@@ -1489,6 +1515,30 @@ async def people_usage(db, viewer: str, is_admin: bool, days: int = 30, user_id:
                                     "quantity": r.quantity, "credits": -C(r.amount), "note": r.note,
                                     "at": r.created_at.isoformat() if r.created_at else None} for r in mine_rows[:200]]}
     return out
+
+
+async def person_history(db, user_id: str, page: int = 1, size: int = 25) -> Dict[str, Any]:
+    """Every credit one person has used, newest first, a page at a time, with the all-time totals and what the credits went on."""
+    from app.models.models import CreditEntry, Operator
+
+    size = max(5, min(int(size or 25), 100))
+    where = (CreditEntry.kind == "usage", CreditEntry.user_id == user_id)
+    uses, spent, first, last = (await db.execute(select(func.count(), func.coalesce(func.sum(CreditEntry.amount), 0), func.min(CreditEntry.created_at),
+                                                        func.max(CreditEntry.created_at)).where(*where))).one()
+    pages = max(1, -(-int(uses or 0) // size))
+    page = max(1, min(int(page or 1), pages))
+    rows = (await db.execute(select(CreditEntry).where(*where).order_by(CreditEntry.created_at.desc(), CreditEntry.id.desc()).offset((page - 1) * size).limit(size))).scalars().all()
+    by_item = (await db.execute(select(CreditEntry.item, CreditEntry.wallet, func.coalesce(func.sum(CreditEntry.quantity), 0), func.sum(CreditEntry.amount)).where(*where)
+                                .group_by(CreditEntry.item, CreditEntry.wallet))).all()
+    card = await rates(db)
+    op = await db.get(Operator, user_id)
+    label = lambda item: card.get(item, {}).get("label", item or "Other")
+    return {"userId": user_id, "name": (op.name or op.username) if op else "Removed user", "uses": int(uses or 0), "credits": -C(spent), "first": first.isoformat() if first else None,
+            "last": last.isoformat() if last else None, "page": page, "pages": pages, "size": size,
+            "items": sorted(({"item": i or "other", "wallet": w, "label": label(i), "unit": card.get(i, {}).get("unit", ""), "units": round(float(q or 0), 2), "credits": -C(a)} for i, w, q, a in by_item),
+                            key=lambda v: -v["credits"]),
+            "lines": [{"id": r.id, "item": r.item, "label": label(r.item), "wallet": r.wallet, "quantity": r.quantity, "credits": -C(r.amount), "note": r.note,
+                       "at": r.created_at.isoformat() if r.created_at else None} for r in rows]}
 
 
 # Kept for callers from before wallets (staff grants without a wallet go to Voice).

@@ -119,7 +119,7 @@ export function CommandPalette({ operator }) {
 export function SearchButton({ compact = false }) {
   return (
     <button type="button" className="ui-btn ui-btn--secondary hide-xs" onClick={openSearch} title={`Search pages, settings, companies and people (${searchKeys()})`}
-      aria-label="Search" style={{ height: 36, gap: 8, color: C.slate, fontWeight: 500, minWidth: compact ? 0 : 180, justifyContent: "flex-start" }}>
+      style={{ height: 36, gap: 8, color: C.slate, fontWeight: 500, minWidth: compact ? 0 : 180, justifyContent: "flex-start" }}>
       <Search size={15} aria-hidden="true" />
       {compact ? null : <span style={{ flex: 1, textAlign: "left" }}>Search</span>}
       <kbd style={{ fontFamily: FONT_BODY, fontSize: 11, color: C.slate, border: `1px solid ${C.border}`, borderRadius: 5, padding: "1px 5px" }}>{searchKeys()}</kbd>

@@ -88,6 +88,16 @@ def test_why_matched_names_trade_place_and_contact():
     assert "Plumbing" in out and "OX1 2AB" in out and "has a phone" in out
 
 
+def test_why_matched_gives_sic_staff_and_sources():
+    from app.services.search_guard import why_matched, why_sources
+    card = {"industry": "Electrical installation", "sic_text": "43210 - Electrical installation", "postcode": "OX4 1AA", "tier": "verified_registry",
+            "registration_number": "123", "employees": 24, "employees_on": "2025-03-31", "employees_source": "filed"}
+    f = {"sic_codes": ["43210"], "postcode_prefixes": ["OX"], "employees_min": 11}
+    assert why_matched(card, f) == "SIC 43210 · Postcode OX4 1AA · 24 staff (accounts 2025)"
+    assert "filed accounts, from Companies House, for the year to 2025-03-31" in why_sources(card, f)
+    assert "staff" not in why_matched({**card, "employees": None}, f)
+
+
 def test_local_authority_filter_is_known_and_described():
     from app.services import business_records, lead_filters
     f = business_records.normalize_filters({"sector": ["plumber"], "local_authorities": ["Cherwell"]})
@@ -215,3 +225,46 @@ def test_d_and_b_and_b_lab_are_listed_as_not_connected():
     e = CC._entry("dun_bradstreet", "x", "data", "not_connected", "d")
     assert e["statusLabel"] == "Not connected"
     assert "Dun & Bradstreet" in guard("turnover over £5m", {}).refuse
+
+
+def test_a_follow_up_refines_the_search_on_screen():
+    on_screen = {"sic_codes": ["43220"], "postcode_prefixes": ["OX"], "status": "Active"}
+    g = guard("only ones with a phone", {"has_phone": True}, on_screen)
+    assert g.filters["sic_codes"] == ["43220"] and g.filters["postcode_prefixes"] == ["OX"] and g.filters["has_phone"] is True
+    g = guard("cafes in Leeds", {"sector": ["cafe"], "towns": ["Leeds"]}, on_screen)  # a new trade and place is a new search
+    assert "postcode_prefixes" not in g.filters and g.filters["towns"] == ["Leeds"]
+    assert guard("only ones with a phone", {"has_phone": True}, {}).filters == {"has_phone": True}
+
+
+def test_districts_near_takes_a_town_a_district_or_a_postcode(monkeypatch):
+    import asyncio
+    from app.services import geocoding, icp
+
+    calls = []
+
+    async def fake_get(path, params):
+        calls.append((path, params))
+        if path == "/places":
+            return {"result": [{"name_1": "Witney", "latitude": 51.78, "longitude": -1.48}]}
+        if path.startswith("/outcodes/"):
+            return {"result": {"latitude": 52.06, "longitude": -1.34}}
+        return {"result": {"latitude": 52.06, "longitude": -1.34}}
+
+    async def fake_ring(poly):
+        return ["OX28", "OX29"]
+
+    monkeypatch.setattr(geocoding, "_get", fake_get)
+    monkeypatch.setattr(geocoding, "outcodes_for_area", fake_ring)
+    town = asyncio.run(icp.districts_near("Witney", 10))
+    assert town == {"label": "Witney", "miles": 10.0, "districts": ["OX28", "OX29"]} and calls[0][0] == "/places"
+    district = asyncio.run(icp.districts_near("ox16", 0.1))
+    assert district["label"] == "OX16" and district["districts"][0] == "OX16" and district["miles"] == 0.5
+    full = asyncio.run(icp.districts_near("OX16 0AA", 3))
+    assert full["label"] == "OX16 0AA" and full["districts"][0] == "OX16"
+
+
+def test_near_keeps_a_town_label_and_drops_nothing_else():
+    from app.services import business_records, lead_filters
+    f = business_records.normalize_filters({"sector": ["cafe"], "near": {"postcode": "Chipping Norton", "miles": 10, "districts": ["OX7"]}})
+    assert f["near"] == {"postcode": "Chipping Norton", "miles": 10.0, "districts": ["OX7"]}
+    assert "Within 10 miles of Chipping Norton" in lead_filters.describe(f)

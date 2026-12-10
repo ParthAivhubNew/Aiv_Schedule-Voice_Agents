@@ -1136,6 +1136,11 @@ async def _credit_user_and_caps(conn: AsyncConnection) -> None:
     await conn.execute(text("ALTER TABLE operators ADD COLUMN IF NOT EXISTS monthly_cap INTEGER"))
 
 
+async def _operator_daily_cap(conn: AsyncConnection) -> None:
+    await conn.execute(text("ALTER TABLE operators ADD COLUMN IF NOT EXISTS daily_cap INTEGER"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_audit_log_action_time ON audit_log (action, created_at)"))
+
+
 async def _partner_embed_theme(conn: AsyncConnection) -> None:
     await conn.execute(text("ALTER TABLE partners ADD COLUMN IF NOT EXISTS theme JSON"))
 
@@ -1824,6 +1829,7 @@ STEPS += [
     ("2026_12_10_postcode_county", _postcode_lookup_county),
     ("2026_12_10_business_employees", _business_record_employees),
     ("2026_12_10_business_trading_postcode", _business_record_trading_postcode),
+    ("2026_12_11_operator_daily_cap", _operator_daily_cap),
     ("2026_12_30_fractional_credits", _fractional_credits),
     ("2027_01_03_one_credits_ledger", _one_credits_ledger),
     ("2026_12_31_fsb_freeholder_rules", _fsb_freeholder_rules),

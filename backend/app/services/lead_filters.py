@@ -38,6 +38,9 @@ _SCHEMA = {
                                  "Expand a region only if the user named one (e.g. 'Greater Manchester')."},
         "postcode_prefixes": {"type": "array", "items": {"type": "string"}, "description": "e.g. EC1, M1, SW"},
         "local_authorities": {"type": "array", "items": {"type": "string"}, "description": "a council or local authority the person named, exactly as the council is called, e.g. Cherwell, Oxford, Westminster. Not a county."},
+        "near_place": {"type": "object", "properties": {"place": {"type": "string"}, "miles": {"type": "number"}},
+                       "description": "A distance search: 'within 10 miles of Banbury', 'near Witney', 'around OX16'. place = the town, postcode district or postcode exactly as said; "
+                                      "miles = the number said, or 10 if none. Then leave towns and postcode_prefixes empty for that place."},
         "status": {"type": "string", "description": "Leave empty for Active. 'any' only if the user asks to include "
                                                      "closed/dissolved companies."},
         "company_category": {"type": "string", "description": "e.g. 'Private Limited Company', 'PLC', 'LLP'"},
@@ -48,6 +51,8 @@ _SCHEMA = {
         "employees_min": {"type": "integer", "description": "Fewest employees, from the filed accounts: '20 employees and over' -> 20, 'more than 10 employees' -> 11. Never a size band."},
         "employees_max": {"type": "integer", "description": "Most employees: 'under 50 staff' -> 49, 'up to 10 employees' -> 10."},
         "include_no_employees": {"type": "boolean", "description": "True only if the person asks to include companies with no employee figure."},
+        "include_contacted": {"type": "boolean", "description": "True only if the person asks to include companies they already contacted or have in a campaign (left out by default)."},
+        "contacted_days": {"type": "integer", "description": "How many days back 'already contacted' looks; 90 unless the person names another number."},
         "include_holding": {"type": "boolean", "description": "True only if the person asks to include head offices, holding companies, dormant companies or residents' management companies (all left out by default)."},
         "name_contains": {"type": "string"},
         "not_keyword": {"type": "array", "items": {"type": "string"},
@@ -189,6 +194,7 @@ def card(biz) -> Dict[str, Any]:
         "region": region, "postcode": trading.get("postcode") or biz.trading_postcode or biz.postcode or "", "address": trading.get("address") or biz.address or "",
         "address_kind": "Trading address" if (trading or biz.trading_postcode) else ("Registered office" if (biz.registration_number or "").strip() else ""),
         "company_category": biz.company_category or "", "incorporation_date": biz.incorporation_date or "",
+        "employees": biz.employees, "employees_on": biz.employees_on.isoformat() if biz.employees_on else "", "employees_source": biz.employees_source or "",
         "size_band": biz.size_band or "", "website": _own_site(biz), "phone": biz.phone or "",
         "email": biz.email or "", "tier": tier, "source_count": len(biz.sources or []),
         "has_officers": bool(biz.officers), "profile": business_records.profile_of(biz.rank_score),
@@ -262,6 +268,8 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips.append(f"Age: {filters['min_age_years']:g}+ years")
     if filters.get("max_age_years") is not None:
         chips.append(f"Age: under {filters['max_age_years']:g} years")
+    if not filters.get("include_contacted"):
+        chips.append(f"Excluding companies contacted in the last {int(filters.get('contacted_days') or business_records.CONTACTED_DAYS)} days or in a campaign")
     if not business_records.wants_holding(filters):
         chips.append("Excluding head offices, holding & dormant")
     lo_e, hi_e = filters.get("employees_min"), filters.get("employees_max")

@@ -77,6 +77,7 @@ export function summaryChips(group, form, sicLabels = {}) {
         ...fromList(form, "notCategory", "Not "),
         ...fromList(form, "excludeItems", "Not "),
         ...flag("includeHolding", "Including head offices, holding & dormant")(form),
+        ...flag("includeContacted", "Including companies already contacted")(form),
       ];
     case "sources":
       return [

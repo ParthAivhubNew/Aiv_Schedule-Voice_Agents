@@ -37,3 +37,16 @@ describe("head offices and holding companies (AI-8)", () => {
     expect(filtersToForm({ include_holding: true }).includeHolding).toBe(true);
   });
 });
+
+describe("already contacted (N-3)", () => {
+  it("is left out by default, adjustable, and removable", () => {
+    const base = formToFilters(EMPTY_FORM);
+    expect(base.include_contacted).toBeUndefined();
+    expect(base.contacted_days).toBeUndefined();
+    expect(formToFilters({ ...EMPTY_FORM, contactedDays: "30" }).contacted_days).toBe(30);
+    const on = { ...EMPTY_FORM, includeContacted: true };
+    expect(formToFilters(on).include_contacted).toBe(true);
+    expect(summaryChips("company", on).map((c) => c.text)).toContain("Including companies already contacted");
+    expect(filtersToForm({ include_contacted: true, contacted_days: 30 })).toMatchObject({ includeContacted: true, contactedDays: "30" });
+  });
+});

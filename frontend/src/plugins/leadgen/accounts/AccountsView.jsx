@@ -72,7 +72,8 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const [tpsOnly, setTpsOnly] = useState(false); // the "TPS checked" pill: only companies whose phone has a TPS/CTPS result
   const [fromSource, setFromSource] = useState(""); // the "Data from" select: one source key, "" = any
   const [fromOrigin, setFromOrigin] = useState(""); // the "Came from" select: one origin key (Find Leads, your file...), "" = any
-  const [runOnly, setRunOnly] = useState(takePendingRun); // "See these companies" from a run window: only that run's companies
+  const [runIds] = useState(takePendingRun); // the companies of the run "See these companies" came from, kept so the person can switch between them and all
+  const [runOnly, setRunOnly] = useState(runIds); // "See these companies" from a run window: only that run's companies
   const [lastCheck, setLastCheck] = useState(null); // { ids, mode } of the last check started here
   const [runShown, setRunShown] = useState(0); // moves on at each Start, which opens the run window
   const [missingSel, setMissingSel] = useState([]); // keys of MISSING ticked under the Needs Attention tab: a company must have every one
@@ -172,7 +173,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
     activeSource ? { key: "source", text: `Data from: ${(sourceChoices.find((o) => o.key === activeSource) || {}).label || activeSource}`, onRemove: () => setFromSource("") } : null,
     activeOrigin ? { key: "origin", text: `Came from: ${(originChoices.find((o) => o.key === activeOrigin) || {}).label || activeOrigin}`, onRemove: () => setFromOrigin("") } : null,
     activeChip ? { key: "more", text: activeChip[1], onRemove: () => setMoreFilter("") } : null,
-    runOnly ? { key: "run", text: `From your last run: ${runOnly.length.toLocaleString()} ${runOnly.length === 1 ? "company" : "companies"}`, onRemove: () => setRunOnly(null) } : null,
+    runOnly && !runIds ? { key: "run", text: `From your last run: ${runOnly.length.toLocaleString()} ${runOnly.length === 1 ? "company" : "companies"}`, onRemove: () => setRunOnly(null) } : null,
   ].filter(Boolean);
   const clearFilters = () => { setGoogleOnly(false); setTpsOnly(false); setFromSource(""); setFromOrigin(""); setMoreFilter(""); setRunOnly(null); };
   const matching = inTab
@@ -361,6 +362,12 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
               onClick={() => setChecking({ ids: registerIds, pendingOnly: false, mode: "register" })}>
               <ShieldCheck size={14} /> Run register check ({registerIds.length.toLocaleString()})
             </button> : null}
+          </div>
+        ) : null}
+        {runIds ? (
+          <div role="group" aria-label="Which companies" style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}`, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" aria-pressed={Boolean(runOnly)} className={`ui-btn ui-btn--sm ${runOnly ? "ui-btn--primary" : "ui-btn--secondary"}`} onClick={() => setRunOnly(runIds)}>Enriched this run · {runIds.length.toLocaleString()}</button>
+            <button type="button" aria-pressed={!runOnly} className={`ui-btn ui-btn--sm ${runOnly ? "ui-btn--secondary" : "ui-btn--primary"}`} onClick={() => setRunOnly(null)}>All my companies</button>
           </div>
         ) : null}
         {filtersOn.length ? <div style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}` }}><FilterChips chips={filtersOn} onClearAll={clearFilters} /></div> : null}

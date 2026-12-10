@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 import uuid
@@ -24,6 +25,7 @@ from app.database import get_db
 from app.models.models import BusinessRecord, LeadAccount
 from app.services import company_check, lead_cleaner, next_action, normalise, send_readiness
 from app.services import business_lookup, business_records, site_check, source_catalog
+from app.services import audit
 from app.services import data_access as DA
 from app.services import search_guard
 from app.services import tenant_policy as TP
@@ -591,7 +593,7 @@ class SearchIn(BaseModel):
     area: Optional[List[List[float]]] = None  # a drawn map area: [[lat, lng], ...] corners
     scan: int = 0  # with an area: where this step starts reading the districts it touches (see search_in_area)
     drop_terms: List[str] = []  # words the user removed from "how your words were read" (see phrase_understanding)
-    sort: str = "best"  # best (filled-in and well-known first), newest, name
+    sort: str = "best"  # best (filled-in and well-known first), newest, name, employees, age, distance
     title: str = ""  # People tab only: a job title word, like "director"
     widen: bool = False  # with an area: the typed words found nothing when counted, so the nearby words are used (see /search/area-count)
 
@@ -618,8 +620,28 @@ def _fit_key(fit_ctx) -> str:
     return f"fit:{current_org()}:" + hashlib.sha1(json.dumps(list(fit_ctx), sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
+async def _log_search(db: AsyncSession, body: SearchIn, answer: Dict[str, Any]) -> None:
+    """One audit row per search the person made (first page only, and only when something was asked for): who, the filters, how many it found, when.
+    Only the person's id is kept, no name or email."""
+    from app.core.tenancy import current_actor
+
+    try:
+        if body.offset or not business_records.has_narrowing(business_records.normalize_filters(body.filters)):
+            return
+        await audit.record(db, "search.find", actor_id=current_actor(), detail={"filters": json.loads(json.dumps(answer.get("filters") or {}, default=str)), "total": answer.get("total")})
+        await db.commit()
+    except Exception as err:
+        logger.warning(f"[audit] search not logged: {err}")
+
+
 @router.post("/search")
 async def search_companies(body: SearchIn, db: AsyncSession = Depends(get_db)):
+    answer = await _routed_search(body, db)
+    await _log_search(db, body, answer)
+    return answer
+
+
+async def _routed_search(body: SearchIn, db: AsyncSession):
     """Find Leads' search. The opening list (nothing asked for) is the same for everyone with the same areas and rules, and reading a
     person's areas can take half a minute when the rows are not in memory (Brighton's 30 districts hold 72,000 companies): it is read
     once and kept (see _page_key and warm_area_pages), with a longer time limit, and people opening it at the same moment wait for that
@@ -698,6 +720,28 @@ async def _opening_ready(body: "SearchIn", policy, fit_ctx) -> bool:
     return bool(await _kept(_key_for(business_records.normalize_filters(filters), body, default_on, policy, fit_ctx)))
 
 
+async def with_distance(db: AsyncSession, cards: List[Dict[str, Any]], filters: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Straight-line miles from the postcode a "near" search is drawn around, for the Distance column. Nothing is added when there is no such place."""
+    import math
+
+    from app.services import geocoding
+
+    centre = await business_records.near_centre(db, filters)
+    if not centre or not cards:
+        return cards
+    points = await geocoding.geocode(db, [c.get("postcode") for c in cards])
+    out = []
+    for c in cards:
+        pt = points.get(geocoding.norm_postcode(c.get("postcode")))
+        if not pt:
+            out.append(c)
+            continue
+        dy = (pt[0] - centre[0]) * 69.0
+        dx = (pt[1] - centre[1]) * 69.0 * math.cos(math.radians(centre[0]))
+        out.append({**c, "distance_miles": round(math.hypot(dx, dy), 1)})
+    return out
+
+
 async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = False):
     """The Apollo-style filter search over the shared company store (the same one the chat runs).
     Free: it reads our own data and calls no paid service -- credits are only used when contacts
@@ -742,7 +786,9 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
                     cached = {**cached, "companies": [LF.card(now[i]) for i in ids if i in now]}
                 mine = await business_records.saved_ids(db, [c["id"] for c in cached["companies"]])
                 shown = _fit_in_order(await _overlay_held(db, await ICP.attach_to_cards(db, await RV.mask(db, cached["companies"]), fit_ctx)), cached.get("sort_used", body.sort))
-                return await DA.with_notice(db, {**cached, "companies": [{**c, "saved": c["id"] in mine} for c in shown], "icp_set": bool(fit_ctx)},
+                kept_f = cached.get("filters") or {}
+                return await DA.with_notice(db, {**cached, "companies": [{**c, "saved": c["id"] in mine, "why": search_guard.why_matched(c, kept_f),
+                                                                           "why_sources": search_guard.why_sources(c, kept_f)} for c in shown], "icp_set": bool(fit_ctx)},
                                             shown_filters, cached.get("total"))
             def run(f):
                 opening = bool(f.get("complete_first"))
@@ -790,11 +836,12 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     from app.services import town_fill
 
     cards = await town_fill.fill(db, [lead_filters.card(r) for r in out["rows"]])
+    cards = await with_distance(db, cards, out["filters"])
     mine = await business_records.saved_ids(db, [c["id"] for c in cards])
     shown = await RV.mask(db, cards)  # the page cache below keeps the unmasked cards: it is shared, each organisation is masked on the way out
     shown = _fit_in_order(await _overlay_held(db, await ICP.attach_to_cards(db, shown, fit_ctx)), out.get("sort_used", body.sort))
     shown = await with_screening(db, shown)
-    answer = {"companies": [{**c, "saved": c["id"] in mine, "why": search_guard.why_matched(c, out["filters"]), "contact_notes": contact_notes(c)} for c in shown], "total": out["total"], "icp_set": bool(fit_ctx),
+    answer = {"companies": [{**c, "saved": c["id"] in mine, "why": search_guard.why_matched(c, out["filters"]), "why_sources": search_guard.why_sources(c, out["filters"]), "contact_notes": contact_notes(c)} for c in shown], "total": out["total"], "icp_set": bool(fit_ctx),
               "sort_used": out.get("sort_used", body.sort),
               "total_capped": out.get("total_capped", False), "filters": out["filters"], "chips": chips, "points": out.get("points", {}),
               "next_scan": out.get("next_scan"), "understood": understood,
@@ -1827,6 +1874,16 @@ class RevealIn(BaseModel):
     kind: str
 
 
+async def _log_reveal(db: AsyncSession, detail: Dict[str, Any]) -> None:
+    from app.core.tenancy import current_actor
+
+    try:
+        await audit.record(db, "reveal", actor_id=current_actor(), detail=detail)
+        await db.commit()
+    except Exception as err:
+        logger.warning(f"[audit] reveal not logged: {err}")
+
+
 @router.post("/companies/{company_id}/reveal")
 async def reveal_contact(company_id: str, body: RevealIn, db: AsyncSession = Depends(get_db)):
     """Open a website, phone or email our registry holds. Free, once; it stays visible to this organisation after that."""
@@ -1839,6 +1896,7 @@ async def reveal_contact(company_id: str, body: RevealIn, db: AsyncSession = Dep
     if body.kind not in RV.KINDS or not card.get(body.kind):
         raise HTTPException(status_code=404, detail="We don't hold that for this company.")
     await RV.open_one(db, biz.id, body.kind)
+    await _log_reveal(db, {"kind": body.kind, "companies": 1})
     return {"company": await RV.mask_one(db, card)}
 
 
@@ -1858,6 +1916,7 @@ async def reveal_many(body: RevealManyIn, db: AsyncSession = Depends(get_db)):
     rows = (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(ids)))).scalars().all() if ids else []
     before = await RV.opened(db, ids)
     seen = await RV.open_many(db, rows, before)
+    await _log_reveal(db, {"kind": "all", "companies": len(seen - before)})
     return {"companies": await RV.mask(db, [lead_filters_card(b) for b in rows]), "opened": len(seen - before)}
 
 

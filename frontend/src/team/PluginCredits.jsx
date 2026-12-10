@@ -20,13 +20,13 @@ export function PluginCredits({ wallet, operator, onOpen, refreshKey }) {
   const balance = Number(w.balance || 0);
   const label = w.empty ? "Out of credits" : w.low ? "Credits running low" : "Credits";
   return (
-    <button type="button" onClick={onOpen} className="ui-credits" data-state={state} aria-label={`${label}: ${balance.toLocaleString()}. Open your plan to ${w.low && !w.empty ? "upgrade" : "top up"}`}>
+    <button type="button" onClick={onOpen} className="ui-credits" data-state={state} title={`${label}: open your plan to ${w.low && !w.empty ? "upgrade" : "top up"}`}>
       <span className="ui-credits-full" title={label}>
         <span className="ui-credits-num">{balance.toLocaleString()}</span>
         <span className="ui-credits-label">{w.empty ? "credits left" : w.low ? "credits, running low" : "credits"}</span>
       </span>
       <span className="ui-credits-action ui-credits-full">{w.low && !w.empty ? "Upgrade plan" : "Top up"}</span>
-      <span className="ui-credits-mini" aria-hidden="true"><Coins size={18} strokeWidth={1.75} /></span>
+      <span className="ui-credits-mini"><Coins size={18} strokeWidth={1.75} aria-hidden="true" /><span className="sr-only">{balance.toLocaleString()} credits</span></span>
     </button>
   );
 }

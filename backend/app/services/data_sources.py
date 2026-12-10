@@ -250,14 +250,14 @@ REGISTRY_CALLS_PER_5_MIN = 600  # Companies House's own limit for one key
 def people_interval(share: int) -> float:
     """Seconds between calls so the job uses only `share` percent of the registry's 600 calls per 5 minutes; the rest is left for people
     opening companies in the app."""
-    share = max(10, min(int(share or 75), 90))
+    share = max(10, min(int(share or 75), 100))
     return 300.0 / (REGISTRY_CALLS_PER_5_MIN * share / 100.0)
 
 
 def people_days(limit: int, share: int, owners: bool) -> float:
     """About how many days a job of this size takes."""
     calls = int(limit) * (2 if owners else 1)
-    return calls / (REGISTRY_CALLS_PER_5_MIN * 12 * 24 * max(10, min(int(share or 75), 90)) / 100.0)
+    return calls / (REGISTRY_CALLS_PER_5_MIN * 12 * 24 * max(10, min(int(share or 75), 100)) / 100.0)
 
 
 async def start_people_run(db: AsyncSession, source: DataSource, *, limit: int, share: int = 75, owners: bool = False, priority: str = "") -> DataSourceRun:
@@ -275,7 +275,7 @@ async def start_people_run(db: AsyncSession, source: DataSource, *, limit: int, 
     current = await latest_run(db, source.id)
     if current and current.status in ACTIVE_STATUSES:
         raise ValueError(f"A run is already {current.status} for this source -- stop it first.")
-    cursor = {"people": True, "job": "people", "limit": limit, "total": limit, "share": max(10, min(int(share or 75), 90)), "owners": bool(owners),
+    cursor = {"people": True, "job": "people", "limit": limit, "total": limit, "share": max(10, min(int(share or 75), 100)), "owners": bool(owners),
               "failed": 0, "waiting": "", "priority": parse_priority(priority)}
     run = DataSourceRun(id=f"dsr_{uuid.uuid4().hex[:16]}", source_id=source.id, status="running", cursor=cursor)
     db.add(run)

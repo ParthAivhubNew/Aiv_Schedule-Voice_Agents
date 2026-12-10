@@ -105,8 +105,18 @@ async def people(request: Request, days: int = 30, user_id: str = "", db: AsyncS
     return await K.people_usage(db, ctx["operator_id"], bool(ctx["is_admin"]), days, user_id if ctx["is_admin"] else "")
 
 
+@router.get("/people/{user_id}/history")
+async def person_history(user_id: str, request: Request, page: int = 1, size: int = 25, db: AsyncSession = Depends(get_db)):
+    """One person's whole credit use, a page at a time. An admin can open anyone in the organisation; everyone else only themselves."""
+    ctx = current(request)
+    if not ctx.get("is_admin") and user_id != ctx.get("operator_id"):
+        raise HTTPException(status_code=403, detail="You can only see your own credit use.")
+    return await K.person_history(db, user_id, page, size)
+
+
 class CapIn(BaseModel):
     monthly_cap: Optional[int] = Field(None, ge=0, le=10_000_000)  # None removes the limit
+    daily_cap: Optional[int] = Field(None, ge=0, le=10_000_000)  # None removes the limit; only changed when sent
 
 
 @router.put("/people/{user_id}/cap")
@@ -118,12 +128,19 @@ async def set_cap(user_id: str, body: CapIn, request: Request, db: AsyncSession 
     op = await db.get(Operator, user_id)  # row security: only this organisation's people can be found
     if not op:
         raise HTTPException(status_code=404, detail="That person isn't in your team.")
-    before = op.monthly_cap
-    op.monthly_cap = body.monthly_cap
-    db.add(K._entry("adjust", 0, "voice", note=f"Monthly limit for {op.name or op.username}: {before if before is not None else 'none'} -> {body.monthly_cap if body.monthly_cap is not None else 'none'}",
-                    by=str(ctx.get("name") or ctx.get("email") or ctx["operator_id"])))
+    by = str(ctx.get("name") or ctx.get("email") or ctx["operator_id"])
+    who = op.name or op.username
+    show = lambda v: v if v is not None else "none"
+    if "monthly_cap" in body.model_fields_set or "daily_cap" not in body.model_fields_set:
+        before = op.monthly_cap
+        op.monthly_cap = body.monthly_cap
+        db.add(K._entry("adjust", 0, "voice", note=f"Monthly limit for {who}: {show(before)} -> {show(body.monthly_cap)}", by=by))
+    if "daily_cap" in body.model_fields_set:
+        before = op.daily_cap
+        op.daily_cap = body.daily_cap
+        db.add(K._entry("adjust", 0, "voice", note=f"Daily limit for {who}: {show(before)} -> {show(body.daily_cap)}", by=by))
     await db.commit()
-    return {"userId": op.id, "monthlyCap": op.monthly_cap}
+    return {"userId": op.id, "monthlyCap": op.monthly_cap, "dailyCap": op.daily_cap}
 
 
 @router.get("/usage")

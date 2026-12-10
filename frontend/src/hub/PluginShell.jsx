@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
-import { ChevronDown, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ArrowLeft, ChevronDown, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { C } from "../tokens";
 import { MobileNavButton } from "../components/MobileNav";
 import { useBodyClass } from "../components/usePhone";
@@ -29,6 +29,14 @@ const subscribeSidebar = (fn) => {
   paintSidebar();
   return () => { sidebarListeners.delete(fn); paintSidebar(); };
 };
+export function skipToContent(e) {
+  const region = document.querySelector("[data-wf-anchor]")?.nextElementSibling;
+  if (!region) return;
+  e.preventDefault();
+  region.setAttribute("tabindex", "-1");
+  region.focus({ preventScroll: false });
+}
+
 const toggleSidebar = () => {
   sidebarCollapsed = !sidebarCollapsed;
   try { localStorage.setItem("aivhub_sidebar", sidebarCollapsed ? "collapsed" : "open"); } catch { /* the choice just isn't remembered */ }
@@ -63,7 +71,7 @@ export function SidebarHead({ icon, accent, name, collapsed, onToggle, onHome })
   return (
     <div className="sb-head">
       {onHome && !embedded ? (
-        <button type="button" className="sb-home" onClick={onHome} title={home} aria-label={home.replace(":", ",")}>
+        <button type="button" className="sb-home" onClick={onHome} title={home}>
           <BrandMark size={34} tone="dark" />
           <span className="sb-home-text" style={{ display: "flex", flexDirection: "column", lineHeight: 1.1, minWidth: 0 }}>
             <span style={{ fontWeight: 650, fontSize: 20, letterSpacing: "-0.02em", color: `var(--ui-side-strong, ${C.onAccent})`, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Outreach</span>
@@ -142,6 +150,7 @@ export function PluginSidebar({ appId, name, icon: Icon, accent, groups, setting
   return (
     <>
     <div className="app-sidebar ui-scroll" style={{ width: 236, minWidth: 236, background: "var(--ui-side-bg)", height: "100vh", display: "flex", flexDirection: "column", padding: "16px 12px 12px", boxSizing: "border-box", overflowY: "auto" }}>
+      <a className="skip-link" href="#main-content" onClick={skipToContent}>Skip to content</a>
       <SidebarHead icon={Icon} accent={accent} name={name} collapsed={collapsed} onToggle={toggleCollapsed} onHome={onHome} />
       <SidebarMenu groups={groups} settings={settings} name={name} />
       {wallet && !embedded && !hideCredits ? <div className="sb-credits"><PluginCredits wallet={wallet} operator={operator} onOpen={onOpenPlan} refreshKey={refreshKey} /></div> : null}
@@ -196,13 +205,14 @@ export const headerTint = (accent) => (accent ? { background: `color-mix(in srgb
 
 // The bar across the top of every app, the same as Voice's: the page's name, a short line about it, then
 // anything the page needs (children), your credits, notifications and profile (accountBar).
-export function PluginHeader({ nav, title, sub, children, accountBar, assistant = true, assistantPlugin = "leads", accent, slot = false }) {
+export function PluginHeader({ nav, title, sub, children, accountBar, assistant = true, assistantPlugin = "leads", accent, slot = false, onBack = null }) {
   const workflows = useWorkflowsOpen();
   useEffect(() => { if (workflows) nav?.close?.(); }, [workflows]); // eslint-disable-line react-hooks/exhaustive-deps -- the phone menu closes when Workflows opens over the page
   if (workflows) [title, sub] = WORKFLOWS_HEADER;
   return (
     <div data-wf-anchor="" style={{ minHeight: 56, padding: "8px 16px 8px 24px", boxSizing: "border-box", borderBottom: `1px solid ${C.border}`, ...headerTint(accent), display: "flex", alignItems: "center", gap: 12, position: "relative", zIndex: 60, overflow: "visible", flexShrink: 0 }}>
       <MobileNavButton nav={nav} />
+      {onBack && !workflows ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" data-testid="page-back" title="Go back to the page you were on" onClick={onBack}><ArrowLeft size={14} /> Back</button> : null}
       <h1 style={{ margin: 0, fontWeight: 600, fontSize: 16, letterSpacing: "-0.01em", color: C.textInk, whiteSpace: "nowrap" }}>{title}</h1>
       {/* The slot stays in the page even when this view does not use it (hidden then), so a view that was drawing into it never loses its container. */}
       <div ref={setHeadSlot} className="app-head-slot" style={{ flex: 1, minWidth: 0, display: slot && !workflows ? "flex" : "none", alignItems: "center" }} />

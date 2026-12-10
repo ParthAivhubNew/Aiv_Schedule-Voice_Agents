@@ -27,6 +27,16 @@ export function loadSupportWidget(doc = typeof document !== "undefined" ? docume
   return loading;
 }
 
+// The widget's frame comes from another site and has no title; screen readers need one.
+function titleSupportFrame() {
+  if (typeof document === "undefined") return;
+  const set = () => { const f = document.getElementById("aiv-support-iframe"); if (f && !f.title) f.title = "Support chat"; return Boolean(f); };
+  if (set() || typeof MutationObserver === "undefined") return;
+  const watch = new MutationObserver(() => { if (set()) watch.disconnect(); });
+  watch.observe(document.body, { childList: true, subtree: true });
+  setTimeout(() => watch.disconnect(), 15000);
+}
+
 // Tells the widget who is signed in. Only the three fields the widget takes; nothing is read from the address bar.
 export function initSupportWidget({ email, name, company }) {
   const w = widget();
@@ -35,6 +45,7 @@ export function initSupportWidget({ email, name, company }) {
   try {
     w.init({ email, name: name || "", company: company || "" });
     readyFor = email;
+    titleSupportFrame();
     return true;
   } catch (_) {
     return false;

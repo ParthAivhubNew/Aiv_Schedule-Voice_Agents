@@ -80,9 +80,10 @@ describe("what a run did, company by company", () => {
   });
 
   it("opens the run's companies in Lists, Companies, and tags new details in both tables", () => {
-    expect(read("./find/ResultsCard.jsx")).toContain('onShowCompanies={(ids) => { pendingRun.ids = ids; navigateHash("#/leadgen/saved_companies"); }}');
+    expect(read("./find/ResultsCard.jsx")).toContain('onShowCompanies={() => { const ids = lastRun ? lastRun.ids : []; setRunFound(ids); setEnrichedIds(ids); }}');
     const saved = read("./accounts/AccountsView.jsx");
     expect(saved).toContain("useState(takePendingRun)");
+    expect(saved).toContain("All my companies");
     expect(saved).toContain(".filter((a) => !runOnly || runOnly.includes(a.id))");
     expect(saved).toContain('{isNew(a, "website") ? <NewTag /> : null}');
     expect(read("./FindLeadsParts.jsx").match(/\(newOn\[c\.id\] \|\| \[\]\)\.includes\("(website|phone|email)"\) \? <NewTag \/>/g)).toHaveLength(3);
@@ -143,7 +144,7 @@ describe("after a run, what each ticked source did", () => {
     expect(src).not.toContain("+ Data sources");
     expect(src).toContain(">Try other sources</button>");
     expect(src).toContain('if (String(hash || "").startsWith("#/leadgen")) navigateHash("#/leadgen/connectors");');
-    expect(src).toContain("onClick={() => { onClose(); addSource(); }}>+ Add data source</button>");
+    expect(src).toContain("onClick={() => { onClose(); addSource(); }}>+ Add new</button>");
     expect(src).toContain('const pickedKey = pickedList ? `[${pickedList.sort().join(",")}]` : "";');
   });
 });

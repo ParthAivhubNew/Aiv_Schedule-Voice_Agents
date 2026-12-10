@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Spinner, TopBar } from "../../app/Loader";
-import { AlertTriangle, Check, ChevronDown, Database, Globe, Mail, Minimize2, Pause, Phone, Play, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Database, Globe, Mail, Minimize2, Pause, Phone, Play, RefreshCw, Search, Share2, ShieldCheck, X } from "lucide-react";
 import { ApolloLogo, CompaniesHouseLogo, WebCrawlerLogo } from "./ConnectorLogos";
 import { Logo as ConnectorLogo } from "./ConnectorsView";
 import { GoogleG } from "./SourceMark";
@@ -1039,6 +1039,7 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
         style={{ width: "min(100%, 540px)", maxHeight: "calc(100vh - 32px)", overflowY: "auto", padding: 20, display: "flex", flexDirection: "column", gap: 14, position: "relative" }}>
         {running && !job.pause ? <TopBar /> : null}
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={running ? "Back to the list. It keeps running" : "Back to the list"} onClick={() => setOpen(false)}><ArrowLeft size={14} /> Back</button>
           <Ring pct={pct} done={ended && job.status === "done"} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink }}>{head}</div>
@@ -1122,18 +1123,29 @@ function SourceLogo({ s, size = 18 }) {
 }
 
 // One data source: its logo, name and whether it is on. A source that is off says why on hover, so it never just goes missing.
-function SourceChip({ s, picked = null, onToggle = null }) {
+function SourceChip({ s, picked = null, onToggle = null, used = false }) {
   const [word, tone] = SOURCE_STATE[s.status] || [s.status, "slate"];
   const on = s.status === "connected";
+  if (used) {
+    return (
+      <span title={`${s.name} was already searched on these companies, so it can't be picked again here.`}
+        style={{ ...text, display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, padding: "3px 9px 3px 6px", borderRadius: 999, border: `1px solid ${C.borderLight}`, background: C.paperSoft, color: C.slate, opacity: 0.6, cursor: "not-allowed" }}>
+        <SourceLogo s={s} />
+        <span style={{ fontWeight: 600 }}>{s.name}</span>
+        <span>· searched</span>
+      </span>
+    );
+  }
   if (onToggle && on) {
     const yes = picked ? picked.has(s.id) : true;
     return (
-      <button type="button" role="checkbox" aria-checked={yes} onClick={() => onToggle(s.id)} title={yes ? `${s.name} will be used. Click to leave it out.` : `${s.name} is left out. Click to use it.`}
-        style={{ ...text, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, padding: "3px 9px 3px 6px", borderRadius: 999,
+      <button type="button" role="checkbox" aria-checked={yes} onClick={() => onToggle(s.id)} title={used ? `${s.name} was already used on these companies. Click to run it again.` : yes ? `${s.name} will be used. Click to leave it out.` : `${s.name} is left out. Click to use it.`}
+        style={{ ...text, opacity: used && !yes ? 0.55 : 1, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, padding: "3px 9px 3px 6px", borderRadius: 999,
           border: `1px solid ${yes ? C.cobalt : C.border}`, background: yes ? "var(--ui-accent-soft, #EEF2FE)" : "transparent", color: yes ? C.ink : C.slate }}>
         <span aria-hidden="true" style={{ width: 14, height: 14, borderRadius: 4, border: `1.5px solid ${yes ? C.cobalt : C.slateLight}`, background: yes ? C.cobalt : "transparent", color: "#fff", fontSize: 10, lineHeight: "11px", textAlign: "center" }}>{yes ? "✓" : ""}</span>
         <SourceLogo s={s} />
         <span style={{ fontWeight: 600 }}>{s.name}</span>
+        {used ? <span style={{ color: C.slate }}>· used</span> : null}
       </button>
     );
   }
@@ -1162,26 +1174,28 @@ function ForceChip({ c, on, onToggle }) {
 }
 
 // The sources behind one step. `limit`: how many to name before "+N more".
-export function SourceRow({ items, limit = 6, picked = null, onToggle = null }) {
+export function SourceRow({ items, limit = 6, picked = null, onToggle = null, used = null }) {
   if (!items || !items.length) return null;
-  const shown = items.slice(0, limit);
+  const isUsed = (s) => Boolean(used && used.has(s.id));
+  const ordered = used ? [...items.filter(isUsed), ...items.filter((s) => !isUsed(s))] : items;
+  const shown = ordered.slice(0, limit);
   return (
     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
-      {shown.map((s) => <SourceChip key={s.id} s={s} picked={picked} onToggle={onToggle} />)}
+      {shown.map((s) => <SourceChip key={s.id} s={s} picked={picked} onToggle={onToggle} used={isUsed(s)} />)}
       {items.length > limit ? <span style={{ ...text, fontSize: 12, color: C.slate, alignSelf: "center" }}>+{items.length - limit} more</span> : null}
     </div>
   );
 }
 
 // One step of the check: its name, what it costs, and the data sources behind it as ticks.
-function StepRow({ label, note, items, limit = 6, picked = null, onToggle = null }) {
+function StepRow({ label, note, items, limit = 6, picked = null, onToggle = null, used = null }) {
   return (
     <div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
         <span style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink }}>{label}</span>
         {note ? <span style={{ ...text, fontSize: 12, color: C.slate }}>{note}</span> : null}
       </div>
-      <SourceRow items={items} limit={limit} picked={picked} onToggle={onToggle} />
+      <SourceRow items={items} limit={limit} picked={picked} onToggle={onToggle} used={used} />
     </div>
   );
 }
@@ -1194,7 +1208,7 @@ function UsedBefore({ used, more }) {
   return (
     <div role="status" style={{ ...text, fontSize: 13, color: C.textInk, background: C.paperSoft, borderRadius: 6, padding: "8px 12px", lineHeight: 1.5 }}>
       {used.length ? <>Already used on these companies: <strong>{used.map((s) => s.name).join(", ")}</strong>. They are left unticked; tick one to run it again.</> : "Pick the sources to run on these companies."}
-      {more ? null : <> Every source you can use was already used. Connect another with &quot;Add data source&quot;.</>}
+      {more ? null : <> Every source you can use was already used. Connect another with Connect another with &quot;Add data source&quot;quot;Add newConnect another with &quot;Add data source&quot;quot;.</>}
     </div>
   );
 }
@@ -1253,6 +1267,13 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
   const everySource = src ? [...new Map(Object.values(src).flat().map((s) => [s.id, s])).values()] : [];
   const canUse = everySource.filter((s) => s.status === "connected");
   const canAdd = everySource.filter((s) => s.status !== "connected");
+  const usedSet = alreadyUsed && alreadyUsed.length ? new Set(alreadyUsed) : null;
+  const stepIds = src ? (regOnly ? [src.records, src.register] : [src.records, src.register, src.web, src.phone, src.screening, src.email, mode === "contacts" ? src.research : null]) : [];
+  const inRun = [...new Map(stepIds.flatMap((x) => x || []).map((x) => [x.id, x])).values()];
+  const rank = (x) => (usedSet && usedSet.has(x.id) ? 0 : x.status === "connected" ? 1 : 2);
+  const sourceList = inRun.map((x, i) => [x, i]).sort((l, r) => rank(l[0]) - rank(r[0]) || l[1] - r[1]).map((l) => l[0]);
+  const usedList = sourceList.filter((x) => usedSet && usedSet.has(x.id));
+  const freshList = sourceList.filter((x) => !(usedSet && usedSet.has(x.id)));
   const firstForced = () => new Set(forceChoices(src, new Set(rerun || []), { research: true }).map((c) => c.step));
   useEffect(() => {
     if (src && !picked && rerun) {
@@ -1313,7 +1334,8 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(15,18,28,0.45)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div role="dialog" aria-label={contacts ? "Enrich contact" : "Check & improve"} onClick={(e) => e.stopPropagation()} className="ui-card"
         style={{ width: "min(100%, 520px)", padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "center" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Go back without starting" onClick={onClose}><ArrowLeft size={14} /> Back</button>
           <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, marginRight: "auto" }}>
             {rerun ? "Run again on" : alreadyUsed ? "Try other sources on" : regOnly ? "Register check for" : contacts ? "Enrich contact for" : "Check & improve"} {count.toLocaleString()} {count === 1 ? "company" : "companies"}
           </div>
@@ -1321,19 +1343,16 @@ export function CheckDialog({ ids, pendingOnly = false, onStart, onClose, mode =
         </div>
         {contacts ? costBox : null}
         {rerun && src ? <div role="status" style={{ ...text, fontSize: 13, color: C.textInk, background: C.paperSoft, borderRadius: 6, padding: "8px 12px", lineHeight: 1.5 }}>Only the source you chose is ticked, and it is asked even where we already have the details.</div> : null}
-        {alreadyUsed && src && !rerun ? <UsedBefore used={everySource.filter((s) => alreadyUsed.includes(s.id))} more={canUse.some((s) => !alreadyUsed.includes(s.id))} /> : null}
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", marginRight: "auto" }}>Data sources</div>
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Opens Data sources, where another source can be connected. It then joins this list" onClick={() => { onClose(); addSource(); }}>+ Add data source</button>
-        </div>
-        <div style={{ display: "grid", gap: 10 }}>
-          <StepRow label="Our records" note="free" items={src && src.records} limit={4} picked={picked} onToggle={toggleSource} />
-          <StepRow label="Register" note="free" items={src && src.register} picked={picked} onToggle={toggleSource} />
-          {regOnly ? null : <StepRow label="Web search" note={est ? `${est.rates.google_deep_search} credits` : ""} items={src && src.web} picked={picked} onToggle={toggleSource} />}
-          {regOnly ? null : <StepRow label="Phone" note={est ? `${est.rates.lead_phone_check} credit per 5 numbers` : ""} items={src && [...(src.phone || []), ...(src.screening || [])]} picked={picked} onToggle={toggleSource} />}
-          {regOnly ? null : <StepRow label="Email" note={est ? `${est.rates.check_email} credits per find · a director is looked up when there's no contact` : ""} items={src && src.email} limit={20} picked={picked} onToggle={toggleSource} />}
-          {contacts ? <StepRow label="Web research" note={est ? `${est.rates.lead_lookup} credits per find` : ""} items={src && src.research} picked={picked} onToggle={toggleSource} /> : null}
-          {contacts ? <StepRow label="Social pages" note={searchOff(src) ? "free: web search is off in your company's rules, so only their own websites are read" : est ? `${est.rates.lead_social} credits per page` : ""} items={null} /> : null}
+        {[usedList.length ? ["Already searched", usedList] : null, [usedList.length ? "Not searched yet" : "Data sources", freshList]].filter((g) => g && g[1].length).map(([title, list]) => (
+          <div key={title} style={{ display: "grid", gap: 6 }}>
+            <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em" }}>{title}</div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {list.map((s) => <SourceChip key={s.id} s={s} picked={picked} onToggle={toggleSource} used={Boolean(usedSet && usedSet.has(s.id)) && !rerun} />)}
+            </div>
+          </div>
+        ))}
+        <div>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Opens Data sources, where another source can be connected. It then joins this list" onClick={() => { onClose(); addSource(); }}>+ Add new</button>
         </div>
         {choices.length ? (
           <div>
