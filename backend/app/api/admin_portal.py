@@ -3175,7 +3175,65 @@ class StaffBody(BaseModel):
     email: str
     name: str = ""
     role: str = "staff_support"
+    password: str = ""
+
+
+INVITE_TTL_S = 7 * 24 * 3600
+
+
+def _fingerprint(s) -> str:
+    import hashlib
+
+    return hashlib.sha256((s.hashed_password or "").encode()).hexdigest()[:16]
+
+
+async def _send_invite(s, inviter: str) -> Dict[str, Any]:
+    from app.core.mailer import configured, render, send_account_email
+    from app.core.security import _encode
+
+    if not configured():
+        return {"emailSent": False, "emailError": "The system mailbox is not set up yet (Platform > Mailbox)."}
+    import html
+
+    link = f"{(settings.PUBLIC_BASE_URL or '').rstrip('/')}/admin/set-password?t={_encode({'typ': 'staff_invite', 'sub': s.id, 'fp': _fingerprint(s)}, INVITE_TTL_S)}"
+    role = "an admin" if s.role == "staff_admin" else "support staff (view only)"
+    subject = "You have been added to the Outreach by Aivhub owner portal"
+    msg = render(subject, [
+        f"Hi {html.escape(s.name)}," if s.name else "Hi,",
+        f"{html.escape(inviter or 'A colleague')} added you as {role} in the Outreach by Aivhub owner portal.",
+        f"Choose your password with the button below, then sign in with <strong>{html.escape(s.email)}</strong>. "
+        "The first time you sign in you will set up a code from an authenticator app.",
+    ], {"label": "Choose your password", "url": link},
+        note="The link works for 7 days and only once. If you were not expecting this, ignore this email.",
+        reason="You are getting this because a staff admin added you to the Outreach owner portal.")
+    out = await send_account_email(s.email, subject, msg["html"], msg["text"])
+    return {"emailSent": bool(out.get("ok")), "emailError": "" if out.get("ok") else out.get("error", "")}
+
+
+class InviteAccept(BaseModel):
+    token: str
     password: str
+
+
+@router.post("/invite/accept")
+async def accept_invite(body: InviteAccept, request: Request):
+    from app.models.models import StaffUser
+
+    key = f"invite|{request.client.host if request.client else '?'}"
+    if _limited(key):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
+    claims = decode_token(body.token, "staff_invite")
+    problem = password_problem(body.password)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    async with AsyncSessionLocal() as db:
+        s = (await db.execute(select(StaffUser).where(StaffUser.id == claims["sub"]))).scalars().first() if claims else None
+        if not s or not s.is_active or claims.get("fp") != _fingerprint(s):
+            _FAILS[key].append(time.time())
+            raise HTTPException(status_code=400, detail="This link has expired or was already used. Ask a staff admin to send a new one.")
+        s.hashed_password = hash_password(body.password)
+        await db.commit()
+        return {"ok": True, "email": s.email}
 
 
 @router.get("/staff")
@@ -3193,21 +3251,52 @@ async def list_staff(request: Request):
 async def add_staff(body: StaffBody, request: Request):
     from app.models.models import StaffUser
 
-    _admin_only(request)
+    me_ = _admin_only(request)
     email = body.email.strip().lower()
     if "@" not in email or body.role not in ("staff_admin", "staff_support"):
         raise HTTPException(status_code=400, detail="Enter an email and a role.")
-    problem = password_problem(body.password)
-    if problem:
-        raise HTTPException(status_code=400, detail=problem)
+    if body.password:
+        problem = password_problem(body.password)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
     async with AsyncSessionLocal() as db:
         if (await db.execute(select(StaffUser).where(func.lower(StaffUser.email) == email))).scalars().first():
             raise HTTPException(status_code=400, detail="That email is already staff.")
         s = StaffUser(id=f"stf_{uuid.uuid4().hex[:10]}", email=email, name=body.name.strip()[:80], role=body.role,
-                      hashed_password=hash_password(body.password))
+                      hashed_password=hash_password(body.password or uuid.uuid4().hex))
         db.add(s)
         await db.commit()
-    return {"id": s.id, "email": s.email, "role": s.role}
+        sent = await _send_invite(s, me_.get("name") or me_.get("email") or "")
+    return {"id": s.id, "email": s.email, "role": s.role, **sent}
+
+
+@router.delete("/staff/{staff_id}")
+async def remove_staff(staff_id: str, request: Request):
+    from app.models.models import StaffUser
+
+    me_ = _admin_only(request)
+    if staff_id == me_["staff_id"]:
+        raise HTTPException(status_code=400, detail="You cannot remove your own account.")
+    async with AsyncSessionLocal() as db:
+        s = (await db.execute(select(StaffUser).where(StaffUser.id == staff_id))).scalars().first()
+        if not s:
+            raise HTTPException(status_code=404, detail="Staff user not found.")
+        await db.delete(s)
+        await db.commit()
+    logger.info("Staff %s removed %s", me_["email"], s.email)
+    return {"ok": True}
+
+
+@router.post("/staff/{staff_id}/invite")
+async def resend_invite(staff_id: str, request: Request):
+    from app.models.models import StaffUser
+
+    me_ = _admin_only(request)
+    async with AsyncSessionLocal() as db:
+        s = (await db.execute(select(StaffUser).where(StaffUser.id == staff_id))).scalars().first()
+        if not s:
+            raise HTTPException(status_code=404, detail="Staff user not found.")
+        return await _send_invite(s, me_.get("name") or me_.get("email") or "")
 
 
 class StaffPatch(BaseModel):

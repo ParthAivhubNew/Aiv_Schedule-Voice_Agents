@@ -92,6 +92,34 @@ async def test_switched_off_staff_and_reset_two_factor_lose_access(staff, db):
     assert (await staff.patch(f"/api/admin-api/staff/{me_id}", json={"active": False})).status_code == 400
 
 
+async def test_invited_staff_choose_their_own_password_once_and_admins_can_remove_staff(staff, anon, monkeypatch):
+    from app.core import mailer
+
+    sent = []
+
+    async def fake_send(to, subject, html_body, text_body, reply_to=None):
+        sent.append((to, text_body))
+        return {"ok": True}
+
+    monkeypatch.setattr(mailer, "configured", lambda: True)
+    monkeypatch.setattr(mailer, "send_account_email", fake_send)
+    r = await staff.post("/api/admin-api/staff", json={"email": "Invitee@Outreach.test", "name": "Ina", "role": "staff_admin"})
+    assert r.status_code == 200 and r.json()["emailSent"] is True
+    to, body = sent[0]
+    assert to == "invitee@outreach.test" and "/admin/set-password?t=" in body
+    token = body.split("t=")[1].split()[0]
+    assert (await anon.post("/api/admin-api/invite/accept", json={"token": token, "password": "short"})).status_code == 400
+    ok = await anon.post("/api/admin-api/invite/accept", json={"token": token, "password": "Chosen-pass-2026"})
+    assert ok.status_code == 200 and ok.json()["email"] == "invitee@outreach.test"
+    assert (await anon.post("/api/admin-api/invite/accept", json={"token": token, "password": "Other-pass-2026"})).status_code == 400
+    login = await anon.post("/api/admin-api/login", json={"email": "invitee@outreach.test", "password": "Chosen-pass-2026"})
+    assert login.status_code == 200 and login.json()["setup"] is True
+    rows = {s["email"]: s for s in (await staff.get("/api/admin-api/staff")).json()}
+    assert (await staff.delete(f"/api/admin-api/staff/{rows['ops@outreach.test']['id']}")).status_code == 400
+    assert (await staff.delete(f"/api/admin-api/staff/{r.json()['id']}")).status_code == 200
+    assert "invitee@outreach.test" not in {s["email"] for s in (await staff.get("/api/admin-api/staff")).json()}
+
+
 async def test_support_staff_can_look_but_not_change(db):
     await make_user(db, "acme_admin", "Admin", org_id="org_acme")
     token = await make_staff(db, "support@outreach.test", "staff_support")

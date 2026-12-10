@@ -18,6 +18,7 @@ import { Partners } from "./Partners";
 import { Providers } from "./Providers";
 import { Revenue } from "./Revenue";
 import { Queue } from "./Queue";
+import { SetPassword } from "./SetPassword";
 import { SignIn } from "./SignIn";
 import { Staff } from "./Staff";
 import { PageTitle } from "./ui";
@@ -76,6 +77,7 @@ export function AdminApp() {
     window.scrollTo(0, 0);
   };
 
+  if (window.location.pathname === "/admin/set-password") return <SetPassword />;
   if (!staff) return <SignIn onSignedIn={setStaff} />;
   const canEdit = staff.role === "staff_admin";
   const { page, id } = route;

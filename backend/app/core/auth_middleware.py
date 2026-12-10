@@ -277,7 +277,7 @@ class AuthMiddleware:
         from app.core.tenancy import system_scope
 
         rel = api_path(path)
-        if method == "OPTIONS" or re.match(r"^/admin-api/(login|2fa/confirm)$", rel):
+        if method == "OPTIONS" or re.match(r"^/admin-api/(login|2fa/confirm|invite/accept)$", rel):
             with system_scope():
                 return await self.app(scope, receive, send)
         headers = dict(scope.get("headers") or [])

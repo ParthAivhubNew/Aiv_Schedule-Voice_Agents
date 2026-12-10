@@ -55,7 +55,11 @@ export function Staff({ me, canEdit }) {
         <form style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 16 }}
           onSubmit={(e) => {
             e.preventDefault();
-            run(async () => { await adminApi.addStaff(form); setForm(EMPTY); }, "Staff added. Give them the password; they set up two-factor at first sign-in.");
+            run(async () => {
+              const r = await adminApi.addStaff(form);
+              setForm(EMPTY);
+              if (!r.emailSent) throw new Error(`Staff added, but the invite email was not sent: ${r.emailError || "unknown error"} Use "Send link" on their row to try again.`);
+            }, `Invite sent to ${form.email}. They choose their password from the email, then set up two-factor at first sign-in.`);
           }}>
           <input aria-label="Staff email" type="email" required placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} style={{ ...input, width: 220 }} />
           <input aria-label="Staff name" placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={{ ...input, width: 160 }} />
@@ -63,8 +67,7 @@ export function Staff({ me, canEdit }) {
             <option value="staff_support">Support (view only)</option>
             <option value="staff_admin">Admin</option>
           </select>
-          <input aria-label="Starting password" type="password" required autoComplete="new-password" placeholder="Starting password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} style={{ ...input, width: 180 }} />
-          <button type="submit" style={btn(true)}><Plus size={13} /> Add staff</button>
+          <button type="submit" style={btn(true)}><Plus size={13} /> Add and email invite</button>
         </form>
       )}
 
@@ -89,12 +92,19 @@ export function Staff({ me, canEdit }) {
               <td style={{ ...cell, textAlign: "right", whiteSpace: "nowrap" }}>
                 {canEdit && !self && (
                   <>
+                    <button type="button" style={btn(false)} onClick={() => run(async () => {
+                      const r = await adminApi.resendInvite(s.id);
+                      if (!r.emailSent) throw new Error(r.emailError || "The email was not sent.");
+                    }, `Link sent to ${s.email}.`)}>Send link</button>{" "}
                     <button type="button" style={btn(false)} onClick={() => {
                       if (window.confirm(`Reset two-factor for ${s.email}? They set it up again at their next sign-in.`)) run(() => adminApi.patchStaff(s.id, { reset2fa: true }), "Two-factor reset.");
                     }}>Reset two-factor</button>{" "}
                     <button type="button" style={btn(false)} onClick={() => run(() => adminApi.patchStaff(s.id, { active: !s.active }), s.active ? "Switched off." : "Switched on.")}>
                       {s.active ? "Switch off" : "Switch on"}
-                    </button>
+                    </button>{" "}
+                    <button type="button" style={btn(false)} onClick={() => {
+                      if (window.confirm(`Remove ${s.email} for good? They can no longer sign in to the owner portal.`)) run(() => adminApi.removeStaff(s.id), "Removed.");
+                    }}>Remove</button>
                   </>
                 )}
               </td>

@@ -78,6 +78,9 @@ const q = encodeURIComponent;
 export const adminApi = {
   login: (email, password, code) => request("/login", { method: "POST", body: { email, password, code: code || null } }),
   confirm2fa: (ticket, code) => request("/2fa/confirm", { method: "POST", body: { ticket, code } }),
+  acceptInvite: (token, password) => request("/invite/accept", { method: "POST", body: { token, password } }),
+  removeStaff: (id) => request(`/staff/${q(id)}`, { method: "DELETE" }),
+  resendInvite: (id) => request(`/staff/${q(id)}/invite`, { method: "POST" }),
   me: () => request("/me"),
   dashboard: (includeAivhub = true) => request(`/dashboard?include_aivhub=${includeAivhub}`),
   platform: () => request("/platform"),
