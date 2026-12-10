@@ -456,6 +456,11 @@ async def _business_record_employees(conn: AsyncConnection) -> None:
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_business_records_employees ON business_records (employees)"))
 
 
+async def _business_record_trading_postcode(conn: AsyncConnection) -> None:
+    """The trading postcode was added to an already-recorded step, so databases that had run it never got the column: its own step adds it."""
+    await conn.execute(text("ALTER TABLE business_records ADD COLUMN IF NOT EXISTS trading_postcode VARCHAR"))
+
+
 async def _postcode_lookup_county(conn: AsyncConnection) -> None:
     """The ONS county code on each postcode, so a county is searched by the postcodes the ONS puts in it (villages included)."""
     if conn.dialect.name != "postgresql":
@@ -1818,6 +1823,7 @@ STEPS += [
     ("2026_12_09_postcode_authority_index", _postcode_lookup_authority_index),
     ("2026_12_10_postcode_county", _postcode_lookup_county),
     ("2026_12_10_business_employees", _business_record_employees),
+    ("2026_12_10_business_trading_postcode", _business_record_trading_postcode),
     ("2026_12_30_fractional_credits", _fractional_credits),
     ("2027_01_03_one_credits_ledger", _one_credits_ledger),
     ("2026_12_31_fsb_freeholder_rules", _fsb_freeholder_rules),
