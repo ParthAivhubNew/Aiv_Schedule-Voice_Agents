@@ -1,3 +1,5 @@
+import os
+
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import declarative_base
 from app.config import settings
@@ -19,11 +21,16 @@ if db_url.startswith("postgres://"):
 elif db_url.startswith("postgresql://") and "asyncpg" not in db_url:
     db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
+# Per process; raise only after measuring: each search may use 64MB work_mem in Postgres.
 engine = create_async_engine(
     db_url,
     echo=False,
     future=True,
     pool_pre_ping=True if not db_url.startswith("sqlite") else False,
+    pool_size=int(os.getenv("DB_POOL_SIZE", "5")),
+    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "10")),
+    pool_timeout=float(os.getenv("DB_POOL_TIMEOUT", "30")),
+    pool_recycle=1800,
 )
 
 AsyncSessionLocal = async_sessionmaker(

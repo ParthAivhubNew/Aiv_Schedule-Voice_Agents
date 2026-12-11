@@ -82,6 +82,9 @@ BALANCE_FRESH = timedelta(days=3)
 COMING_SOON: List[Dict[str, Any]] = [
     {"id": "experian", "name": "Experian", "group": "data", "logo": "experian", "pricing": "experian",
      "desc": "Company credit and business data.", "provides": ["credit", "company", "sole", "people", "address"]},
+    {"id": "dun_bradstreet", "name": "Dun & Bradstreet", "group": "data", "logo": "dun_bradstreet", "pricing": "dun_bradstreet",
+     "desc": "Master data: company size, employees, turnover and D-U-N-S number, matched on company number.",
+     "provides": ["company", "credit", "people"]},
     {"id": "market_location", "name": "Market Location", "group": "data", "logo": "market_location", "pricing": "market_location",
      "desc": "UK business data.", "provides": ["company", "sole", "people", "address", "phone", "email", "website"]},
     {"id": "salesforce_sync", "name": "Salesforce (live sync)", "group": "yours", "logo": "salesforce", "pricing": "salesforce",
@@ -100,9 +103,6 @@ COMING_SOON: List[Dict[str, Any]] = [
 
 # Outside data we plan to plug in. Nothing calls them and nothing is charged until a key or file is added by an admin; each says "Not connected" until then.
 NOT_CONNECTED: List[Dict[str, Any]] = [
-    {"id": "dun_bradstreet", "name": "Dun & Bradstreet", "group": "data", "logo": "dun_bradstreet",
-     "desc": "Company size, employees, turnover and D-U-N-S number, matched on company number. Until it is connected, searches that need an estimate say so.",
-     "provides": ["company", "credit"]},
 ]
 
 # The provider keys a company can see. word: what connections.platform_provided() calls it; provider: its app/providers id, when it has

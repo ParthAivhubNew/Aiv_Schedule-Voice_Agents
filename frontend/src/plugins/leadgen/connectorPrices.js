@@ -39,6 +39,12 @@ export const CONNECTOR_PRICING = {
     free: false, asOf: "Nov 2026",
     pricing: [row("Quote only", "Contact sales", "Priced per contract")],
   },
+  dun_bradstreet: {
+    apiUrl: "https://directplus.documentation.dnb.com/",
+    pricingUrl: "https://www.dnb.com/en-us/solutions/master-data.html",
+    free: false, asOf: "Dec 2026",
+    pricing: [row("Quote only", "Contact sales", "Priced per contract")],
+  },
   market_location: {
     apiUrl: "https://www.marketlocation.com/contact-us/",
     pricingUrl: "https://www.marketlocation.com/business-data/",

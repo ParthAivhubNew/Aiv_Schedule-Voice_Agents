@@ -74,25 +74,31 @@ export function Clients({ canEdit, openId, open }) {
       <Note error>{err}</Note>
       <Note>{gone}</Note>
       <Table head={["Organisation", "Partner", "Status", "Users", "Numbers", ...WALLETS, "Stop at zero", "Verification", "Subscription", "Joined"]} minWidth={1100}>
-        {shown.map((o) => (
+        {shown.map((o) => {
+          const hasCredit = WALLETS.some((w) => (o.wallets?.[w] || 0) > 0);
+          const allEmpty = !hasCredit;
+          const warn = o.emptyWallets?.length || o.lowWallets?.length;
+          const tone = allEmpty ? C.red : warn ? C.amber : undefined;
+          return (
           <tr key={o.id} onClick={() => open(o.id)} style={{ cursor: "pointer" }}>
-            <td style={{ ...cell, ...((o.emptyWallets?.length || o.lowWallets?.length) ? { borderLeft: `4px solid ${o.emptyWallets?.length ? C.red : C.amber}` } : {}) }}>
-              <b style={{ color: o.emptyWallets?.length ? C.red : o.lowWallets?.length ? C.amber : undefined }}>{o.name}</b>
+            <td style={{ ...cell, ...(tone ? { borderLeft: `4px solid ${tone}` } : {}) }}>
+              <b style={{ color: tone }}>{o.name}</b>
               <div style={{ ...mono, color: C.slateLight }}>{o.id}</div>
-              {o.emptyWallets?.length > 0 && <div style={{ fontSize: 11, fontWeight: 700, color: C.red }}>Out of credits: {o.emptyWallets.join(", ")}</div>}
+              {o.emptyWallets?.length > 0 && <div style={{ fontSize: 11, fontWeight: 700, color: allEmpty ? C.red : C.amber }}>Out of credits: {o.emptyWallets.join(", ")}</div>}
               {o.lowWallets?.length > 0 && <div style={{ fontSize: 11, fontWeight: 700, color: C.amber }}>Low credits: {o.lowWallets.join(", ")}</div>}
             </td>
             <td style={cell}>{o.partners?.length ? o.partners.map((p) => <div key={p.id}>{p.name}<div style={{ fontSize: 11, color: C.slate }}>{p.createdAccount ? "Created through them" : "Existing account"}{p.status === "revoked" ? " · disconnected" : ""}</div></div>) : "—"}</td>
             <td style={cell}><Pill tone={statusTone(o.status)}>{o.status}</Pill></td>
             <td style={cell}>{o.users}</td>
             <td style={cell}>{o.numbers}</td>
-            {WALLETS.map((w) => <td key={w} style={{ ...cell, ...mono, color: (o.wallets?.[w] || 0) <= 0 ? C.red : C.textInk }}>{fmt(o.wallets?.[w])}</td>)}
+            {WALLETS.map((w) => <td key={w} style={{ ...cell, ...mono, color: (o.wallets?.[w] || 0) > 0 ? C.textInk : allEmpty ? C.red : C.slate }}>{fmt(o.wallets?.[w])}</td>)}
             <td style={cell}>{o.enforce ? "Yes" : "No"}</td>
             <td style={cell}>{o.verification || "—"}</td>
             <td style={cell}>{o.subscription}</td>
             <td style={cell}>{when(o.createdAt)}</td>
           </tr>
-        ))}
+          );
+        })}
       </Table>
     </>
   );

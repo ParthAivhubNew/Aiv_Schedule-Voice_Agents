@@ -31,7 +31,9 @@ EXPERIAN_HOSTS = {"sandbox": "https://sandbox-uk-api.experian.com", "live": "htt
 DATA_PROVIDERS = {
     "experian": {"name": "Experian", "required": ["environment", "username", "password", "client_id", "client_secret"], "secret": ["password", "client_secret"]},
     "market_location": {"name": "Market Location", "required": ["base_url", "api_key"], "secret": ["api_key"]},
+    "dun_bradstreet": {"name": "Dun & Bradstreet", "required": ["api_key", "api_secret"], "secret": ["api_key", "api_secret"]},
 }
+DNB_TOKEN_URL = "https://plus.dnb.com/v2/token"
 
 
 def _admin_only(request: Request) -> None:
@@ -203,7 +205,7 @@ async def remove_byo(ai_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.post("/data/{provider}", dependencies=[Depends(_admin_only)])
 async def save_data_provider(provider: str, req: DataProviderRequest, db: AsyncSession = Depends(get_db)):
-    """Experian is checked by asking for a token. Market Location gives no public way to check, so it is saved untested."""
+    """Experian and Dun & Bradstreet are checked by asking for a token. Market Location gives no public way to check, so it is saved untested."""
     meta = DATA_PROVIDERS.get((provider or "").lower())
     if not meta:
         raise HTTPException(status_code=404, detail="Unknown data provider.")
@@ -230,12 +232,22 @@ async def save_data_provider(provider: str, req: DataProviderRequest, db: AsyncS
         if not token:
             raise HTTPException(status_code=400, detail="Experian did not accept these details. Check the username, password, client ID and client secret.")
         verified = True
+    elif meta["name"] == "Dun & Bradstreet":
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                res = await client.post(DNB_TOKEN_URL, json={"grant_type": "client_credentials"}, auth=(fields["api_key"], fields["api_secret"]))
+            token = "access_token" in res.json() if res.status_code == 200 else False
+        except Exception:
+            raise HTTPException(status_code=400, detail="Could not reach Dun & Bradstreet, or it did not accept these details. Check them and try again.")
+        if not token:
+            raise HTTPException(status_code=400, detail="Dun & Bradstreet did not accept these details. Check the API key and API secret.")
+        verified = True
     elif not fields["base_url"].lower().startswith("https://"):
         raise HTTPException(status_code=400, detail="The API address must start with https://")
     secret = next((fields[k] for k in meta["secret"][::-1] if fields.get(k)), "")
     await _save(db, meta["name"], {**fields, "saved": True, "verified": verified, "provider": meta["name"]}, secret)
     return {"success": True, "verified": verified,
-            "details": "Checked with Experian and saved." if verified else "Saved. Market Location gives no way to check this, so it is not tested."}
+            "details": f"Checked with {meta['name']} and saved." if verified else "Saved. Market Location gives no way to check this, so it is not tested."}
 
 
 @router.delete("/data/{provider}", dependencies=[Depends(_admin_only)])

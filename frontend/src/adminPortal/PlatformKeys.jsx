@@ -536,6 +536,7 @@ function DataSources({ canEdit }) {
     }
     return {
       name: d.name.trim(), kind: d.kind, baseUrl: d.baseUrl.trim(), authType: d.authType, apiKey: d.apiKey.trim(),
+      lookupApiKey: (d.lookupApiKey || "").trim(), clearLookupKey: !!d.clearLookupKey,
       config, providesFields: d.providesFields.split(",").map((f) => f.trim()).filter(Boolean),
       maxConcurrentRequests: Number(d.maxConcurrentRequests) || 1, minDelayMs: Number(d.minDelayMs) || 0, status: d.status,
     };
@@ -619,6 +620,33 @@ function DataSources({ canEdit }) {
       {field("API key", "Paste it here, not in the config JSON -- this field is the one place it's actually used for auth.",
         <input aria-label="API key" type="password" autoComplete="off" placeholder={id ? "New key (empty = keep saved one)" : "API key"}
           value={draft.apiKey} onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })} style={{ ...input, ...mono }} />)}
+      {id && sources.find((s) => s.id === id)?.config?.officers_endpoint && (
+        <div style={{ display: "grid", gap: 8, border: `1px solid ${C.border}`, borderRadius: 8, padding: 10 }}>
+          {field("Second key, for users' register look-ups (optional)",
+            "The key above is used only by the background directors-and-owners job. When this one is saved, users' look-ups on the register use it instead, so the two never share Companies House's 600-calls-per-5-minutes limit. Leave blank to keep what is saved.",
+            <input aria-label="Look-up API key" type="password" autoComplete="off"
+              placeholder={sources.find((s) => s.id === id)?.hasLookupKey ? "A look-up key is saved (empty = keep it)" : "Second Companies House key"}
+              value={draft.lookupApiKey || ""} onChange={(e) => setDraft({ ...draft, lookupApiKey: e.target.value, clearLookupKey: false })} style={{ ...input, ...mono }} />)}
+          {sources.find((s) => s.id === id)?.hasLookupKey && (
+            <label style={{ fontSize: 11.5, color: C.slate, display: "flex", gap: 6, alignItems: "center" }}>
+              <input type="checkbox" checked={!!draft.clearLookupKey} onChange={(e) => setDraft({ ...draft, clearLookupKey: e.target.checked, lookupApiKey: "" })} />
+              Remove the saved look-up key (look-ups go back to the main key)
+            </label>
+          )}
+          <details style={{ fontSize: 11.5, color: C.slate }}>
+            <summary style={{ cursor: "pointer", fontWeight: 600 }}>How to get a Companies House key</summary>
+            <ol style={{ margin: "6px 0 0", paddingLeft: 18, display: "grid", gap: 3 }}>
+              <li>Open <a href="https://developer.company-information.service.gov.uk/" target="_blank" rel="noreferrer">developer.company-information.service.gov.uk</a> and sign in or create an account (one account per person).</li>
+              <li>Go to <a href="https://developer.company-information.service.gov.uk/manage-applications" target="_blank" rel="noreferrer">Your applications</a> and choose Create an application.</li>
+              <li>Give it a name and a short description, then save.</li>
+              <li>Open the application and choose Create new key.</li>
+              <li>Set the key type to REST (not Stream) and choose Create.</li>
+              <li>Copy the key and paste it into one of the fields above.</li>
+            </ol>
+            <div style={{ marginTop: 6 }}>Each key allows 600 calls per 5 minutes. Use one key for each separate job. Do not split one job across several accounts to get round the limit: Companies House may ban keys that do. To raise the limit, ask them at the address on their rate-limiting guide.</div>
+          </details>
+        </div>
+      )}
       {field("Fields this source can fill", "Comma-separated, just for your own reference when more than one source could answer the same question -- e.g. name, address, industry.",
         <input aria-label="Provides fields" placeholder="name, address, industry" value={draft.providesFields}
           onChange={(e) => setDraft({ ...draft, providesFields: e.target.value })} style={input} />)}
@@ -654,7 +682,7 @@ function DataSources({ canEdit }) {
         Public company data the platform can look up or scrape -- shared across every organisation (see BusinessRecord).
         Paste an API key here to turn a source on; adding a new site is a form, not a deploy.
       </div>
-      <Note error={msg.error}>{msg.text}</Note>
+      {(msg.error || !sources.some((s) => s.runState === "running")) && <Note error={msg.error}>{msg.text}</Note>}
       {sources.map((s) => {
         const isOpen = open === s.id;
         const test = testResult[s.id];
@@ -784,6 +812,8 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
   const calls = Number(limit || 0) * (owners ? 2 : 1);
   const days = calls / (600 * 12 * 24 * (share / 100));
   const job = latest && latest.job === "people" ? latest : null;
+  const hoursRunning = job && job.startedAt ? (Date.now() - new Date(job.startedAt).getTime()) / 3600000 : 0;
+  const perHour = job && hoursRunning > 0.05 ? Math.round(job.recordsFound / hoursRunning) : 0;
   const label = { fontSize: 11.5, color: C.slate, display: "grid", gap: 3 };
   return (
     <div style={{ display: "grid", gap: 8, borderTop: `1px solid ${C.border}`, paddingTop: 8, marginTop: 4 }}>
@@ -798,10 +828,18 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
         </div>
       )}
       {job && busy && (
-        <div style={{ fontSize: 12 }}>
-          This run: <b>{job.recordsFound.toLocaleString()}</b> of {job.total.toLocaleString()} read · {job.recordsNew.toLocaleString()} had people · {(job.recordsUpdated || 0).toLocaleString()} had none
-          {job.failed ? ` · ${job.failed} failed` : ""}{job.waiting ? ` · waiting for ${job.waiting}` : ""}{job.currentQuery ? ` · latest: ${job.currentQuery}` : ""}
-          {job.note && <div style={{ color: "#64748b", marginTop: 2 }}>Registry: {job.note}</div>}
+        <div style={{ fontSize: 12, display: "grid", gap: 3, background: "#f1f5f9", borderRadius: 8, padding: "8px 10px" }}>
+          <div>
+            <Pill tone={source.runState === "running" ? "green" : "amber"}>{source.runState === "running" ? "Running now" : "Paused"}</Pill>
+            {" "}{job.recordsFound === 0 && source.runState === "running" ? "Starting up. The first companies show here within a minute." : `${job.recordsFound.toLocaleString()} companies read in this run`}
+            {job.total ? ` (it will stop at ${job.total.toLocaleString()})` : ""}
+          </div>
+          {perHour > 0 && <div>Pace: about {perHour.toLocaleString()} companies an hour. Started {new Date(job.startedAt).toLocaleString()}.</div>}
+          <div>
+            {job.recordsNew.toLocaleString()} had directors saved · {(job.recordsUpdated || 0).toLocaleString()} had none on the register
+            {job.failed ? ` · ${job.failed} failed` : ""}{job.waiting ? ` · waiting for ${job.waiting}` : ""}{job.currentQuery ? ` · latest: ${job.currentQuery}` : ""}
+          </div>
+          {job.note && <div style={{ color: "#64748b" }}>Registry: {job.note}</div>}
         </div>
       )}
       {canEdit && !busy && (
@@ -834,7 +872,7 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
       )}
       {canEdit && !busy && <div style={{ fontSize: 11.5, color: C.slate }}>About {days < 1 ? "under a day" : `${days.toFixed(1)} days`} at {share}% of the limit ({calls.toLocaleString()} calls). Directors' names, roles, nationality, occupation and birth year are saved; home addresses are not.</div>}
       {busy && <div style={{ fontSize: 11.5, color: C.slate }}>Use Pause or Stop above to control it. Another run on this source can't start until it ends.</div>}
-      <Note error={msg.error}>{msg.text}</Note>
+      {(!busy || msg.error) && <Note error={msg.error}>{msg.text}</Note>}
     </div>
   );
 }

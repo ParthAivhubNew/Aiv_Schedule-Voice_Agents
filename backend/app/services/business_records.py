@@ -12,6 +12,7 @@ ever landing in a row other organisations can read).
 """
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import hashlib
 import logging
@@ -367,6 +368,9 @@ async def _register_company_hashes(db: AsyncSession, rows: List[Tuple[str, str, 
     return out
 
 
+UNCHANGED_RECHECK_DAYS = 7  # under company_check.FRESH_DAYS, so a skipped row never goes stale
+
+
 async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, Any]], match_companies: bool = False) -> int:
     """Returns how many rows were genuinely NEW (inserted); rows that matched an existing company
     and just refreshed it are not counted, so a re-run of the same file reports ~0 new.
@@ -462,8 +466,14 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
         "fetched_at": stmt.excluded.fetched_at, "last_verified_at": stmt.excluded.last_verified_at,
         "updated_at": stmt.excluded.updated_at,
     })
+    # A re-import of a row this source already gave, with nothing different and checked lately, is left alone: rewriting it touched
+    # every index of the register for no change.
+    content = [*_FIELDS, *_DERIVED, *REGISTER_DATES, "rank_score"]
+    changed = or_(~seen_by_this_source, table.c.last_verified_at.is_(None),
+                  table.c.last_verified_at < literal(now - timedelta(days=UNCHANGED_RECHECK_DAYS)),
+                  *[update_cols[f].is_distinct_from(table.c[f]) for f in content])
     # xmax = 0 is how Postgres marks a row this very statement inserted (vs. one it updated).
-    stmt = stmt.on_conflict_do_update(index_elements=["identity_hash"], set_=update_cols).returning(literal_column("(xmax = 0)"))
+    stmt = stmt.on_conflict_do_update(index_elements=["identity_hash"], set_=update_cols, where=changed).returning(literal_column("(xmax = 0)"))
     new = sum(1 for (inserted,) in (await db.execute(stmt)).all() if inserted)
     try:  # the contacts of this batch go in the contact list too, so a load never leaves companies out of it
         from app.services import contact_points
@@ -620,6 +630,13 @@ async def _search_limits(db: AsyncSession) -> None:
     limit = SEARCH_TIMEOUT.get()
     await db.execute(text(f"SET LOCAL statement_timeout = '{limit if limit in SEARCH_TIMEOUTS else '25s'}'"))
     await db.execute(text(f"SET LOCAL work_mem = '{SEARCH_WORK_MEM}'"))
+    await _custom_plans(db)
+
+
+async def _custom_plans(db: AsyncSession) -> None:
+    """Plan each search with its real values. A reused generic plan sees `postcode LIKE $1` with no known prefix and a partial index's
+    condition as unprovable, so after a few runs every postcode search read the whole table."""
+    await db.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
 
 
 # A typed search never fails for being broad: the count and the ordered page each get their own share of the time. A count that runs
@@ -671,15 +688,32 @@ def _count_key(where) -> str:
     return f"{tenancy.current_org()}|{compiled}|{json.dumps(compiled.params, sort_keys=True, default=str)}"  # the organisation: "my saved"
 
 
-async def _remember_count(db: AsyncSession, where) -> int:
+_FLIGHTS: Dict[str, asyncio.Lock] = {}
+_JUST_COUNTED = 10.0  # a page-1 count made this recently by someone else running the same search is used, not made again
+
+
+def _flight(key: str) -> asyncio.Lock:
+    """One lock per identical query, so many people opening the same search run it once and the rest wait for its answer."""
+    if len(_FLIGHTS) > 1000:
+        for k in [k for k, v in _FLIGHTS.items() if not v.locked()]:
+            _FLIGHTS.pop(k, None)
+    return _FLIGHTS.setdefault(key, asyncio.Lock())
+
+
+async def _remember_count(db: AsyncSession, where, fresh_for: float = _JUST_COUNTED) -> int:
     """Count now (page 1) and keep it for the later pages of the same search."""
     import time
 
-    n = await _count_now(db, where)
-    if len(_COUNTS) > 500:
-        _COUNTS.clear()
-    _COUNTS[_count_key(where)] = (time.monotonic(), n)
-    return n
+    key = _count_key(where)
+    async with _flight("count|" + key):
+        hit = _COUNTS.get(key)
+        if hit and time.monotonic() - hit[0] < fresh_for:  # an _Uncounted one too: counting again would run out the same way
+            return hit[1]
+        n = await _count_now(db, where)
+        if len(_COUNTS) > 500:
+            _COUNTS.clear()
+        _COUNTS[key] = (time.monotonic(), n)
+        return n
 
 
 async def _search_count(db: AsyncSession, where) -> int:
@@ -689,7 +723,7 @@ async def _search_count(db: AsyncSession, where) -> int:
     hit = _COUNTS.get(_count_key(where))
     if hit and time.monotonic() - hit[0] < _COUNTS_TTL:
         return hit[1]
-    return await _remember_count(db, where)
+    return await _remember_count(db, where, fresh_for=_COUNTS_TTL)
 
 
 async def _count_now(db: AsyncSession, where) -> int:
@@ -1060,12 +1094,21 @@ def _trade_text(term: str, col: Any, any_activity: bool) -> Any:
 
 def _sic_code(code: str, any_activity: bool) -> Any:
     """sic_codes is "|45112|69201|", main code first: the main code is the one right after the opening bar."""
+    return _sic_codes([code], any_activity)
+
+
+def _sic_codes(codes: List[str], any_activity: bool) -> Any:
+    """Any of these codes, each test once: a code another one already starts (74120 after 7412) is covered by it."""
     from app.services import sic2003
 
-    clauses = []
-    for one in [code, *sic2003.OLD_FOR_NEW.get(str(code), [])]:  # a company still filed under the old SIC 2003 code is found by the 2007 one
-        c = _like(one, exact=True)
-        clauses.append(BusinessRecord.sic_codes.like(f"%|{c}%" if any_activity else f"|{c}%", escape="\\"))
+    wanted = set()
+    for code in codes:
+        wanted.update([str(code), *sic2003.OLD_FOR_NEW.get(str(code), [])])  # a company still filed under the old SIC 2003 code is found by the 2007 one
+    kept = [c for c in sorted(wanted) if c and not any(o != c and c.startswith(o) for o in wanted if o)]
+    clauses = [BusinessRecord.sic_codes.like(f"%|{_like(c, exact=True)}%" if any_activity else f"|{_like(c, exact=True)}%", escape="\\")
+               for c in kept]
+    if not clauses:
+        return literal(False)
     return or_(*clauses) if len(clauses) > 1 else clauses[0]
 
 
@@ -1083,7 +1126,7 @@ def _trade_conditions(f: Dict[str, Any], any_activity: bool) -> list:
             for w in words:
                 clauses.append(_by_name_or_number(w, B.name, words=True))
                 clauses += [_trade_text(w, B.sic_text, any_activity), _trade_text(w, B.industry, any_activity)]
-            clauses += [_sic_code(c, any_activity) for c in sics]
+            clauses += [_sic_codes(sics, any_activity)] if sics else []
         conds.append(or_(*clauses))
     if f.get("sector"):
         clauses = []
@@ -1091,11 +1134,11 @@ def _trade_conditions(f: Dict[str, Any], any_activity: bool) -> list:
             words, sics = search_synonyms.expand(typed)  # the same trade words and SIC codes as the keyword box
             for w in words:
                 clauses += [_whole_word(w, B.name), _trade_text(w, B.sic_text, any_activity), _trade_text(w, B.industry, any_activity)]
-            clauses += [_sic_code(c, any_activity) for c in sics]
+            clauses += [_sic_codes(sics, any_activity)] if sics else []
         conds.append(or_(*clauses))
     # The Industry picker fills both lists, and its chips mean "any of these": a SIC pick and a register-type pick are ORed, never ANDed
     # (a company has one or the other: Companies House gives SIC codes, the care and food registers give a type).
-    picks = [_sic_code(c, any_activity) for c in f.get("sic_codes") or []]
+    picks = [_sic_codes(f["sic_codes"], any_activity)] if f.get("sic_codes") else []
     # A register's own type, exactly: the column holds one, or several joined by "|" (the care register).
     # Any capitalisation, and spaces around the "|" ("A | B"), since the picker merges spellings into one chip.
     picks += [func.coalesce(B.industry, "").op("~*")(r"(^|\|)\s*" + re.escape(v) + r"\s*(\||$)") for v in f.get("industry_types") or []]
@@ -1188,7 +1231,7 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     if f.get("not_complete_commercial"):  # the second half of the opening list when a brand policy stops the cached first half being used
         conds.append(~func.coalesce(_complete_commercial(), False))
     if not wants_holding(f):
-        conds.append(~func.coalesce(or_(*[_sic_code(c, False) for c in DEFAULT_LEFT_OUT_SIC]), False))
+        conds.append(~func.coalesce(_sic_codes(list(DEFAULT_LEFT_OUT_SIC), False), False))
         conds.append(func.coalesce(B.size_band, "") != "dormant")
         conds.append(func.lower(func.coalesce(B.status, "")) != "dormant")
     if not _wants_non_business(f):  # a school, nursery, church or community place without a company number is not a business lead
@@ -1645,12 +1688,22 @@ async def complete_ids(db: AsyncSession) -> List[str]:
 
     if time.monotonic() - _COMPLETE[0] < _COMPLETE_TTL:
         return list(_COMPLETE[1])
+    async with _flight("complete"):
+        if time.monotonic() - _COMPLETE[0] < _COMPLETE_TTL:
+            return list(_COMPLETE[1])
+        return await _read_complete(db)
+
+
+async def _read_complete(db: AsyncSession) -> List[str]:
+    import time
+
     ids: List[str] = []
     ttl_back = 0.0
     try:
         async with db.begin_nested():
             if db.get_bind().dialect.name == "postgresql":
                 await db.execute(text("SET LOCAL statement_timeout = '20s'"))
+                await _custom_plans(db)
             where = and_(*_filter_conditions(normalize_filters({"complete_commercial": True})))
             ids = [r[0] for r in (await db.execute(select(BusinessRecord.id).where(where)
                                                     .order_by(BusinessRecord.rank_score.desc().nullslast()).limit(COMPLETE_CAP))).all()]
@@ -1677,12 +1730,23 @@ async def complete_ids_fit(db: AsyncSession, fit: Tuple[Dict[str, Any], Dict[str
     hit = _COMPLETE_FIT.get(key)
     if hit and time.monotonic() - hit[0] < _COMPLETE_TTL:
         return list(hit[1])
+    async with _flight("fit|" + key):
+        hit = _COMPLETE_FIT.get(key)
+        if hit and time.monotonic() - hit[0] < _COMPLETE_TTL:
+            return list(hit[1])
+        return await _read_complete_fit(db, key, icp, weights)
+
+
+async def _read_complete_fit(db: AsyncSession, key: str, icp: Dict[str, Any], weights: Dict[str, int]) -> List[str]:
+    import time
+
     ids: List[str] = []
     ttl_back = 0.0
     try:
         async with db.begin_nested():
             if db.get_bind().dialect.name == "postgresql":
                 await db.execute(text("SET LOCAL statement_timeout = '20s'"))
+                await _custom_plans(db)
             where = and_(func.coalesce(_complete_commercial(icp_allows(icp)), False))
             ids = [r[0] for r in (await db.execute(select(BusinessRecord.id).where(where).order_by(
                 fit_order(icp, weights).desc(), BusinessRecord.rank_score.desc().nullslast(), BusinessRecord.id).limit(COMPLETE_CAP))).all()]

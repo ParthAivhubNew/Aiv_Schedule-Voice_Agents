@@ -356,7 +356,7 @@ export default function LeadGenerationPlugin({
     { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
     { id: "mailboxes", label: "Email accounts", icon: Mail, group: "Settings", title: "Connect the email accounts you send from, warm them up and check their health" },
     { id: "business", label: "Company profile", icon: Building2, group: "Settings", title: "What the AI may say about you, and who your ideal customer is" },
-    { id: "meeting_hours", label: "Meeting hours", icon: CalendarClock, group: "Settings", title: "When meetings can be booked, and every meeting in your calendar" },
+    { id: "meeting_hours", label: "Meeting Scheduler", icon: CalendarClock, group: "Settings", title: "Your availability, your calendar and upcoming meetings" },
     { id: "inbound_forms", label: "Forms", icon: FileText, group: "Settings", title: "Web forms that turn visitors into leads" },
     { id: "workflows", label: "Workflows", icon: Workflow, group: "Settings", title: "When something happens, do something automatically" },
     ...(showDataAccess ? [{ id: "administration", label: "Administration", icon: Shield, group: "Settings", title: "Users, roles and what each person can see and do" }] : []),
@@ -419,7 +419,7 @@ export default function LeadGenerationPlugin({
     administration: { title: "Administration", desc: "Add users, set their roles and permissions, and choose what each person can see and do." },
     member_list: { title: "Member list", desc: "Companies on this list never appear as prospects." },
     business: { title: "Company profile", desc: "What the AI may say about you when it writes emails, and who your ideal customer is. It is your company profile, shared with your other Outreach tools." },
-    meeting_hours: { title: "Meeting hours", desc: "The days and hours meetings can be booked, a check that says yes or why not, and every meeting however it was booked." },
+    meeting_hours: { title: "Meeting Scheduler", desc: "The days and hours meetings can be booked, your calendar, and every upcoming meeting however it was booked." },
     subscription: { title: "Plan & credits", desc: "Your Leads plan and credits. Change plan, top up, or cancel." },
   };
 

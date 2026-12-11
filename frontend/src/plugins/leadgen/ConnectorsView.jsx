@@ -11,7 +11,7 @@ import { Loader } from "../../app/Loader";
 import { GoogleG } from "./SourceMark";
 import {
   AirtableLogo, ApolloLogo, AwsS3Logo, BigQueryLogo, CharityCommissionLogo, CompaniesHouseLogo, CqcLogo, CsvLogo, CustomLlmLogo, DeepSeekLogo, DirectorMatchLogo, DossierAiLogo, DynamicsLogo,
-  ExperianLogo, FsaLogo, GenderPayGapLogo, HubspotLogo, IcoLogo, InboundIntentLogo, MarketLocationLogo, NhsLogo, OpenAiLogo, OrdnanceSurveyLogo, OscrLogo, PipedriveLogo, PostgresLogo,
+  BLabLogo, ExperianLogo, FsaLogo, GenderPayGapLogo, HubspotLogo, IcoLogo, InboundIntentLogo, MarketLocationLogo, NhsLogo, OpenAiLogo, OrdnanceSurveyLogo, OscrLogo, PipedriveLogo, PostgresLogo,
   SalesforceLogo, SnowflakeLogo, TavilyLogo, TpsLogo, WebCrawlerLogo, ZohoLogo, letterLogo,
 } from "./ConnectorLogos";
 import { byGroup, countLine, filterConnectors, kindLabels, shortDate, summary, TONE_COLOURS, toneOf } from "./connectorsLogic";
@@ -24,7 +24,7 @@ const head = { fontFamily: FONT_DISPLAY };
 
 const LOGOS = {
   companies_house: CompaniesHouseLogo, fsa: FsaLogo, cqc: CqcLogo, tps: TpsLogo, postcode: OrdnanceSurveyLogo, charity: CharityCommissionLogo,
-  gpg: GenderPayGapLogo, ico: IcoLogo, oscr: OscrLogo, nhs: NhsLogo, register: letterLogo("R"), experian: ExperianLogo, market_location: MarketLocationLogo, licensed: letterLogo("BD"),
+  gpg: GenderPayGapLogo, ico: IcoLogo, oscr: OscrLogo, nhs: NhsLogo, register: letterLogo("R"), experian: ExperianLogo, dun_bradstreet: letterLogo("D&B"), b_lab: BLabLogo, market_location: MarketLocationLogo, licensed: letterLogo("BD"),
   scrape: WebCrawlerLogo, research: DossierAiLogo, email: letterLogo("@"), phone: letterLogo("#"), web: WebCrawlerLogo, custom_ai: CustomLlmLogo,
   people: DirectorMatchLogo, google: ({ size }) => <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: size, height: size }}><GoogleG size={Math.round(size * 0.7)} title="Google" /></span>, csv: CsvLogo, form: InboundIntentLogo, salesforce: SalesforceLogo, hubspot: HubspotLogo,
   dynamics365: DynamicsLogo, zoho_crm: ZohoLogo, pipedrive: PipedriveLogo, bigquery: BigQueryLogo, postgres: PostgresLogo, snowflake: SnowflakeLogo,

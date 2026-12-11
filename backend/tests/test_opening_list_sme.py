@@ -18,5 +18,5 @@ def test_the_opening_list_leaves_out_large_plc_and_guarantee_bodies_by_default()
 
 
 def test_best_fit_opening_list_is_ranked_by_the_profile():
-    assert "fit_order(" in inspect.getsource(BR.complete_ids_fit)
+    assert "fit_order(" in inspect.getsource(BR._read_complete_fit)
     assert "fit" in inspect.signature(BR.opening_page).parameters

@@ -462,6 +462,21 @@ async def _business_record_trading_postcode(conn: AsyncConnection) -> None:
     await conn.execute(text("ALTER TABLE business_records ADD COLUMN IF NOT EXISTS trading_postcode VARCHAR"))
 
 
+async def _business_record_trading_postcode_index(conn: AsyncConnection) -> None:
+    """A postcode search ORs postcode with trading_postcode; one arm without an index made every postcode search read the whole table.
+    On a big store build it ahead without blocking the app (then this step finds it done): CREATE INDEX CONCURRENTLY IF NOT EXISTS
+    ix_business_records_trading_postcode ON business_records (trading_postcode varchar_pattern_ops) WHERE trading_postcode IS NOT NULL;"""
+    if conn.dialect.name != "postgresql":
+        return
+    small = (await conn.execute(text(
+        "SELECT COALESCE(MAX(reltuples), 0) < 200000 FROM pg_class WHERE relname = 'business_records'"))).scalar()
+    if small:
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_business_records_trading_postcode ON business_records "
+                                "(trading_postcode varchar_pattern_ops) WHERE trading_postcode IS NOT NULL"))
+    else:
+        logger.warning("ix_business_records_trading_postcode is not built here: build it CONCURRENTLY (see this step's note)")
+
+
 async def _postcode_lookup_county(conn: AsyncConnection) -> None:
     """The ONS county code on each postcode, so a county is searched by the postcodes the ONS puts in it (villages included)."""
     if conn.dialect.name != "postgresql":
@@ -1861,6 +1876,7 @@ STEPS += [
     ("2026_12_10_postcode_county", _postcode_lookup_county),
     ("2026_12_10_business_employees", _business_record_employees),
     ("2026_12_10_business_trading_postcode", _business_record_trading_postcode),
+    ("2026_12_11_business_trading_postcode_index", _business_record_trading_postcode_index),
     ("2026_12_11_operator_daily_cap", _operator_daily_cap),
     ("2026_12_30_fractional_credits", _fractional_credits),
     ("2027_01_03_one_credits_ledger", _one_credits_ledger),

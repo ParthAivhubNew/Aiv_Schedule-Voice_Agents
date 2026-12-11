@@ -2864,10 +2864,25 @@ async def remove_opt_out(entry_id: str, request: Request):
 
 
 # ── Data Sources (shared business-data scraping/lookup, staff only) ─────────
+LOOKUP_KEY = "lookup_api_key"
+
+
+def _config_with_lookup_key(config: Dict[str, Any], current: Dict[str, Any], new_key: str, clear: bool) -> Dict[str, Any]:
+    """The config the screen sent never carries the sealed look-up key, so it is put back from what is stored, replaced, or removed."""
+    from app.services.secret_box import seal_secret
+
+    out = {k: v for k, v in (config or {}).items() if k != LOOKUP_KEY}
+    sealed = "" if clear else (seal_secret(new_key) if new_key.strip() else (current or {}).get(LOOKUP_KEY, ""))
+    if sealed:
+        out[LOOKUP_KEY] = sealed
+    return out
+
+
 def _data_source_out(row) -> Dict[str, Any]:
     return {
         "id": row.id, "name": row.name, "kind": row.kind, "baseUrl": row.base_url,
-        "authType": row.auth_type, "hasKey": bool(row.api_key), "config": row.config or {},
+        "authType": row.auth_type, "hasKey": bool(row.api_key), "hasLookupKey": bool((row.config or {}).get("lookup_api_key")),
+        "config": {k: v for k, v in (row.config or {}).items() if k != LOOKUP_KEY},
         "providesFields": row.provides_fields or [], "maxConcurrentRequests": row.max_concurrent_requests,
         "minDelayMs": row.min_delay_ms, "runState": row.run_state, "status": row.status,
         "lastError": row.last_error or "", "lastSyncedAt": row.last_synced_at.isoformat() + "Z" if row.last_synced_at else None,
@@ -2893,6 +2908,8 @@ class DataSourceBody(BaseModel):
     baseUrl: str = ""
     authType: str = "none"
     apiKey: str = ""  # blank on an edit keeps the existing key
+    lookupApiKey: str = ""  # a second key for users' register look-ups; blank keeps the saved one
+    clearLookupKey: bool = False
     config: Dict[str, Any] = {}
     providesFields: List[str] = []
     maxConcurrentRequests: int = 2
@@ -2910,7 +2927,8 @@ async def create_data_source(body: DataSourceBody, request: Request):
     async with AsyncSessionLocal() as db:
         row = DataSource(
             id=f"ds_{uuid.uuid4().hex[:16]}", name=body.name.strip(), kind=body.kind, base_url=body.baseUrl.strip(),
-            auth_type=body.authType, api_key=body.apiKey.strip(), config=body.config, provides_fields=body.providesFields,
+            auth_type=body.authType, api_key=body.apiKey.strip(), config=_config_with_lookup_key(body.config, {}, body.lookupApiKey, False),
+            provides_fields=body.providesFields,
             max_concurrent_requests=max(1, body.maxConcurrentRequests), min_delay_ms=max(0, body.minDelayMs),
             run_state="idle", status=body.status, updated_by=who.get("name") or who.get("email") or "",
         )
@@ -2934,7 +2952,7 @@ async def update_data_source(source_id: str, body: DataSourceBody, request: Requ
     async with AsyncSessionLocal() as db:
         row = await _get_data_source(db, source_id)
         row.name, row.kind, row.base_url = body.name.strip(), body.kind, body.baseUrl.strip()
-        row.auth_type, row.config = body.authType, body.config
+        row.auth_type, row.config = body.authType, _config_with_lookup_key(body.config, row.config, body.lookupApiKey, body.clearLookupKey)
         row.provides_fields, row.status = body.providesFields, body.status
         row.max_concurrent_requests, row.min_delay_ms = max(1, body.maxConcurrentRequests), max(0, body.minDelayMs)
         if body.apiKey.strip():

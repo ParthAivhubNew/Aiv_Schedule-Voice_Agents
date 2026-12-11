@@ -273,14 +273,13 @@ def test_widened_from_survives_normalising_and_shows_as_a_chip():
     assert any("Also including" in c for c in lead_filters.describe(n))
 
 
-def test_d_and_b_is_listed_as_not_connected_and_b_lab_is_a_register():
+def test_d_and_b_is_coming_soon_and_b_lab_is_a_register():
     from app.services import connector_catalog as CC
 
-    ids = {c["id"]: c for c in CC.NOT_CONNECTED}
-    assert set(ids) == {"dun_bradstreet"}
+    soon = {c["id"]: c for c in CC.COMING_SOON}
+    assert soon["dun_bradstreet"]["pricing"] == "dun_bradstreet"
+    assert not CC.NOT_CONNECTED
     assert "ds_bcorp" in CC.REGISTER_TEXT
-    e = CC._entry("dun_bradstreet", "x", "data", "not_connected", "d")
-    assert e["statusLabel"] == "Not connected"
     assert "Dun & Bradstreet" in guard("turnover over £5m", {}).refuse
 
 

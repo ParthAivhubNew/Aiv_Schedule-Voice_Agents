@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CONNECTOR_PRICING } from "./connectorPrices";
 
 // The pricing ids the server's catalogue names (backend services/connector_catalog.py: COMING_SOON and KEYS).
-const SERVER_PRICING_IDS = ["experian", "market_location", "salesforce", "hubspot", "dynamics365", "zoho_crm", "pipedrive", "bigquery", "postgres",
+const SERVER_PRICING_IDS = ["experian", "dun_bradstreet", "market_location", "salesforce", "hubspot", "dynamics365", "zoho_crm", "pipedrive", "bigquery", "postgres",
   "snowflake", "s3_lake", "airtable", "key_openai", "key_deepseek", "key_tavily", "key_apollo", "key_google_places"];
 
 describe("connector pricing", () => {

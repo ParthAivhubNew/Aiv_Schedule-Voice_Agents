@@ -1,5 +1,6 @@
 import React from "react";
 import apolloPng from "./registerLogos/apollo.png";
+import bLabPng from "./registerLogos/b-lab.png";
 import deepSeekPng from "./registerLogos/deepseek.png";
 import experianPng from "./registerLogos/experian.png";
 import marketLocationPng from "./registerLogos/marketlocation.png";
@@ -418,6 +419,7 @@ export const NhsLogo = imageLogo(nhsPng, "NHS");
 export const OscrLogo = imageLogo(oscrPng, "OSCR, the Scottish Charity Regulator");
 export const ExperianLogo = imageLogo(experianPng, "Experian");
 export const MarketLocationLogo = imageLogo(marketLocationPng, "Market Location");
+export const BLabLogo = imageLogo(bLabPng, "B Lab");
 // Apollo's own mark, shown beside data that came from it.
 export const ApolloLogo = imageLogo(apolloPng, "Apollo");
 export const TavilyLogo = imageLogo(tavilyPng, "Tavily");

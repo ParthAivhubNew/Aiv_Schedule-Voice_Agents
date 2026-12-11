@@ -207,7 +207,7 @@ export function LeadActivity({ account, store, find, onGoTab }) {
               {timeAnswer ? (
                 <div style={{ flex: "1 1 100%", display: "grid", gap: 6 }}>
                   <TimeAnswer answer={timeAnswer} onPick={(date, time) => setPick({ date, time })} />
-                  {timeAnswer.ok === false ? <a href="#/leadgen/meeting_hours" style={{ ...muted, color: C.info }}>Change meeting hours</a> : null}
+                  {timeAnswer.ok === false ? <a href="#/leadgen/meeting_hours" style={{ ...muted, color: C.info }}>Change your availability</a> : null}
                 </div>
               ) : null}
             </div>

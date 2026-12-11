@@ -1059,13 +1059,25 @@ async def own_register_key() -> str:
 
 
 async def with_own_register_key(sources: List[Any]) -> List[Any]:
-    """The company's own Companies House key, when it saved one, in place of ours. Our key is never changed: the Companies House
-    source comes back as a copy carrying the company's key."""
+    """The key a user-facing register look-up uses, in place of the one the background people job uses: the company's own Companies House
+    key when it saved one, else the platform's separate look-up key (Data sources > Edit). Our main key is never changed: the Companies House
+    source comes back as a copy carrying the other key."""
+    from app.services.secret_box import open_secret
+
     mine = await own_register_key()
-    if not mine:
-        return sources
     keep = ("id", "name", "kind", "base_url", "auth_type", "config", "min_delay_ms")
-    return [SimpleNamespace(**{k: getattr(s, k, None) for k in keep}, api_key=mine) if s.id == CH_SOURCE else s for s in sources]
+    out = []
+    for s in sources:
+        if s.id != CH_SOURCE:
+            out.append(s)
+            continue
+        cfg = dict(getattr(s, "config", None) or {})
+        key = mine or open_secret(cfg.pop("lookup_api_key", ""))
+        if not key:
+            out.append(s)
+            continue
+        out.append(SimpleNamespace(**{k: (cfg if k == "config" else getattr(s, k, None)) for k in keep}, api_key=key))
+    return out
 
 
 def price_parts(rates: Dict[str, Dict[str, Any]], rows: int, with_contact: int, *, registry: bool, deep: bool, email: bool, web_rows: int = 0, phone_rows: int = 0, social_pages: int = 0, tps_numbers: int = 0) -> Dict[str, int]:

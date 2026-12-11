@@ -18,6 +18,15 @@ export const DATA_PROVIDER_FORMS = {
     ],
     consent: "My Experian contract allows its data to be used in other software.",
   },
+  dun_bradstreet: {
+    title: "Connect your Dun & Bradstreet account",
+    note: "Use the API key and secret from your Dun & Bradstreet Direct+ account. We ask them for a token to check the details, then save them sealed.",
+    fields: [
+      { key: "api_key", label: "API key", secret: true },
+      { key: "api_secret", label: "API secret", secret: true },
+    ],
+    consent: "My Dun & Bradstreet contract allows its data to be used in other software.",
+  },
   market_location: {
     title: "Connect your Market Location account",
     note: "Market Location gives API access by agreement. Ask your account manager for the address and key. We save them sealed but cannot test them.",
