@@ -9,6 +9,15 @@ services:
     # Parallel query workers share memory through /dev/shm; Docker's 64 MB default made big map-area searches fail
     # ("could not resize shared memory segment ... No space left on device"). This is a ceiling, used only as needed.
     shm_size: 1gb
+    # Sized for the 11 GB server; a smaller machine can lower these through the PG_* variables in .env.
+    command: >-
+      postgres
+      -c shared_buffers=${PG_SHARED_BUFFERS:-3GB}
+      -c effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-7GB}
+      -c work_mem=${PG_WORK_MEM:-16MB}
+      -c maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-512MB}
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=top
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-aivhub}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}

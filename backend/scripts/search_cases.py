@@ -59,7 +59,7 @@ def run_offline() -> List[Dict[str, Any]]:
 
     results = []
     for case in load_cases():
-        checked = search_guard.guard(case["q"], dict(case.get("model") or {}), {})
+        checked = search_guard.guard(case["q"], dict(case.get("model") or {}), {}, bcorp_listed=bool(case.get("bcorp_listed")))
         filters = {} if (checked.refuse or checked.clarify) else business_records.normalize_filters(checked.filters)
         if checked.clarify:
             filters = business_records.normalize_filters(checked.filters)
@@ -80,6 +80,8 @@ def run_live(base: str) -> List[Dict[str, Any]]:
         head = {"Authorization": f"Bearer {token}"}
         results = []
         for case in load_cases():
+            if "bcorp_listed" in case:
+                continue  # the server decides from its own data whether B Lab's list is loaded
             r = client.post(f"{base}/api/leads/assistant/ask", headers=head, json={"message": case["q"]})
             if r.status_code != 200:
                 results.append({"id": case["id"], "q": case["q"], "ok": False, "problems": [f"server answered {r.status_code}"], "filters": {}, "count": None})

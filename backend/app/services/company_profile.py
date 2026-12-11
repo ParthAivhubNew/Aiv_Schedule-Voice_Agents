@@ -119,14 +119,26 @@ def signals(biz: BusinessRecord, ch: Dict[str, str], officers: List[Dict[str, An
         out.append({"key": "charges", "tone": "info", "label": f"{outstanding} outstanding charge{'s' if outstanding != 1 else ''}", "detail": "Loans or other debts secured on the company."})
     if (biz.size_band or "") == "dormant" or (ch.get("Accounts.AccountCategory") or "").upper() == "DORMANT":
         out.append({"key": "dormant", "tone": "caution", "label": "Dormant", "detail": "It files dormant accounts, so it is probably not trading."})
+    from urllib.parse import quote
+
+    from app.services.company_check import record_sources
+
+    directory = "https://www.bcorporation.net/en-us/find-a-b-corp/?query=" + quote(biz.name or "")
+    on_blab = business_records.RECORD_SOURCES["bcorp"] in record_sources(biz.sources)
+    if on_blab:
+        certified = (biz.status or "").strip().lower() in ("", "active", "certified")
+        out.append({"key": "bcorp_blab", "tone": "info" if certified else "caution",
+                    "label": "Certified B Corp (B Lab)" if certified else "Decertified B Corp (B Lab)",
+                    "detail": "On B Lab's public list of B Corps" + ("." if certified else ", marked as no longer certified.")
+                              + (f" First certified {_human(born)}." if born and certified else ""),
+                    "href": directory, "href_label": "See it in B Lab's directory"})
     site = (biz.raw_data or {}).get("site_signals") if isinstance(biz.raw_data, dict) else None
     if isinstance(site, dict) and site.get("bcorp"):
-        from urllib.parse import quote
-
         read = _date(str(site.get("read_at") or "")[:10])
         out.append({"key": "bcorp", "tone": "info", "label": "Says it's a B Corp (own website)",
-                    "detail": f"Found on {site.get('bcorp_url') or 'its website'}" + (f" when we read it on {_human(read)}" if read else "") + ". Not checked against B Lab's list.",
-                    "href": "https://www.bcorporation.net/en-us/find-a-b-corp/?query=" + quote(biz.name or ""), "href_label": "Check it in B Lab's directory"})
+                    "detail": f"Found on {site.get('bcorp_url') or 'its website'}" + (f" when we read it on {_human(read)}" if read else "")
+                              + (". This record is also on B Lab's list." if on_blab else ". Not matched to a record from B Lab's list."),
+                    "href": directory, "href_label": "Check it in B Lab's directory"})
     return out
 
 

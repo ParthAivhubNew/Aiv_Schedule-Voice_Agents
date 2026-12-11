@@ -9,7 +9,63 @@ def test_certification_is_refused_not_excluded():
 def test_b_corp_filters_on_the_websites_own_claim_never_excludes():
     g = guard("B Corp companies in Oxfordshire", {"not_keyword": ["b corp"], "postcode_prefixes": ["OX"]})
     assert not g.refuse and g.filters["site"] == ["bcorp"] and "not_keyword" not in g.filters
-    assert any("on their own websites" in c for c in g.changes)
+    assert any("on their own websites" in c and "not loaded" in c for c in g.changes)
+    assert "record_sources" not in g.filters
+
+
+def test_b_corp_uses_b_lab_list_when_loaded_never_both():
+    g = guard("B Corp companies in Leeds", {"not_keyword": ["b corp"], "towns": ["Leeds"], "site": ["bcorp", "hiring"]}, bcorp_listed=True)
+    assert not g.refuse and g.filters["record_sources"] == ["bcorp"] and g.filters["site"] == ["hiring"]
+    assert g.filters["towns"] == ["Leeds"] and "not_keyword" not in g.filters
+    assert any("B Lab's list" in c for c in g.changes) and not any("own websites" in c for c in g.changes)
+    assert "site" not in guard("B Corp companies in Leeds", {"towns": ["Leeds"]}, bcorp_listed=True).filters
+    for said in ("B Corps in Leeds", "bcorps in leeds"):
+        g = guard(said, {"towns": ["Leeds"]}, bcorp_listed=True)
+        assert not g.clarify and g.filters["record_sources"] == ["bcorp"]
+    assert guard("B Corps in Leeds", {"towns": ["Leeds"]}).filters["site"] == ["bcorp"]
+
+
+def test_b_lab_search_keeps_the_trade_as_text_and_warns_on_postcodes():
+    g = guard("B Corp cafes in Oxfordshire", {"sector": ["cafe"], "sic_codes": ["56102"], "towns": ["Oxford"]}, bcorp_listed=True)
+    assert g.filters["sector"] == ["cafe"] and "sic_codes" not in g.filters and g.filters["record_sources"] == ["bcorp"]
+    assert any("no postcodes" in c for c in g.changes)
+    plain = guard("B Corp cafes", {"sector": ["cafe"]}, bcorp_listed=True)
+    assert "sic_codes" not in plain.filters and not any("no postcodes" in c for c in plain.changes)
+    codes_only = guard("only B Corps", {"sic_codes": ["43220"]}, bcorp_listed=True)
+    assert any("no SIC codes" in c for c in codes_only.changes)
+
+
+def test_profile_shows_the_b_lab_fact_apart_from_the_website_claim():
+    from datetime import date
+    from types import SimpleNamespace
+
+    from app.services.company_profile import signals
+
+    def biz(status, sources, site=None):
+        return SimpleNamespace(status=status, incorporated_on=None, incorporation_date="", size_band="", company_category="Certified B Corporation",
+                               name="Acme", sources=sources, raw_data={"site_signals": site} if site else {})
+
+    today = date(2026, 12, 11)
+    on = [{"source_id": "ds_bcorp"}]
+    got = {s["key"]: s for s in signals(biz("Active", on, {"bcorp": True}), {}, [], [], today)}
+    assert got["bcorp_blab"]["label"] == "Certified B Corp (B Lab)" and "also on B Lab's list" in got["bcorp"]["detail"]
+    assert {s["key"]: s for s in signals(biz("Inactive", on), {}, [], [], today)}["bcorp_blab"]["label"] == "Decertified B Corp (B Lab)"
+    alone = {s["key"]: s for s in signals(biz("Active", [{"source_id": "ds_companies_house"}], {"bcorp": True}), {}, [], [], today)}
+    assert "bcorp_blab" not in alone and "Not matched to a record from B Lab's list" in alone["bcorp"]["detail"]
+
+
+def test_b_lab_filter_is_kept_shown_and_counts_as_narrowing():
+    from app.services import business_records, lead_filters
+
+    n = business_records.normalize_filters({"record_sources": ["bcorp"]})
+    assert n["record_sources"] == ["bcorp"] and business_records.has_narrowing(n)
+    assert not business_records.has_narrowing(business_records.normalize_filters({"record_sources": ["ch"]}))
+    assert any("Certified B Corp (B Lab list)" in c for c in lead_filters.describe(n))
+
+
+def test_misspelt_b_corp_offers_b_lab_when_loaded():
+    g = guard("bcrop companies", {"keyword": ["crop"]}, bcorp_listed=True)
+    assert g.clarify and "B Lab" in g.clarify["question"]
 
 
 def test_site_signals_read_the_b_corp_claim_with_its_page():
@@ -217,11 +273,12 @@ def test_widened_from_survives_normalising_and_shows_as_a_chip():
     assert any("Also including" in c for c in lead_filters.describe(n))
 
 
-def test_d_and_b_and_b_lab_are_listed_as_not_connected():
+def test_d_and_b_is_listed_as_not_connected_and_b_lab_is_a_register():
     from app.services import connector_catalog as CC
 
     ids = {c["id"]: c for c in CC.NOT_CONNECTED}
-    assert set(ids) == {"b_lab", "dun_bradstreet"}
+    assert set(ids) == {"dun_bradstreet"}
+    assert "ds_bcorp" in CC.REGISTER_TEXT
     e = CC._entry("dun_bradstreet", "x", "data", "not_connected", "d")
     assert e["statusLabel"] == "Not connected"
     assert "Dun & Bradstreet" in guard("turnover over £5m", {}).refuse

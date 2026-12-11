@@ -537,7 +537,7 @@ async def check_stuck_runs(db: AsyncSession) -> List[str]:
 
 # -- scheduled refresh of the official registers --------------------------------------------------------------------------------------
 # How often each register is loaded again, in days. A source not listed here is only loaded when staff start it.
-REFRESH_EVERY_DAYS = {"ds_food_hygiene": 7, "ds_ico": 7, "ds_charity_commission": 30}
+REFRESH_EVERY_DAYS = {"ds_food_hygiene": 7, "ds_ico": 7, "ds_charity_commission": 30, "ds_bcorp": 7}
 LATE_GRACE_DAYS = 3  # a scheduled load that is this long overdue is late: staff are told
 
 
@@ -550,7 +550,7 @@ async def refresh_due(db: AsyncSession) -> Dict[str, List[str]]:
     """Starts the load of every scheduled register whose last full load is older than its schedule (REFRESH_EVERY_DAYS). A load a restart
     paused is carried on rather than started again. Staff get one alert naming every register that is more than LATE_GRACE_DAYS overdue
     anyway (a download that keeps failing, a source switched off). Returns {"started": [...], "late": [...]} (source names)."""
-    from app.services.data_source_connector import is_bulk
+    from app.services.data_source_connector import bulk_mode, is_bulk
 
     now = datetime.utcnow()
     started: List[str] = []
@@ -558,7 +558,7 @@ async def refresh_due(db: AsyncSession) -> Dict[str, List[str]]:
     to_spawn: List[str] = []
     for source_id, days in REFRESH_EVERY_DAYS.items():
         source = (await db.execute(select(DataSource).where(DataSource.id == source_id))).scalars().first()
-        if not source or not is_bulk(source):
+        if not source or not is_bulk(source) or bulk_mode(source) == "folder":  # a folder source has no link to fetch again
             continue
         runs = list((await db.execute(select(DataSourceRun).where(DataSourceRun.source_id == source_id)
                                       .order_by(DataSourceRun.started_at.desc()).limit(20))).scalars().all())

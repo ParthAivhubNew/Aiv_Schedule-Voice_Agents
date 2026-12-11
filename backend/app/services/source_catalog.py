@@ -40,6 +40,7 @@ REGISTERS: Dict[str, Dict[str, str]] = {
     "ds_ico": {"key": "register:ico", "label": "ICO register of fee payers"},
     "ds_oscr": {"key": "register:oscr", "label": "Scottish Charity Regulator"},
     "ds_nhs_ods": {"key": "register:nhs", "label": "NHS organisation data"},
+    "ds_bcorp": {"key": "register:bcorp", "label": "B Lab certified B Corps"},
 }
 
 # Bulk datasets loaded into the shared company records (raw_data key -> what it is). "supplier" is for staff only.

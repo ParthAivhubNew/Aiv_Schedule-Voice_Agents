@@ -42,3 +42,27 @@ export function searchedTip(info) {
   const who = info.by ? ` by ${info.by}` : "";
   return `Last ${info.researched ? "researched" : "looked up"}${who} on ${at}. What was found is shown here for free. Searching again uses credits only if it finds something new.`;
 }
+
+const AGO = [[60, "second"], [60, "minute"], [24, "hour"], [30, "day"], [12, "month"]];
+export function agoWord(iso, now = Date.now()) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return "";
+  let n = Math.max(0, Math.round((now - d.getTime()) / 1000));
+  if (n < 45) return "just now";
+  for (const [size, unit] of AGO) {
+    if (n < size * 1.5 || unit === "month") { const v = Math.max(1, Math.round(n)); return v + " " + unit + (v === 1 ? "" : "s") + " ago"; }
+    n /= size;
+  }
+  return "";
+}
+
+export function searchedDetail(info, now = Date.now()) {
+  if (!info) return null;
+  const what = [info.researched ? "Researched" : "", info.checked ? "Checked" : ""].filter(Boolean);
+  return {
+    what: what.length ? what : ["Looked up"],
+    by: info.by || "",
+    when: [dateWord(info.at), timeWord(info.at)].filter(Boolean).join(" at "),
+    ago: agoWord(info.at, now),
+  };
+}

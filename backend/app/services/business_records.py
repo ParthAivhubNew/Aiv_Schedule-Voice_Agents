@@ -1269,7 +1269,7 @@ def _charity() -> Any:
 # partnerships that handle personal data), NHS practices, and imported or looked-up businesses. "Sole" therefore
 # means "no company number": a sole trader, a partnership, or a business we could not match to a company. Charity-register numbers (CC-...) are not sole traders.
 RECORD_SOURCES = {"ch": "ds_companies_house", "charity": "ds_charity_commission", "oscr": "ds_oscr", "food": "ds_food_hygiene", "care": "ds_cqc", "ico": "ds_ico",
-                  "nhs": "ds_nhs_ods", "gpg": "ds_gender_pay_gap", "other": ""}
+                  "nhs": "ds_nhs_ods", "gpg": "ds_gender_pay_gap", "bcorp": "ds_bcorp", "other": ""}
 _NAMED_SOURCES = tuple(k for k in RECORD_SOURCES if k != "other")
 _CH_NUMBER = "^[A-Z0-9]{8}$"
 
@@ -1279,6 +1279,14 @@ def _legal_form(form: str) -> Any:
     if form == "company":
         return reg.op("~")(_CH_NUMBER)
     return and_(~reg.op("~")(_CH_NUMBER), ~reg.like("CC-%"))
+
+
+async def bcorp_listed(db: AsyncSession) -> bool:
+    """Whether B Lab's list has been loaded: a ds_bcorp run that saved rows. Reads the small runs table, never business_records."""
+    from app.models.models import DataSourceRun
+
+    got = await db.execute(select(DataSourceRun.id).where(DataSourceRun.source_id == RECORD_SOURCES["bcorp"], DataSourceRun.records_found > 0).limit(1))
+    return got.first() is not None
 
 
 def _record_source(picked: List[str]) -> Any:
@@ -1577,6 +1585,8 @@ NON_COMMERCIAL_CATEGORY = r"(charit|community interest|industrial|unincorporated
 
 def has_narrowing(f: Dict[str, Any]) -> bool:
     """Whether the filters name a trade, place or company. Without one the search is the opening list of the whole register."""
+    if f.get("record_sources") == ["bcorp"]:
+        return True  # B Lab's list alone is a short list, not the whole register
     return any(f.get(k) for k in NARROWING) or f.get("saved") == "only" or f.get("notes") == "only"  # a chosen list: already small
 
 

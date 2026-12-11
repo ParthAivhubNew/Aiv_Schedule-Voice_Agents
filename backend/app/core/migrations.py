@@ -1094,6 +1094,36 @@ async def _more_open_registers(conn: AsyncConnection) -> None:
                                  + (["website"] if source_id == "ds_oscr" else []))})
 
 
+async def _bcorp_register(conn: AsyncConnection) -> None:
+    """B Lab's public impact dataset as a register on the Data Sources screen. It carries no company number or postcode, so it is not
+    matched to Companies House; each row keeps B Lab's own id. Column names are B Lab's published ones, to be confirmed with Preview on the
+    first upload. Starts in folder mode (upload the file); a download link set in the source's config makes the weekly refresh fetch it."""
+    import json
+
+    if (await conn.execute(text("SELECT 1 FROM data_sources WHERE id = 'ds_bcorp'"))).first():
+        return
+    config = {
+        "trust_tier": "verified_registry",
+        "bulk_mode": "folder",
+        "bulk_field_map": {
+            "name": ["company_name", "Company Name", "name"], "bcorp_id": ["company_id", "Company ID", "id"],
+            "website": ["website", "Website"], "region": ["city", "City"], "industry": ["industry", "Industry", "sector", "Sector"],
+            "status": ["current_status", "Current Status", "status"], "incorporation_date": ["date_first_certified", "Date First Certified"],
+            "description": ["description", "Description"], "country": ["country", "Country"],
+        },
+        "bulk_registration": [{"field": "bcorp_id", "prefix": "BCORP-"}, {"field": "name", "prefix": "BCORP-"}],
+        "bulk_value_map": {"status": {"Certified": "Active", "certified": "Active", "Decertified": "Inactive", "decertified": "Inactive"}},
+        "bulk_defaults": {"company_category": "Certified B Corporation"},
+        "licence": "B Lab public data sharing", "attribution": "B Lab Global, B Corp public impact dataset.", "personal_data": False,
+    }
+    await conn.execute(text(
+        "INSERT INTO data_sources (id, name, kind, base_url, auth_type, api_key, config, provides_fields, "
+        "max_concurrent_requests, min_delay_ms, run_state, status, created_at, updated_at, updated_by) "
+        "VALUES ('ds_bcorp', 'B Corp (B Lab public data)', 'api', 'https://www.bcorporation.net', 'none', '', CAST(:config AS JSON), "
+        "CAST(:fields AS JSON), 1, 500, 'idle', 'active', now(), now(), 'migration')"
+    ), {"config": json.dumps(config), "fields": json.dumps(["name", "website", "industry"])})
+
+
 async def _social_account_expiry(conn: AsyncConnection) -> None:
     await conn.execute(text("ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP"))
 
@@ -1663,6 +1693,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_21_territory_new_dates", _territory_new_dates),
     ("2026_12_22_business_record_newest_director_index", _business_record_newest_director_index),
     ("2026_12_23_size_band_rule", _size_band_rule),
+    ("2026_12_24_bcorp_register", _bcorp_register),
 ]
 
 

@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from app.services import search_synonyms
 
-# A certification or accreditation we hold no data for: asking for one must never turn into a word search or an exclusion.
+# Certifications a person may ask for. Only B Corp is searchable (B Lab's list when loaded, else the company's own website); the rest are refused.
 CERTIFICATIONS: Dict[str, str] = {"bcorp": "B Corp", "iso9001": "ISO 9001", "iso14001": "ISO 14001", "cyberessentials": "Cyber Essentials",
                                   "investorsinpeople": "Investors in People", "fairtrade": "Fairtrade"}
 # County -> the postcode areas that cover most of it. Postcode areas do not follow county lines exactly, so the screen says "by postcode area".
@@ -125,20 +125,25 @@ def _drop_unasked_exclusions(message: str, filters: Dict[str, Any], current: Dic
             filters.pop(key, None)
 
 
-def _certification(message: str, out: Guarded) -> None:
-    """B Corp and the like are not held, and a near-miss of one is asked about rather than guessed (AI-5)."""
+def _certification(message: str, out: Guarded, bcorp_listed: bool = False) -> None:
+    """Certifications other than B Corp are not held, and a near-miss of one is asked about rather than guessed (AI-5)."""
     words = re.findall(r"[a-z0-9]+", str(message or "").lower())
     for cand in words + [x + y for x, y in zip(words, words[1:])]:  # "bcorp", "b-corp" and "b corp" all squash to one word
         if cand in CERTIFICATIONS and cand != "bcorp":
             out.refuse = (f"We do not hold {CERTIFICATIONS[cand]} certification for companies, so I cannot filter by it and have not run a search. "
                           f"I can search by trade, place, size or contacts instead.")
             return
+    if asks_bcorp(message):
+        return  # "B Corps" is asked plainly; "corps" must not read as a misspelling
     for tok in re.findall(r"[a-z0-9]+", str(message or "").lower()):
         if len(tok) < 5 or tok in CERTIFICATIONS:
             continue
         near = difflib.get_close_matches(tok, list(CERTIFICATIONS), n=1, cutoff=0.8)
         if near and not search_synonyms._group_of(tok):
-            held = " I can search what companies say on their own websites." if near[0] == "bcorp" else " We do not hold certification data, so I would not be able to filter by it."
+            if near[0] != "bcorp":
+                held = " We do not hold certification data, so I would not be able to filter by it."
+            else:
+                held = " I can search B Lab's list of certified B Corps." if bcorp_listed else " I can search what companies say on their own websites."
             out.clarify = {"question": f"Did you mean {CERTIFICATIONS[near[0]]}?{held}",
                            "options": [CERTIFICATIONS[near[0]], "No, something else"]}
             return
@@ -147,12 +152,26 @@ def _certification(message: str, out: Guarded) -> None:
 _BCORP_WORDS = re.compile(r"\bb[\s-]?corp(?:oration)?s?\b", re.I)
 
 
-def _bcorp(message: str, filters: Dict[str, Any], out: Guarded) -> None:
-    """T-1: "B Corp" is searched on the company's own claim, read from its website. We hold nothing from B Lab, and say so."""
-    if not _BCORP_WORDS.search(str(message or "")):
+def asks_bcorp(message: str) -> bool:
+    return bool(_BCORP_WORDS.search(str(message or "")))
+
+
+def _bcorp(message: str, filters: Dict[str, Any], out: Guarded, listed: bool) -> None:
+    """T-1: "B Corp" is searched on B Lab's list when it is loaded, else on the company's own claim read from its website. Never both:
+    every filter must hold, and B Lab's rows are not joined to the companies whose websites we read."""
+    if not asks_bcorp(message):
+        return
+    if listed:
+        site = [k for k in filters.get("site") or [] if k != "bcorp"]
+        if site:
+            filters["site"] = site
+        else:
+            filters.pop("site", None)
+        filters["record_sources"] = ["bcorp"]
+        out.changes.append("Searched B Lab's list of certified B Corps. B Lab gives a name, town and industry, not a company number, postcode or SIC code")
         return
     filters["site"] = list(dict.fromkeys(list(filters.get("site") or []) + ["bcorp"]))
-    out.changes.append("Based on what companies say on their own websites, not yet checked against B Lab's list. Only companies whose site we have read can show")
+    out.changes.append("B Lab's list is not loaded yet, so this is based on what companies say on their own websites. Only companies whose site we have read can show")
 
 
 def _staff_numbers(message: str, filters: Dict[str, Any], out: Guarded) -> None:
@@ -372,14 +391,28 @@ def _follow_up(filters: Dict[str, Any], current: Optional[Dict[str, Any]], out: 
         out.changes.append("Kept the search already on screen and added what you asked for")
 
 
-def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any]] = None) -> Guarded:
-    """Check one search before it runs. `filters` is what the model produced (already in the filter shape); `current` is the search already on screen."""
+def _blab_trade_and_place(filters: Dict[str, Any], out: Guarded) -> None:
+    """B Lab's rows carry no SIC code or postcode: the trade is matched on its industry text, and a postcode search is said to miss them."""
+    if filters.get("sic_codes") and (filters.get("sector") or filters.get("keyword")):
+        filters.pop("sic_codes", None)
+        filters.pop("widened_from", None)
+        out.changes.append("Matched the trade on B Lab's industry text, as its list has no SIC codes")
+    elif filters.get("sic_codes"):
+        out.changes.append("B Lab's list has no SIC codes, so a search by SIC code cannot find its companies; name the trade instead")
+    if filters.get("postcode_prefixes") or filters.get("near"):
+        out.changes.append("B Lab's list has no postcodes, so a county or postcode search cannot find its companies; name a town instead")
+
+
+def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any]] = None, *, bcorp_listed: bool = False) -> Guarded:
+    """Check one search before it runs. `filters` is what the model produced (already in the filter shape); `current` is the search already on screen.
+    `bcorp_listed`: B Lab's list is loaded (business_records.bcorp_listed), so a B Corp search uses it instead of the website claim."""
     f = {k: (list(v) if isinstance(v, list) else v) for k, v in (filters or {}).items()}
     out = Guarded(filters=f)
-    _certification(message, out)
+    _certification(message, out, bcorp_listed)
     if out.refuse or out.clarify:
         return out
-    _bcorp(message, f, out)
+    blab = bcorp_listed and asks_bcorp(message)
+    _bcorp(message, f, out, bcorp_listed)
     _staff_numbers(message, f, out)
     if out.refuse:
         return out
@@ -389,11 +422,14 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
         return out
     _drop_unasked_exclusions(message, f, current or {}, out)
     _contact_logic(message, f, out)
-    _trades_to_sic(f, out, message)
-    _widening(message, f, out)
+    if not blab:
+        _trades_to_sic(f, out, message)
+        _widening(message, f, out)
     _county(_county_spelling(message, out), f, out)
     if out.clarify:
         return out
+    if blab:
+        _blab_trade_and_place(f, out)
     return out
 
 
@@ -411,7 +447,11 @@ def summary_line(filters: Dict[str, Any], total: int, capped: bool = False, with
 def why_parts(card: Dict[str, Any], filters: Dict[str, Any]) -> List[Dict[str, str]]:
     """N-1: each condition one row met, with the text to show and where that value came from."""
     parts: List[Dict[str, str]] = []
-    register = "Companies House" if card.get("tier") == "verified_registry" or card.get("registration_number") else "Web or licensed data"
+    number = str(card.get("registration_number") or "")
+    if number.startswith("BCORP-"):
+        register = "B Lab's list"
+    else:
+        register = "Companies House" if card.get("tier") == "verified_registry" or number else "Web or licensed data"
     industry = f"{card.get('industry') or ''} {card.get('sic_text') or ''}".lower()
     words = [str(w).lower() for w in (filters.get("sector") or []) + (filters.get("keyword") or [])]
     hit = [w for w in words if w and w in industry]

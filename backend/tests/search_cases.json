@@ -34,7 +34,16 @@
       "id": "bcorp-cafes",
       "q": "B Corp certified cafes",
       "model": {"sector": ["cafe"]},
-      "expect": {"filters": {"site": ["bcorp"], "sic_codes": {"has": ["56102"]}}, "changes_contain": "not yet checked against B Lab"},
+      "bcorp_listed": false,
+      "expect": {"filters": {"site": ["bcorp"], "sic_codes": {"has": ["56102"]}}, "changes_contain": "B Lab's list is not loaded yet"},
+      "count": null
+    },
+    {
+      "id": "bcorp-cafes-b-lab-loaded",
+      "q": "B Corp certified cafes",
+      "model": {"sector": ["cafe"]},
+      "bcorp_listed": true,
+      "expect": {"filters": {"record_sources": ["bcorp"], "sector": ["cafe"]}, "absent": ["site", "sic_codes"], "changes_contain": "Searched B Lab's list"},
       "count": null
     },
     {

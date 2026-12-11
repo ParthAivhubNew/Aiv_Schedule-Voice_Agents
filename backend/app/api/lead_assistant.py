@@ -418,7 +418,8 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     count_only = bool(args.pop("count_only", False))
     kept = {k: args.pop(k) for k in ("limit",) if k in args}
     near_place = args.pop("near_place", None)
-    checked = search_guard.guard(t.body.message, args, t.body.filters)  # ordinary code checks what the model made of the sentence, before anything runs
+    listed = await business_records.bcorp_listed(db) if search_guard.asks_bcorp(t.body.message) else False
+    checked = search_guard.guard(t.body.message, args, t.body.filters, bcorp_listed=listed)  # ordinary code checks what the model made of the sentence, before anything runs
     if checked.refuse or checked.clarify:
         said = checked.refuse or (checked.clarify or {}).get("question", "")
         t.said = said

@@ -2,7 +2,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SearchedMark } from "./SearchedMark";
-import { searchedLabel, searchedOf, searchedTip } from "./searchedLogic";
+import { agoWord, searchedDetail, searchedLabel, searchedOf, searchedTip } from "./searchedLogic";
 
 describe("the researched mark", () => {
   it("is empty when nothing was ever searched", () => {
@@ -27,5 +27,13 @@ describe("the researched mark", () => {
     expect(info.by).toBe("Parth");
     expect(searchedTip(info)).toMatch(/Last researched by Parth on 10 Dec 2026 at /);
     expect(searchedTip(searchedOf({ researched_at: "2026-12-10T16:41:00Z" }))).toMatch(/Last researched on 10 Dec 2026/);
+  });
+
+  it("describes the latest enrich for the hover card: what, who, when and how long ago", () => {
+    const d = searchedDetail(searchedOf({ researched_at: "2026-12-10T16:41:00Z", researched_by: "Parth" }), Date.parse("2026-12-10T18:41:00Z"));
+    expect(d).toMatchObject({ what: ["Researched"], by: "Parth", ago: "2 hours ago" });
+    expect(d.when).toMatch(/^10 Dec 2026 at /);
+    expect(agoWord("2026-12-10T18:40:30Z", Date.parse("2026-12-10T18:41:00Z"))).toBe("just now");
+    expect(renderToStaticMarkup(<SearchedMark company={{ searched: { at: "2026-12-08T10:00:00Z", researched: true, by: "Ann" } }} />)).toContain("Ann");
   });
 });

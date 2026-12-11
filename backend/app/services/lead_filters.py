@@ -129,7 +129,8 @@ async def interpret(db: AsyncSession, message: str, current: Optional[Dict[str, 
     # "any status" is a deliberate ask; a blank status from the model must never widen the search.
     from app.services import search_guard
 
-    checked = search_guard.guard(message, filters, current)  # the same code check the chat assistant uses: one set of rules for every way of searching
+    listed = await business_records.bcorp_listed(db) if search_guard.asks_bcorp(message) else False
+    checked = search_guard.guard(message, filters, current, bcorp_listed=listed)  # the same code check the chat assistant uses: one set of rules for every way of searching
     if checked.refuse or checked.clarify:
         return {"action": "chat", "filters": current, "remove_names": [], "refuse": checked.refuse, "clarify": checked.clarify}
     return {"action": "search", "filters": business_records.normalize_filters(checked.filters), "remove_names": [], "changes": checked.changes}
@@ -283,7 +284,7 @@ def describe(filters: Dict[str, Any]) -> List[str]:
     if filters.get("legal_form"):
         chips.append("Registered companies only" if filters["legal_form"] == "company" else "Sole traders (no company number)")
     if filters.get("record_sources"):
-        names = {"ch": "Companies House", "charity": "Charity Commission", "oscr": "Scottish Charity Regulator", "food": "Food hygiene register", "care": "Care register (CQC)", "ico": "Data protection register (ICO)", "nhs": "NHS practices", "gpg": "Gender pay gap", "other": "Imported or web-found"}
+        names = {"ch": "Companies House", "charity": "Charity Commission", "oscr": "Scottish Charity Regulator", "food": "Food hygiene register", "care": "Care register (CQC)", "ico": "Data protection register (ICO)", "nhs": "NHS practices", "gpg": "Gender pay gap", "bcorp": "Certified B Corp (B Lab list)", "other": "Imported or web-found"}
         chips.append("Records from: " + ", ".join(names.get(k, k) for k in filters["record_sources"]))
     if filters.get("min_age_years") is not None:
         chips.append(f"Age: {filters['min_age_years']:g}+ years")

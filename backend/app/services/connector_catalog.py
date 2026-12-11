@@ -67,12 +67,14 @@ REGISTER_TEXT: Dict[str, Dict[str, Any]] = {
                 "provides": ["company", "address", "website"], "logo": "oscr"},
     "ds_nhs_ods": {"desc": "GP practices, dental practices and pharmacies in England, with their addresses and phone numbers.",
                    "provides": ["company", "sole", "address", "phone"], "logo": "nhs"},
+    "ds_bcorp": {"desc": "Companies B Lab lists as certified B Corps, from its public impact dataset: name, website, industry and certification status.",
+                 "provides": ["company", "website"], "logo": "b_lab"},
 }
 
 # How long after its last full load a register counts as late, in days (its refresh schedule plus a margin; data_sources.REFRESH_EVERY_DAYS).
 # A late register shows the date it was loaded, never "Out of date"; the owner portal gets the `late` flag. Others use STALE_DEFAULT_DAYS.
 STALE_AFTER_DAYS = {"ds_companies_house": 45, "ds_charity_commission": 33, "ds_food_hygiene": 10, "ds_cqc": 45, "ds_gender_pay_gap": 400,
-                   "ds_ico": 10, "ds_oscr": 45, "ds_nhs_ods": 45}
+                   "ds_ico": 10, "ds_oscr": 45, "ds_nhs_ods": 45, "ds_bcorp": 10}
 STALE_DEFAULT_DAYS = 60
 # A stored platform balance this old or newer counts when deciding "Out of credit" (platform_balances polls every few hours).
 BALANCE_FRESH = timedelta(days=3)
@@ -98,9 +100,6 @@ COMING_SOON: List[Dict[str, Any]] = [
 
 # Outside data we plan to plug in. Nothing calls them and nothing is charged until a key or file is added by an admin; each says "Not connected" until then.
 NOT_CONNECTED: List[Dict[str, Any]] = [
-    {"id": "b_lab", "name": "B Corp (B Lab)", "group": "data", "logo": "b_lab",
-     "desc": "B Lab's list of certified B Corps, by API or file. Until it is connected, B Corp searches rest on what companies say on their own websites.",
-     "provides": ["company"]},
     {"id": "dun_bradstreet", "name": "Dun & Bradstreet", "group": "data", "logo": "dun_bradstreet",
      "desc": "Company size, employees, turnover and D-U-N-S number, matched on company number. Until it is connected, searches that need an estimate say so.",
      "provides": ["company", "credit"]},
