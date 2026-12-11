@@ -13,8 +13,8 @@ def test_links_follow_the_plugins_owned_and_say_what_is_missing():
     ok, why, missing = C.can_use(leads_only, "call_leads")
     assert not ok and missing == ["voice"] and "Voice" in why
     assert C.can_use({"leads": True, "voice": True, "social": False}, "call_leads")[0]
-    # the calendar is part of Voice: booking in emails needs Voice, not a fourth plugin
-    assert not C.can_use(leads_only, "booking_in_email")[0]
+    # booking in emails works with Leads alone; only calls need Voice
+    assert C.can_use(leads_only, "booking_in_email")[0]
     ok, _, missing = C.can_use({"leads": False, "voice": False, "social": True}, "comment_to_call")
     assert not ok and missing == ["leads", "voice"]
     assert C.can_use({"social": True}, "pipeline")[0] and not C.can_use({}, "pipeline")[0]

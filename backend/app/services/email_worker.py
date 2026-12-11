@@ -102,11 +102,11 @@ def render(template: str, enr: EmailEnrollment, booking_link: str = "") -> str:
 
 
 async def booking_link_for(db: AsyncSession, org_id: str, enr: EmailEnrollment) -> str:
-    """The lead's own booking page, or "" when the organisation has no calendar (the calendar is part of Voice)."""
+    """The lead's own booking page, or "" when the organisation does not have Leads."""
     from app.public_api import book_page
     from app.services.connection_handlers import entitled
 
-    if not (await entitled(db, org_id)).get("voice"):
+    if not (await entitled(db, org_id)).get("leads"):
         return ""
     camp = await db.get(EmailCampaign, enr.campaign_id)
     return book_page.booking_url(org_id, lead_id=enr.lead_id or "", owner=(camp.owner_id if camp else "") or "")

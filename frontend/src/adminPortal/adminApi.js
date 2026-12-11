@@ -198,6 +198,7 @@ export const adminApi = {
   patchStaff: (id, body) => request(`/staff/${q(id)}`, { method: "PATCH", body }),
   platformBalances: () => request("/platform-balances"),
   saveBalanceChecklist: (checklist) => request("/platform-balances/checklist", { method: "POST", body: { checklist } }),
+  providerUsage: (provider, month) => request(`/provider-usage?provider=${q(provider)}&month=${q(month)}`),
   vendorCosts: (month) => request(`/vendor-costs?month=${q(month)}`),
   apollo: ({ days = 30, purpose = "", key = "", limit = 10, offset = 0 } = {}) => request(`/apollo?days=${days}&purpose=${q(purpose)}&key=${q(key)}&limit=${limit}&offset=${offset}`),
   addApolloKey: (body) => request("/apollo/keys", { method: "POST", body }),

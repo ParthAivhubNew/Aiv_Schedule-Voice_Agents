@@ -5,6 +5,7 @@ import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { notice } from "../../utils/notice";
 import { TimeAnswer } from "./TimeAnswer";
+import { MeetingCalendar } from "./MeetingCalendar";
 import { DAYS, WeekGrid, LunchRow, card, meetingDaysFromSettings } from "../voice/calling/WorkingHoursTab";
 
 const STEPS = [15, 30, 45, 60];
@@ -25,8 +26,14 @@ function stamp(m) {
   return Number.isNaN(d) ? 0 : d;
 }
 
-function CheckATime() {
-  const [pick, setPick] = useState({ date: "", time: "" });
+function CheckATime({ date, onDate }) {
+  const [time, setTime] = useState("");
+  const pick = { date, time };
+  const setPick = (next) => {
+    const v = typeof next === "function" ? next(pick) : next;
+    onDate(v.date);
+    setTime(v.time);
+  };
   const [answer, setAnswer] = useState(null);
   const [day, setDay] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -136,6 +143,7 @@ export default function MeetingHoursView({ operator }) {
   const [zone, setZone] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [day, setDay] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
 
   const load = useCallback(async () => {
     setError("");
@@ -198,7 +206,8 @@ export default function MeetingHoursView({ operator }) {
           </div>
         )}
       </div>
-      <CheckATime />
+      <MeetingCalendar selected={day} onSelect={setDay} openDays={Object.fromEntries(DAYS.map((d) => [d, meet[d].open]))} />
+      <CheckATime date={day} onDate={setDay} />
       <Meetings isAdmin={Boolean(operator?.is_admin)} />
     </div>
   );

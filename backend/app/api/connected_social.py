@@ -579,7 +579,7 @@ async def share_post_to_list(post_id: str, body: ShareIn, request: Request, db: 
 @router.get("/leads/booking-link")
 async def lead_booking_link(request: Request, lead_id: str = "", slug: str = "15-min-discovery", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """The link to put in an email. With a lead id the page is filled in for them and the meeting is saved against them."""
-    await need(db, "leads", "voice")
+    await need(db, "leads")
     if lead_id and not await db.get(LeadAccount, lead_id):
         raise HTTPException(status_code=404, detail="That company doesn't exist any more.")
     return {"url": book_page.booking_url(current_org(), lead_id=lead_id, slug=slug), "merge_tag": "{{booking_link}}"}
@@ -588,7 +588,7 @@ async def lead_booking_link(request: Request, lead_id: str = "", slug: str = "15
 @router.get("/leads/accounts/{lead_id}/slots")
 async def lead_slots(lead_id: str, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """Free times in the lead's own time zone, as text to paste into a reply, plus the booking link."""
-    await need(db, "leads", "voice")
+    await need(db, "leads")
     if not await db.get(LeadAccount, lead_id):
         raise HTTPException(status_code=404, detail="That company doesn't exist any more.")
     ref = {"lead_id": lead_id, "post_id": "", "slug": "15-min-discovery"}
@@ -602,7 +602,7 @@ async def lead_slots(lead_id: str, request: Request, db: AsyncSession = Depends(
 @router.get("/leads/slots-by-email")
 async def slots_by_email(email: str, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """Free times to offer someone who replied to an email, found through the company behind that address."""
-    await need(db, "leads", "voice")
+    await need(db, "leads")
     lead = await C.lead_for(db, email=email)
     ref = {"lead_id": lead.id if lead else "", "post_id": "", "slug": "15-min-discovery"}
     week, _lead, tz = await book_page.view(db, ref)
@@ -625,7 +625,7 @@ class FromLeadIn(BaseModel):
 async def meeting_from_lead(body: FromLeadIn, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     from app.services.calendar_service import calendar_service
 
-    await need(db, "leads", "voice")
+    await need(db, "leads")
     lead = await db.get(LeadAccount, body.lead_id)
     if not lead:
         raise HTTPException(status_code=404, detail="That company doesn't exist any more.")

@@ -46,6 +46,17 @@ def _iso(value: Any) -> str:
     return value.isoformat() + ("Z" if getattr(value, "tzinfo", None) is None else "") if hasattr(value, "isoformat") else str(value or "")
 
 
+async def actor_name(db: AsyncSession) -> str:
+    """The name of the signed-in person whose action is running ("" outside a request, or for an API key)."""
+    from app.core.tenancy import current_actor
+    from app.models.models import Operator
+
+    who = current_actor()
+    if not who:
+        return ""
+    return str((await db.execute(select(Operator.name).where(Operator.id == who))).scalar() or "")[:120]
+
+
 def searched_of(card: Dict[str, Any], account: Any = None) -> Any:
     """When this company was last researched or looked up by this organisation, from what it saved: the research run, the company check, or a
     lookup that found nothing. {at, researched, checked} or None when nothing has been searched. Free to read, so every screen can show it."""
@@ -55,7 +66,13 @@ def searched_of(card: Dict[str, Any], account: Any = None) -> Any:
     latest = max([x for x in [researched, checked, *(missed[-1:])] if x] or [""])
     if not latest:
         return None
-    return {"at": latest, "researched": bool(researched), "checked": bool(checked)}
+    who = ""
+    if account is not None:
+        if latest == researched:
+            who = getattr(account, "researched_by", "") or ""
+        elif latest == checked:
+            who = str((getattr(account, "verification", None) or {}).get("checked_by") or "")
+    return {"at": latest, "researched": bool(researched), "checked": bool(checked), "by": who}
 
 
 async def mask(db: AsyncSession, cards: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

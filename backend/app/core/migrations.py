@@ -1169,7 +1169,7 @@ async def _eligibility_and_consent(conn: AsyncConnection) -> None:
     # run in this transaction): they block writes to lead_accounts while they build, which is short at today's table size.
     await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
     for col, kind in (("consent_id", "VARCHAR DEFAULT ''"), ("eligibility", "VARCHAR DEFAULT ''"), ("eligibility_note", "JSON"),
-                      ("retention_flagged_at", "TIMESTAMP")):
+                      ("retention_flagged_at", "TIMESTAMP"), ("researched_by", "VARCHAR DEFAULT ''")):
         await conn.execute(text(f"ALTER TABLE lead_accounts ADD COLUMN IF NOT EXISTS {col} {kind}"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_lead_accounts_eligibility ON lead_accounts (eligibility)"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_lead_accounts_consent_id ON lead_accounts (consent_id)"))

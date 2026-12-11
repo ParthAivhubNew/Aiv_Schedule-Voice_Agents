@@ -83,13 +83,13 @@ async def save_rules(db: AsyncSession, changes: Dict[str, Any]) -> Dict[str, Any
 
 
 # ── Which links a plan combination allows ───────────────────────────────────
-# Every cross-plugin feature names the plugins it needs. The calendar belongs to Voice.
+# Every cross-plugin feature names the plugins it needs. Booking a meeting by email works with Leads alone.
 LINKS: Dict[str, Tuple[str, ...]] = {
     "call_leads": ("leads", "voice"),          # LV-1..5, 7..10
     "call_step": ("leads", "voice"),           # LV-6
     "lead_call_results": ("leads", "voice"),   # VL-1..4, 9, 11
-    "booking_in_email": ("leads", "voice"),    # LC-1..7
-    "calendar_on_lead": ("leads", "voice"),
+    "booking_in_email": ("leads",),           # LC-1..7: booking by email needs only Leads; calls stay with Voice
+    "calendar_on_lead": ("leads",),
     "social_audience": ("social", "leads"),    # SL-1..6
     "post_to_list": ("social", "leads"),
     "comment_to_call": ("social", "leads", "voice"),  # SV-1

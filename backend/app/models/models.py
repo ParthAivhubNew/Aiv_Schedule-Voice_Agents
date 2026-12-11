@@ -1745,6 +1745,7 @@ class LeadAccount(Base):
     source_url = Column(String, default="")
     research = Column(JSON, nullable=True)  # last research run: overview, people, phones, emails, socials, sources
     researched_at = Column(DateTime, nullable=True)
+    researched_by = Column(String, default="")  # the name of whoever ran that research; blank for research copied from the shared record
     research_history = Column(JSON, nullable=True)  # earlier research runs, newest first, each {research, researched_at} -- so re-researching never throws away what an earlier run found
     # The last "Check companies" result: {verdict, email, phone, reasons[], stages[], checked_at, ...}.
     # Kept apart from the saved fields so a check never overwrites what the user imported.

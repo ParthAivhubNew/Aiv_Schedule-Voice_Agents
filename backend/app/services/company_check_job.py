@@ -376,6 +376,9 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
                        "force": forced, "force_steps": sorted(steps)}, "max_credits": est["max_credits"],
            "counts": {v: 0 for v in cc.VERDICTS}, "used": {s: 0 for s, _, _ in _STEPS}, "charged": None,
            "ready": est["ready"], "started_at": datetime.utcnow().isoformat(), "updated_at": datetime.utcnow().isoformat()}
+    from app.services.reveals import actor_name
+
+    doc["by"] = await actor_name(db)
     listed = await _listed_sources(db, org)
     doc["sources"] = run_sources(ready, doc["options"], source_names(listed))
     doc["selected"] = selected  # the ticked data sources, so "add more sources" can offer the rest
@@ -473,7 +476,7 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                 deep_ready=ready["deep"], finders=ready.get("only_finders"), find_emails=doc["options"]["email"], check_phones=doc["options"].get("phone", False),
                 phone_sem=asyncio.Semaphore(6), phone_client=_phone_client() if doc["options"].get("phone") else None,
                 web_sem=asyncio.Semaphore(10), dns_sem=asyncio.Semaphore(20), deep_sem=asyncio.Semaphore(4), email_sem=asyncio.Semaphore(3),
-                force=set(doc["options"].get("force_steps") or []))
+                force=set(doc["options"].get("force_steps") or []), by=doc.get("by", ""))
             queue: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue()
             snapshot = {r["id"]: r for r in rows}  # the companies as they were when the check began
 
@@ -622,7 +625,7 @@ async def _web_research(account_id: str, result: Dict[str, Any]) -> int:
                 return 0
             await _apply_shared_record(db, acc)
             before = {"phone": acc.phone or "", "email": acc.email or "", "website": acc.website or ""}
-            found = await research_into(db, acc)
+            found = await research_into(db, acc, by=result.get("checked_by", ""))
             if found:
                 check_picks.add_picks(acc, before, result)  # several phones or emails: keep them for the person to choose
                 for fld in ("phone", "email", "website"):

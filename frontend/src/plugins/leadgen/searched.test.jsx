@@ -2,7 +2,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SearchedMark } from "./SearchedMark";
-import { searchedLabel, searchedOf } from "./searchedLogic";
+import { searchedLabel, searchedOf, searchedTip } from "./searchedLogic";
 
 describe("the researched mark", () => {
   it("is empty when nothing was ever searched", () => {
@@ -20,5 +20,12 @@ describe("the researched mark", () => {
   });
   it("shows on a row", () => {
     expect(renderToStaticMarkup(<SearchedMark company={{ searched: { at: "2026-12-08T10:00:00Z", researched: true } }} />)).toContain("Researched 8 Dec");
+  });
+
+  it("names who did the latest lookup and when, in the tooltip", () => {
+    const info = searchedOf({ searched: { at: "2026-12-08T10:00:00Z", researched: true, by: "Ann" } }, { researched_at: "2026-12-10T16:41:00Z", researched_by: "Parth" });
+    expect(info.by).toBe("Parth");
+    expect(searchedTip(info)).toMatch(/Last researched by Parth on 10 Dec 2026 at /);
+    expect(searchedTip(searchedOf({ researched_at: "2026-12-10T16:41:00Z" }))).toMatch(/Last researched on 10 Dec 2026/);
   });
 });

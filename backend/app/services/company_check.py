@@ -762,7 +762,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
         "verdict": decision["verdict"], "reasons": decision["reasons"], "stages": stages, "trail": trail,
         "email": email, "phone": free["phone"], "website": dict(free["website"]),
         "pending_registry": pending, "spent": spent,
-        "checked_at": datetime.utcnow().isoformat() + "Z", "job_id": ctx.job_id,
+        "checked_at": datetime.utcnow().isoformat() + "Z", "job_id": ctx.job_id, "checked_by": getattr(ctx, "by", ""),
     }
     if link_id:
         out["record_id"] = link_id
@@ -802,7 +802,7 @@ async def _check_person(row: Dict[str, Any], ctx: "Context", say) -> Dict[str, A
     bad = free["email"].get("state") == "invalid" or free["phone"].get("state") == "invalid"
     return {"verdict": "person", "stages": stages, "trail": trail, "spent": spent, "email": free["email"], "phone": free["phone"], "website": {"state": "none"},
             "reasons": ["A person, not a company, so only the phone number and email were checked." + (" One of them doesn't look usable." if bad else "")],
-            "pending_registry": False, "checked_at": datetime.utcnow().isoformat() + "Z", "job_id": ctx.job_id}
+            "pending_registry": False, "checked_at": datetime.utcnow().isoformat() + "Z", "job_id": ctx.job_id, "checked_by": getattr(ctx, "by", "")}
 
 
 def phone_candidates(raw: str) -> List[str]:

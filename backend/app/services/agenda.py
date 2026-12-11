@@ -50,16 +50,21 @@ def _item(plugin: str, kind: str, title: str, *, time: str = "", detail: str = "
     return {"plugin": plugin, "kind": kind, "time": time or "", "title": title, "detail": detail, "status": status, "id": id_, "href": href or HREF[plugin]}
 
 
-async def _voice(db: AsyncSession, date_iso: str, start: datetime, end: datetime, tz: str, only_owner: str = "") -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
+async def _meetings(db: AsyncSession, date_iso: str, only_owner: str, plugin: str, href: str):
+    """The day's meetings as agenda items under one app, and their ids."""
     stmt = select(Meeting).where(Meeting.date == date_iso)
     meetings = (await db.execute(stmt.where(Meeting.owner_id == only_owner) if only_owner else stmt)).scalars().all()
-    booked = {m.id for m in meetings}
+    out: List[Dict[str, Any]] = []
     for m in meetings:
         what = FORMAT.get((m.format or "video"), "Meeting")
         detail = " · ".join(x for x in (m.mission or "", m.platform if (m.format or "video") == "video" else "") if x)
-        out.append(_item("voice", "meeting", f"{what} with {m.prospect}", time=m.time or "", detail=detail,
-                         status=MEETING_STATUS.get(m.status or "upcoming", m.status or ""), id_=m.id, href="#/voice/schedule"))
+        out.append(_item(plugin, "meeting", f"{what} with {m.prospect}", time=m.time or "", detail=detail,
+                         status=MEETING_STATUS.get(m.status or "upcoming", m.status or ""), id_=m.id, href=href))
+    return out, {m.id for m in meetings}
+
+
+async def _voice(db: AsyncSession, date_iso: str, start: datetime, end: datetime, tz: str, only_owner: str = "") -> List[Dict[str, Any]]:
+    out, booked = await _meetings(db, date_iso, only_owner, "voice", "#/voice/schedule")
     for s in (await db.execute(select(ScheduleItem).where(ScheduleItem.day == date_iso))).scalars().all():
         if s.meeting_id and s.meeting_id in booked:
             continue  # the same booking, already listed as a meeting
@@ -141,6 +146,7 @@ async def day(db: AsyncSession, date_iso: str, focus: str, entitled: Dict[str, A
     if voice_owned:
         found["voice"] += await _voice(db, date_iso, start, end, tz, only_owner)
     elif entitled.get("leads"):
+        found["leads"] += (await _meetings(db, date_iso, only_owner, "leads", "#/leadgen/meeting_hours"))[0]
         found["leads"] += await _callbacks(db, start, end, tz, False)
     if entitled.get("social"):
         found["social"] += await _social(db, start, end, tz)

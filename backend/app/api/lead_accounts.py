@@ -297,7 +297,7 @@ def _out(a: LeadAccount, biz: Optional[BusinessRecord] = None, seen: Optional[se
         "email": shown["email"], "contact_name": a.contact_name or "", "contact_title": a.contact_title or "",
         "industry": shown["industry"], "region": shown["region"], "notes": a.notes or "", "source": a.source or "manual",
         "source_url": a.source_url or "", "business_record_id": a.business_record_id or "", "research": a.research or None,
-        "researched_at": a.researched_at.isoformat() + "Z" if a.researched_at else None,
+        "researched_at": a.researched_at.isoformat() + "Z" if a.researched_at else None, "researched_by": a.researched_by or "",
         "research_history": a.research_history or [],
         "verification": a.verification or None, "custom": a.custom or {},
         "registration_number": shown["registration_number"], "postcode": shown["postcode"], "address": shown["address"],
@@ -2882,7 +2882,7 @@ def _wrong_business(row: LeadAccount, data: Dict[str, Any]) -> bool:
     return bool(digits) and not digits.startswith(("0", "44"))
 
 
-async def research_into(db: AsyncSession, row: LeadAccount) -> bool:
+async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = None) -> bool:
     """The live web search itself: fills the account's empty fields and its research dossier. Returns
     whether anything was found (the only case that is charged). Does not commit or charge; the caller does.
     Raises HTTPException 502 when the search can't run. Used by Research and by the bulk Enrich run."""
@@ -2955,6 +2955,7 @@ async def research_into(db: AsyncSession, row: LeadAccount) -> bool:
         if named:
             row.contact_name = named["name"]
     row.researched_at = row.updated_at = datetime.utcnow()
+    row.researched_by = by if by is not None else await RV.actor_name(db)
     # What this run added to fields that were empty (the values the user gave are never in this list).
     row.research = {**row.research, "filled": [{"field": f, "value": (getattr(row, f, "") or "").strip()}
                                               for f in QUALITY_FIELDS if not before[f] and (getattr(row, f, "") or "").strip()]}

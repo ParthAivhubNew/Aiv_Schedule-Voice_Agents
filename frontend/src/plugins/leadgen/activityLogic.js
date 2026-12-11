@@ -51,7 +51,7 @@ export function emailState({ lead = {}, email = "" } = {}) {
 export function bookingState({ lead = {}, booking = {} } = {}) {
   if ((lead.stage || "") === "do_not_contact") return DNC;
   if (booking.loading) return { ok: false, reason: "Checking your plan.", fix: "" };
-  if (!booking.available) return { ok: false, reason: "Add Voice to your plan to book meetings and share your times.", fix: "", plan: true };
+  if (!booking.available) return { ok: false, reason: "Your plan does not include booking meetings yet. Choose a plan that does to book and share your times.", fix: "", plan: true };
   return { ok: true, reason: "", fix: "" };
 }
 

@@ -2535,6 +2535,57 @@ async def vendor_costs(request: Request, month: str = ""):
         return await R.vendor_spend(db, month)
 
 
+@router.get("/provider-usage")
+async def provider_usage(request: Request, provider: str = "google_places", month: str = ""):
+    """How much one outside provider (Google Places by default) was used in a month, from the provider wrapper's call log: calls, cost at
+    each day's price, outcomes, and the split by day, call type, app feature, client and person. Cached answers are not calls, so they are not here."""
+    import re
+
+    from app.services import revenue as R
+
+    _who(request)
+    month = month or datetime.utcnow().strftime("%Y-%m")
+    if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month) or not re.fullmatch(r"[a-z0-9_]{2,40}", provider):
+        raise HTTPException(status_code=400, detail="Pick a month like 2026-09 and a provider id.")
+    start, end = R.month_range(month)
+    prev_start, _ = R.month_range((start - timedelta(days=1)).strftime("%Y-%m"))
+    window = {"p": provider, "s": start, "e": end}
+    async with AsyncSessionLocal() as db:
+        async def rows(sql: str, **extra):
+            return (await db.execute(text(sql), {**window, **extra})).all()
+
+        total = (await rows("SELECT count(*), coalesce(sum(cost_usd), 0), count(*) FILTER (WHERE outcome = 'found'), count(*) FILTER (WHERE outcome = 'none'), "
+                            "count(*) FILTER (WHERE outcome = 'error'), coalesce(avg(ms), 0), max(at), count(*) FILTER (WHERE NOT priced) "
+                            "FROM provider_call_log WHERE provider = :p AND at >= :s AND at < :e"))[0]
+        before = (await rows("SELECT count(*), coalesce(sum(cost_usd), 0) FROM provider_call_log WHERE provider = :p AND at >= :s AND at < :e", s=prev_start, e=start))[0]
+        by_day = await rows("SELECT date_trunc('day', at)::date, count(*), coalesce(sum(cost_usd), 0) FROM provider_call_log "
+                            "WHERE provider = :p AND at >= :s AND at < :e GROUP BY 1 ORDER BY 1")
+        by_op = await rows("SELECT op, count(*), coalesce(sum(cost_usd), 0) FROM provider_call_log WHERE provider = :p AND at >= :s AND at < :e GROUP BY 1 ORDER BY 2 DESC")
+        by_feature = await rows("SELECT feature, count(*), coalesce(sum(cost_usd), 0) FROM provider_call_log WHERE provider = :p AND at >= :s AND at < :e GROUP BY 1 ORDER BY 2 DESC")
+        by_org = await rows("SELECT for_org, count(*), coalesce(sum(cost_usd), 0) FROM provider_call_log WHERE provider = :p AND at >= :s AND at < :e "
+                            "GROUP BY 1 ORDER BY 2 DESC LIMIT 20")
+        by_actor = await rows("SELECT actor, count(*), coalesce(sum(cost_usd), 0) FROM provider_call_log WHERE provider = :p AND at >= :s AND at < :e AND actor <> '' "
+                              "GROUP BY 1 ORDER BY 2 DESC LIMIT 20")
+        others = await rows("SELECT provider, count(*), coalesce(sum(cost_usd), 0) FROM provider_call_log WHERE at >= :s AND at < :e GROUP BY 1 ORDER BY 3 DESC")
+        org_names = dict((await db.execute(text("SELECT id, name FROM organizations"))).all())
+        actor_names = dict((await db.execute(text("SELECT id, name FROM operators"))).all())
+    from app.providers import registry
+
+    p = registry.get(provider)
+    m = p.manifest if p else None
+    pack = lambda key, name, items: [{key: (name(k) if name else k) or "(none)", "calls": int(n or 0), "costUsd": round(float(c or 0), 4)} for k, n, c in items]  # noqa: E731
+    calls, cost = int(total[0] or 0), float(total[1] or 0)
+    return {"provider": provider, "name": m.name if m else provider, "month": month,
+            "unitUsd": m.pricing.usd if m else None, "unit": m.pricing.unit if m else "",
+            "calls": calls, "costUsd": round(cost, 4), "found": int(total[2] or 0), "none": int(total[3] or 0), "errors": int(total[4] or 0),
+            "avgMs": int(total[5] or 0), "lastAt": total[6].isoformat() + "Z" if total[6] else None, "unpriced": int(total[7] or 0),
+            "previous": {"calls": int(before[0] or 0), "costUsd": round(float(before[1] or 0), 4)},
+            "byDay": [{"day": d.isoformat(), "calls": int(n or 0), "costUsd": round(float(c or 0), 4)} for d, n, c in by_day],
+            "byOp": pack("op", None, by_op), "byFeature": pack("feature", None, by_feature),
+            "byOrg": pack("org", lambda k: org_names.get(k, k), by_org), "byPerson": pack("person", lambda k: actor_names.get(k, k), by_actor),
+            "providers": pack("provider", None, others)}
+
+
 @router.get("/email-finder-report")
 async def email_finder_report(request: Request, days: int = 7):
     """How each email-finder provider is performing (hit rate, spend, bounces, cost per good email)
