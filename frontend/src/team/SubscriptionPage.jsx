@@ -298,7 +298,7 @@ export function SubscriptionPage({ wallet, back }) {
         </section>
       ) : null}
 
-      <CostGrid rates={data.rates ? Object.fromEntries(Object.entries(data.rates).filter(([, r]) => r.wallet === wallet)) : {}} wallet={wallet} cheapest={cheapest} currency={cheapest?.plan.currency} />
+      <CostGrid rates={data.rates ? Object.fromEntries(Object.entries(data.rates).filter(([, r]) => r.wallet === wallet)) : {}} wallet={wallet} plans={plans} currentPlanId={current?.id || ""} cheapest={cheapest} currency={cheapest?.plan.currency} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start" }}>
         <Estimator rates={Object.fromEntries(Object.entries(data.rates || {}).filter(([, r]) => r.wallet === wallet))} balance={w?.balance || 0} wallet={wallet} />
       </div>

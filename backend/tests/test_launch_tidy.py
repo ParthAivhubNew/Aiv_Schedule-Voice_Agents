@@ -159,3 +159,7 @@ async def test_the_public_price_list_shows_plans_and_rates_and_nothing_internal(
     await db.commit()
     TP.invalidate()
     assert (await anon.get("/api/auth/pricing", headers={"host": "outreach.fsb.example"})).json() == {"available": False}
+
+
+async def test_no_staff_email_setting_is_fine_when_staff_admins_get_the_alerts(staff):
+    assert await CFG.at_startup({**GOOD, "STAFF_ADMIN_EMAIL": ""}) == []

@@ -3,7 +3,8 @@
 problems() lists each finding as {"code", "level", "text"}:
 - "block": must be fixed before a public launch (a weak signing key, Stripe test keys, a Stripe key without its webhook secret,
   CORS open to every site, the test-copy switch on a production server);
-- "warn": worth a look (public API docs, no staff e-mail for alerts, a public address that isn't https).
+- "warn": worth a look (public API docs, no staff e-mail for alerts, a public address that isn't https). At start-up "no staff
+  e-mail" is dropped when the database has an active staff admin, since alerts are e-mailed to every one of them.
 
 At start-up (main.py) every finding is logged and staff get one CFG-01 alert. Only with APP_ENV=production does a "block" stop the
 server from starting, so the check can't take a server down until someone has said it is the production one. Staff read the list on
@@ -79,6 +80,23 @@ def problems(env: Optional[Mapping[str, str]] = None) -> List[Dict[str, Any]]:
     return out
 
 
+async def _has_staff_admins() -> bool:
+    from sqlalchemy import select
+
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+    from app.models.models import StaffUser
+
+    try:
+        with system_scope():
+            async with AsyncSessionLocal() as db:
+                return (await db.execute(select(StaffUser.id).where(
+                    StaffUser.role == "staff_admin", StaffUser.is_active.is_not(False)).limit(1))).first() is not None
+    except Exception as err:
+        logger.warning(f"[config] could not list staff admins: {err}")
+        return False
+
+
 class ConfigRefused(RuntimeError):
     pass
 
@@ -86,6 +104,8 @@ class ConfigRefused(RuntimeError):
 async def at_startup(env: Optional[Mapping[str, str]] = None) -> List[Dict[str, Any]]:
     """Logs every finding and alerts staff once (CFG-01). With APP_ENV=production, a "block" finding raises ConfigRefused."""
     found = problems(env)
+    if any(p["code"] == "staff_email" for p in found) and await _has_staff_admins():
+        found = [p for p in found if p["code"] != "staff_email"]
     for p in found:
         (logger.error if p["level"] == "block" else logger.warning)(f"[config] {p['level']}: {p['text']}")
     blocks = [p for p in found if p["level"] == "block"]
