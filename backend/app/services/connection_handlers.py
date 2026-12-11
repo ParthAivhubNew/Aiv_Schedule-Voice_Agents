@@ -196,7 +196,7 @@ async def _call_finished(db: AsyncSession, call: LiveCall, log: CallLog, prospec
         lead.last_call_outcome = outcome
         lead.last_called_at = now
         lead.last_contact_at = now
-        lead.stage = C.stage_for_outcome(lead.stage or "new", outcome)
+        await C.change_stage(db, lead, C.stage_for_outcome(lead.stage or "new", outcome), via="call")
     await C.record_event(db, "call", lead_id=lead.id, registry_id=lead.registry_id or "", ref_id=log.id, summary=word,
                          detail={"call_id": call.id, "log_id": log.id, "outcome": outcome, "duration": log.duration,
                                  "mission": call.mission, "booked": bool(call.booked), "notes": (getattr(brief, "notes", "") or "")[:500]})
@@ -206,7 +206,7 @@ async def _call_finished(db: AsyncSession, call: LiveCall, log: CallLog, prospec
     if outcome == "do_not_call":
         await C.add_block(db, phone=lead.phone or phone, email=lead.email or "", registry_id=lead.registry_id or "",
                           name=lead.name, reason="Asked on a call", source="call")
-        lead.stage = "do_not_contact"
+        await C.change_stage(db, lead, "do_not_contact", via="dnc", note="Asked on a call")
         _notify(db, f"{lead.name} asked not to be contacted. They are on your do-not-contact list.", "warning")
     if outcome == "callback_requested":
         await schedule_callback(db, lead, log)
@@ -416,7 +416,7 @@ async def _meeting_booked(db: AsyncSession, meeting: Meeting) -> None:
                                                           LiveCall.created_at >= since).order_by(LiveCall.created_at.desc()).limit(1))).scalars().first()
         if recent:
             meeting.call_id = recent.id
-    lead.stage = C.stage_for_outcome(lead.stage or "new", "meeting_booked")
+    await C.change_stage(db, lead, C.stage_for_outcome(lead.stage or "new", "meeting_booked"), via="meeting")
     lead.last_contact_at = datetime.utcnow()
     await C.record_event(db, "meeting", lead_id=lead.id, registry_id=lead.registry_id or "", ref_id=meeting.id,
                          summary=f"Meeting booked for {meeting.date} {meeting.time}",
@@ -449,9 +449,10 @@ async def on_reply(db: AsyncSession, org_id: str, email: str, subject: str = "",
             if not lead:
                 return
             lead.last_contact_at = datetime.utcnow()
-            lead.stage = C.stage_for_outcome(lead.stage or "new", "contacted")
+            target = C.stage_for_outcome(lead.stage or "new", "contacted")
             if positive:
-                lead.stage = C.stage_for_outcome(lead.stage, "callback_requested")
+                target = C.stage_for_outcome(target, "callback_requested")
+            await C.change_stage(db, lead, target, via="reply")
             await C.record_event(db, "email", lead_id=lead.id, registry_id=lead.registry_id or "",
                                  ref_id=f"reply:{email}:{subject[:40]}", summary=f"Replied: {subject}"[:200] if subject else "Replied")
             if positive:

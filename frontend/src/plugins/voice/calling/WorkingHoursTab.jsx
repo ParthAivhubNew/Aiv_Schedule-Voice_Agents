@@ -5,10 +5,10 @@ import { C, FONT_BODY, FONT_DISPLAY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { notice } from "../../../utils/notice";
 
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const time = { height: 34, borderRadius: 8, border: `1px solid ${C.border}`, padding: "0 8px", fontFamily: FONT_BODY, fontSize: 13, background: C.surface };
-const card = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 18 };
-const pill = (on) => ({
+export const card = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 18 };
+export const pill = (on) => ({
   padding: "7px 12px", borderRadius: 9, border: `1px solid ${on ? C.ink : C.border}`, background: on ? C.ink : C.surface,
   color: on ? C.onAccent : C.textInk, fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: FONT_BODY,
 });
@@ -19,7 +19,7 @@ function mins(t) {
 }
 
 // One row per weekday: open/closed + from/to. Weekends can be opened like any other day.
-function WeekGrid({ days, onChange, disabled }) {
+export function WeekGrid({ days, onChange, disabled }) {
   return (
     <div style={{ display: "grid", gap: 6 }}>
       {DAYS.map((d) => {
@@ -47,7 +47,7 @@ function WeekGrid({ days, onChange, disabled }) {
   );
 }
 
-function LunchRow({ lunch, onChange, disabled }) {
+export function LunchRow({ lunch, onChange, disabled }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 12, flexWrap: "wrap", opacity: disabled ? 0.55 : 1 }}>
       <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
@@ -65,7 +65,7 @@ function LunchRow({ lunch, onChange, disabled }) {
   );
 }
 
-function meetingDaysFromSettings(st) {
+export function meetingDaysFromSettings(st) {
   const open = st.working_days || ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
   const byDay = st.working_hours_by_day || {};
   const out = {};

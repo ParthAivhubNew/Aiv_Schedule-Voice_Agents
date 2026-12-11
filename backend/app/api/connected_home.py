@@ -21,6 +21,7 @@ from app.core.auth_middleware import current
 from app.core.tenancy import current_org
 from app.database import get_db
 from app.services import data_policy as DP
+from app.services import meeting_access
 from app.models.models import (
     BusinessRecord,
     CallLog,
@@ -163,7 +164,7 @@ async def next_actions(request: Request, limit: int = 5, db: AsyncSession = Depe
             items.append({"kind": "follow_up", "priority": 60, "lead_id": a.id, "title": f"Follow up with {a.name}", "detail": "Interested, but quiet for 3 days.", "action": "open", "locked": False})
         if a.suggestions:
             items.append({"kind": "suggestions", "priority": 40, "lead_id": a.id, "title": f"{len(a.suggestions)} update(s) found for {a.name}", "detail": "Found on a call. Accept or ignore.", "action": "open", "locked": False})
-    for m in (await db.execute(select(Meeting).where(Meeting.status == "needs_outcome").limit(20))).scalars().all():
+    for m in (await db.execute(meeting_access.only_visible(select(Meeting), request).where(Meeting.status == "needs_outcome").limit(20))).scalars().all():
         items.append({"kind": "meeting_outcome", "priority": 75, "lead_id": m.lead_id or "", "title": f"Record how the meeting with {m.prospect} went", "detail": f"{m.date} {m.time}", "action": "meeting", "meeting_id": m.id, "locked": False})
     items.sort(key=lambda i: -i["priority"])
     return {"items": items[: max(1, min(limit, 20))], "total": len(items), "plugins": ent}
@@ -238,7 +239,7 @@ async def today(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
 
 # ── One day across every app ────────────────────────────────────────────────
 @router.get("/together/agenda")
-async def agenda_for_day(date: str = "", focus: str = "", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+async def agenda_for_day(request: Request, date: str = "", focus: str = "", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """Everything happening on a date for the company, from every app it has, with the `focus` app's items first.
     Every calendar in the product shows this, so no app has to be opened to see what another has planned."""
     import re
@@ -256,11 +257,11 @@ async def agenda_for_day(date: str = "", focus: str = "", db: AsyncSession = Dep
     except ValueError:
         raise HTTPException(status_code=400, detail="That is not a real date.")
     ent = (await C.availability(db, current_org()))["plugins"]
-    return await A.day(db, day, (focus or "").strip().lower(), ent, tz)
+    return await A.day(db, day, (focus or "").strip().lower(), ent, tz, meeting_access.only_owner(request))
 
 
 @router.get("/together/agenda-month")
-async def agenda_for_month(month: str = "", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+async def agenda_for_month(request: Request, month: str = "", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """Per-day counts of what each app has planned, for the month grids of every calendar."""
     import re
 
@@ -273,7 +274,7 @@ async def agenda_for_month(month: str = "", db: AsyncSession = Depends(get_db)) 
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", value):
         raise HTTPException(status_code=400, detail="month must look like 2026-10.")
     ent = (await C.availability(db, current_org()))["plugins"]
-    return await A.month(db, value, ent, tz)
+    return await A.month(db, value, ent, tz, meeting_access.only_owner(request))
 
 
 # ── Search (X-9) ────────────────────────────────────────────────────────────
@@ -293,7 +294,7 @@ async def search(request: Request, q: str = "", db: AsyncSession = Depends(get_d
         logs = (await db.execute(select(CallLog).where(or_(func.lower(CallLog.canonical_name).like(like), func.lower(CallLog.person_canonical).like(like))).order_by(CallLog.created_at.desc()).limit(8))).scalars().all()
         groups.append({"kind": "call", "label": "Calls", "items": [{"id": c.id, "title": c.canonical_name, "detail": f"{c.outcome} · {c.started_at}", "lead_id": c.lead_id or ""} for c in logs]})
     if allowed(request, "calcom"):
-        ms = (await db.execute(select(Meeting).where(or_(func.lower(Meeting.prospect).like(like), func.lower(Meeting.attendee_email).like(like))).order_by(Meeting.created_at.desc()).limit(8))).scalars().all()
+        ms = (await db.execute(meeting_access.only_visible(select(Meeting), request).where(or_(func.lower(Meeting.prospect).like(like), func.lower(Meeting.attendee_email).like(like))).order_by(Meeting.created_at.desc()).limit(8))).scalars().all()
         groups.append({"kind": "meeting", "label": "Meetings", "items": [{"id": m.id, "title": m.prospect, "detail": f"{m.date} {m.time} · {m.status}", "lead_id": m.lead_id or ""} for m in ms]})
     if allowed(request, "scheduler"):
         ps = (await db.execute(select(SocialPost).where(or_(func.lower(SocialPost.title).like(like), func.lower(SocialPost.copy).like(like))).limit(8))).scalars().all()
@@ -451,9 +452,9 @@ async def merge(body: MergeIn, request: Request, db: AsyncSession = Depends(get_
         keep.last_contact_at = max([d for d in (keep.last_contact_at, o.last_contact_at) if d], default=None)
         keep.last_called_at = max([d for d in (keep.last_called_at, o.last_called_at) if d], default=None)
         if C.STAGE_ORDER.index(o.stage if o.stage in C.STAGE_ORDER else "new") > C.STAGE_ORDER.index(keep.stage if keep.stage in C.STAGE_ORDER else "new"):
-            keep.stage = o.stage
+            await C.change_stage(db, keep, o.stage, via="merge")
         if o.stage == "do_not_contact":
-            keep.stage = "do_not_contact"
+            await C.change_stage(db, keep, "do_not_contact", via="merge")
     for model, col in ((ContactEvent, ContactEvent.lead_id), (CallLog, CallLog.lead_id), (Meeting, Meeting.lead_id), (Prospect, Prospect.lead_id),
                        (EmailEnrollment, EmailEnrollment.lead_id), (LiveCall, LiveCall.lead_id), (SocialEngager, SocialEngager.lead_id)):
         for row in (await db.execute(select(model).where(col.in_(ids)))).scalars().all():

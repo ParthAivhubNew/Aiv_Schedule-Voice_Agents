@@ -180,6 +180,51 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
   );
 }
 
+const STAGES = [["", "Any stage"], ["contacted", "Contacted"], ["interested", "Interested"], ["meeting", "Meeting"], ["won", "Won"], ["lost", "Lost"], ["do_not_contact", "Do not contact"]];
+const VIA_WORDS = { call: "After a call", meeting: "Meeting booked", reply: "Email reply", workflow: "Workflow", territory: "Logged activity", merge: "Merged", dnc: "Do-not-contact", manual: "By hand" };
+const stageWord = (s) => (s || "new").replace(/_/g, " ");
+
+function StageChanges({ queryKey }) {
+  const [stage, setStage] = useState("");
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    setError("");
+    teamApi.stageChanges(JSON.parse(queryKey), stage).then((r) => { if (live) setRows(r.changes || []); }).catch((e) => { if (live) { setRows([]); setError(e.message || "Couldn't load stage changes."); } });
+    return () => { live = false; };
+  }, [queryKey, stage]);
+  return (
+    <section aria-label="Stage changes" style={{ display: "grid", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <h3 style={{ ...text, fontSize: 15, fontWeight: 700, color: C.textInk, margin: 0 }}>Stage changes</h3>
+        <select className="ui-input" aria-label="Moved to" value={stage} onChange={(e) => setStage(e.target.value)} style={{ height: 34, width: "auto" }}>
+          {STAGES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+        </select>
+        <span style={muted}>Every move of a saved company in this period, and who or what made it.</span>
+      </div>
+      {error ? <Banner tone="error">{error}</Banner> : null}
+      <div style={{ overflowX: "auto" }}>
+        <table className="ls-tbl" style={{ width: "100%" }}>
+          <thead><tr>{["When", "Company", "From", "To", "By"].map((h) => <th key={h} style={{ ...th, textAlign: "left" }}>{h}</th>)}</tr></thead>
+          <tbody>
+            {(rows || []).map((r) => (
+              <tr key={r.id}>
+                <td style={{ ...td, textAlign: "left", whiteSpace: "nowrap" }}>{new Date(r.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
+                <td style={{ ...td, textAlign: "left" }}>{r.company || "A saved company"}</td>
+                <td style={{ ...td, textAlign: "left", textTransform: "capitalize" }}>{stageWord(r.from)}</td>
+                <td style={{ ...td, textAlign: "left", textTransform: "capitalize", fontWeight: 600 }}>{stageWord(r.to)}</td>
+                <td style={{ ...td, textAlign: "left" }} title={r.note || undefined}>{r.by || VIA_WORDS[r.via] || "Automatic"}</td>
+              </tr>
+            ))}
+            {rows && !rows.length && !error ? <tr><td colSpan={5} style={{ ...td, textAlign: "center", color: C.slate }}>No stage changes in this period.</td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export function TeamActivity({ toast }) {
   const [period, setPeriod] = useState("this_week");
   const [from, setFrom] = useState("");
@@ -220,7 +265,10 @@ export function TeamActivity({ toast }) {
     );
   }
   return (
-    <TeamActivityBody data={data} error={error} loading={loading} period={period} from={from} to={to} onPeriod={setPeriod} onFrom={setFrom} onTo={setTo}
-      onDownload={download} downloading={downloading} onOpen={setAdvisor} />
+    <div style={{ display: "grid", gap: 20 }}>
+      <TeamActivityBody data={data} error={error} loading={loading} period={period} from={from} to={to} onPeriod={setPeriod} onFrom={setFrom} onTo={setTo}
+        onDownload={download} downloading={downloading} onOpen={setAdvisor} />
+      {query && !error ? <StageChanges queryKey={key} /> : null}
+    </div>
   );
 }

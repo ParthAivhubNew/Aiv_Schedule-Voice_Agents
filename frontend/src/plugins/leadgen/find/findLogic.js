@@ -7,7 +7,7 @@ export const SELECT_ALL_LIMIT = 2000;
 export const FAVOURITES = "Favourites";
 
 export const SIZE_OPTIONS = [["micro", "Micro"], ["small", "Small"], ["medium_large", "Medium / large"], ["dormant", "Dormant"]];
-export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minEmployees: "", maxEmployees: "", includeNoEmployees: false, includeHolding: false, includeContacted: false, contactedDays: "", minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", title: "", nearPostcode: "", nearMiles: "10", near: null, nearError: "", signals: [], newCompanyDays: "365", newDirectorDays: "90", keep: {} };
+export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minEmployees: "", maxEmployees: "", includeNoEmployees: false, includeHolding: false, includeContacted: false, contactedDays: "", minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", notes: "", title: "", nearPostcode: "", nearMiles: "10", near: null, nearError: "", signals: [], newCompanyDays: "365", newDirectorDays: "90", keep: {} };
 export const FIRST_KEY = "aivhub_find_first";
 export const GROUP_KEYS = { name: ["name"], industry: ["sector", "sic", "industryTypes", "notSector", "includeSecondary", "includeNonBusiness"], location: ["town", "postcode", "notTown", "nearPostcode", "near", "nearError"], signals: ["signals", "newCompanyDays", "newDirectorDays"], size: ["sizes", "minEmployees", "maxEmployees", "includeNoEmployees"], company: ["category", "types", "noCharities", "excludeItems", "legalForm", "notCategory", "includeHolding", "includeContacted", "contactedDays"], sources: ["recordSources", "googleData", "dataFrom"], status: ["minAge", "maxAge", "includeClosed"], contact: ["hasWebsite", "hasPhone", "hasEmail", "tpsChecked", "tpsStatus"], lists: ["saved"], person: ["title"] };
 export const isOn = (form, k) => (k === "nearPostcode" || k === "nearError" || k === "newCompanyDays" || k === "newDirectorDays" ? false : k === "tpsStatus" ? false : k === "near" ? Boolean(form.near?.districts?.length) : Array.isArray(form[k]) ? form[k].length > 0 : typeof form[k] === "boolean" ? form[k] : String(form[k] || "").trim() !== "");
@@ -69,6 +69,7 @@ export function formToFilters(f) {
   if (splitList(f.notTown).length) out.not_towns = splitList(f.notTown);
   if (splitList(f.notCategory).length) out.not_company_category = splitList(f.notCategory);
   if (f.saved === "only" || f.saved === "exclude") out.saved = f.saved;
+  if (f.notes === "only") out.notes = "only";
   if (f.near?.districts?.length) out.near = f.near;
   if ((f.signals || []).length) out.signals = f.signals;
   // A chosen window goes with its own signal; the default is left out (plan 16, step 1.2).
@@ -113,7 +114,7 @@ export function filtersToForm(fl) {
     includeNonBusiness: !!fl.include_non_business, includeSecondary: !!fl.include_secondary_activity, hasWebsite: !!fl.has_website, hasPhone: !!fl.has_phone, hasEmail: !!fl.has_email,
     tpsChecked: !!(fl.tps_checked || fl.tps_status), tpsStatus: fl.tps_status || "", googleData: !!fl.has_google_data, dataFrom: fl.data_from || [],
     notSector: (fl.not_keyword || []).join(", "), notTown: (fl.not_towns || []).join(", "), notCategory: (fl.not_company_category || []).join(", "),
-    saved: fl.saved || "", title: "",
+    saved: fl.saved || "", notes: fl.notes === "only" ? "only" : "", title: "",
     near: fl.near || null, nearPostcode: fl.near?.postcode || "", nearMiles: fl.near ? String(fl.near.miles) : "10", nearError: "", signals: fl.signals || [],
     newCompanyDays: fl.new_company_days ? String(fl.new_company_days) : "365", newDirectorDays: fl.new_director_days ? String(fl.new_director_days) : "90",
     keep: keptFrom(fl),

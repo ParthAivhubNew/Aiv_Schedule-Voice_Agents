@@ -104,7 +104,7 @@ const firstMissing = (c) => ["website", "phone", "email"].find((k) => !c[k] && !
 // A count for the results: the exact number, "Counting…" while the real total is on its way, or "over N" when it could not be worked out.
 export const countText = (n, capped, counting) => (!capped ? Number(n).toLocaleString() : counting ? (Number(n) > 10000 ? `${Number(n).toLocaleString()} so far…` : "counting…") : `over ${Number(n).toLocaleString()}`);
 
-export function CountTiles({ total, capped, counting = false, saved, filter, onPick, busy }) {
+export function CountTiles({ total, capped, counting = false, saved, filter, onPick, notesOn = false, onNotes, busy }) {
   const plus = capped ? "+" : "";
   const known = saved != null; // the saved count arrives a moment after the page: until then a dash, never a wrong 0
   const net = Math.max(total - (saved || 0), 0);
@@ -125,6 +125,12 @@ export function CountTiles({ total, capped, counting = false, saved, filter, onP
           </button>
         );
       })}
+      {onNotes ? (
+        <button type="button" title="Only companies someone in your team has written a note on" aria-pressed={notesOn} disabled={busy} onClick={onNotes}
+          style={{ all: "unset", cursor: "pointer", boxSizing: "border-box", height: 32, padding: "0 12px", display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", borderRadius: 8, margin: "6px 0", background: notesOn ? "var(--ui-hover)" : "transparent", ...text, fontSize: 13.5, opacity: busy ? 0.6 : 1 }}>
+          <span style={{ color: notesOn ? C.ink : C.slate, fontWeight: notesOn ? 600 : 500 }}>With notes</span>
+        </button>
+      ) : null}
     </div>
   );
 }

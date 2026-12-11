@@ -681,7 +681,9 @@ async def sync_stage(db, business_id: str, status_code: str, when: Optional[date
     for acct in (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == business_id))).scalars().all():
         new = stage_after(acct.stage or "new", status_code)
         if new != (acct.stage or "new"):
-            acct.stage = new
+            from app.services import connections as C
+
+            await C.change_stage(db, acct, new, via="territory")
             moved += 1
         if status_code != "new" and when and (acct.last_contact_at is None or acct.last_contact_at < when):
             acct.last_contact_at = when

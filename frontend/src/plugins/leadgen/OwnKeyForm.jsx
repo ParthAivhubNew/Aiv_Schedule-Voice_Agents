@@ -48,8 +48,8 @@ export function OwnKeyForm({ connector, source, onChanged }) {
       <div style={{ fontSize: 13, fontWeight: 700, color: C.ink }}>{source === "own" ? "Your own key" : "Use your own key instead"}</div>
       <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600, color: C.slate }}>
         {source === "own" ? "Paste a new key to replace it" : "API key"}
-        <input type="password" className="ui-input" autoComplete="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)}
-          placeholder={source === "own" ? "•••••••• saved. Leave blank to keep it" : "Paste your key"} style={{ fontSize: 13, height: 38 }} />
+        <input type="text" className="ui-input" name="provider-api-key" autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)}
+          placeholder={source === "own" ? "•••••••• saved. Leave blank to keep it" : "Paste your key"} style={{ fontSize: 13, height: 38, WebkitTextSecurity: "disc" }} />
       </label>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button type="button" style={btn(true)} disabled={!has || !!busy} onClick={save}>{busy === "save" ? "Checking…" : "Test and save"}</button>

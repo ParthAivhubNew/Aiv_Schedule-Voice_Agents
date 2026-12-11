@@ -30,6 +30,7 @@ from app.models.models import (
 from app.services import connection_handlers as H
 from app.services import connections as C
 from app.services import lead_calls as LC
+from app.services import meeting_access
 from app.services.identity import lead_phone
 
 router = APIRouter(tags=["Connections"])
@@ -126,8 +127,8 @@ async def add_dnc(body: DncIn, db: AsyncSession = Depends(get_db)) -> Dict[str, 
     entry = await C.add_block(db, phone=body.phone, email=body.email, domain=body.domain, name=body.name[:120],
                               reason=body.reason or "Added by hand", source="manual", channels=channels)
     for lead in await _leads_matching(db, body.phone, body.email, body.domain):
-        lead.stage = "do_not_contact"
-        await C.record_event(db, "status", lead_id=lead.id, ref_id=f"dnc:{entry.id}", summary="Added to the do-not-contact list")
+        if not await C.change_stage(db, lead, "do_not_contact", via="dnc", note=body.reason or ""):
+            await C.record_event(db, "status", lead_id=lead.id, ref_id=f"dnc:{entry.id}", summary="Added to the do-not-contact list")
     await db.commit()
     return {"entry": _dnc_view(entry)}
 
@@ -227,7 +228,7 @@ def history_bucket(a: LeadAccount, days: int = 14) -> str:
 
 # ── Timeline, suggestions, stage ────────────────────────────────────────────
 @router.get("/contacts/{contact_id}/timeline")
-async def contact_timeline(contact_id: str, kinds: str = "", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+async def contact_timeline(request: Request, contact_id: str, kinds: str = "", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """Everything that happened with one contact. The id is a Lead Gen company id or a contact-record id."""
     wanted = [k for k in kinds.split(",") if k] or None
     lead = await db.get(LeadAccount, contact_id)
@@ -236,7 +237,7 @@ async def contact_timeline(contact_id: str, kinds: str = "", db: AsyncSession = 
     out: Dict[str, Any] = {"events": events, "counts": await C.timeline_counts(db, lead_id=contact_id, registry_id=registry_id)}
     if lead:
         out["lead"] = {"id": lead.id, "name": lead.name, **connection_fields(lead)}
-        meetings = (await db.execute(select(Meeting).where(Meeting.lead_id == lead.id).order_by(Meeting.created_at.desc()))).scalars().all()
+        meetings = (await db.execute(meeting_access.only_visible(select(Meeting), request).where(Meeting.lead_id == lead.id).order_by(Meeting.created_at.desc()))).scalars().all()
         out["meetings"] = [{"id": m.id, "date": m.date, "time": m.time, "status": m.status, "video_link": m.video_link,
                             "call_id": m.call_id, "outcome": m.outcome} for m in meetings]
         logs = (await db.execute(select(CallLog).where(CallLog.lead_id == lead.id).order_by(CallLog.created_at.desc()).limit(50))).scalars().all()
@@ -271,15 +272,16 @@ class StageIn(BaseModel):
 
 
 @router.post("/leads/accounts/{lead_id}/stage")
-async def set_stage(lead_id: str, body: StageIn, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+async def set_stage(lead_id: str, body: StageIn, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    from app.core.auth_middleware import current
+
+    ctx = current(request) or {}
     if body.stage not in ("new", "contacted", "interested", "meeting", "won", "lost", "do_not_contact"):
         raise HTTPException(status_code=400, detail="Unknown stage.")
     lead = await db.get(LeadAccount, lead_id)
     if not lead:
         raise HTTPException(status_code=404, detail="That company doesn't exist any more.")
-    lead.stage = body.stage
-    await C.record_event(db, "status", lead_id=lead.id, registry_id=lead.registry_id or "", ref_id=f"stage:{datetime.utcnow().timestamp()}",
-                         summary=f"Moved to {body.stage.replace('_', ' ')}" + (f": {body.note[:120]}" if body.note else ""))
+    await C.change_stage(db, lead, body.stage, via="manual", by_name=(ctx.get("name") or ctx.get("username") or "")[:120], by_id=ctx.get("operator_id", ""), note=body.note)
     if body.stage == "do_not_contact":
         await C.add_block(db, phone=lead.phone, email=lead.email, registry_id=lead.registry_id or "", name=lead.name,
                           reason=body.note or "Marked by hand", source="manual")

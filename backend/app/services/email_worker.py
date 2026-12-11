@@ -108,7 +108,8 @@ async def booking_link_for(db: AsyncSession, org_id: str, enr: EmailEnrollment) 
 
     if not (await entitled(db, org_id)).get("voice"):
         return ""
-    return book_page.booking_url(org_id, lead_id=enr.lead_id or "")
+    camp = await db.get(EmailCampaign, enr.campaign_id)
+    return book_page.booking_url(org_id, lead_id=enr.lead_id or "", owner=(camp.owner_id if camp else "") or "")
 
 
 def next_window(camp: EmailCampaign, local: datetime) -> Tuple[bool, str]:

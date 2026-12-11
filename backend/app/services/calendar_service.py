@@ -19,9 +19,10 @@ from typing import Dict, Any, Optional, List, Tuple
 from urllib.parse import quote, urlparse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import delete
+from sqlalchemy import delete, or_
 
 from app.config import settings
+from app.core.tenancy import current_actor
 from app.models.models import Meeting, MeetingEventType, CalcomSetting, Notification, CompanyProfile
 from app.services.org_settings import org_timezone
 from app.services.timezone_service import (
@@ -1053,16 +1054,18 @@ class CalendarService:
         date_str: str,
         event_type_slug: str = "15-min-discovery",
         prospect_tz: Optional[str] = None,
+        owner_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Returns list of available booking slots for the given date.
+        Returns list of available booking slots for the given date. owner_id (default: the signed-in person) limits what counts as taken
+        to that person's own meetings and the company's unowned ones, so two users can both hold the same time.
         Uses Cal.com API if configured, otherwise computes open slots based on working hours and existing DB meetings.
         Times on each slot are host-local. If prospect_tz is set, also attach spoken prospect-local times.
         """
         setting = await self.get_or_create_settings(db)
         host_tz = await org_timezone(db)
 
-        native = await self._native_slots(db, setting, date_str, event_type_slug, host_tz)
+        native = await self._native_slots(db, setting, date_str, event_type_slug, host_tz, owner_id)
         cal_open: List[Dict[str, Any]] = []
         # True only once Cal.com has actually answered successfully for a real event type --
         # not just "cal_open has few/no entries", which is indistinguishable from a genuinely
@@ -1151,6 +1154,7 @@ class CalendarService:
         date_str: str,
         event_type_slug: str,
         host_tz: str,
+        owner_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         try:
             target_date = datetime.strptime(date_str, "%Y-%m-%d")
@@ -1173,7 +1177,7 @@ class CalendarService:
         duration_minutes = ev_type.length if ev_type else setting.default_duration or 15
 
         aliases = _date_aliases(target_date)
-        m_res = await db.execute(select(Meeting).where(Meeting.date.in_(aliases)))
+        m_res = await db.execute(self._taken_by(select(Meeting).where(Meeting.date.in_(aliases)), owner_id))
         existing_meetings = m_res.scalars().all()
         booked_times = {_norm_time(m.time) for m in existing_meetings if m.status not in ("cancelled", "not_fit")}
 
@@ -1214,6 +1218,97 @@ class CalendarService:
 
         return slots
 
+    @staticmethod
+    def _taken_by(stmt, owner_id: Optional[str]):
+        """Only the meetings that block this person: their own, and company meetings nobody owns. No person (the AI caller) = all."""
+        owner = owner_id or current_actor()
+        return stmt.where(or_(Meeting.owner_id == owner, Meeting.owner_id.is_(None))) if owner else stmt
+
+    async def explain_time(
+        self,
+        db: AsyncSession,
+        date_str: str,
+        time_str: str,
+        event_type_slug: str = "15-min-discovery",
+        named: bool = False,
+        owner_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Whether a host-local date and time can be booked and, when not, the plain reason, what to change and the nearest open times."""
+        setting = await self.get_or_create_settings(db)
+        host_tz = await org_timezone(db)
+        try:
+            day = datetime.strptime((date_str or "")[:10], "%Y-%m-%d")
+        except ValueError:
+            return {"ok": False, "code": "bad_date", "reason": "That date isn't valid. Pick it from the calendar.", "fix": "", "nearest": [], "nextDay": None}
+        date_iso = day.strftime("%Y-%m-%d")
+        t = _norm_time(time_str)
+        slots = await self.get_available_slots(db, date_iso, event_type_slug, owner_id=owner_id)
+        open_times = [s["time"] for s in slots if s.get("available")]
+        if t in open_times:
+            return {"ok": True, "code": "open", "reason": "", "fix": "", "nearest": [], "nextDay": None}
+
+        def mins(v: str) -> int:
+            h, m = str(v).split(":")[:2]
+            return int(h) * 60 + int(m)
+
+        def clock(v: int) -> str:
+            return f"{v // 60:02d}:{v % 60:02d}"
+
+        day_name = day.strftime("%A")
+        working_days = setting.working_days or ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+        start_s, core_end, bookable_end, _flex = hours_for_day(setting, day_name)
+        end_s = bookable_end or core_end or "17:30"
+        res = await db.execute(select(MeetingEventType).where(MeetingEventType.slug == event_type_slug))
+        ev = res.scalars().first()
+        duration = (ev.length if ev else setting.default_duration) or 15
+        step = int(getattr(setting, "slot_step_minutes", 0) or 0)
+        if step not in (15, 30, 45, 60):
+            step = 30 if duration >= 30 else 15
+        tm = mins(t)
+        lunch_start = str(getattr(setting, "lunch_start", None) or "12:00")
+        lunch_end = str(getattr(setting, "lunch_end", None) or "13:00")
+        host_now = now_in(host_tz)
+        fix = "Change the days and hours under Meeting hours."
+        code, reason = "unavailable", f"{t} on {day_name} isn't open for booking."
+
+        if day.date() < host_now.date():
+            code, reason, fix = "past_date", f"{day_name} {date_iso} has already passed.", "Pick today or a later date."
+        elif day_name not in working_days:
+            days_txt = ", ".join(d for d in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") if d in working_days) or "no days"
+            code, reason = "closed_day", f"{day_name} is not a working day. Your meeting days are {days_txt}."
+        elif tm < mins(start_s):
+            code, reason = "before_hours", f"{t} is before you start. On {day_name} meetings begin at {start_s}."
+        elif tm + duration > mins(end_s):
+            last = max(mins(start_s), mins(end_s) - duration)
+            code = "after_hours"
+            reason = f"{t} is too late. On {day_name} meetings end at {end_s}, and a {duration}-minute meeting has to start by {clock(last)}."
+        elif mins(lunch_start) <= tm < mins(lunch_end):
+            code, reason = "lunch", f"{t} is in your lunch break ({lunch_start}–{lunch_end})."
+        elif day.date() == host_now.date() and tm <= host_now.hour * 60 + host_now.minute:
+            code, reason, fix = "past_time", f"{t} has already passed today.", "Pick a later time."
+        else:
+            m_res = await db.execute(self._taken_by(select(Meeting).where(Meeting.date.in_(_date_aliases(day))), owner_id))
+            clash = next((m for m in m_res.scalars().all() if _norm_time(m.time) == t and m.status not in ("cancelled", "not_fit")), None)
+            if clash:
+                who = f" with {clash.prospect or clash.attendee}" if named and clash.owner_id and clash.owner_id == (owner_id or current_actor()) and (clash.prospect or clash.attendee) else ""
+                code, reason, fix = "booked", f"A meeting is already booked at {t}{who}.", "Pick another time, or cancel or move that meeting."
+            elif (tm - mins(start_s)) % step:
+                code, reason, fix = "off_grid", f"Meetings start every {step} minutes from {start_s}, so {t} isn't a start time.", "Pick one of the times below."
+            elif setting.api_key:
+                code, reason, fix = "calendar_busy", f"Your connected Cal.com calendar shows you busy or unavailable at {t}.", "Pick one of the times below, or check Cal.com."
+
+        nearest = sorted(open_times, key=lambda x: abs(mins(x) - tm))[:4]
+        next_day = None
+        if not nearest:
+            probe = day
+            for _ in range(14):
+                probe = probe + timedelta(days=1)
+                nxt = [s["time"] for s in await self.get_available_slots(db, probe.strftime("%Y-%m-%d"), event_type_slug, owner_id=owner_id) if s.get("available")]
+                if nxt:
+                    next_day = {"date": probe.strftime("%Y-%m-%d"), "label": probe.strftime("%A %d %B"), "times": nxt[:4]}
+                    break
+        return {"ok": False, "code": code, "reason": reason, "fix": fix, "nearest": sorted(nearest), "nextDay": next_day}
+
     async def get_week_availability(
         self,
         db: AsyncSession,
@@ -1223,6 +1318,7 @@ class CalendarService:
         prospect_tz: Optional[str] = None,
         max_slots: int = 8,
         scan_days: int = 14,
+        owner_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Open slots for the next N working days, using host calendar + working hours.
         The voice agent reads a few slots aloud (max_slots 8); the booking page asks for all of them."""
@@ -1235,7 +1331,7 @@ class CalendarService:
         while len(out) < days and scanned < scan_days:
             scanned += 1
             date_iso = day.strftime("%Y-%m-%d")
-            slots = await self.get_available_slots(db, date_iso, event_type_slug, prospect_tz=prospect_tz)
+            slots = await self.get_available_slots(db, date_iso, event_type_slug, prospect_tz=prospect_tz, owner_id=owner_id)
             key = "offerable" if prospect_tz else "available"
             open_slots = [s for s in slots if s.get(key, s.get("available"))]
             if slots:
@@ -1352,6 +1448,7 @@ class CalendarService:
         time_is_prospect_local: bool = False,
         enforce_hours: bool = True,
         mission_tz: Optional[str] = None,
+        owner_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Creates a confirmed booking with Google Meet link, persists to DB,
@@ -1385,10 +1482,11 @@ class CalendarService:
                 logger.warning(f"Prospect-to-host convert failed: {conv_err}")
 
         if enforce_hours:
-            slots = await self.get_available_slots(db, date_iso, event_type_slug)
+            slots = await self.get_available_slots(db, date_iso, event_type_slug, owner_id=owner_id)
             open_times = [s["time"] for s in slots if s.get("available")]
             if time_norm not in open_times:
                 alts = open_times[:6]
+                why = await self.explain_time(db, date_iso, time_norm, event_type_slug, owner_id=owner_id)
                 return {
                     "success": False,
                     "error": "outside_hours_or_taken",
@@ -1397,7 +1495,10 @@ class CalendarService:
                     "availableSlots": alts,
                     "hostTimezone": host_tz,
                     "prospectTimezone": p_tz,
-                    "message": "That time is not free on our calendar.",
+                    "message": why["reason"] or "That time is not free on our calendar.",
+                    "reasonCode": why["code"],
+                    "fix": why["fix"],
+                    "nextDay": why["nextDay"],
                 }
 
         stamp = stamp_from_host(date_iso, time_norm, host_tz, p_tz)
@@ -1487,6 +1588,7 @@ class CalendarService:
         # 2. Persist to DB Meeting record
         meeting = Meeting(
             id=booking_uid,
+            owner_id=owner_id or current_actor() or None,
             prospect=prospect_name,
             mission=display_title if (not mission_name or mission_name == "Direct Booking") else mission_name,
             date=date_str,
@@ -1710,15 +1812,19 @@ class CalendarService:
         setting = await self.get_or_create_settings(db)
         host_tz = meeting.host_timezone or await org_timezone(db)
         p_tz = meeting.prospect_timezone or host_tz
-        slots = await self.get_available_slots(db, new_date, meeting.event_type_slug or "15-min-discovery")
+        slots = await self.get_available_slots(db, new_date, meeting.event_type_slug or "15-min-discovery", owner_id=meeting.owner_id)
         open_times = [s["time"] for s in slots if s.get("available")]
         new_time_n = _norm_time(new_time)
         if new_time_n not in open_times:
+            why = await self.explain_time(db, new_date, new_time_n, meeting.event_type_slug or "15-min-discovery", owner_id=meeting.owner_id)
             return {
                 "success": False,
                 "error": "outside_hours_or_taken",
                 "availableSlots": open_times[:6],
-                "message": "That time is not free on our calendar.",
+                "message": why["reason"] or "That time is not free on our calendar.",
+                "reasonCode": why["code"],
+                "fix": why["fix"],
+                "nextDay": why["nextDay"],
             }
         stamp = stamp_from_host(new_date, new_time_n, host_tz, p_tz)
         meeting.date = stamp["date"]

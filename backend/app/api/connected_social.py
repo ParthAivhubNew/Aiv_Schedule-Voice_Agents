@@ -18,7 +18,7 @@ from sqlalchemy.future import select
 
 from app.api.connected import need
 from app.api.connected_home import allowed, require
-from app.core.tenancy import current_org
+from app.core.tenancy import current_actor, current_org
 from app.database import get_db
 from app.models.models import (
     CallLog,
@@ -634,7 +634,7 @@ async def meeting_from_lead(body: FromLeadIn, request: Request, db: AsyncSession
         raise HTTPException(status_code=400, detail="This company has no email address to send the invitation to. Add one first.")
     res = await calendar_service.create_booking(db, prospect_name=lead.contact_name or lead.name, attendee_email=email, date_str=body.date,
                                                 time_str=body.time, event_type_slug=body.slug, notes=body.notes, mission_name="Booked from Lead Gen",
-                                                prospect_phone=lead_phone(lead))
+                                                prospect_phone=lead_phone(lead), owner_id=current_actor() or None)
     if not res.get("success"):
         raise HTTPException(status_code=409, detail=res.get("message") or "That time isn't free.")
     meeting = await db.get(Meeting, res["bookingId"])

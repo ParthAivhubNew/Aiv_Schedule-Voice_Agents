@@ -118,7 +118,7 @@ async def after_no_show(db: AsyncSession, org_id: str, meeting: Meeting) -> Dict
     lead = await C.lead_for(db, lead_id=meeting.lead_id or "", email=meeting.attendee_email or "")
     await mark(db, ref, lead.id if lead else "", "Did not attend the meeting")
     if rules["no_show_email"] and meeting.attendee_email and not await C.block_for(db, email=meeting.attendee_email, channel="email"):
-        link = book_page.booking_url(org_id, lead_id=lead.id if lead else "")
+        link = book_page.booking_url(org_id, lead_id=lead.id if lead else "", owner=meeting.owner_id or "")
         first = (meeting.prospect or "there").split()[0]
         from app.core.mailer import render
 

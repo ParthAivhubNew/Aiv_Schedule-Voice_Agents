@@ -7,6 +7,7 @@ import { openPlans, useConnection } from "../../hooks/useConnections";
 import { writeEmail } from "../../utils/writeEmail";
 import { useCallDialog } from "./CallFlow";
 import { notesChanged } from "./Notes";
+import { TimeAnswer } from "./TimeAnswer";
 import { NOTE_MAX, cleanNote, noteProblem } from "./notesLogic";
 import {
   ACTION_WORDS, ACTIVITY_INTRO, KIND_FILTERS, SCORE_WHY, STAGE_INTRO, STAGE_TIPS,
@@ -87,6 +88,16 @@ export function LeadActivity({ account, store, find, onGoTab }) {
   const [busy, setBusy] = useState("");
   const [openCall, setOpenCall] = useState("");
   const [pick, setPick] = useState({ date: "", time: "" });
+  const [timeAnswer, setTimeAnswer] = useState(null);
+  useEffect(() => {
+    setTimeAnswer(null);
+    if (!pick.date || !pick.time) return undefined;
+    let live = true;
+    api.checkMeetingTime(pick.date, pick.time)
+      .then((r) => { if (live) setTimeAnswer({ ...r, date: pick.date }); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [pick.date, pick.time]);
   const [showWhy, setShowWhy] = useState(false);
   const call = useCallDialog(store.toast);
   const voice = useConnection("call_leads");
@@ -191,8 +202,14 @@ export function LeadActivity({ account, store, find, onGoTab }) {
             <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
               <input ref={dateRef} className="ui-input" type="date" style={{ height: 30, width: "auto", minWidth: 0, maxWidth: "100%" }} aria-label="Meeting date" value={pick.date} onChange={(e) => setPick((p) => ({ ...p, date: e.target.value }))} />
               <input className="ui-input" type="time" style={{ height: 30, width: "auto", minWidth: 0 }} aria-label="Meeting time" value={pick.time} onChange={(e) => setPick((p) => ({ ...p, time: e.target.value }))} />
-              <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!pick.date || !pick.time || busy === "book"} title={bookTip}
+              <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!pick.date || !pick.time || busy === "book" || timeAnswer?.ok === false} title={timeAnswer?.ok === false ? timeAnswer.reason : bookTip}
                 onClick={() => run("book", async () => { await api.bookFromLead({ lead_id: account.id, date: pick.date, time: pick.time }); setPick({ date: "", time: "" }); }, "Booked. It is in your calendar and they have an invitation on its way.")}>Book</button>
+              {timeAnswer ? (
+                <div style={{ flex: "1 1 100%", display: "grid", gap: 6 }}>
+                  <TimeAnswer answer={timeAnswer} onPick={(date, time) => setPick({ date, time })} />
+                  {timeAnswer.ok === false ? <a href="#/leadgen/meeting_hours" style={{ ...muted, color: C.info }}>Change meeting hours</a> : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </Action>

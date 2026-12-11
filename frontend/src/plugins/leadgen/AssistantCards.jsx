@@ -22,6 +22,8 @@ export const cardsCss = `
 .as-view-sum{font:12.5px/1.4 Inter,sans-serif;color:var(--ui-muted,#6B7280);overflow-wrap:anywhere}
 .as-view-meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:3px}
 .as-view-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--ui-line,#E3E6EF);border-radius:6px;background:${C.surface};font:12px Inter,sans-serif;color:var(--ui-ink,#111827)}
+.as-view-chip[data-tip]{position:relative}
+.as-view-chip[data-tip]:hover::after{content:attr(data-tip);position:absolute;left:0;bottom:calc(100% + 6px);z-index:30;width:max-content;max-width:min(260px,70vw);padding:7px 10px;border-radius:8px;background:var(--ui-ink,#111827);color:#fff;font:12px/1.45 Inter,sans-serif;white-space:pre-line;box-shadow:0 6px 18px rgba(20,24,40,.22);pointer-events:none}
 .as-view-go{flex:none;color:var(--ui-muted,#6B7280);margin-top:7px}
 .as-tag--draft{background:${C.cobaltSoft};color:#2F4BB8}
 .as-choice{padding:12px 12px 6px}
@@ -59,6 +61,13 @@ export function ViewCard({ view, onOpen }) {
   const Icon = view.kind === "calls" ? PhoneCall : view.kind === "posts" ? CalendarDays : Building2;
   const count = viewCountText(view);
   const filters = filtersText(view.filter_count);
+  const noun = view.kind === "calls" ? "calls" : view.kind === "posts" ? "posts" : "companies";
+  const parts = String(view.summary || "").split(" · ").map((x) => x.trim()).filter(Boolean);
+  const filterTip = parts.length ? `Filters applied:\n${parts.map((x) => `• ${x}`).join("\n")}` : "";
+  const asked = Number(view.asked) || 0;
+  const countTip = asked && asked < (Number(view.total) || 0)
+    ? `${view.total}${view.capped ? "+" : ""} ${noun} found. You asked for ${asked}.`
+    : `${view.total}${view.capped ? "+" : ""} ${noun} found.`;
   return (
     <button type="button" className="as-view" onClick={onOpen} aria-label={`Open ${view.title}, ${count}${filters ? `, ${filters}` : ""}`}>
       <span className="as-view-ic" aria-hidden="true"><Icon size={16} /></span>
@@ -66,8 +75,8 @@ export function ViewCard({ view, onOpen }) {
         <span className="as-view-title">{view.title} <span className="as-tag as-tag--draft">Draft</span></span>
         {view.summary ? <span className="as-view-sum">{view.summary}</span> : null}
         <span className="as-view-meta">
-          {filters ? <span className="as-view-chip"><SlidersHorizontal size={12} aria-hidden="true" /> {filters}</span> : null}
-          <span className="as-view-chip">{count}</span>
+          {filters ? <span className="as-view-chip" data-tip={filterTip || undefined}><SlidersHorizontal size={12} aria-hidden="true" /> {filters}</span> : null}
+          <span className="as-view-chip" data-tip={countTip}>{count}</span>
         </span>
       </span>
       <ChevronRight className="as-view-go" size={16} aria-hidden="true" />

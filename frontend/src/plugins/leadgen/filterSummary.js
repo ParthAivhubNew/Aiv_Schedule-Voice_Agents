@@ -91,7 +91,7 @@ export function summaryChips(group, form, sicLabels = {}) {
       return [...flag("hasWebsite", "Has website")(form), ...(form.hasPhone && form.hasEmail ? [{ id: "hasPhone", text: "Has phone AND email", patch: () => ({ hasPhone: false, hasEmail: false }) }] : [...flag("hasPhone", "Has phone")(form), ...flag("hasEmail", "Has email")(form)]),
         ...(form.tpsChecked || form.tpsStatus ? [{ id: "tpsChecked", text: TPS_NAMES[form.tpsStatus] || "TPS checked", patch: () => ({ tpsChecked: false, tpsStatus: "" }) }] : [])];
     case "lists":
-      return form.saved ? [{ id: "saved", text: LISTS_NAMES[form.saved] || form.saved, patch: () => ({ saved: "" }) }] : [];
+      return [...(form.saved ? [{ id: "saved", text: LISTS_NAMES[form.saved] || form.saved, patch: () => ({ saved: "" }) }] : []), ...(form.notes ? [{ id: "notes", text: "Has notes", patch: () => ({ notes: "" }) }] : [])];
     case "person":
       return fromList(form, "title");
     default:

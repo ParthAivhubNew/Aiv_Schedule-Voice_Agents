@@ -315,6 +315,24 @@ async def record_event(db: AsyncSession, kind: str, *, lead_id: str = "", regist
     return ev
 
 
+STAGE_VIA = {"call": "after a call", "meeting": "meeting booked", "reply": "after an email reply", "workflow": "by a workflow",
+             "territory": "from logged activity", "merge": "companies merged", "dnc": "do-not-contact", "manual": ""}
+
+
+async def change_stage(db: AsyncSession, lead: Any, new: str, *, via: str = "manual", by_name: str = "", by_id: str = "", note: str = "") -> bool:
+    """The one way a saved company's stage changes: sets it and writes a timeline line saying from what, to what, who or what did it.
+    Nothing is written when the stage is already that."""
+    old = lead.stage or "new"
+    if not new or new == old:
+        return False
+    lead.stage = new
+    who = f"by {by_name}" if by_name else STAGE_VIA.get(via, "")
+    summary = f"Moved to {new.replace('_', ' ')} (was {old.replace('_', ' ')})" + (f" · {who}" if who else "") + (f": {note[:120]}" if note else "")
+    await record_event(db, "status", lead_id=lead.id, registry_id=getattr(lead, "registry_id", "") or "", ref_id=f"stage:{lead.id}:{uuid.uuid4().hex[:8]}",
+                       summary=summary, detail={"stage_from": old, "stage_to": new, "via": via, "by": by_name, "by_id": by_id, "note": note[:500]})
+    return True
+
+
 def event_view(e: ContactEvent) -> Dict[str, Any]:
     return {"id": e.id, "kind": e.kind, "ref_id": e.ref_id, "summary": e.summary, "detail": e.detail or {},
             "at": e.at.isoformat() + "Z" if e.at else None, "lead_id": e.lead_id, "registry_id": e.registry_id}

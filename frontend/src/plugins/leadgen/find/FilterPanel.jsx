@@ -214,6 +214,11 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
                 style={form.saved === v ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>
             ))}
           </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+            <button type="button" className="ui-chip" aria-pressed={form.notes === "only"} onClick={() => setField("notes", form.notes === "only" ? "" : "only")}
+              title="Only companies someone in your team has written a note on"
+              style={form.notes === "only" ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>With notes</button>
+          </div>
         </FilterGroup>
         <div style={{ position: "sticky", bottom: 0, background: C.surfaceCool, borderTop: `1px solid ${C.lineStrong}`, display: "flex", alignItems: "center", gap: 8, padding: "10px 0 12px", marginTop: "auto" }}>
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={resetSearch} title="Clear every filter, the drawn area and the results, and start again">

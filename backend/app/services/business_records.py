@@ -594,7 +594,7 @@ async def lookup(db: AsyncSession, *, name: str = "", domain: str = "", registra
 
 FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "status", "company_category", "size_bands",
                "min_age_years", "max_age_years", "employees_min", "employees_max", "include_no_employees", "include_holding", "include_contacted", "contacted_days", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
-               "not_keyword", "not_towns", "not_company_category", "saved", "include_non_business", "include_secondary_activity",
+               "not_keyword", "not_towns", "not_company_category", "saved", "notes", "include_non_business", "include_secondary_activity",
                "company_types", "exclude_charities", "legal_form", "record_sources", "exclude_items", "industry_types",
                # Phase 4: radius, register signals; Phase 7d: website signals
                "near", "signals", "site",
@@ -956,6 +956,8 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
             out[key] = days
     if str((filters or {}).get("saved") or "") in ("only", "exclude"):  # your own lists: only companies already in one, or none of them
         out["saved"] = str(filters["saved"])
+    if str((filters or {}).get("notes") or "") == "only":  # only companies someone in the organisation has written a note on
+        out["notes"] = "only"
     # Exactly "Active" unless the caller deliberately asks for something else or "any".
     out["status"] = out.get("status") or "Active"
     return out
@@ -1203,6 +1205,12 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
 
         mine = select(LeadAccount.id).where(LeadAccount.business_record_id == B.id).exists()
         conds.append(mine if f["saved"] == "only" else ~mine)
+    if f.get("notes") == "only":  # a note on the company's store record, or on a saved company linked to it
+        from app.models.models import LeadAccount, LeadNote
+
+        direct = select(LeadNote.id).where(LeadNote.business_record_id == B.id).exists()
+        via_saved = select(LeadNote.id).join(LeadAccount, LeadAccount.id == LeadNote.lead_account_id).where(LeadAccount.business_record_id == B.id).exists()
+        conds.append(or_(direct, via_saved))
     return conds
 
 
@@ -1569,7 +1577,7 @@ NON_COMMERCIAL_CATEGORY = r"(charit|community interest|industrial|unincorporated
 
 def has_narrowing(f: Dict[str, Any]) -> bool:
     """Whether the filters name a trade, place or company. Without one the search is the opening list of the whole register."""
-    return any(f.get(k) for k in NARROWING) or f.get("saved") == "only"  # "only my saved companies" is already a small, chosen list
+    return any(f.get(k) for k in NARROWING) or f.get("saved") == "only" or f.get("notes") == "only"  # a chosen list: already small
 
 
 def with_default_browse(filters: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
@@ -1942,7 +1950,7 @@ async def exact_total(db: AsyncSession, where, f: Dict[str, Any], exclude_ids: O
     import json
     import time
 
-    if exclude_ids or f.get("saved"):
+    if exclude_ids or f.get("saved") or f.get("notes"):
         return None  # a count that depends on this organisation's own lists is never shared through the cache
     key = json.dumps(f, sort_keys=True, default=str)
     if apply_policy:  # a count under a policy belongs to that organisation and policy only (same value as "" for an organisation without one)

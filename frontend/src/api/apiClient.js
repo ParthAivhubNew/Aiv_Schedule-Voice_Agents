@@ -780,6 +780,8 @@ export const api = {
   deleteCalcomEventType: (id) => apiRequest(`/calcom/event-types/${id}`, { method: 'DELETE' }),
   getCalcomSlots: (date, eventTypeSlug = '15-min-discovery') => apiRequest(`/calcom/slots?date=${encodeURIComponent(date)}&event_type_slug=${encodeURIComponent(eventTypeSlug)}`),
   getCalcomBookings: () => apiRequest('/calcom/bookings'),
+  checkMeetingTime: (date, time) => apiRequest(`/calcom/check?date=${encodeURIComponent(date)}&time=${encodeURIComponent(time)}`),
+  getMeetingDay: (date) => apiRequest(`/calcom/day?date=${encodeURIComponent(date)}`),
   bookCalcomMeeting: (payload) => apiRequest('/calcom/book', { method: 'POST', body: payload }),
   rescheduleCalcomBooking: (bookingId, date, time, reason = '') => apiRequest(`/calcom/bookings/${bookingId}/reschedule`, { method: 'POST', body: { date, time, reason } }),
   cancelCalcomBooking: (bookingId, reason = 'Cancelled by user') => apiRequest(`/calcom/bookings/${bookingId}/cancel`, { method: 'POST', body: { reason } }),

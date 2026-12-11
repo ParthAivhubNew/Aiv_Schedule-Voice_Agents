@@ -91,8 +91,8 @@ export function DataProviderForm({ id, status, onChanged }) {
                 {f.select.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             ) : (
-              <input type={f.secret ? "password" : "text"} className="ui-input" autoComplete="off" spellCheck={false} value={vals[f.key] || ""}
-                onChange={(e) => set(f.key, e.target.value)} placeholder={connected && f.secret ? "•••••••• saved" : ""} style={{ height: 38, fontSize: 13 }} />
+              <input type="text" className="ui-input" autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellCheck={false} value={vals[f.key] || ""}
+                onChange={(e) => set(f.key, e.target.value)} placeholder={connected && f.secret ? "•••••••• saved" : ""} style={{ height: 38, fontSize: 13, ...(f.secret ? { WebkitTextSecurity: "disc" } : {}) }} />
             )}
           </label>
         ))}
@@ -166,8 +166,8 @@ export function OwnAiForm({ status, onChanged }) {
           <input className="ui-input" value={vals.model} onChange={(e) => set("model", e.target.value)} placeholder="Exactly as your provider names it" spellCheck={false} style={{ height: 38, fontSize: 13 }} />
         </label>
         <label style={field}><span>API key <span style={{ fontWeight: 400 }}>(optional)</span></span>
-          <input type="password" className="ui-input" autoComplete="off" spellCheck={false} value={vals.api_key} onChange={(e) => set("api_key", e.target.value)}
-            placeholder={connected && status?.has_key ? "•••••••• saved. Leave blank to keep it" : "Leave empty if your model has none"} style={{ height: 38, fontSize: 13 }} />
+          <input type="text" className="ui-input" autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellCheck={false} value={vals.api_key} onChange={(e) => set("api_key", e.target.value)}
+            placeholder={connected && status?.has_key ? "•••••••• saved. Leave blank to keep it" : "Leave empty if your model has none"} style={{ height: 38, fontSize: 13, WebkitTextSecurity: "disc" }} />
         </label>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

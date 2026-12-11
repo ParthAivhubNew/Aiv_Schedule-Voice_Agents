@@ -350,8 +350,9 @@ async def _link_leads_and_calls(conn: AsyncConnection) -> None:
     for table in ("live_calls", "call_logs"):
         for col in ("direction", "phone", "our_number"):
             await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} VARCHAR"))
-    for col in ("lead_id", "call_id", "registry_id", "source_post_id"):
+    for col in ("lead_id", "call_id", "registry_id", "source_post_id", "owner_id"):
         await conn.execute(text(f"ALTER TABLE meetings ADD COLUMN IF NOT EXISTS {col} VARCHAR"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_meetings_owner_id ON meetings (owner_id)"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_meetings_lead_id ON meetings (lead_id)"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_meetings_call_id ON meetings (call_id)"))
     await conn.execute(text("ALTER TABLE missions ADD COLUMN IF NOT EXISTS lead_list_id VARCHAR"))

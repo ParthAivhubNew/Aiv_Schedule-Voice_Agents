@@ -392,6 +392,7 @@ class Meeting(Base):
     
     id = Column(String, primary_key=True, index=True)
     lead_id = Column(String, nullable=True, index=True)  # the Lead Gen company this meeting is with
+    owner_id = Column(String, nullable=True, index=True)  # the operator whose calendar it is in; empty = a company meeting only admins see
     call_id = Column(String, nullable=True, index=True)  # the call that booked it
     registry_id = Column(String, nullable=True)
     source_post_id = Column(String, nullable=True)  # the social post whose booking link produced it

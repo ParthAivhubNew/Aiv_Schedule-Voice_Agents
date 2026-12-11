@@ -4,5 +4,6 @@ import { queryString } from "./teamLogic";
 
 export const teamApi = {
   activity: (q) => apiRequest(`/team/activity?${queryString(q)}`),
+  stageChanges: (q, stage) => apiRequest(`/team/stage-changes?${queryString(q)}${stage ? `&stage=${encodeURIComponent(stage)}` : ""}`),
   activityCsv: (q) => apiRequest(`/team/activity.csv?${queryString(q)}`, { asBlob: true, timeoutMs: 120000 }),
 };

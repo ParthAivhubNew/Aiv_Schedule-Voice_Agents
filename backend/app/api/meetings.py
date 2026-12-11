@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from app.database import get_db
-from app.models.models import Meeting
+from app.models.models import Meeting, Operator
 from app.schemas.schemas import MeetingSchema
+from app.services import meeting_access as access
 from typing import List, Dict, Any
 from datetime import datetime
 import re
@@ -28,13 +29,15 @@ def _resolve_meeting_status(m: Meeting) -> str:
 router = APIRouter(prefix="/meetings", tags=["Meetings"])
 
 @router.get("", response_model=list[dict])
-async def list_meetings(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Meeting).order_by(Meeting.created_at.desc()))
+async def list_meetings(request: Request, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(access.only_visible(select(Meeting), request).order_by(Meeting.created_at.desc()))
     meetings = result.scalars().all()
     # The summary of the call that booked each meeting, so whoever joins reads it first.
     from app.models.models import CallLog
     from app.services.call_log_writer import log_id_for_call
 
+    owner_ids = {m.owner_id for m in meetings if m.owner_id}
+    owners = {o.id: o.name for o in (await db.execute(select(Operator).where(Operator.id.in_(list(owner_ids))))).scalars().all()} if owner_ids else {}
     log_ids = {m.id: log_id_for_call(m.call_id) for m in meetings if m.call_id}
     summaries = {}
     if log_ids:
@@ -63,6 +66,8 @@ async def list_meetings(db: AsyncSession = Depends(get_db)):
         "attendee": m.attendee,
         "attendeeEmail": m.attendee_email or "",
         "leadId": m.lead_id or "",
+        "ownerId": m.owner_id or "",
+        "ownerName": owners.get(m.owner_id or "", "") or ("" if m.owner_id else "Company"),
         "callId": m.call_id or "",
         "callSummary": summaries.get(log_ids.get(m.id, ""), ""),
         "sourcePostId": m.source_post_id or "",
@@ -74,9 +79,10 @@ async def list_meetings(db: AsyncSession = Depends(get_db)):
     } for m in meetings]
 
 @router.post("/{meeting_id}/outcome")
-async def log_meeting_outcome(meeting_id: str, payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+async def log_meeting_outcome(meeting_id: str, payload: Dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)):
     res = await db.execute(select(Meeting).where(Meeting.id == meeting_id))
     meeting = res.scalars().first()
+    access.check(meeting, request)
     if not meeting:
         raise HTTPException(status_code=404, detail="Meeting not found")
         
@@ -97,9 +103,10 @@ async def log_meeting_outcome(meeting_id: str, payload: Dict[str, Any], db: Asyn
     return {"status": "ok", "meetingId": meeting_id}
 
 @router.post("/{meeting_id}/transcript")
-async def save_meeting_transcript(meeting_id: str, payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+async def save_meeting_transcript(meeting_id: str, payload: Dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)):
     res = await db.execute(select(Meeting).where(Meeting.id == meeting_id))
     meeting = res.scalars().first()
+    access.check(meeting, request)
     if not meeting:
         raise HTTPException(status_code=404, detail="Meeting not found")
         

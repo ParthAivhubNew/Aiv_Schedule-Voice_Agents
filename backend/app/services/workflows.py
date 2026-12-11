@@ -386,7 +386,7 @@ async def run_action(db: AsyncSession, org_id: str, lead: Optional[LeadAccount],
     would = "would " if dry else ""
     if action == "set_stage":
         if not dry:
-            lead.stage = value
+            await C.change_stage(db, lead, value, via="workflow", note=rule.get("name") or "")
         return f"{would}set stage to {value.replace('_', ' ')}" + (f" (it is {(lead.stage or 'new').replace('_', ' ')} now)" if dry else "")
     if action == "add_note":
         if not dry:
@@ -408,7 +408,7 @@ async def run_action(db: AsyncSession, org_id: str, lead: Optional[LeadAccount],
         if not dry:
             await C.add_block(db, phone=lead.phone, email=lead.email, registry_id=lead.registry_id or "", name=lead.name,
                               reason=f"Workflow: {rule['name']}", source="manual")
-            lead.stage = "do_not_contact"
+            await C.change_stage(db, lead, "do_not_contact", via="workflow", note=rule.get("name") or "")
         return f"would add {lead.name} to do-not-contact: no app contacts them again" if dry else "add to do-not-contact"
     if action == "add_to_list":
         if not dry:

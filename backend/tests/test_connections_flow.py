@@ -353,3 +353,4 @@ async def test_every_new_table_is_private_to_its_organisation(db):
         assert await C.block_for(db, phone="01135500001", channel="call") is None
         assert await C.timeline(db, lead_id="la_a") == []
         assert (await C.get_rules(db))["recontact_days"] == 14
+

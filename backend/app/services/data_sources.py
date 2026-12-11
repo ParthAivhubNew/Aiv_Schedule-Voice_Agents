@@ -170,10 +170,9 @@ async def _alert_failed(name: str, run_id: str, reason: str) -> None:
 async def run_bulk(run_id: str) -> None:
     """The background loop for a bulk-file source: streams every row the provider's own download
     publishes, in batches, with no company name ever typed by staff. Checks its own row's status
-    between batches the same way run_batch does, so Pause/Stop work the same way -- Resume,
-    though, restarts the file stream from the top rather than an exact row (there's no cheap way
-    to resume partway through a remote zip's CSV stream); re-processed rows just upsert over
-    themselves harmlessly since identity_hash dedup makes that safe, only slower."""
+    between batches the same way run_batch does, so Pause/Stop work the same way. The saved row count
+    (cursor bulk_done) lets Resume and a restart skip past the rows already saved: the file is
+    downloaded and read again, but nothing before that row is written a second time."""
     from app.core.tenancy import system_scope
     from app.database import AsyncSessionLocal
     from app.services import business_records
@@ -187,9 +186,9 @@ async def run_bulk(run_id: str) -> None:
             source = (await db.execute(select(DataSource).where(DataSource.id == run.source_id))).scalars().first()
             if not source:
                 return
-            # The file is read from the top on every start and resume, so the tallies start from zero too;
-            # otherwise "new" keeps what an earlier pass counted while "read" restarts, and new ends up above read.
-            run.records_found = run.records_new = run.records_updated = 0
+            resume_at = int((run.cursor or {}).get("bulk_done") or 0)  # rows a stopped pass already saved: the file is skipped past them, not saved again
+            if not resume_at:
+                run.records_found = run.records_new = run.records_updated = 0
             await db.commit()
 
         async def _finish(status: str, error: str = "") -> None:
@@ -203,11 +202,15 @@ async def run_bulk(run_id: str) -> None:
                     src.run_state, src.last_error = ("error" if error else "idle"), error[:500]
                 await finish_db.commit()
 
-        processed = 0
+        processed = resume_at
+        seen = 0
         batch: List[Dict[str, Any]] = []
         match_companies = bool((source.config or {}).get("bulk_match_companies"))  # e.g. the ICO register joins Companies House companies
         try:
             async for mapped in connector.stream_bulk_rows(source):
+                seen += 1
+                if seen <= resume_at:
+                    continue
                 batch.append(mapped)
                 if len(batch) < BULK_BATCH_SIZE:
                     continue
@@ -219,6 +222,7 @@ async def run_bulk(run_id: str) -> None:
                     processed += len(batch)
                     live.records_found, live.records_new = processed, live.records_new + saved
                     live.records_updated = (live.records_updated or 0) + (len(batch) - saved)
+                    live.cursor = {**(live.cursor or {}), "bulk_done": processed}
                     live.updated_at = datetime.utcnow()
                     await db.commit()
                 logger.info(f"[data_sources] {source.name} bulk run {run_id}: {processed} processed so far")
@@ -475,8 +479,8 @@ async def stop_run(db: AsyncSession, source: DataSource) -> Optional[DataSourceR
 
 async def recover_after_restart() -> int:
     """A run lives in this process, so a restart or rebuild ends it while the database still says "running" (it would sit there for
-    STUCK_AFTER, then be flagged stuck). A people run keeps a checkpoint on every company it reads, so it carries on by itself; a
-    batch or bulk run is paused for Resume instead of starting a long download unasked."""
+    STUCK_AFTER, then be flagged stuck). A people run keeps a checkpoint on every company it reads and a bulk run on every saved batch,
+    so both carry on by themselves; a batch run is paused for Resume."""
     from app.core.tenancy import system_scope
     from app.database import AsyncSessionLocal
 
@@ -485,9 +489,10 @@ async def recover_after_restart() -> int:
         async with AsyncSessionLocal() as db:
             runs = (await db.execute(select(DataSourceRun).where(DataSourceRun.status == "running"))).scalars().all()
             for run in runs:
-                if (run.cursor or {}).get("people"):
+                cursor = run.cursor or {}
+                if cursor.get("people") or cursor.get("bulk"):  # a bulk run carries on from its saved row count (bulk_done)
                     again += 1
-                    spawn(run_people(run.id))
+                    spawn(run_people(run.id) if cursor.get("people") else run_bulk(run.id))
                     continue
                 run.status = "paused"
                 source = (await db.execute(select(DataSource).where(DataSource.id == run.source_id))).scalars().first()

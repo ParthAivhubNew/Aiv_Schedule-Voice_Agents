@@ -1,4 +1,4 @@
-﻿from fastapi import APIRouter, Depends, HTTPException, Query
+﻿from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from typing import List, Dict, Any, Optional
@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.database import get_db
 from app.models.models import Meeting, MeetingEventType, CalcomSetting
 from app.services.calendar_service import calendar_service
+from app.services import meeting_access as access
 from app.services.org_settings import org_timezone, save_org
 
 router = APIRouter(prefix="/calcom", tags=["Calcom Scheduler"])
@@ -123,9 +124,39 @@ async def get_slots(
     slots = await calendar_service.get_available_slots(db, date_str=date, event_type_slug=event_type_slug)
     return {"date": date, "eventTypeSlug": event_type_slug, "slots": slots}
 
+@router.get("/check")
+async def check_time(
+    date: str = Query(..., description="YYYY-MM-DD"),
+    time: str = Query(..., description="HH:MM"),
+    event_type_slug: str = Query("15-min-discovery"),
+    db: AsyncSession = Depends(get_db),
+):
+    return await calendar_service.explain_time(db, date, time, event_type_slug, named=True)
+
+
+@router.get("/day")
+async def day_view(
+    date: str = Query(..., description="YYYY-MM-DD"),
+    event_type_slug: str = Query("15-min-discovery"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Every start time of one day with a yes or a reason, so a closed day or a taken time is never unexplained."""
+    slots = await calendar_service.get_available_slots(db, date_str=date, event_type_slug=event_type_slug)
+    if slots:
+        return {"date": date, "open": True, "reason": "", "slots": [{"time": s["time"], "available": bool(s.get("available")), "reason": "" if s.get("available") else s.get("reason") or "Not free"} for s in slots]}
+    why = await calendar_service.explain_time(db, date, "12:00", event_type_slug, named=True)
+    return {"date": date, "open": False, "reason": why["reason"], "fix": why["fix"], "slots": [], "nextDay": why["nextDay"]}
+
+
+async def _own_booking(db: AsyncSession, booking_id: str, request: Request) -> None:
+    """Stops one person reaching into another's meeting (cancel, move, calendar file) by its id."""
+    found = (await db.execute(select(Meeting).where((Meeting.id == booking_id) | (Meeting.calcom_booking_id == booking_id)))).scalars().first()
+    access.check(found, request)
+
+
 @router.get("/bookings")
-async def list_bookings(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Meeting).order_by(Meeting.created_at.desc()))
+async def list_bookings(request: Request, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(access.only_visible(select(Meeting), request).order_by(Meeting.created_at.desc()))
     meetings = result.scalars().all()
     return [{
         "id": m.id,
@@ -150,6 +181,7 @@ async def list_bookings(db: AsyncSession = Depends(get_db)):
         "dialIn": m.dial_in,
         "calcomBookingId": m.calcom_booking_id,
         "eventTypeSlug": m.event_type_slug,
+        "ownerId": m.owner_id or "",
         "prep": m.prep,
         "cancellationReason": m.cancellation_reason,
         "createdAt": m.created_at.isoformat() if m.created_at else None
@@ -179,7 +211,8 @@ async def book_meeting(payload: BookMeetingPayload, db: AsyncSession = Depends(g
     return res
 
 @router.post("/bookings/{booking_id}/cancel")
-async def cancel_booking(booking_id: str, payload: CancelBookingPayload, db: AsyncSession = Depends(get_db)):
+async def cancel_booking(booking_id: str, payload: CancelBookingPayload, request: Request, db: AsyncSession = Depends(get_db)):
+    await _own_booking(db, booking_id, request)
     res = await calendar_service.cancel_booking(db, booking_id, reason=payload.reason or "User requested cancellation")
     if not res.get("success"):
         raise HTTPException(status_code=404, detail=res.get("error", "Booking not found"))
@@ -232,14 +265,15 @@ class RescheduleBookingPayload(BaseModel):
     reason: Optional[str] = ""
 
 @router.post("/bookings/{booking_id}/reschedule")
-async def reschedule_booking(booking_id: str, payload: RescheduleBookingPayload, db: AsyncSession = Depends(get_db)):
+async def reschedule_booking(booking_id: str, payload: RescheduleBookingPayload, request: Request, db: AsyncSession = Depends(get_db)):
+    await _own_booking(db, booking_id, request)
     res = await calendar_service.reschedule_booking(db, booking_id, new_date=payload.date, new_time=payload.time, reason=payload.reason or "")
     if not res.get("success"):
         raise HTTPException(status_code=404, detail=res.get("error", "Booking not found"))
     return res
 
 @router.get("/bookings/{booking_id}/ics")
-async def download_booking_ics(booking_id: str, db: AsyncSession = Depends(get_db)):
+async def download_booking_ics(booking_id: str, request: Request, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Meeting).where(Meeting.id == booking_id))
     meeting = result.scalars().first()
     if not meeting:
@@ -247,7 +281,8 @@ async def download_booking_ics(booking_id: str, db: AsyncSession = Depends(get_d
         meeting = res2.scalars().first()
     if not meeting:
         raise HTTPException(status_code=404, detail="Meeting not found")
-        
+    access.check(meeting, request)
+
     ics_text = calendar_service.generate_ics(meeting)
     return Response(
         content=ics_text,

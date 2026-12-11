@@ -772,7 +772,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
             policy = await TP.effective(db)  # a brand's policy changes the list: its pages are kept per organisation and policy
             key = _key_for(shown_filters, body, default_on, policy, fit_ctx)
             # A "my saved lists" page depends on the organisation: never shared. A page in fit order is kept under its organisation and ICP.
-            shareable = not body.exclude_ids and not shown_filters.get("saved")
+            shareable = not body.exclude_ids and not shown_filters.get("saved") and not shown_filters.get("notes")
             hit = await _kept(key) if shareable else None
             if hit and refresh and hit[2] - (time.monotonic() - hit[0]) < _REFRESH_LEFT:
                 hit = None  # the warm-up reads a kept list again before it lapses, so it never runs out between two warm-ups
@@ -866,7 +866,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     if guess and not out.get("total"):  # offered only when the typed town found nothing: "Boston" that found companies is not "Bolton"
         answer["did_you_mean"] = guess  # {"Leds": "Leeds"}: the screen offers the right town
     # An empty answer is never remembered, nor one in register order (a later page may be read in the order asked, and the pages would not agree).
-    if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not understood and cards and not out.get("slow_note") \
+    if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not shown_filters.get("notes") and not understood and cards and not out.get("slow_note") \
             and not out.get("total_pending"):  # nor one whose count ran out: its "10,000+" is a stand-in, not a figure to keep
         await _keep(key, {**answer, "companies": cards}, _BROWSE_TTL if default_on else _PAGE_TTL)
     return await DA.with_notice(db, answer, shown_filters, answer.get("total"))  # access_notice only when a personal area limit hid what was asked for

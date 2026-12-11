@@ -18,20 +18,22 @@ KIND = "book"
 SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 
 
-def encode(lead_id: str = "", post_id: str = "", slug: str = "15-min-discovery") -> str:
-    return f"{lead_id}|{post_id}|{slug}"
+def encode(lead_id: str = "", post_id: str = "", slug: str = "15-min-discovery", owner: str = "") -> str:
+    return f"{lead_id}|{post_id}|{slug}|{owner}"
 
 
 def decode(raw: str) -> Dict[str, str]:
     parts = (raw or "").split("|")
-    parts += [""] * (3 - len(parts))
+    parts += [""] * (4 - len(parts))
     slug = parts[2] if SLUG_OK.match(parts[2] or "") else "15-min-discovery"
-    return {"lead_id": parts[0], "post_id": parts[1], "slug": slug}
+    return {"lead_id": parts[0], "post_id": parts[1], "slug": slug, "owner": parts[3]}
 
 
-def booking_url(org_id: str, lead_id: str = "", post_id: str = "", slug: str = "15-min-discovery") -> str:
-    """The link to put in an email, post or text."""
-    token = links.make_token(KIND, encode(lead_id, post_id, slug), org_id, ttl_s=BOOK_TTL_S)
+def booking_url(org_id: str, lead_id: str = "", post_id: str = "", slug: str = "15-min-discovery", owner: str = "") -> str:
+    """The link to put in an email, post or text. It books into the calendar of `owner`, by default the person who made it."""
+    from app.core.tenancy import current_actor
+
+    token = links.make_token(KIND, encode(lead_id, post_id, slug, owner or current_actor()), org_id, ttl_s=BOOK_TTL_S)
     return f"{links.public_base()}/api/p/{token}"
 
 
@@ -166,7 +168,7 @@ async def view(db, ref: Dict[str, str]):
     host_tz = await org_timezone(db)
     tz = resolve_prospect_timezone(phone=getattr(lead, "phone", None), host_tz=host_tz) if lead else host_tz
     week = await calendar_service.get_week_availability(db, days=10, event_type_slug=ref["slug"], prospect_tz=tz,
-                                                        max_slots=60, scan_days=21)
+                                                        max_slots=60, scan_days=21, owner_id=ref.get("owner") or None)
     return week, lead, tz
 
 
@@ -185,7 +187,7 @@ async def act(db, org: str, ref: Dict[str, str], form: Dict[str, str], lead, tz:
     res = await calendar_service.create_booking(
         db, prospect_name=name, attendee_email=email, date_str=date_iso, time_str=host_time,
         event_type_slug=ref["slug"], mission_name=ev["title"], prospect_timezone=tz,
-        prospect_phone=getattr(lead, "phone", None))
+        prospect_phone=getattr(lead, "phone", None), owner_id=ref.get("owner") or None)
     if not res.get("success"):
         return {"error": res.get("message") or "That time was just taken. Please pick another."}
     meeting = await db.get(Meeting, res["bookingId"])

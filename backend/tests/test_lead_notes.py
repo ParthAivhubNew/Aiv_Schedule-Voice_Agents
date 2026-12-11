@@ -75,3 +75,35 @@ async def test_notes_are_shared_in_the_organisation_and_the_same_from_the_saved_
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": f"Bearer {other}"}) as c:
         theirs = (await c.get("/api/leads/notes?company_id=br_ln1")).json()
     assert theirs["notes"] == []
+
+
+def test_the_notes_filter_is_only_or_nothing_and_has_a_chip():
+    from app.services import business_records as BR
+    from app.services import lead_filters
+
+    assert BR.normalize_filters({"notes": "only"})["notes"] == "only"
+    assert "notes" not in BR.normalize_filters({"notes": "yes"})
+    assert "Has notes" in lead_filters.describe({"notes": "only"})
+    assert BR.has_narrowing(BR.normalize_filters({"notes": "only"}))
+
+
+@pytest.mark.db
+async def test_the_notes_filter_finds_companies_with_a_note_on_the_store_record_or_on_a_saved_copy(db):
+    from app.models.models import BusinessRecord
+    from app.services import business_records as BR
+
+    def rec(i, name):
+        return BusinessRecord(id=f"nf{i}", identity_hash=f"nfh{i}", name=name, status="Active", postcode="OX1 1AA", sic_codes="|43210|", size_band=None,
+                              sic_text="", industry="", region="Oxford", website="", email="", phone="")
+
+    db.add_all([rec(1, "Noted Direct Ltd"), rec(2, "Noted Via Saved Ltd"), rec(3, "No Note Ltd")])
+    await db.commit()
+    db.add(LeadAccount(id="nfl2", name="Noted Via Saved Ltd", business_record_id="nf2"))
+    await db.commit()
+    db.add_all([LeadNote(target_kind="company", business_record_id="nf1", text="a"), LeadNote(target_kind="company", lead_account_id="nfl2", text="b")])
+    await db.commit()
+
+    names = lambda out: sorted(r.name for r in out["rows"])  # noqa: E731
+    base = {"postcode_prefixes": ["OX"]}
+    assert names(await BR.search_filtered(db, {**base, "notes": "only"}, limit=50, stats=False)) == ["Noted Direct Ltd", "Noted Via Saved Ltd"]
+    assert len(names(await BR.search_filtered(db, base, limit=50, stats=False))) == 3

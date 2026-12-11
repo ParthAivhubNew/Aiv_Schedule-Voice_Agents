@@ -617,6 +617,12 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     if (tab === "people") searchPeople(null, f, 0);
     else search(null, f, 0, null);
   };
+  const pickNotes = (on) => {
+    const f = { ...form, notes: on ? "only" : "" };
+    setForm(f);
+    if (tab === "people") searchPeople(null, f, 0);
+    else search(null, f, 0, null);
+  };
 
   // The People tab: the people the registry lists at the companies that match. Companies whose people have not been
   // read yet are read from the registry (free), the best-ranked first, and the list is searched again.
@@ -709,7 +715,11 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const [mapFilter, setMapFilter] = useState(NO_MAP_FILTER);
   useEffect(() => { setMapFilter(NO_MAP_FILTER); }, [selKey, area]);
   const mapNarrowed = mapFilterOn(mapFilter);
-  const shownCompanies = useMemo(() => mapFiltered(companies, mapFilter, form.sector), [companies, mapFilter, form.sector]);
+  // Favourites are an ordinary list called Favourites, so they can be enriched and emailed like any other.
+  const { isFavourite } = useFavourites({ listsStore, store });
+  const shownCompanies = useMemo(() => mapFiltered(companies, mapFilter, form.sector).map((c) => (isFavourite(c) ? { ...c, favourite: true } : c)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [companies, mapFilter, form.sector, listsStore?.lists, store.accounts]);
   const changeMapFilter = (next) => {
     setMapFilter(next);
     // Ticked companies the new filter hides are unticked, so saving never takes more than the table shows.
@@ -719,8 +729,6 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     }
   };
   const { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ companies, setCompanies, setOpenCo, setPeople, store, tab, view });
-  // Favourites are an ordinary list called Favourites, so they can be enriched and emailed like any other.
-  const { isFavourite } = useFavourites({ listsStore, store });
   const statusOf = (c) => ({ saved: isSaved(c), favourite: isFavourite(c) });
   const mapActions = {
     onSave: saveOne,
@@ -982,7 +990,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
       </div>
       </div>
@@ -1003,7 +1011,9 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
           <>
             {onOpenCompany ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="The full page: why now, people and contact details" onClick={() => { const id = openCo.id; setOpenCo(null); onOpenCompany(id); }}>Full summary</button> : null}
             {Object.keys(moreLikeThis(openCo)).length ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Search for companies with the same main activity, size and area. You can change it before it runs." onClick={() => { const f = moreLikeThis(openCo); setOpenCo(null); setOpenPerson(null); applySaved(f); }}><Search size={14} /> More like this</button> : null}
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Save this company to your Favourites list" onClick={() => store.save([asAccount(openCo)], FAVOURITES)}><Star size={14} /> Favourite</button>
+            {isFavourite(openCo)
+              ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" aria-pressed="true" title="In your Favourites list" disabled style={{ color: C.warningBright, opacity: 1 }}><Star size={14} fill="currentColor" /> Favourited</button>
+              : <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-pressed="false" title="Save this company to your Favourites list" onClick={() => store.save([asAccount(openCo)], FAVOURITES)}><Star size={14} /> Favourite</button>}
             {openCo.phone ? <CallButton label="Save & call" lockedLabel="Call · add Voice" variant="ghost" title="Save it to your Unsorted list and have your AI caller phone them" onClick={() => (canCall ? callOne(openCo) : call.open({ kind: "one", id: "", name: openCo.name }, true))} onLocked={() => call.open({ kind: "one", id: "", name: openCo.name }, true)} /> : null}
           </>
         ) : null} />

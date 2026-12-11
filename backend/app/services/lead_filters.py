@@ -91,7 +91,7 @@ _SEARCH_HINT = re.compile(
 
 
 # Filters the model's schema has no field for: the person's own picks are kept when it returns the full set without them.
-_CARRY = ("industry_types", "near", "signals", "new_company_days", "new_director_days", "saved", "record_sources", "site",
+_CARRY = ("industry_types", "near", "signals", "new_company_days", "new_director_days", "saved", "notes", "record_sources", "site",
           "tps_checked", "tps_status", "has_google_data", "data_from")
 
 
@@ -299,6 +299,8 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips.append(f"Employees {span} (filed accounts)" + (", and companies with no figure" if filters.get("include_no_employees") else ""))
     if filters.get("name_contains"):
         chips.append("Name has: " + filters["name_contains"])
+    if filters.get("notes") == "only":
+        chips.append("Has notes")
     both = bool(filters.get("has_email") and filters.get("has_phone"))
     for key, label in (("has_website", "Has website"), ("has_email", "Has email"), ("has_phone", "Has phone"), ("has_email_or_phone", "Has email or phone")):
         if filters.get(key) and not (both and key in ("has_email", "has_phone")):

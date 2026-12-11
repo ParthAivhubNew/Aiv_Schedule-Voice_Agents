@@ -50,9 +50,10 @@ def _item(plugin: str, kind: str, title: str, *, time: str = "", detail: str = "
     return {"plugin": plugin, "kind": kind, "time": time or "", "title": title, "detail": detail, "status": status, "id": id_, "href": href or HREF[plugin]}
 
 
-async def _voice(db: AsyncSession, date_iso: str, start: datetime, end: datetime, tz: str) -> List[Dict[str, Any]]:
+async def _voice(db: AsyncSession, date_iso: str, start: datetime, end: datetime, tz: str, only_owner: str = "") -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
-    meetings = (await db.execute(select(Meeting).where(Meeting.date == date_iso))).scalars().all()
+    stmt = select(Meeting).where(Meeting.date == date_iso)
+    meetings = (await db.execute(stmt.where(Meeting.owner_id == only_owner) if only_owner else stmt)).scalars().all()
     booked = {m.id for m in meetings}
     for m in meetings:
         what = FORMAT.get((m.format or "video"), "Meeting")
@@ -132,13 +133,13 @@ def _order(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(items, key=lambda i: (i["time"] == "", i["time"], i["title"]))
 
 
-async def day(db: AsyncSession, date_iso: str, focus: str, entitled: Dict[str, Any], tz: str) -> Dict[str, Any]:
+async def day(db: AsyncSession, date_iso: str, focus: str, entitled: Dict[str, Any], tz: str, only_owner: str = "") -> Dict[str, Any]:
     """Every owned app's items for the date, grouped, with `focus` first."""
     start, end = window(date_iso, tz)
     voice_owned = bool(entitled.get("voice"))
     found: Dict[str, List[Dict[str, Any]]] = {p: [] for p in ORDER}
     if voice_owned:
-        found["voice"] += await _voice(db, date_iso, start, end, tz)
+        found["voice"] += await _voice(db, date_iso, start, end, tz, only_owner)
     elif entitled.get("leads"):
         found["leads"] += await _callbacks(db, start, end, tz, False)
     if entitled.get("social"):
@@ -151,7 +152,7 @@ async def day(db: AsyncSession, date_iso: str, focus: str, entitled: Dict[str, A
     return {"date": date_iso, "timezone": tz, "groups": groups, "total": sum(len(g["items"]) for g in groups), "focus": first}
 
 
-async def month(db: AsyncSession, month_iso: str, entitled: Dict[str, Any], tz: str) -> Dict[str, Any]:
+async def month(db: AsyncSession, month_iso: str, entitled: Dict[str, Any], tz: str, only_owner: str = "") -> Dict[str, Any]:
     """How many things each app has on each day of a month, so a calendar grid can mark the other apps' days.
     Days with nothing are left out."""
     import calendar
@@ -160,7 +161,7 @@ async def month(db: AsyncSession, month_iso: str, entitled: Dict[str, Any], tz: 
     days: Dict[str, Dict[str, int]] = {}
     for d in range(1, calendar.monthrange(year, mon)[1] + 1):
         iso = f"{year:04d}-{mon:02d}-{d:02d}"
-        counts = {g["plugin"]: len(g["items"]) for g in (await day(db, iso, "", entitled, tz))["groups"] if g["items"]}
+        counts = {g["plugin"]: len(g["items"]) for g in (await day(db, iso, "", entitled, tz, only_owner))["groups"] if g["items"]}
         if counts:
             days[iso] = counts
     return {"month": month_iso, "timezone": tz, "days": days}

@@ -24,7 +24,7 @@ import { muted, text } from "./findParts";
 // here under the same names, so the body reads as it did inside the screen.
 function ResultsCardBody({
   results: { companies, rows, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
-  searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
+  searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
   contacts: { store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
@@ -32,6 +32,7 @@ function ResultsCardBody({
   controls,
   more,
   enriched,
+  favourites,
 }) {
   const { ids: enrichedIds, found: enrichedBefore, show: setEnrichedIds, remember: setRunFound } = enriched;
   const [runShown, setRunShown] = React.useState(0); // moves on at each Start, which opens the run window
@@ -77,7 +78,7 @@ function ResultsCardBody({
           {areaPending ? (areaStep.phase === "counting" ? "Looking at your area…" : "Your area is ready") : tab === "people" ? (
             <>{people.length.toLocaleString()} {people.length === 1 ? "person" : "people"} on this page <span style={{ fontWeight: 400, color: C.slate }}>&nbsp;· {capped ? "over " : ""}{peopleTotal.toLocaleString()}{peopleOf != null && peopleOf > peopleTotal ? ` of ${peopleOf.toLocaleString()}` : ""} {peopleOf != null ? (peopleOf === 1 ? "company has" : "companies have") : (peopleTotal === 1 ? "company has" : "companies have")} people on file</span></>
           ) : searched && !area ? (
-            <CountTiles total={total} capped={capped} counting={counting} saved={savedTotal} filter={form.saved} onPick={(v) => pickSaved(form.saved === v ? "" : v)} busy={busy} />
+            <CountTiles total={total} capped={capped} counting={counting} saved={savedTotal} filter={form.saved} onPick={(v) => pickSaved(form.saved === v ? "" : v)} notesOn={form.notes === "only"} onNotes={pickNotes ? () => pickNotes(form.notes !== "only") : undefined} busy={busy} />
           ) : null}
         </div>
         {tab === "companies" && !icp.loading && !icp.isSet && onSetIcp ? <IcpPrompt onSet={onSetIcp} compact /> : null}
@@ -304,7 +305,16 @@ function ResultsCardBody({
               <button type="button" aria-pressed="true" className="ui-btn ui-btn--sm ui-btn--primary">Enriched this run · {enrichedIds.length.toLocaleString()}</button>
               <button type="button" aria-pressed="false" className="ui-btn ui-btn--sm ui-btn--secondary" onClick={() => setEnrichedIds(null)}>All results</button>
             </div>
-          ) : rows.length && enrichedBefore.length ? (
+          ) : null}
+          {favourites.count || favourites.on ? (
+            <div role="group" aria-label="Favourites filter" style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}`, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <button type="button" aria-pressed={favourites.on} className={`ui-btn ui-btn--sm ${favourites.on ? "ui-btn--primary" : "ui-btn--secondary"}`} title="Show only the favourites among these results" onClick={favourites.toggle}>
+                <Star size={14} fill={favourites.on ? "currentColor" : "none"} /> Favourites · {favourites.count.toLocaleString()}
+              </button>
+              {favourites.on ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={favourites.toggle}>Show all</button> : null}
+            </div>
+          ) : null}
+          {!enrichedIds && rows.length && enrichedBefore.length ? (
             <div role="group" aria-label="Which companies" style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}`, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
               <button type="button" className="ui-btn ui-btn--sm ui-btn--secondary" onClick={() => setEnrichedIds(enrichedBefore)}>Enriched this run · {enrichedBefore.length.toLocaleString()}</button>
               <button type="button" aria-pressed="true" className="ui-btn ui-btn--sm ui-btn--primary">All results</button>
@@ -360,6 +370,11 @@ export function ResultsCard(props) {
   const all = props.results.rows;
   const saved = ids ? (props.contacts.store.accounts || []).filter((a) => ids.includes(a.id)) : [];
   const isEnriched = (c) => saved.some((a) => (a.business_record_id && a.business_record_id === c.id) || String(a.name || "").toLowerCase() === String(c.name || "").toLowerCase());
-  const results = ids ? { ...props.results, rows: all.filter(isEnriched) } : props.results;
-  return <ResultsCardBody {...props} results={results} enriched={{ ids, found, show: setIds, remember: setFound }} />;
+  const [favOnly, setFavOnly] = useState(false);
+  const favCount = all.filter((c) => c.favourite).length;
+  const narrowed = ids ? all.filter(isEnriched) : all;
+  const rows = favOnly ? narrowed.filter((c) => c.favourite) : narrowed;
+  const results = rows === all ? props.results : { ...props.results, rows };
+  return <ResultsCardBody {...props} results={results} enriched={{ ids, found, show: setIds, remember: setFound }}
+    favourites={{ on: favOnly, count: favCount, toggle: () => setFavOnly((v) => !v) }} />;
 }

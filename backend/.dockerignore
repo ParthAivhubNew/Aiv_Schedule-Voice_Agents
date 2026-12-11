@@ -9,4 +9,8 @@ venv/
 .git
 .gitignore
 .env
-logs/*.log
+logs/
+data/
+recordings/
+tests/
+.pytest_cache
