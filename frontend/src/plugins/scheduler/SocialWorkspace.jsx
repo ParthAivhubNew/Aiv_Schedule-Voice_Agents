@@ -4194,12 +4194,8 @@ export function SocialWorkspace({
             <InsightsPage onOpenPost={(id) => openApprovals(id)} showToast={showToast} side={<ReportsPage embedded showToast={showToast} />} />
           </div>
         ) : page === "subscription" ? (
-          <div style={{ flex: 1, overflowY: "auto", padding: "22px 28px 48px", background: HUB_PAPER }}>
-            <div style={{ maxWidth: 980, margin: "0 auto" }}>
-              <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 22, color: C.ink, marginBottom: 4 }}>Plan & credits</div>
-              <div style={{ fontSize: 13, color: C.slate, marginBottom: 16 }}>Your Social plan and credits. Change plan, top up, or cancel.</div>
-              <SubscriptionPage wallet="scheduler" back="/scheduler" />
-            </div>
+          <div style={{ flex: 1, overflowY: "auto", padding: "20px 24px 24px", background: HUB_PAPER }}>
+            <SubscriptionPage wallet="scheduler" back="/scheduler" />
           </div>
         ) : (
         <>
