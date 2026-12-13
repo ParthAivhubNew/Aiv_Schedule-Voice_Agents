@@ -37,7 +37,9 @@ _SCHEMA = {
                   "description": "UK towns/cities exactly as the registry spells them (London, Manchester). "
                                  "Expand a region only if the user named one (e.g. 'Greater Manchester')."},
         "postcode_prefixes": {"type": "array", "items": {"type": "string"}, "description": "e.g. EC1, M1, SW"},
-        "local_authorities": {"type": "array", "items": {"type": "string"}, "description": "a council or local authority the person named, exactly as the council is called, e.g. Cherwell, Oxford, Westminster. Not a county."},
+        "local_authorities": {"type": "array", "items": {"type": "string"}, "description": "a council or local authority the person named, exactly as the council is called, e.g. Cherwell, Oxford, Westminster. Not a county. "
+                                                                                       "Companies are filed by town, not by council: ALWAYS also put the council's main towns in towns "
+                                                                                       "(Cherwell -> Banbury, Bicester, Kidlington; West Oxfordshire -> Witney, Carterton, Chipping Norton)."},
         "near_place": {"type": "object", "properties": {"place": {"type": "string"}, "miles": {"type": "number"}},
                        "description": "A distance search: 'within 10 miles of Banbury', 'near Witney', 'around OX16'. place = the town, postcode district or postcode exactly as said; "
                                       "miles = the number said, or 10 if none. Then leave towns and postcode_prefixes empty for that place."},

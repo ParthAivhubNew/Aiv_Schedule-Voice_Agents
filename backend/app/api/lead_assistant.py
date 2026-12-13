@@ -453,6 +453,18 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         t.steps.append({"label": "Checked the search", "detail": said, "ms": _ms(t0)})
         return
     args = {**checked.filters, **kept}
+    # A council: no record holds its council (the postcode table has none on live, 13 Dec), so a council filter matches nothing and
+    # "plumbers in Cherwell" said 0. The search runs on the council's towns, which the model lists with it; with none, it is asked for them.
+    councils = [str(x).strip() for x in args.pop("local_authorities", None) or [] if str(x).strip()]
+    if councils:
+        named = ", ".join(councils)
+        if not (args.get("towns") or args.get("postcode_prefixes") or near_place):
+            t.notes.append(f"No search was run: companies are filed by town, not by council. Search again now with the main towns of {named} "
+                           "council in towns (keep the same trade), without asking the person.")
+            t.steps.append({"label": "Checked the search", "detail": f"Asked for the towns in {named}", "ms": _ms(t0)})
+            return
+        where = ", ".join(str(x).title() for x in (args.get("towns") or []) + (args.get("postcode_prefixes") or []))
+        checked.changes.append(f"Searched the towns in {named} council{(': ' + where) if where else ''}, as companies are filed by town, not by council")
     if isinstance(near_place, dict) and str(near_place.get("place") or "").strip():
         from app.services import icp as ICP
 

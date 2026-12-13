@@ -66,3 +66,24 @@ async def test_has_phone_counts_a_phone_saved_on_your_copy_like_the_row_shows(db
         theirs = (await o.post("/api/leads/search", json=find)).json()
     assert sorted(x["name"] for x in mine["companies"]) == ["SHIMMIN ELECTRICAL LTD", "SHIMMIN JOINERY LTD"]
     assert [x["name"] for x in theirs["companies"]] == ["SHIMMIN JOINERY LTD"]  # your saved phone is yours: another organisation's search doesn't count it
+
+
+@pytest.mark.db
+async def test_a_council_search_looks_in_the_councils_towns(db):
+    """No record holds its council, so "plumbers in the Cherwell council area" said 0 (13 Dec). It searches the council's towns instead."""
+    from app.api import lead_assistant as LA
+    from app.models.models import BusinessRecord
+
+    db.add_all([BusinessRecord(id=f"cw_{i}", identity_hash=f"cw_{i}", name=f"Banbury Plumbing {i} Ltd", status="Active", postcode="OX16 1AA",
+                               sic_codes="|43220|", sic_text="43220 - Plumbing, heat and air-conditioning installation", industry="", region="Banbury",
+                               website="", email="", phone="") for i in range(3)])
+    await db.commit()
+
+    turn = LA._Turn(LA.AskIn(message="plumbers in the Cherwell council area", web_search=False), [])
+    await LA._tool_search(db, turn, {"sector": ["plumbers"], "local_authorities": ["Cherwell"]})
+    assert turn.found is None and any("main towns of Cherwell" in n for n in turn.notes)  # no towns: no search, asked for them
+
+    await LA._tool_search(db, turn, {"sector": ["plumbers"], "local_authorities": ["Cherwell"], "towns": ["banbury", "bicester"]})
+    assert turn.found["total"] == 3
+    assert "local_authorities" not in turn.found["filters"]  # Find Leads gets the towns, which it can search
+    assert any(c.startswith("Searched the towns in Cherwell council: Banbury, Bicester") for c in turn.changes)
