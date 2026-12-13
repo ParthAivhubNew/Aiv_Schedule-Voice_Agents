@@ -1246,7 +1246,8 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
         conds.append(or_(*[_postcode_match(d) for d in f["near"]["districts"]]))
     if f.get("signals"):
         conds.append(or_(*[_signal_condition(k, today, f) for k in f["signals"]]))
-    if f.get("site"):  # reads a JSON field with no index: only sensible behind a narrowing filter
+    if f.get("site"):  # SITE_READ first: it matches ix_business_records_site_signals, which holds only the companies whose site we read
+        conds.append(SITE_READ)
         conds.append(or_(*[_site_condition(k) for k in f["site"]]))
     if f.get("saved"):
         from app.models.models import LeadAccount
@@ -1285,6 +1286,10 @@ def _signal_condition(key: str, today: Any, f: Optional[Dict[str, Any]] = None) 
     # comparison is exact and needs no cast.
     since = (today - timedelta(days=f.get("new_director_days") or FS.NEW_DIRECTOR_DAYS)).isoformat()
     return and_(B.officers.isnot(None), func.br_newest_director(B.officers) >= since)
+
+
+# Written exactly as the partial index's condition (constants, not bound values), so the planner can prove the index applies.
+SITE_READ = func.json_extract_path_text(BusinessRecord.raw_data, literal_column("'site_signals'")).isnot(None)
 
 
 def _site_condition(key: str) -> Any:

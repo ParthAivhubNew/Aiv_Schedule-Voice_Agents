@@ -1883,3 +1883,25 @@ STEPS += [
     ("2026_12_31_fsb_freeholder_rules", _fsb_freeholder_rules),
     ("2027_01_02_territory_today", _territory_today),
 ]
+
+
+async def _business_record_site_signals_index(conn: AsyncConnection) -> None:
+    """The website-claim filters ("says it is a B Corp", "is hiring", ...) read each company's JSON record, and only a few dozen companies
+    have had their website read, so "B Corp companies in Oxfordshire" read every OX record and ran out of time (tester, 13 Dec). This small
+    partial index holds just the companies with website signals. On a big store build it ahead without blocking the app (then this step
+    finds it done): CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_business_records_site_signals ON business_records (id)
+    WHERE json_extract_path_text(raw_data, 'site_signals') IS NOT NULL;"""
+    if conn.dialect.name != "postgresql":
+        return
+    small = (await conn.execute(text(
+        "SELECT COALESCE(MAX(reltuples), 0) < 200000 FROM pg_class WHERE relname = 'business_records'"))).scalar()
+    if small:
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_business_records_site_signals ON business_records (id) "
+                                "WHERE json_extract_path_text(raw_data, 'site_signals') IS NOT NULL"))
+    else:
+        logger.warning("ix_business_records_site_signals is not built here: build it CONCURRENTLY (see this step's note)")
+
+
+STEPS += [
+    ("2027_01_04_business_record_site_signals_index", _business_record_site_signals_index),
+]

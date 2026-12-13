@@ -1,3 +1,4 @@
+from app.services import lead_filters
 from app.services.search_guard import guard, summary_line
 
 
@@ -324,3 +325,19 @@ def test_near_keeps_a_town_label_and_drops_nothing_else():
     f = business_records.normalize_filters({"sector": ["cafe"], "near": {"postcode": "Chipping Norton", "miles": 10, "districts": ["OX7"]}})
     assert f["near"] == {"postcode": "Chipping Norton", "miles": 10.0, "districts": ["OX7"]}
     assert "Within 10 miles of Chipping Norton" in lead_filters.describe(f)
+
+
+def test_b_corp_is_never_searched_as_a_trade_word():
+    """Tester, 13 Dec: "bcorp companies in oxfordshire" became Sector: b corp, bcorp, b corporation next to the B Corp filter, so a company had
+    to be classed "B Corp" as well and nobody matched. B Corp is a certification: the words go, the B Corp filter and the area stay."""
+    g = guard("bcorp companies in oxfordshire", {"sector": ["b corp", "bcorp", "b corporation"], "towns": ["Oxfordshire"]}, {})
+    assert "sector" not in g.filters and g.filters["site"] == ["bcorp"] and g.filters["postcode_prefixes"] == ["OX"]
+    kept = guard("B Corp accountants in Leeds", {"keyword": ["accountants", "B Corp"], "towns": ["Leeds"]}, {})
+    assert kept.filters["keyword"] == ["accountants"]
+    listed = guard("b corps in oxfordshire", {"sector": ["b corps"], "towns": ["Oxfordshire"]}, {}, bcorp_listed=True)
+    assert "sector" not in listed.filters and listed.filters["record_sources"] == ["bcorp"]
+
+
+def test_the_website_claim_is_described_once():
+    chips = lead_filters.describe({"site": ["bcorp"], "postcode_prefixes": ["OX"]})
+    assert "Own website: says it is a B Corp" in chips and not any(c.strip() == "Website" or c.startswith("Website ") for c in chips)

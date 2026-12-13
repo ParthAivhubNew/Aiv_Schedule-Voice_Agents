@@ -106,6 +106,10 @@ from app.public_api.preview import router as preview_router
 from app.websockets.media_stream import router as media_stream_router
 
 logging.basicConfig(level=logging.INFO)
+# One INFO line per outgoing HTTP call (the Companies House download alone makes two a second) filled the 500 KB container log in about
+# four minutes, so an error from earlier in the day was gone before anyone looked. Their failures still show as warnings.
+for _noisy in ("httpx", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 

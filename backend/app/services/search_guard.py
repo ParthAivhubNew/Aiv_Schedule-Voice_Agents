@@ -161,6 +161,19 @@ def _bcorp(message: str, filters: Dict[str, Any], out: Guarded, listed: bool) ->
     every filter must hold, and B Lab's rows are not joined to the companies whose websites we read."""
     if not asks_bcorp(message):
         return
+    # B Corp is a certification, not a trade: "b corp" left in the trade or name words means a company must also be called or classed
+    # "B Corp", so the search finds nobody (tester, 13 Dec: "Sector: b corp, bcorp, b corporation" next to the B Corp filter).
+    for key in ("sector", "keyword", "name_contains"):
+        words = filters.get(key)
+        if isinstance(words, list):
+            kept = [w for w in words if not _BCORP_WORDS.fullmatch(str(w).strip())]
+            if kept != words:
+                if kept:
+                    filters[key] = kept
+                else:
+                    filters.pop(key, None)
+        elif isinstance(words, str) and _BCORP_WORDS.fullmatch(words.strip()):
+            filters.pop(key, None)
     if listed:
         site = [k for k in filters.get("site") or [] if k != "bcorp"]
         if site:

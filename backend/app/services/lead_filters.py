@@ -334,9 +334,6 @@ def describe(filters: Dict[str, Any]) -> List[str]:
             days["new_company"] = f" ({filters['new_company_days']} days)"
         names = {"new_director": "New director", "accounts_due": "Accounts due soon", "filed_late": "Accounts overdue", "new_company": "New company"}
         chips += [names[k] + days.get(k, "") for k in filters["signals"] if k in names]
-    if filters.get("site"):
-        names = {"mtd": "mentions Making Tax Digital", "hiring": "is hiring", "software": "names its software"}
-        chips.append("Website " + " or ".join(names[k] for k in filters["site"] if k in names))
     if filters.get("saved"):
         chips.append("Already in your lists" if filters["saved"] == "only" else "Not in any of your lists")
     return chips
