@@ -91,3 +91,20 @@ async def test_a_pick_must_be_one_of_the_shown_options_and_is_counted_once_per_o
     await db.commit()
     db.expire_all()  # the API wrote the picks in its own sessions
     assert CH.trusted(await CH.rows_for(db, biz_id, "website")) == "https://a.com"  # three organisations agree: trusted for the next person
+
+
+@pytest.mark.db
+async def test_a_suggestion_from_googles_listing_is_never_saved(db):
+    """Google's terms: its listing's phone or website may be shown live, never kept. A suggestion stored from Google before that rule
+    is refused when picked, and dropped from the suggestions, with nothing saved."""
+    biz = await _seed(db)
+    biz_id = biz.id
+    biz.raw_data = {**(biz.raw_data or {}), "lookup_options": {"phone": [{"value": "0113 999 1234", "score": 60, "label": "Google listing", "sources": []}]}}
+    await db.commit()
+    _, token = await make_user(db, "rv_g", "Admin", org_id="org_acme")
+    async with _client(token) as c:
+        r = await c.post(f"/api/leads/companies/{biz_id}/choose", json={"kind": "phone", "value": "0113 999 1234"})
+        assert r.status_code == 422 and "Google" in r.json()["detail"]
+    db.expire_all()
+    row = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == biz_id))).scalars().first()
+    assert "0113 999 1234" not in str(row.raw_data) and row.phone != "0113 999 1234"

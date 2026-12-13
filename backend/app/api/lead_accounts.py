@@ -1981,7 +1981,15 @@ async def choose_contact(company_id: str, body: ChooseIn, db: AsyncSession = Dep
         cw = dict(raw.get("contacts_web") or {})
         chosen = next((o for o in shown if o.get("value") == value), {})
         from_google = "google" in " ".join([str(chosen.get("label") or ""), *[str(s) for s in chosen.get("sources") or []]]).lower()  # older suggestions came from Google
-        cw.update({"guardrail": True, "source": "google_places" if from_google else "web", "verified": False, "by": "pick", "fetched_at": datetime.utcnow().isoformat() + "Z"})
+        if from_google:
+            # Google's terms: its listing's phone, email or website may be shown live, never kept. A suggestion stored from Google before
+            # that rule is dropped here, not saved: the person is told why and nothing is charged.
+            raw["lookup_options"] = {**(raw.get("lookup_options") or {}), body.kind: [o for o in shown if o.get("value") != value]}
+            biz.raw_data = raw
+            await db.commit()
+            raise HTTPException(status_code=422, detail="That suggestion came from Google's listing, which can be shown but not saved under "
+                                                        "Google's terms. Check it on the company's own website and type it in instead.")
+        cw.update({"guardrail": True, "source": "web", "verified": False, "by": "pick", "fetched_at": datetime.utcnow().isoformat() + "Z"})
         cw.setdefault("website", "")
         cw.setdefault("phones", [])
         cw.setdefault("emails", [])
