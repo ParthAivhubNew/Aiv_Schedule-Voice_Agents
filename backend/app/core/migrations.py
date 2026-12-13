@@ -1902,6 +1902,22 @@ async def _business_record_site_signals_index(conn: AsyncConnection) -> None:
         logger.warning("ix_business_records_site_signals is not built here: build it CONCURRENTLY (see this step's note)")
 
 
+async def _business_record_site_signals_stats(conn: AsyncConnection) -> None:
+    """With the index alone the planner still guessed that 7.2 million companies had website signals (it has no figures for a partial
+    index's condition), so "B Corp companies in Oxfordshire" walked every OX company in rank order for its first page: 15 s, then register
+    order. Statistics on the expression tell it the real number (81 then), and the page took 0.4 s. The statistics are filled in by the
+    next ANALYZE: here on a small store, by autovacuum (or ANALYZE business_records, about 5 s live) on a big one."""
+    if conn.dialect.name != "postgresql":
+        return
+    await conn.execute(text("CREATE STATISTICS IF NOT EXISTS st_business_records_site_signals "
+                            "ON (json_extract_path_text(raw_data, 'site_signals')) FROM business_records"))
+    small = (await conn.execute(text(
+        "SELECT COALESCE(MAX(reltuples), 0) < 200000 FROM pg_class WHERE relname = 'business_records'"))).scalar()
+    if small:
+        await conn.execute(text("ANALYZE business_records"))
+
+
 STEPS += [
     ("2027_01_04_business_record_site_signals_index", _business_record_site_signals_index),
+    ("2027_01_05_business_record_site_signals_stats", _business_record_site_signals_stats),
 ]
