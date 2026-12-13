@@ -25,10 +25,11 @@ export function searchedOf(...records) {
   return best;
 }
 
+// One word on every row, drawer and page: "Enriched 13 Dec 2026". Whether it was researched or checked is in the hover (searchedDetail):
+// rows used to say "Researched" on some and "Checked" on others for the same thing (tester, 13 Dec).
 export function searchedLabel(info) {
   if (!info) return "";
-  const when = dateWord(info.at);
-  return `${info.researched ? "Researched" : "Checked"} ${when}`.trim();
+  return `Enriched ${dateWord(info.at)}`.trim();
 }
 
 // What the last check found for a company not saved yet, in one sentence (tester 1.4). "" when it was never checked, or was researched.

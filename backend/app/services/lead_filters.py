@@ -93,7 +93,7 @@ _SEARCH_HINT = re.compile(
 
 
 # Filters the model's schema has no field for: the person's own picks are kept when it returns the full set without them.
-_CARRY = ("industry_types", "near", "signals", "new_company_days", "new_director_days", "saved", "notes", "record_sources", "site",
+_CARRY = ("industry_types", "near", "signals", "new_company_days", "new_director_days", "saved", "notes", "enriched", "record_sources", "site",
           "tps_checked", "tps_status", "has_google_data", "data_from")
 
 
@@ -338,6 +338,8 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips += [names[k] + days.get(k, "") for k in filters["signals"] if k in names]
     if filters.get("saved"):
         chips.append("Already in your lists" if filters["saved"] == "only" else "Not in any of your lists")
+    if filters.get("enriched"):
+        chips.append("Enriched" if filters["enriched"] == "only" else "Not enriched yet")
     return chips
 
 

@@ -18,6 +18,7 @@ const DATA_FROM_NAMES = Object.fromEntries(DATA_FROM_OPTIONS);
 export const TPS_OPTIONS = [["", "Any result"], ["listed", "On TPS"], ["clear", "Not on TPS"]];
 const TPS_NAMES = { listed: "On TPS", clear: "Not on TPS" };
 const LISTS_NAMES = { exclude: "Not in my lists", only: "In my lists" };
+export const ENRICHED_NAMES = { only: "Enriched", not: "Not enriched yet" };
 
 const split = (v) => String(v || "").split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
 const without = (list, i) => list.filter((_, j) => j !== i);
@@ -107,7 +108,8 @@ export function summaryChips(group, form, sicLabels = {}) {
         ...(form.hasPhone && form.hasEmail ? [{ id: "hasPhone", text: "Has phone AND email", patch: () => ({ hasPhone: false, hasEmail: false }) }] : [...flag("hasPhone", "Has phone")(form), ...flag("hasEmail", "Has email")(form)]),
         ...(form.tpsChecked || form.tpsStatus ? [{ id: "tpsChecked", text: TPS_NAMES[form.tpsStatus] || "TPS checked", patch: () => ({ tpsChecked: false, tpsStatus: "" }) }] : [])];
     case "lists":
-      return [...(form.saved ? [{ id: "saved", text: LISTS_NAMES[form.saved] || form.saved, patch: () => ({ saved: "" }) }] : []), ...(form.notes ? [{ id: "notes", text: "Has notes", patch: () => ({ notes: "" }) }] : [])];
+      return [...(form.saved ? [{ id: "saved", text: LISTS_NAMES[form.saved] || form.saved, patch: () => ({ saved: "" }) }] : []),
+        ...(form.enriched ? [{ id: "enriched", text: ENRICHED_NAMES[form.enriched] || form.enriched, patch: () => ({ enriched: "" }) }] : []), ...(form.notes ? [{ id: "notes", text: "Has notes", patch: () => ({ notes: "" }) }] : [])];
     case "person":
       return fromList(form, "title");
     default:

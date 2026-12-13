@@ -616,7 +616,9 @@ FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "
                # plan 16, step 1.2: how far back "New company" and "New director" look
                "new_company_days", "new_director_days",
                # which source gave the phone, email or website, and whether the number has a TPS/CTPS result
-               "tps_checked", "tps_status", "has_google_data", "data_from")
+               "tps_checked", "tps_status", "has_google_data", "data_from",
+               # companies your organisation has enriched (Enrich contact / research), or not yet
+               "enriched")
 COUNT_CAP = 10_000
 # Memory each search query may use for its row bitmap, for its own transaction only. At the server's 4MB a wide search (13 trades
 # across BN) overflowed it: the bitmap went lossy, every row of 55,000 blocks was read and checked again, and the count took 13-16s
@@ -995,6 +997,8 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
             out[key] = days
     if str((filters or {}).get("saved") or "") in ("only", "exclude"):  # your own lists: only companies already in one, or none of them
         out["saved"] = str(filters["saved"])
+    if str((filters or {}).get("enriched") or "") in ("only", "not"):  # companies your organisation has enriched, or not yet
+        out["enriched"] = str(filters["enriched"])
     if str((filters or {}).get("notes") or "") == "only":  # only companies someone in the organisation has written a note on
         out["notes"] = "only"
     # Exactly "Active" unless the caller deliberately asks for something else or "any".
@@ -1168,6 +1172,17 @@ def held_contact(kind: str):
     return or_(own, mine)
 
 
+def enriched_condition(only: bool = True):
+    """A company your organisation has enriched: your saved copy was researched or went through Enrich contact (the same dates the row's
+    "Enriched" mark shows, contact_view). Read as a list of record ids, like held_contact; the organisation's own, so never shared."""
+    from app.models.models import LeadAccount
+
+    done = or_(LeadAccount.researched_at.isnot(None),
+               func.coalesce(func.json_extract_path_text(LeadAccount.verification, literal_column("'checked_at'")), "") != "")
+    mine = BusinessRecord.id.in_(select(LeadAccount.business_record_id).where(LeadAccount.business_record_id.isnot(None), done))
+    return mine if only else ~mine
+
+
 def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     B = BusinessRecord
     any_activity = any_activity or bool(f.get("include_secondary_activity"))
@@ -1265,6 +1280,8 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     if f.get("site"):  # SITE_READ first: it matches ix_business_records_site_signals, which holds only the companies whose site we read
         conds.append(SITE_READ)
         conds.append(or_(*[_site_condition(k) for k in f["site"]]))
+    if f.get("enriched") in ("only", "not"):
+        conds.append(enriched_condition(f["enriched"] == "only"))
     if f.get("saved"):
         from app.models.models import LeadAccount
 

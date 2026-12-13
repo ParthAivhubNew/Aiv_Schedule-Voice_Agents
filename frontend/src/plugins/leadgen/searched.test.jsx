@@ -13,13 +13,14 @@ describe("the researched mark", () => {
     const info = searchedOf({ searched: { at: "2026-12-08T10:00:00Z", researched: true } }, { verification: { checked_at: "2026-12-09T10:00:00Z" } });
     expect(info.at).toBe("2026-12-09T10:00:00Z");
     expect(info.researched && info.checked).toBe(true);
-    expect(searchedLabel(info)).toMatch(/^Researched 9 Dec/);
+    expect(searchedLabel(info)).toMatch(/^Enriched 9 Dec/);
+    expect(searchedDetail(info).what).toEqual(["Researched", "Checked"]); // what was done stays in the hover
   });
-  it("says Checked when only the company check ran", () => {
-    expect(searchedLabel(searchedOf({ verification: { checked_at: "2026-12-09T10:00:00Z" } }))).toMatch(/^Checked 9 Dec/);
+  it("says Enriched on every row, whether it was researched or checked (tester, 13 Dec: two words for one thing)", () => {
+    expect(searchedLabel(searchedOf({ verification: { checked_at: "2026-12-09T10:00:00Z" } }))).toMatch(/^Enriched 9 Dec/);
   });
   it("shows on a row", () => {
-    expect(renderToStaticMarkup(<SearchedMark company={{ searched: { at: "2026-12-08T10:00:00Z", researched: true } }} />)).toContain("Researched 8 Dec");
+    expect(renderToStaticMarkup(<SearchedMark company={{ searched: { at: "2026-12-08T10:00:00Z", researched: true } }} />)).toContain("Enriched 8 Dec");
   });
 
   it("names who did the latest lookup and when, in the tooltip", () => {

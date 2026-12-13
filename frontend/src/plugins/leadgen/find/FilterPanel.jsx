@@ -214,6 +214,14 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
                 style={form.saved === v ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>
             ))}
           </div>
+          {/* Enriched: your saved copy was researched or went through Enrich contact, the same date the row's "Enriched" mark shows. */}
+          <div role="group" aria-label="Enriched" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+            {[["", "Enriched or not"], ["not", "Not enriched yet"], ["only", "Enriched"]].map(([v, name]) => (
+              <button key={name} type="button" className="ui-chip" aria-pressed={(form.enriched || "") === v} onClick={() => setField("enriched", v)}
+                title={v === "only" ? "Only companies your team has enriched" : v === "not" ? "Only companies your team hasn't enriched yet" : undefined}
+                style={(form.enriched || "") === v ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>
+            ))}
+          </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
             <button type="button" className="ui-chip" aria-pressed={form.notes === "only"} onClick={() => setField("notes", form.notes === "only" ? "" : "only")}
               title="Only companies someone in your team has written a note on"
