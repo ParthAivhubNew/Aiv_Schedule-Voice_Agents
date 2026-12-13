@@ -269,11 +269,23 @@ def turnover_precheck(message: str, current: Dict[str, Any]) -> Optional[Guarded
     return out if (out.refuse or out.clarify) else None
 
 
+# Words that take a contact filter off: "without the email or phone filter", "remove the phone filter", "whether or not they have an email".
+# The word must come just before the contact (three words at most between), so "without a website but with a phone" still asks for a phone.
+_DROP_CONTACT = re.compile(r"\b(?:without|remove|removing|drop|dropping|clear|take off|turn off|no need for|don'?t need|do not need|regardless of|"
+                           r"whether or not|with or without|ignore|ignoring)\b(?:\W+\w+){0,3}?\W+(?:e-?mails?|phones?|telephone|mobile|landline)\b")
+
+
 def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
     """AI-7: "phone and email" means both; "phone or email" means either. What the message says decides, not what the model picked."""
     low = str(message or "").lower()
     wants_phone = bool(re.search(r"\b(phone|phones|telephone|number|mobile|landline)\b", low))
     wants_email = bool(re.search(r"\be-?mails?\b", low))
+    if (wants_phone or wants_email) and _DROP_CONTACT.search(low):
+        # "Show them all, without the email or phone filter" (the assistant's own offer, tester 13 Dec) took the filter off, not on
+        gone = [k for k in ("has_email_or_phone", *(["has_phone"] if wants_phone else []), *(["has_email"] if wants_email else [])) if filters.pop(k, None)]
+        if gone:
+            out.changes.append("Took off the " + ("phone or email" if "has_email_or_phone" in gone else " and ".join(k[4:] for k in gone)) + " filter")
+        return
     if not (wants_phone and wants_email):
         return
     either = bool(re.search(r"\b(phone|phones|telephone|number|mobile)\b\s*(?:number)?\s*or\s*(?:an?\s*)?e-?mail|\be-?mails?\b\s*or\s*(?:an?\s*)?(phone|telephone|number|mobile)", low)) and not re.search(r"\bboth\b", low)
@@ -532,4 +544,6 @@ def thin_contacts(total: int, with_phone: Optional[int]) -> str:
     share = with_phone / total
     if share >= 0.1:
         return ""
+    if not with_phone:  # "Only 0% of these..." read like a broken figure
+        return "None of these has a phone number on file yet; use Get contacts on the ones you want to look them up."
     return f"Only {share:.0%} of these have a phone number on file; use Get contacts on the ones you want to look for the rest."

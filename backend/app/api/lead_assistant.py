@@ -378,6 +378,20 @@ def found_choices(found: Optional[Dict[str, Any]], *, thin: bool = False, web: b
     return order_choices(out)
 
 
+def gap_choices(gap: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The one free change a contact search that found nobody can make, as a button: the same offer the Find Leads page shows. Its prompt is
+    the person's next message, which searches again without the filter it drops."""
+    if not gap or not gap.get("offer"):
+        return []
+    drop = sorted(gap.get("remove") or [])
+    if gap.get("asked") == "both" and len(drop) == 1:  # phone AND email: keep the half some companies have
+        prompt = "Only the ones with a phone" if drop == ["has_email"] else "Only the ones with an email"
+    else:
+        prompt = {"either": "Show them all, without the email or phone filter", "phone": "Show them all, without the phone filter",
+                  "email": "Show them all, without the email filter", "both": "Show them all, without the phone and email filters"}.get(gap.get("asked"), "")
+    return [make_choice("gap", gap["offer"], "Searches again; nothing is spent", recommended=True, prompt=prompt)] if prompt else []
+
+
 async def _credits_line(db: AsyncSession) -> str:
     balance = await credits.wallet_balance(db, "leadgen")
     return f"{balance:,} credits left."
@@ -405,6 +419,7 @@ class _Turn:
         self.changes: List[str] = []
         self.choices: List[Dict[str, Any]] = []  # buttons for a question written by code
         self.access_notice = ""  # set when the place asked for is outside the person's own areas (services/data_access.py)
+        self.gap: Optional[Dict[str, Any]] = None  # a search for a phone/email that found nobody: what is held, and the one free change (contact_gap)
 
 
 _BROADENED_TELL = "Broadened: {note}. Tell the person this in your answer."
@@ -480,13 +495,18 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         t.steps.append({"label": "Tried the company register", "detail": res["needs"], "ms": _ms(t0)})
         return
     shown_f = res["filters"]
+    t.gap = None
     if not res.get("total"):
         from app.services import contact_gap
 
         gap = await contact_gap.contact_gap(db, shown_f)
         if gap and gap["text"]:
-            t.notes.append(f"Nobody matched the contact details asked for. State exactly this, and nothing is spent: {gap['text']} "
-                           f"Offer to show the ones that do have a contact, or to look the rest up (it costs credits and needs their confirmation).")
+            # Code says the numbers and offers the one free change, the same as the Find Leads page ("Show the 120 without “Has phone or email”"):
+            # a sentence of the model's with a number in it is dropped (search_guard.reply_text), and it once offered "the ones that do have a
+            # contact" when there were none.
+            t.gap = gap
+            t.notes.append("Nobody matched the contact details asked for, and nothing was spent. The answer already says how many match without that "
+                           "filter and offers to show them: don't repeat any number and don't quote a price.")
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
         from app.services import accounts_employees
 
@@ -814,6 +834,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         if found.get("broadened"):
             extras.append(f"{lead_filters.broadened_note(found['filters'])}.")
         extras.append(search_guard.thin_contacts(found["total"], found.get("with_phone")))
+        if turn.gap and not found["total"]:
+            extras.append(turn.gap["text"])
         reply = search_guard.reply_text(found["summary"], turn.changes, extras, reply)
     if found or turn.said:
         try:
@@ -832,7 +854,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         "found": ({"total": found["total"], "capped": found.get("capped", False), "filters": found["filters"], "top": found["top"], "asked": found.get("asked", 0),
                    "broadened": bool(found.get("broadened")), "summary": found.get("summary", "")} if found else None),
         **({"access_notice": turn.access_notice} if turn.access_notice else {}),
-        "view": found_view(found), "choices": turn.choices or found_choices(found, thin=thin, web=body.web_search), "filters": turn.filters or {},
+        "view": found_view(found), "choices": turn.choices or gap_choices(turn.gap if found and not found["total"] else None)
+                                               or found_choices(found, thin=thin, web=body.web_search), "filters": turn.filters or {},
         "state": {"last_total": found["total"] if found else last.get("last_total"),
                   # a sized search lists nobody, so "the second one" still means the companies listed before it
                   "last_names": [c["name"] for c in found["top"]] if found and not found.get("sized") else last.get("last_names", [])}}}

@@ -945,7 +945,9 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
           {contactGap.offer ? (
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => {
               const off = new Set(contactGap.remove || []);
-              const next = { ...form, ...(off.has("has_email") ? { hasEmail: false } : {}), ...(off.has("has_phone") ? { hasPhone: false } : {}) };
+              const keep = { ...(form.keep || {}) };
+              if (off.has("has_email_or_phone")) delete keep.has_email_or_phone; // "email or phone" lives in form.keep: it has no box of its own
+              const next = { ...form, keep, ...(off.has("has_email") ? { hasEmail: false } : {}), ...(off.has("has_phone") ? { hasPhone: false } : {}) };
               setForm(next); setContactGap(null); search(null, next, 0, null, undefined, undefined, true);
             }}>{contactGap.offer}</button>
           ) : null}

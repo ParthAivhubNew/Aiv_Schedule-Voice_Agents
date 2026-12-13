@@ -40,4 +40,16 @@ describe("summaryChips", () => {
     expect(summaryChips("company", { ...base, types: ["llp"], noCharities: true }).map((c) => c.text)).toEqual(["LLP", "No charities"]);
     expect(summaryChips("contact", { ...base, hasEmail: true })[0].text).toBe("Has email");
   });
+
+  it("shows the filters the panel has no box for, and × removes just that one (tester, 13 Dec: a hidden 'email or phone' gave 0)", () => {
+    const form = { ...base, keep: { has_email_or_phone: true, site: ["bcorp", "hiring"], widened_from: [{ term: "wiring" }] } };
+    const [either] = summaryChips("contact", form);
+    expect(either.text).toBe("Has phone or email");
+    expect({ ...form, ...either.patch(form) }.keep).toEqual({ site: ["bcorp", "hiring"], widened_from: [{ term: "wiring" }] });
+    const site = summaryChips("company", form);
+    expect(site.map((c) => c.text)).toEqual(["Website says it is a B Corp", "Website says it is hiring"]);
+    expect({ ...form, ...site[0].patch(form) }.keep.site).toEqual(["hiring"]);
+    const one = { ...base, keep: { site: ["bcorp"] } };
+    expect({ ...one, ...summaryChips("company", one)[0].patch(one) }.keep).toEqual({});
+  });
 });

@@ -24,6 +24,15 @@ const without = (list, i) => list.filter((_, j) => j !== i);
 
 const fromList = (form, key, prefix = "") => split(form[key]).map((t, i, all) => ({ id: `${key}:${i}`, text: prefix + t, patch: () => ({ [key]: without(all, i).join(", ") }) }));
 const fromArray = (form, key, names, prefix = "") => (form[key] || []).map((v) => ({ id: `${key}:${v}`, text: prefix + (names?.[v] || v), patch: (f) => ({ [key]: (f[key] || []).filter((x) => x !== v) }) }));
+// Filters the panel has no control for (form.keep) still get a chip, so a filter brought back from a chat or a saved search is never
+// hidden: tester, 13 Dec, saw 0 results under an "email or phone" filter that showed nowhere on the page.
+const dropKept = (f, key) => { const keep = { ...(f.keep || {}) }; delete keep[key]; return { keep }; };
+export const SITE_NAMES = { bcorp: "Website says it is a B Corp", mtd: "Website mentions Making Tax Digital", hiring: "Website says it is hiring",
+  software: "Website names its accounting software" };
+const siteChips = (form) => (form.keep?.site || []).map((v) => ({ id: `site:${v}`, text: SITE_NAMES[v] || `Website: ${v}`, patch: (f) => {
+  const left = (f.keep?.site || []).filter((x) => x !== v);
+  return left.length ? { keep: { ...f.keep, site: left } } : dropKept(f, "site");
+} }));
 const flag = (key, text) => (form) => (form[key] ? [{ id: key, text, patch: () => ({ [key]: false }) }] : []);
 const one = (form, key, text) => (String(form[key] || "").trim() ? [{ id: key, text, patch: () => ({ [key]: "" }) }] : []);
 
@@ -78,6 +87,7 @@ export function summaryChips(group, form, sicLabels = {}) {
         ...fromList(form, "excludeItems", "Not "),
         ...flag("includeHolding", "Including head offices, holding & dormant")(form),
         ...flag("includeContacted", "Including companies already contacted")(form),
+        ...siteChips(form),
       ];
     case "sources":
       return [
@@ -88,7 +98,9 @@ export function summaryChips(group, form, sicLabels = {}) {
     case "status":
       return [...one(form, "minAge", `Trading ≥ ${form.minAge} yrs`), ...one(form, "maxAge", `Trading ≤ ${form.maxAge} yrs`), ...flag("includeClosed", "Incl. closed")(form)];
     case "contact":
-      return [...flag("hasWebsite", "Has website")(form), ...(form.hasPhone && form.hasEmail ? [{ id: "hasPhone", text: "Has phone AND email", patch: () => ({ hasPhone: false, hasEmail: false }) }] : [...flag("hasPhone", "Has phone")(form), ...flag("hasEmail", "Has email")(form)]),
+      return [...flag("hasWebsite", "Has website")(form),
+        ...(form.keep?.has_email_or_phone ? [{ id: "hasEmailOrPhone", text: "Has phone or email", patch: (f) => dropKept(f, "has_email_or_phone") }] : []),
+        ...(form.hasPhone && form.hasEmail ? [{ id: "hasPhone", text: "Has phone AND email", patch: () => ({ hasPhone: false, hasEmail: false }) }] : [...flag("hasPhone", "Has phone")(form), ...flag("hasEmail", "Has email")(form)]),
         ...(form.tpsChecked || form.tpsStatus ? [{ id: "tpsChecked", text: TPS_NAMES[form.tpsStatus] || "TPS checked", patch: () => ({ tpsChecked: false, tpsStatus: "" }) }] : [])];
     case "lists":
       return [...(form.saved ? [{ id: "saved", text: LISTS_NAMES[form.saved] || form.saved, patch: () => ({ saved: "" }) }] : []), ...(form.notes ? [{ id: "notes", text: "Has notes", patch: () => ({ notes: "" }) }] : [])];

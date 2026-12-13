@@ -173,6 +173,7 @@ def test_thin_contacts_message():
     from app.services.search_guard import thin_contacts
     assert "Only 3%" in thin_contacts(1000, 30)
     assert thin_contacts(1000, 400) == "" and thin_contacts(0, 0) == "" and thin_contacts(10, None) == ""
+    assert thin_contacts(120, 0).startswith("None of these has a phone number on file yet")  # not "Only 0%"
 
 
 def test_count_slices_cover_every_postcode_letter_and_the_rest():
