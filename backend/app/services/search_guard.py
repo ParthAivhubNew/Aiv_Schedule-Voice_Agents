@@ -152,6 +152,16 @@ def _certification(message: str, out: Guarded, bcorp_listed: bool = False) -> No
 _BCORP_WORDS = re.compile(r"\bb[\s-]?corp(?:oration)?s?\b", re.I)
 
 
+def _without_bcorp(word: Any) -> str:
+    """A trade or name word with the B Corp certification taken out: "certified b corp" -> "", "B Corp accountants" -> "accountants"."""
+    w = str(word or "").strip()
+    if not _BCORP_WORDS.search(w):
+        return w
+    rest = re.sub(r"\b(?:certified|accredited|registered|certification|companies|company|businesses|business|firms?)\b", " ", _BCORP_WORDS.sub(" ", w), flags=re.I)
+    rest = " ".join(rest.split()).strip(" -,&")
+    return rest if len(re.sub(r"[^a-z]", "", rest.lower())) >= 3 else ""
+
+
 def asks_bcorp(message: str) -> bool:
     return bool(_BCORP_WORDS.search(str(message or "")))
 
@@ -166,14 +176,18 @@ def _bcorp(message: str, filters: Dict[str, Any], out: Guarded, listed: bool) ->
     for key in ("sector", "keyword", "name_contains"):
         words = filters.get(key)
         if isinstance(words, list):
-            kept = [w for w in words if not _BCORP_WORDS.fullmatch(str(w).strip())]
+            kept = [c for c in (_without_bcorp(w) for w in words) if c]
             if kept != words:
                 if kept:
-                    filters[key] = kept
+                    filters[key] = list(dict.fromkeys(kept))
                 else:
                     filters.pop(key, None)
-        elif isinstance(words, str) and _BCORP_WORDS.fullmatch(words.strip()):
-            filters.pop(key, None)
+        elif isinstance(words, str) and _BCORP_WORDS.search(words):
+            cleaned = _without_bcorp(words)
+            if cleaned:
+                filters[key] = cleaned
+            else:
+                filters.pop(key, None)
     if listed:
         site = [k for k in filters.get("site") or [] if k != "bcorp"]
         if site:

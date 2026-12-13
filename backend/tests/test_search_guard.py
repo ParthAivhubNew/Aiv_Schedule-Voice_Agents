@@ -334,6 +334,11 @@ def test_b_corp_is_never_searched_as_a_trade_word():
     assert "sector" not in g.filters and g.filters["site"] == ["bcorp"] and g.filters["postcode_prefixes"] == ["OX"]
     kept = guard("B Corp accountants in Leeds", {"keyword": ["accountants", "B Corp"], "towns": ["Leeds"]}, {})
     assert kept.filters["keyword"] == ["accountants"]
+    certified = guard("bcorp companies in oxfordshire", {"sector": ["certified b corp"], "towns": ["Oxfordshire"]}, {})
+    assert "sector" not in certified.filters and certified.filters["site"] == ["bcorp"]
+    trade = guard("B Corp accountants in Oxfordshire", {"sector": ["B Corp accountants"], "towns": ["Oxfordshire"]}, {})
+    plain = guard("B Corp accountants in Oxfordshire", {"sector": ["accountants"], "towns": ["Oxfordshire"]}, {})
+    assert trade.filters == plain.filters and trade.filters["sic_codes"] == ["69201", "69202", "69203"]  # the trade stays, searched by its codes
     listed = guard("b corps in oxfordshire", {"sector": ["b corps"], "towns": ["Oxfordshire"]}, {}, bcorp_listed=True)
     assert "sector" not in listed.filters and listed.filters["record_sources"] == ["bcorp"]
 
