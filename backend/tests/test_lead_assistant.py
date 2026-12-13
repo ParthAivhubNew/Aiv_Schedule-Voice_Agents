@@ -357,23 +357,25 @@ async def test_a_slow_count_that_finds_nobody_is_not_called_10000(monkeypatch):
         return {"total": 0, "total_capped": False, "total_all": None}
 
     monkeypatch.setattr(business_records, "search_summary", summary)
-    assert await LA._exact_total(None, {}, 10_000, True) == (0, False)
+    assert await LA._exact_total(None, {}, 10_000, True) == (0, False, False)
 
     async def under_cap(db, filters):
         return {"total": 37, "total_capped": False, "total_all": None}
 
     monkeypatch.setattr(business_records, "search_summary", under_cap)
-    assert await LA._exact_total(None, {}, 10_000, True) == (37, False)
+    assert await LA._exact_total(None, {}, 10_000, True) == (37, False, False)
 
     async def over_cap(db, filters):
         return {"total": 10_000, "total_capped": True, "total_all": 57_000}
 
     monkeypatch.setattr(business_records, "search_summary", over_cap)
-    assert await LA._exact_total(None, {}, 10_000, True) == (57_000, False)
+    assert await LA._exact_total(None, {}, 10_000, True) == (57_000, False, False)
 
     async def too_slow(db, filters):
         raise RuntimeError("canceling statement due to statement timeout")
 
     monkeypatch.setattr(business_records, "search_summary", too_slow)
-    assert await LA._exact_total(None, {}, 10_000, True) == (10_000, True)  # still unknown: stays "10,000+"
-    assert await LA._exact_total(None, {}, 19, False) == (19, False)
+    assert await LA._exact_total(None, {}, 10_000, True) == (10_000, True, False)  # really over the cap: stays "10,000+"
+    # a quick count that ran out of time (a stand-in, maybe small) is still being counted: no figure, the list finishes it (13 Dec)
+    assert await LA._exact_total(None, {}, 10_000, True, True) == (10_000, True, True)
+    assert await LA._exact_total(None, {}, 19, False) == (19, False, False)

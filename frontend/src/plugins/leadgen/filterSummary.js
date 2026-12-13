@@ -71,6 +71,10 @@ export function summaryChips(group, form, sicLabels = {}) {
         ...fromList(form, "town"),
         ...postcodeChips(form),
         ...fromList(form, "notTown", "Not "),
+        ...(form.keep?.local_authorities || []).map((v) => ({ id: `council:${v}`, text: `Council: ${v}`, patch: (f) => {
+          const left = (f.keep?.local_authorities || []).filter((x) => x !== v);
+          return left.length ? { keep: { ...f.keep, local_authorities: left } } : dropKept(f, "local_authorities");
+        } })),
         ...(form.near?.districts?.length ? [{ id: "near", text: `${form.near.miles || ""} mi of ${form.near.postcode || "postcode"} · ${coversText(form.near).replace("Covers ", "")}`, patch: () => ({ near: null, nearPostcode: "", nearError: "" }) }] : []),
       ];
     case "signals":

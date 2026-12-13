@@ -65,7 +65,7 @@ export function ViewCard({ view, onOpen }) {
   const parts = String(view.summary || "").split(" · ").map((x) => x.trim()).filter(Boolean);
   const filterTip = parts.length ? `Filters applied:\n${parts.map((x) => `• ${x}`).join("\n")}` : "";
   const asked = Number(view.asked) || 0;
-  const countTip = asked && asked < (Number(view.total) || 0)
+  const countTip = view.pending ? `Still counting the ${noun}: the full list shows the number.` : asked && asked < (Number(view.total) || 0)
     ? `${view.total}${view.capped ? "+" : ""} ${noun} found. You asked for ${asked}.`
     : `${view.total}${view.capped ? "+" : ""} ${noun} found.`;
   return (

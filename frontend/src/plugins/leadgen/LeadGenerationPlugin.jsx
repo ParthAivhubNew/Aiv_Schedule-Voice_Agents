@@ -545,8 +545,14 @@ export default function LeadGenerationPlugin({
           lists={listsStore.lists.map((l) => ({ id: l.id, name: l.name, count: (l.ids || []).length }))}
           onOpenList={openList} onCampaign={startJourney} onOpenJourney={openJourney} onOpenCompany={openCompany} seed={assistantSeed}
           onShowResults={(filters, meta) => { setIncoming({ id: Date.now(), filters, meta }); setFindOpened(true); setView("find_leads"); if (window.innerWidth <= 820) setAssistantOpen(false); }}
-          // A search asked in the side panel fills the Find Leads list beside it; on another tab nothing moves until "Open the full list".
-          onSearch={(filters, meta) => { if (lastView.current === "find_leads") setIncoming({ id: Date.now(), filters, meta }); }} />
+          // A search asked in the side panel always opens Find Leads beside it with that search, from any screen: the answer's "the first
+          // few are on screen now" is then true, and the panel and the list show the same search (tester, 13 Dec: it stayed on Data sources).
+          onSearch={(filters, meta) => {
+            if (meta?.reset) { if (lastView.current === "find_leads") setIncoming({ id: Date.now(), filters, meta }); return; } // a new, empty chat clears the list only where you are
+            setIncoming({ id: Date.now(), filters, meta });
+            setFindOpened(true);
+            if (lastView.current !== "find_leads") setView("find_leads");
+          }} />
       ) : null}
 
       {openAccount && <AccountPanel key={openAccount.id} account={openAccount} store={store} onClose={() => setOpenAccount(null)} onOpenPage={openAccountPage} />}

@@ -472,11 +472,22 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     return out
 
 
-def summary_line(filters: Dict[str, Any], total: int, capped: bool = False, with_phone: Optional[int] = None) -> str:
+def count_words(total: int, capped: bool = False, pending: bool = False) -> str:
+    """A search's count in words: "415", "10,000+", or "still being counted" when the count ran out of time (its 10,000 is a stand-in:
+    the real total may be any size, 0 included). The grid says "Counting…" for the same search, so both screens agree."""
+    if pending:
+        return "still being counted"
+    return f"{int(total or 0):,}{'+' if capped else ''}"
+
+
+def summary_line(filters: Dict[str, Any], total: int, capped: bool = False, with_phone: Optional[int] = None, pending: bool = False) -> str:
     """The one line under a search, built from the filters and the count, never written by the model: "Plumbers ... · 415 companies · 12 with a phone"."""
     from app.services import lead_filters
 
     parts = lead_filters.describe(filters)
+    if pending:
+        parts.append("companies still being counted, the full list shows the number")
+        return " · ".join(parts)
     parts.append(f"{int(total):,}{'+' if capped else ''} {'company' if total == 1 and not capped else 'companies'}")
     if with_phone is not None:
         parts.append(f"{int(with_phone):,} with a phone")
@@ -529,11 +540,41 @@ def why_sources(card: Dict[str, Any], filters: Dict[str, Any]) -> str:
     return " · ".join(f"{p['text']}: {p['source']}" for p in why_parts(card, filters))
 
 
+_BY_SIC = re.compile(r'^Searched "(.+)" by its SIC codes \(([^)]*)\), the company\'s main activity$')
+
+
+def tidy_changes(changes: List[str]) -> List[str]:
+    """Each change said once, and every trade searched by its SIC codes in one sentence: the model often runs the search several times in
+    one answer, and each run added the same "Searched ... by its SIC codes" line (tester, 13 Dec: four times over)."""
+    out: List[str] = []
+    words: List[str] = []
+    codes: List[str] = []
+    at = -1
+    for c in changes or []:
+        c = str(c).strip().rstrip(".")
+        m = _BY_SIC.match(c)
+        if m:
+            if m.group(1) not in words:
+                words.append(m.group(1))
+            codes += [x.strip() for x in m.group(2).split(",") if x.strip() and x.strip() not in codes]
+            if at < 0:
+                at = len(out)
+                out.append("")
+            continue
+        if c and c not in out:
+            out.append(c)
+    if at >= 0:
+        named = ", ".join(f'"{w}"' for w in words)
+        out[at] = (f"Searched {named} by its SIC codes ({', '.join(codes)}), the company's main activity" if len(words) == 1
+                   else f"Searched {named} by their SIC codes, the company's main activity")
+    return out
+
+
 def reply_text(summary: str, changes: List[str], extras: List[str], ai_text: str = "") -> str:
     """The answer to a search, written by code: the count and the filters come from the query, never from the model. Only sentences of the
     model's own wording that carry no number are kept, so a count can never disagree with the card."""
     kept = [x.strip() for x in re.split(r"(?<=[.!?])\s+", str(ai_text or "")) if x.strip() and not re.search(r"\d", x)]
-    lines = [f"{summary}."] + [f"{c}." if not c.endswith(".") else c for c in changes] + [e for e in extras if e]
+    lines = [f"{summary}."] + [f"{c}." for c in tidy_changes(changes)] + [e for e in extras if e]
     return " ".join(lines + kept[:2])
 
 

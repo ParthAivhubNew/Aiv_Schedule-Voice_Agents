@@ -22,9 +22,17 @@ const num = (v) => (v === "" || v == null || Number.isNaN(Number(v)) ? undefined
 // and a chat reply's filters are written back into the panel -- so neither can drift from the other.
 // Filters the panel has no control for (a site filter, a status such as Dissolved) are carried in form.keep,
 // so applying the panel again, or filling it from a sentence, does not silently drop them.
-const KEEP_KEYS = ["site", "has_email_or_phone", "widened_from"]; // no field of their own in the panel: carried through as they came
+// Every filter the panel has a field for. Any other filter a search arrives with (from the assistant, a saved search or a chat brought back)
+// has no field of its own, so it is carried through exactly as it came: the list runs the very search it was handed, nothing dropped on the
+// way (a council area, `local_authorities`, used to be). filterSummary gives each one a chip, so none is hidden.
+const FORM_KEYS = new Set(["name_contains", "keyword", "sector", "sic_codes", "industry_types", "company_types", "exclude_charities", "exclude_items",
+  "legal_form", "record_sources", "towns", "postcode_prefixes", "size_bands", "employees_min", "employees_max", "include_no_employees", "include_holding",
+  "include_contacted", "contacted_days", "min_age_years", "max_age_years", "status", "company_category", "include_non_business",
+  "include_secondary_activity", "has_website", "has_phone", "has_email", "tps_checked", "tps_status", "has_google_data", "data_from", "not_keyword",
+  "not_towns", "not_company_category", "saved", "notes", "near", "signals", "new_company_days", "new_director_days"]);
+const isSet = (v) => v != null && v !== "" && v !== false && !(Array.isArray(v) && !v.length) && !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length);
 const keptFrom = (fl) => {
-  const keep = Object.fromEntries(KEEP_KEYS.filter((k) => fl[k] && !(Array.isArray(fl[k]) && !fl[k].length)).map((k) => [k, fl[k]]));
+  const keep = Object.fromEntries(Object.entries(fl || {}).filter(([k, v]) => !FORM_KEYS.has(k) && isSet(v)));
   const status = String(fl.status || "");
   if (status && !["active", "any"].includes(status.toLowerCase())) keep.status = status;
   return keep;
@@ -34,7 +42,11 @@ export function formToFilters(f) {
   const out = { ...(f.keep || {}) };
   // One box for industry words and company names: each word is matched against both.
   if (String(f.name || "").trim()) out.name_contains = f.name.trim();
-  if (splitList(f.sector).length) out.keyword = splitList(f.sector);
+  // The words a search arrived with as a sector (matched on the whole word) go back as a sector, the rest as keywords: one box, the same search.
+  const asSector = new Set((f.sectorWords || []).map((w) => String(w).trim().toLowerCase()));
+  const words = splitList(f.sector);
+  if (words.some((w) => !asSector.has(w.toLowerCase()))) out.keyword = words.filter((w) => !asSector.has(w.toLowerCase()));
+  if (words.some((w) => asSector.has(w.toLowerCase()))) out.sector = words.filter((w) => asSector.has(w.toLowerCase()));
   if (splitList(f.sic).length) out.sic_codes = splitList(f.sic);
   if ((f.industryTypes || []).length) out.industry_types = f.industryTypes;
   if (splitList(f.town).length) out.towns = splitList(f.town);
@@ -105,7 +117,7 @@ export function moreLikeThis(c) {
 
 export function filtersToForm(fl) {
   return {
-    name: fl.name_contains || "", sector: [...(fl.keyword || []), ...(fl.sector || [])].join(", "), sic: (fl.sic_codes || []).join(", "), industryTypes: fl.industry_types || [],
+    name: fl.name_contains || "", sector: [...(fl.keyword || []), ...(fl.sector || [])].join(", "), sectorWords: fl.sector || [], sic: (fl.sic_codes || []).join(", "), industryTypes: fl.industry_types || [],
     types: fl.company_types || [], noCharities: !!fl.exclude_charities, excludeItems: (fl.exclude_items || []).join(", "), legalForm: fl.legal_form || "", recordSources: fl.record_sources || [], town: (fl.towns || []).map((t) => t.replace(/\b\w/g, (m) => m.toUpperCase())).join(", "),
     postcode: (fl.postcode_prefixes || []).join(", "), sizes: fl.size_bands || [],
     minEmployees: fl.employees_min != null ? String(fl.employees_min) : "", maxEmployees: fl.employees_max != null ? String(fl.employees_max) : "", includeNoEmployees: Boolean(fl.include_no_employees), includeHolding: Boolean(fl.include_holding), includeContacted: Boolean(fl.include_contacted), contactedDays: fl.contacted_days != null ? String(fl.contacted_days) : "",

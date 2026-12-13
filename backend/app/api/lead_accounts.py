@@ -759,7 +759,8 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
             policy = await TP.effective(db)  # a brand's policy changes the list: its pages are kept per organisation and policy
             key = _key_for(shown_filters, body, default_on, policy, fit_ctx)
             # A "my saved lists" page depends on the organisation: never shared. A page in fit order is kept under its organisation and ICP.
-            shareable = not body.exclude_ids and not shown_filters.get("saved") and not shown_filters.get("notes")
+            # So does "has a phone / an email": it counts your saved copies too (business_records.held_contact).
+            shareable = not body.exclude_ids and not any(shown_filters.get(k) for k in ("saved", "notes", "has_phone", "has_email", "has_email_or_phone"))
             hit = await _kept(key) if shareable else None
             if hit and refresh and hit[2] - (time.monotonic() - hit[0]) < _REFRESH_LEFT:
                 hit = None  # the warm-up reads a kept list again before it lapses, so it never runs out between two warm-ups

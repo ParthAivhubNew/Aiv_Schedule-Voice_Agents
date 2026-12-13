@@ -103,11 +103,12 @@ def fence_list(items: List[str]) -> str:
     return fence(chr(10).join(f"- {i}" for i in items))
 
 
-def make_view(kind: str, title: str, summary: str, *, filter_count: int = 0, total: int = 0, capped: bool = False, asked: int = 0, screen: str = "") -> Dict[str, Any]:
+def make_view(kind: str, title: str, summary: str, *, filter_count: int = 0, total: int = 0, capped: bool = False, asked: int = 0, screen: str = "",
+              pending: bool = False) -> Dict[str, Any]:
     """The draft card an answer ends with, in place of a list. The chat never lists rows: it says what was found (title, one line, how many
     filters, how many), and one click opens the real screen, which loads the rows itself."""
     return {"kind": kind, "title": title, "summary": summary, "filter_count": int(filter_count), "total": int(total), "capped": bool(capped),
-            "asked": int(asked or 0), "screen": screen}
+            "asked": int(asked or 0), "screen": screen, **({"pending": True} if pending else {})}  # pending: the count ran out of time
 
 
 def make_choice(cid: str, label: str, note: str = "", *, recommended: bool = False, prompt: str = "", open: str = "") -> Dict[str, Any]:

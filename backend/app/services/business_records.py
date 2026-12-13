@@ -1152,6 +1152,22 @@ def _trade_conditions(f: Dict[str, Any], any_activity: bool) -> list:
     return conds
 
 
+def held_contact(kind: str):
+    """A phone (or email) the company has for you: the record's own, or the one on your saved copy of the company (contact_view).
+    "Has phone", "Has email" and the assistant's "N with a phone" then count what the Find Leads rows show: the assistant said
+    "0 with a phone" beside a row showing one (tester, 13 Dec). The saved copies are read as a list of record ids (an IN, not a
+    correlated EXISTS: 0.8 s rather than 5 s for a bare "Has phone" on live), and they make the answer the organisation's own, so a
+    search with these filters is never served from the shared page cache. A paid web lookup's value (raw_data.contacts_web) is left
+    out: it is opened per organisation, and reading it costs a scan of every record's JSON (5 companies on live, 13 Dec)."""
+    from app.models.models import LeadAccount
+
+    B = BusinessRecord
+    own = func.coalesce(B.phone if kind == "phone" else B.email, "") != ""
+    saved_col = LeadAccount.phone if kind == "phone" else LeadAccount.email
+    mine = B.id.in_(select(LeadAccount.business_record_id).where(LeadAccount.business_record_id.isnot(None), func.coalesce(saved_col, "") != ""))
+    return or_(own, mine)
+
+
 def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     B = BusinessRecord
     any_activity = any_activity or bool(f.get("include_secondary_activity"))
@@ -1214,11 +1230,11 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
         conds.append(or_(and_(*spans), B.employees.is_(None)) if f.get("include_no_employees") else and_(*spans))
     if f.get("name_contains"):
         conds.append(_by_name_or_number(f["name_contains"], B.name, words=bool(f.get("name_whole_word"))))
-    for key, col in (("has_email", B.email), ("has_phone", B.phone)):
+    for key, kind in (("has_email", "email"), ("has_phone", "phone")):
         if f.get(key):
-            conds.append(func.coalesce(col, "") != "")
+            conds.append(held_contact(kind))
     if f.get("has_email_or_phone"):  # at least one way to reach them: an email, a phone number, or both
-        conds.append(or_(func.coalesce(B.email, "") != "", func.coalesce(B.phone, "") != ""))
+        conds.append(or_(held_contact("email"), held_contact("phone")))
     if f.get("has_website"):  # the same rule the rank and the card use: the stored website, else the company's domain
         site = func.coalesce(func.nullif(B.website, ""), B.domain, "")
         conds.append(site != "")

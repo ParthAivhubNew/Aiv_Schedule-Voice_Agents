@@ -173,21 +173,23 @@ async def _business_line(db: AsyncSession, request: Request) -> str:
     return "About the business the person works for (their own words from About your business; use it to judge which companies fit and to write for them):\n" + W._profile_prompt(p)
 
 
-async def _exact_total(db: AsyncSession, filters: Dict[str, Any], total: int, capped: bool) -> tuple:
+async def _exact_total(db: AsyncSession, filters: Dict[str, Any], total: int, capped: bool, pending: bool = False) -> tuple:
     """The real number of matches when the fast count stopped at 10,000 or ran out of time, so the chat says what we hold, not "10,000+".
     The summary gives it in "total" when it is under the cap (0 included: a slow count is not a big one) and in "total_all" above it.
-    If the summary can't finish either, it stays the capped figure, shown with a plus."""
+    If the summary can't finish either, it stays the capped figure, shown with a plus, and a count that ran out of time (pending: its
+    10,000 is a stand-in, the real total may be small) comes back pending, said as "still counting", never as 10,000+.
+    Returns (total, capped, pending)."""
     if not capped:
-        return total, False
+        return total, False, False
     try:
         got = await business_records.search_summary(db, filters)
     except Exception:
-        return total, True
+        return total, True, pending
     if got.get("total_all") is not None:
-        return int(got["total_all"]), False
+        return int(got["total_all"]), False, False
     if got.get("total") is not None and not got.get("total_capped"):
-        return int(got["total"]), False
-    return total, True
+        return int(got["total"]), False, False
+    return total, True, pending
 
 
 async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -210,8 +212,8 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
             db, filters, None, lambda f: business_records.search_filtered(db, f, limit=shown, exclude_ids=[], stats=False))
     except ValueError as err:
         return {"needs": str(err), "filters": filters, "total": 0, "top": []}
-    found["total"], found["total_capped"] = await _exact_total(db, filters, found["total"], bool(found["total_capped"]))
-    out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "asked": asked,
+    found["total"], found["total_capped"], pending = await _exact_total(db, filters, found["total"], bool(found["total_capped"]), bool(found.get("total_pending")))
+    out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "pending": pending, "asked": asked,
            "broadened": bool(found.get("broadened")), "top": await RV.mask(db, [lead_filters.card(r) for r in found["rows"]])}
     for c in out["top"]:
         c["why"] = search_guard.why_matched(c, out["filters"])
@@ -222,7 +224,7 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
         except Exception:
             with_phone = None  # the count line is left out rather than shown wrong
     out["with_phone"] = with_phone
-    out["summary"] = search_guard.summary_line(out["filters"], found["total"], bool(found["total_capped"]), with_phone)
+    out["summary"] = search_guard.summary_line(out["filters"], found["total"], bool(found["total_capped"]), with_phone, pending=pending)
     if relaxed:  # the same closest companies the panel shows, with what was changed, so the assistant says "closest", not "none found"
         out["closest_match"] = lead_filters.closest_note(relaxed)
     return out
@@ -271,8 +273,8 @@ async def _market(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
     filters = business_records.normalize_filters(args)
     out: Dict[str, Any] = {"filters": filters}
     base = await business_records.search_filtered(db, filters, limit=1, exclude_ids=[], stats=True)
-    base["total"], base["total_capped"] = await _exact_total(db, filters, base["total"], bool(base["total_capped"]))
-    out.update(total=base["total"], capped=base["total_capped"], tiers=base.get("tiers"), saved=base.get("saved_total"), broadened=base["broadened"])
+    base["total"], base["total_capped"], pending = await _exact_total(db, filters, base["total"], bool(base["total_capped"]), bool(base.get("total_pending")))
+    out.update(total=base["total"], capped=base["total_capped"], pending=pending, tiers=base.get("tiers"), saved=base.get("saved_total"), broadened=base["broadened"])
     # The website/email/phone figures count within the same companies as the total: the same main-activity rule, never
     # broadened on their own.
     same = {**filters, "include_secondary_activity": True} if base["broadened"] else filters
@@ -356,7 +358,7 @@ def found_view(found: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         return None
     chips = [c for c in lead_filters.describe(found.get("filters") or {}) if c != "Status: Active"]
     return make_view("companies", "Companies view", " · ".join(chips) or "All companies in the register", filter_count=len(chips),
-                     total=int(found.get("total") or 0), capped=bool(found.get("capped")), asked=int(found.get("asked") or 0), screen="find_leads")
+                     total=int(found.get("total") or 0), capped=bool(found.get("capped")), pending=bool(found.get("pending")), asked=int(found.get("asked") or 0), screen="find_leads")
 
 
 def found_choices(found: Optional[Dict[str, Any]], *, thin: bool = False, web: bool = False) -> List[Dict[str, Any]]:
@@ -366,7 +368,10 @@ def found_choices(found: Optional[Dict[str, Any]], *, thin: bool = False, web: b
     n = int(found["total"])
     asked = int(found.get("asked") or 0)
     plus = "+" if found.get("capped") else ""
-    note = (f"See the {asked:,} you asked for in Find Leads, with {n:,}{plus} matching in all" if asked and asked < n else f"See all {n:,}{plus} in Find Leads and refine them there")
+    if found.get("pending"):  # the count ran out of time: no figure to give, the list finishes counting
+        note = "See them all in Find Leads, where the count finishes, and refine them there"
+    else:
+        note = (f"See the {asked:,} you asked for in Find Leads, with {n:,}{plus} matching in all" if asked and asked < n else f"See all {n:,}{plus} in Find Leads and refine them there")
     out = [make_choice("open", "Open the full list", note, recommended=True, open="view")]
     # Narrowing keeps the companies that can be reached: an email or a phone number, either one. Not offered once the search asks for one.
     have = found.get("filters") or {}
@@ -474,20 +479,20 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         words = " · ".join(lead_filters.describe(m["filters"])) or "all companies"
         plus = "+" if m["capped"] else ""
         tiers = m["tiers"] or {}
-        t.notes.append(f"Market ({words}): {m['total']:,}{plus} companies in the register. Profile detail: full {tiers.get('full', 'unknown')}, partial {tiers.get('partial', 'unknown')}, "
+        t.notes.append(f"Market ({words}): {search_guard.count_words(m['total'], m['capped'], m.get('pending'))} companies in the register. Profile detail: full {tiers.get('full', 'unknown')}, partial {tiers.get('partial', 'unknown')}, "
                        f"basic {tiers.get('basic', 'unknown')}. With a website {m['has_website']:,}, with an email {m['has_email']:,}, with a phone {m['has_phone']:,}. "
                        f"Already saved by the person: {m['saved'] if m['saved'] is not None else 'unknown'}."
                        + (f" {_BROADENED_TELL.format(note=lead_filters.broadened_note(m['filters']))}" if m.get("broadened") else ""))
-        t.steps.append({"label": "Sized the market", "detail": f"{words}: {m['total']:,}{plus}", "ms": _ms(t0)})
+        t.steps.append({"label": "Sized the market", "detail": f"{words}: {search_guard.count_words(m['total'], m['capped'], m.get('pending'))}", "ms": _ms(t0)})
         await _area_note(db, t, m["filters"], m["total"])
         # A sized search is still a search: the Find Leads list and the chat's card follow it, with no companies listed in the chat.
         # One that lost the trade of an earlier search this turn only answers the count; the list keeps the trade.
         before = (t.found or {}).get("filters") or {}
         if (before.get("keyword") or before.get("sector") or before.get("sic_codes")) and not (m["filters"].get("keyword") or m["filters"].get("sector") or m["filters"].get("sic_codes")):
             return
-        t.found = {"filters": m["filters"], "total": m["total"], "capped": m["capped"], "asked": 0, "broadened": bool(m.get("broadened")),
-                   "top": [], "sized": True,
-                   "summary": search_guard.summary_line(m["filters"], m["total"], bool(m["capped"]), m["has_phone"])}
+        t.found = {"filters": m["filters"], "total": m["total"], "capped": m["capped"], "pending": bool(m.get("pending")), "asked": 0,
+                   "broadened": bool(m.get("broadened")), "top": [], "sized": True,
+                   "summary": search_guard.summary_line(m["filters"], m["total"], bool(m["capped"]), m["has_phone"], pending=bool(m.get("pending")))}
         return
     res = await _run_search(db, args)
     if res.get("needs"):
@@ -524,9 +529,10 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     t.found = res
     t.filters = res["filters"]
     words = " · ".join(lead_filters.describe(res["filters"])) or "your filters"
-    t.steps.append({"label": "Searched the company register", "detail": f"{words}: {res['total']:,}{'+' if res.get('capped') else ''} found", "ms": _ms(t0)})
+    t.steps.append({"label": "Searched the company register", "detail": f"{words}: {search_guard.count_words(res['total'], res.get('capped'), res.get('pending'))} found", "ms": _ms(t0)})
     await _area_note(db, t, res["filters"], res["total"])
-    t.notes.append(f"Search ({words}) matched {res['total']}{'+' if res.get('capped') else ''} companies"
+    t.notes.append(f"Search ({words}) matched {search_guard.count_words(res['total'], res.get('capped'), res.get('pending'))} companies"
+                   + (" (the count ran out of time: give no number, say the full list in Find Leads shows it)" if res.get("pending") else "")
                    + (f"; {len(res['top'])} are listed (the person asked for {res['asked']}). Say how many matched in all and how many you list" if res.get("asked") else "")
                    + ". A table of exactly the listed companies is on screen: do not write the company names out again unless the person asks which fit best. Listed: "
                    + ("; ".join(f"{c['name']} ({c['region'] or 'no town'}, {c['industry'] or 'no industry'})" for c in res["top"][:NAMES_IN_PROMPT]) or "none")
@@ -833,7 +839,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         extras = [f"{str(found['closest_match']).rstrip('.')}."] if found.get("closest_match") else []
         if found.get("broadened"):
             extras.append(f"{lead_filters.broadened_note(found['filters'])}.")
-        extras.append(search_guard.thin_contacts(found["total"], found.get("with_phone")))
+        if not found.get("pending"):  # a share of a count still running would be made up
+            extras.append(search_guard.thin_contacts(found["total"], found.get("with_phone")))
         if turn.gap and not found["total"]:
             extras.append(turn.gap["text"])
         reply = search_guard.reply_text(found["summary"], turn.changes, extras, reply)
@@ -851,7 +858,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         "reply": reply, "sig": AE.sign_reply(reply), "steps": turn.steps, "proposals": turn.proposals, "took_ms": int((time.time() - started) * 1000),
         "suggestions": suggestions(found=bool(found and found["total"]), proposals=bool(turn.proposals), lists=lists, has_profile=has_profile,
                                    asked=body.message, thin=thin, web=body.web_search),
-        "found": ({"total": found["total"], "capped": found.get("capped", False), "filters": found["filters"], "top": found["top"], "asked": found.get("asked", 0),
+        "found": ({"total": found["total"], "capped": found.get("capped", False), "pending": bool(found.get("pending")), "filters": found["filters"], "top": found["top"], "asked": found.get("asked", 0),
                    "broadened": bool(found.get("broadened")), "summary": found.get("summary", "")} if found else None),
         **({"access_notice": turn.access_notice} if turn.access_notice else {}),
         "view": found_view(found), "choices": turn.choices or gap_choices(turn.gap if found and not found["total"] else None)

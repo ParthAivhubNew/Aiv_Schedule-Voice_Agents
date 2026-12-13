@@ -12,6 +12,7 @@ export function compactCount(n) {
 
 // What the card shows as its size: "3.2K", or "200 of 3.2K" when the person asked for a number smaller than what matched.
 export function viewCountText(view) {
+  if (view?.pending) return "Counting…"; // the count ran out of time: its 10,000 is a stand-in, so no figure (Find Leads says the same)
   const total = Number(view?.total) || 0;
   const all = `${compactCount(total)}${view?.capped ? "+" : ""}`;
   const asked = Number(view?.asked) || 0;
@@ -26,7 +27,8 @@ export function filtersText(n) {
 // A search answer from before the server sent a card (or a restored one) still gets a card, built from the search it holds.
 export function viewFromFound(found) {
   if (!found || !found.total) return null;
-  return { kind: "companies", title: "Companies view", summary: found.summary || "", filter_count: 0, total: found.total, capped: Boolean(found.capped), asked: found.asked || 0, screen: "find_leads" };
+  return { kind: "companies", title: "Companies view", summary: found.summary || "", filter_count: 0, total: found.total, capped: Boolean(found.capped), asked: found.asked || 0, screen: "find_leads",
+    ...(found.pending ? { pending: true } : {}) };
 }
 
 // "Customize your AI": one sentence naming what is missing, at most two things so it stays short.
