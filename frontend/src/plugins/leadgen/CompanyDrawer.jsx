@@ -8,7 +8,7 @@ import { filledSummary } from "./profileState";
 import { legalTag, niceName } from "./companyLogic";
 import { GoogleView } from "./GoogleView";
 import { SearchedMark } from "./SearchedMark";
-import { searchedLabel, searchedOf } from "./searchedLogic";
+import { checkedFinding, searchedLabel, searchedOf } from "./searchedLogic";
 import { FindContactButton, SummaryTab, useCompanyProfile } from "./SummaryParts";
 import { FitBadge } from "./FitParts";
 
@@ -25,7 +25,7 @@ const TABS = [
 ];
 
 // openCo: the result row. saved: the saved company linked to it, if any. contacts: the contact details panel for it.
-export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveAction, contacts, onOpenPage, onReveal, person = null, personPanel = null, personTitle = "", personSub = "" }) {
+export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveAction, contacts, onOpenPage, onReveal, onSave = null, person = null, personPanel = null, personTitle = "", personSub = "" }) {
   const [tab, setTab] = useProfileTab("drawer.v2", TABS.map((t) => t.id), "summary");
   const summary = useCompanyProfile(openCo?.id || "", tab === "summary");
   const notesApi = useNotes({ companyId: openCo?.id || "", accountId: saved?.id || "" });
@@ -66,9 +66,12 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
             </Collapsible>
           </TabPanel>
           <TabPanel idBase={base} id="research" value={tab}>
-            <Collapsible id="drawer:research" defaultOpen title="Research" summary={searchedLabel(searchedOf(openCo, saved)) || "Not researched yet"}>
+            <Collapsible id="drawer:research" defaultOpen title="Research" summary={searchedOf(openCo, saved)?.researched ? searchedLabel(searchedOf(openCo, saved)) : "Not researched yet"}>
               <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
-                <div style={muted}>{saved ? "The research on this company, and the tools to improve it, are on its full page." : "Save this company to research it and keep what is found."}</div>
+                {!saved && checkedFinding(openCo, searchedOf(openCo, saved)) ? <div style={{ ...muted, color: C.textInk }}>{checkedFinding(openCo, searchedOf(openCo, saved))}</div> : null}
+                <div style={muted}>{saved ? "The research on this company, and the tools to improve it, are on its full page."
+                  : "Research is a deeper search for this company's contact details, people and news, kept with the company. It runs on saved companies: save it, then run it from here. Saving is free."}</div>
+                {!saved && onSave ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={onSave}>Save to research</button> : null}
                 {saved ? <FindContactButton store={store} account={saved} /> : null}
                 {onOpenPage ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="The full page: why now, people, research and contact details" onClick={onOpenPage}>Full summary</button> : null}
               </div>

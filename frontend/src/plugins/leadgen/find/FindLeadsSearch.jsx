@@ -1003,6 +1003,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
         saved={openCo ? store.accounts.find((a) => a.business_record_id && a.business_record_id === openCo.id) || null : null}
         onOpenPage={openCo && onOpenCompany ? () => { const id = openCo.id; setOpenCo(null); onOpenCompany(id); } : null}
         contacts={openCo ? <ContactsPanel key={openCo.id} company={openCo} /> : null}
+        onSave={openCo && !(isSaved(openCo) || openCo.saved) ? () => saveOne(openCo) : null}
         saveAction={openCo && openPerson && openPerson.company.id === openCo.id ? (isPersonSaved(openPerson) ? <span style={{ ...text, fontSize: 13, color: C.green, display: "inline-flex", alignItems: "center", gap: 4 }}><Check size={14} /> Saved</span>
           : <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Save this person as a contact, with their company's details" onClick={() => savePerson(openPerson)}><Plus size={14} /> Save contact</button>)
           : openCo ? (isSaved(openCo) || openCo.saved ? <span style={{ ...text, fontSize: 13, color: C.green, display: "inline-flex", alignItems: "center", gap: 4 }}><Check size={14} /> Saved</span>

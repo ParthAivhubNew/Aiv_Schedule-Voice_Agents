@@ -31,6 +31,14 @@ export function searchedLabel(info) {
   return `${info.researched ? "Researched" : "Checked"} ${when}`.trim();
 }
 
+// What the last check found for a company not saved yet, in one sentence (tester 1.4). "" when it was never checked, or was researched.
+export function checkedFinding(co, info) {
+  if (!co || !info || info.researched) return "";
+  const when = dateWord(info.at);
+  const have = [["website", co.website || co.web_website], ["phone", co.phone || co.web_phone], ["email", co.email || co.web_email]].filter(([, v]) => v).map(([k]) => k);
+  return `Looked up${when ? ` on ${when}` : ""}: ${have.length ? `on file now: ${have.join(", ")}.` : "no website, phone or email was found that we could tie to this company."}`;
+}
+
 const timeWord = (iso) => {
   const d = iso ? new Date(iso) : null;
   return d && !Number.isNaN(d.getTime()) ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "";
