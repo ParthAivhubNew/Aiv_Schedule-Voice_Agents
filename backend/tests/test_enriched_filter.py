@@ -44,3 +44,11 @@ async def test_the_enriched_filter_finds_what_your_team_enriched_and_only_for_yo
         assert await names(o, "only") == []  # another organisation's enrichment is theirs
     assert BR.normalize_filters({"name_contains": "x", "enriched": "only"})["enriched"] == "only"
     assert "enriched" not in BR.normalize_filters({"name_contains": "x", "enriched": "maybe"})
+
+
+def test_enriched_alone_is_a_short_list_not_the_whole_register():
+    """Chosen alone, it ran the whole register's opening list and timed out (13 Dec): like "In my lists", it is already small."""
+    from app.services import business_records as BR
+
+    assert BR.with_default_browse({"enriched": "only"}) == ({"enriched": "only"}, False)
+    assert BR.with_default_browse({"enriched": "not"})[1] is True  # "not enriched yet" alone is most of the register

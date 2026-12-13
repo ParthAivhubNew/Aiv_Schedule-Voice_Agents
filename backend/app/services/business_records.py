@@ -1673,7 +1673,7 @@ def has_narrowing(f: Dict[str, Any]) -> bool:
     """Whether the filters name a trade, place or company. Without one the search is the opening list of the whole register."""
     if f.get("record_sources") == ["bcorp"]:
         return True  # B Lab's list alone is a short list, not the whole register
-    return any(f.get(k) for k in NARROWING) or f.get("saved") == "only" or f.get("notes") == "only"  # a chosen list: already small
+    return any(f.get(k) for k in NARROWING) or f.get("saved") == "only" or f.get("notes") == "only" or f.get("enriched") == "only"  # a chosen list: already small
 
 
 def with_default_browse(filters: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
