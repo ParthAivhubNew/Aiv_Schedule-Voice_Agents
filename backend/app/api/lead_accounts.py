@@ -559,30 +559,17 @@ def _fit_in_order(cards: List[Dict[str, Any]], sort: str) -> List[Dict[str, Any]
 
 
 async def _overlay_held(db: AsyncSession, cards: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """A company already in one of your lists shows the phone, email and website you hold for it, so search never offers a paid lookup
-    for a detail you have. `held` names which ones came from your own list."""
+    """A company already in one of your lists shows the phone, email and website you hold for it (contact_view: the one rule every screen
+    uses), so search never offers a paid lookup for a detail you have. `held` names which ones came from your own list. A value a web
+    search found but did not save is never shown here as the company's phone or email."""
     from app.models.models import LeadAccount
-    from app.services.identity import lead_phone
+    from app.services import contact_view as CV
 
     ids = [c["id"] for c in cards if c.get("id")]
     if not ids:
         return cards
     rows = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id.in_(ids)))).scalars().all()
-    by = {}
-    for a in rows:
-        by.setdefault(a.business_record_id, a)
-    out = []
-    for c in cards:
-        a = by.get(c.get("id"))
-        if a is None:
-            out.append(c)
-            continue
-        r = a.research or {}
-        have = {"phone": lead_phone(a), "email": a.email or next((e for e in (r.get("emails") or []) if e), ""), "website": a.website or ""}
-        held = [k for k, v in have.items() if v and not c.get(k)]
-        closed = {k: v for k, v in (c.get("closed") or {}).items() if k not in held}
-        out.append({**c, **{k: have[k] for k in held}, "held": held, "closed": closed})
-    return out
+    return CV.overlay_all(cards, rows)
 
 
 class SearchIn(BaseModel):
@@ -1865,9 +1852,17 @@ def lead_filters_card(biz: BusinessRecord) -> Dict[str, Any]:
 
 
 async def _stored(db: AsyncSession, biz: BusinessRecord) -> Dict[str, Any]:
+    """The company panel's contact details: the same rule as the Find Leads row (contact_view), so both show the same phone and email.
+    `sources` says where each one came from; `saved` is true when one of them is from your saved copy of the company."""
+    from app.models.models import LeadAccount
+    from app.services import contact_view as CV
+
     card = await RV.mask_one(db, lead_filters_card(biz))
+    accounts = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id))).scalars().all()
+    card = CV.overlay_all([card], accounts)[0]
     return {"website": card["website"], "phone": card["phone"], "email": card["email"], "tier": biz.confidence_tier or "scraped",
-            "closed": card["closed"], "held": card["held"]}
+            "closed": card.get("closed") or {}, "held": card.get("held") or [], "sources": card.get("field_sources") or {},
+            "saved": bool(card.get("held")), "picks": card.get("picks") or {}}
 
 
 class RevealIn(BaseModel):
@@ -2733,12 +2728,13 @@ async def _apply_shared_record(db: AsyncSession, row: LeadAccount) -> Optional[B
         from app.services import check_fixes as _CF, data_policy as _DP
 
         row.phone = _phone(row.phone)
-        if not row.phone and _phone(shared.phone):
+        web_only = (shared.confidence_tier or "") == "llm_fallback"  # a record made from a web search: its phone and email were never checked
+        if not row.phone and _phone(shared.phone) and not web_only:
             src = _DP.record_source(shared, "phone", default="record")
             if not _DP.is_google(src):  # Google's number is never copied onto a saved company
                 row.phone = _phone(shared.phone)
                 _CF.set_source(row, "phone", src)
-        if not row.email and _clean(shared.email, 200):
+        if not row.email and _clean(shared.email, 200) and not web_only:
             src = _DP.record_source(shared, "email", default="record")
             if not _DP.is_google(src):
                 row.email = _clean(shared.email, 200).lower()
@@ -2969,10 +2965,20 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
             known.shared_research = {k: v for k, v in row.research.items() if k != "filled"}
             await db.flush()
             return found
+    if found and row.business_record_id:
+        # Already tied to its company record (a register's, usually): the dossier goes on that record for the next organisation. No
+        # second record of the same company is made: a copy with no postcode and this search's unchecked phone and email is what
+        # showed a Newcastle upon Tyne salon's number on a Newcastle-under-Lyme one.
+        linked = await db.get(BusinessRecord, row.business_record_id)
+        if linked is not None:
+            linked.shared_research = {k: v for k, v in row.research.items() if k != "filled"}
+            await db.flush()
+            return found
     if found and (row.domain or row.name):
         # Save what the live search found back into the shared store too, tagged as the least
         # trusted tier (a web-search summary, not a verified registry) -- the next organisation
         # that asks about this same company gets this instantly instead of re-searching for it.
+        # Its phone and email are not shared: nothing checked them against the company (contact_view).
         try:
             overview = row.research.get("overview") if row.research else ""
             from app.services import data_policy as _DP
@@ -2980,8 +2986,7 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
             held_back = _DP.restricted_fields(row)  # a value Google or Apollo gave is not re-filed as this search's own finding
             shared_row = await business_records.upsert(
                 db, source_id="llm_web_search", source_type="llm_fallback", confidence_tier="llm_fallback",
-                data={"name": row.name, "domain": row.domain, "website": "" if "website" in held_back else row.website, "phone": "" if "phone" in held_back else row.phone,
-                      "email": "" if "email" in held_back else row.email, "region": row.region, "description": overview},
+                data={"name": row.name, "domain": row.domain, "website": "" if "website" in held_back else row.website, "region": row.region, "description": overview},
             )
             row.business_record_id = row.business_record_id or shared_row.id
             # The full dossier (team, named contacts, sources) is public fact about the business,

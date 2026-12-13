@@ -1,10 +1,13 @@
 // What the Summary tab shows, worked out from the company profile and the saved company. No screens here.
 import { contactSourceWord, niceName, personName, shortDate } from "./companyLogic";
+import { contactSourceLabel } from "./find/findLogic";
 
 const GOOD = new Set(["ok", "verified", "found"]);
 
 // Where a saved value came from: our own find (web or a check), or the person's file.
 function savedSource(account, field) {
+  const recorded = contactSourceLabel((account?.field_sources || {})[field]); // the same words as the Overview tab and the Find Leads row
+  if (recorded) return recorded;
   const hit = (account?.found?.filled || []).find((f) => f.field === field);
   if (!hit) return "Your file";
   return hit.how === "web" ? "Web" : "Found by us";

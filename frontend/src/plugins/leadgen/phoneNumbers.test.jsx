@@ -60,8 +60,11 @@ describe("saved people use their own number", () => {
     expect(personTps(tom)).toEqual(clear);
     expect(sam.phone).toBe("0113 550 0412");
     expect(personTps(sam)).toBeNull();
-    const withOwn = { ...acme, phone: "", research: { ...acme.research, phones: ["020 7123 4567"], phones_screening: [listed] } };
-    expect(personTps(peopleOf([withOwn]).find((p) => p.name === "Sam Roe"))).toEqual(listed);
+    // A number the research found but did not save is not the saved contact's number: never given to Sam, never called as Sam's.
+    const researchOnly = { ...acme, phone: "", research: { ...acme.research, phones: ["020 7123 4567"], phones_screening: [listed] } };
+    const samThen = peopleOf([researchOnly]).find((p) => p.name === "Sam Roe");
+    expect(samThen.phone).toBe("");
+    expect(personTps(samThen)).toBeNull();
   });
 });
 

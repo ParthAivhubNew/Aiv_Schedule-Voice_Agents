@@ -67,10 +67,30 @@ export function wasLookedUp(a) {
 }
 
 // A number saved on the company first, then what research found, so a researched company never looks empty.
+// A saved company's phone and email are only what is saved on it. A number or address its web research found but did not save
+// (Enrich couldn't tell which of several was right, or someone removed it) is never shown as its phone or email, called or emailed:
+// researchFound() offers it as "not saved yet" instead, and not at all while several answers wait to be chosen from (openPicks).
 export function phoneFor(a) {
-  if (a.phone) return { text: a.phone, fromResearch: false };
+  return a?.phone ? { text: a.phone, fromResearch: false } : null;
+}
+// { phone: 5, email: 3 }: how many answers Enrich found for a detail it could not decide on, until one is chosen.
+export function openPicks(a) {
+  const out = {};
+  for (const f of a?.verification?.fixes || []) {
+    if (f && f.kind === "pick" && !f.applied && ["phone", "email"].includes(f.field)) {
+      const n = (f.options || []).filter((o) => o && o.value).length;
+      if (n) out[f.field] = n;
+    }
+  }
+  return out;
+}
+// What the web research found for a phone or email that is not saved, to offer as "not saved yet". Null while a pick is open.
+export function researchFound(a, field) {
+  if (!a || a[field] || openPicks(a)[field]) return null;
   const r = a.research || {};
-  const found = (r.phones || [])[0] || (r.team || []).map((t) => t.phone).find(Boolean) || (r.other_offices || []).map((o) => o.phone).find(Boolean);
+  const found = field === "phone"
+    ? (r.phones || [])[0] || (r.team || []).map((t) => t.phone).find(Boolean) || (r.other_offices || []).map((o) => o.phone).find(Boolean)
+    : field === "email" ? (r.emails || [])[0] || (r.team || []).map((t) => t.email).find(Boolean) : "";
   return found ? { text: found, fromResearch: true } : null;
 }
 // The companies with the most details filled in (from the file, from research and from our register) come first, so the ones worth working are on top.
@@ -115,10 +135,7 @@ export function contactFor(a) {
   return null;
 }
 export function emailFor(a) {
-  if (a.email) return { text: a.email, fromResearch: false };
-  const r = a.research || {};
-  const found = (r.emails || [])[0] || (r.team || []).map((t) => t.email).find(Boolean);
-  return found ? { text: found, fromResearch: true } : null;
+  return a?.email ? { text: a.email, fromResearch: false } : null;
 }
 export function otherEmails(a) {
   const r = a?.research || {};

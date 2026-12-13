@@ -52,3 +52,17 @@ describe("How complete (tester 1.2)", () => {
     expect(PROFILE.basic.note).toContain("0 or 1");
   });
 });
+
+describe("a phone or email Enrich found several of and couldn't decide on", () => {
+  it("says how many wait to be chosen from instead of showing the first or a bare dash", () => {
+    const html = renderToStaticMarkup(React.createElement(Reach, { value: "", kind: "phone", picks: 5, onChoose: () => {}, quiet: true, first: true, onGet: () => {} }));
+    expect(html).toMatch(/5 found · choose/);
+    expect(html).not.toMatch(/0191/);
+  });
+
+  it("shows the saved value once there is one", () => {
+    const html = renderToStaticMarkup(React.createElement(Reach, { value: "01782 642470", kind: "phone", picks: 0, onChoose: () => {} }));
+    expect(html).toMatch(/01782 642470/);
+    expect(html).not.toMatch(/found · choose/);
+  });
+});

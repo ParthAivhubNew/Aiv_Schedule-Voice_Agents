@@ -4,7 +4,7 @@ import { Lightbulb, ExternalLink, MoreHorizontal, ChevronDown, Eye, Plus, X } fr
 import { FONT_BODY, C } from "../../../tokens";
 import { askText } from "../Dialogs";
 import { Tooltip } from "../../../app/ui";
-import { HOW_WORD, VIEWS_KEY, nothingNew, barColor, completenessTip, domainOf, emailFor, fileContact, menuSpot, phoneFor, readViews, sourceWords, tipsFor, wasLookedUp } from "./accountsLogic";
+import { HOW_WORD, VIEWS_KEY, nothingNew, barColor, completenessTip, domainOf, fileContact, menuSpot, openPicks, readViews, researchFound, sourceWords, tipsFor, wasLookedUp } from "./accountsLogic";
 
 export const text = { fontFamily: FONT_BODY };
 export const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
@@ -52,6 +52,11 @@ export function NewTag() {
 export function Empty({ a, field }) {
   if (field && (a.on_file || []).includes(field)) {
     return <span title="Our records hold this. Open the company to see it." style={{ ...text, fontSize: 11.5, fontWeight: 600, color: C.infoInk, background: C.infoSoft, borderRadius: 4, padding: "1px 6px" }}>On file</span>;
+  }
+  const waiting = field ? openPicks(a)[field] : 0;
+  if (waiting) {
+    return <span title={`Enrich found ${waiting} different ${field === "phone" ? "numbers" : "addresses"} and couldn't tell which is this company's, so none was saved. Open the company to choose.`}
+      style={{ ...text, fontSize: 11.5, fontWeight: 600, color: C.warning }}>{waiting} found · choose</span>;
   }
   const nothing = nothingNew(a.verification);
   if (nothing) {
@@ -111,8 +116,10 @@ export function FoundSummary({ account, store }) {
     if (made && value) return { k, label, value, tone: "new", badge: `Found by us · ${HOW_WORD[made.how] || made.how}` };
     if (value && (account.from_record || []).includes(k)) return { k, label, value, tone: "yours", badge: "From our records" };
     if (value) return { k, label, value, tone: "yours", badge: account.source === "import" ? "From your file" : account.source === "manual" ? "You added" : "From the search" };
-    const researched = k === "email" ? emailFor(account) : k === "phone" ? phoneFor(account) : null;
-    if (researched?.fromResearch) return { k, label, value: researched.text, tone: "research", badge: "Found by research · not saved yet", use: true };
+    const waiting = k === "phone" || k === "email" ? openPicks(account)[k] : 0;
+    if (waiting) return { k, label, value: "", tone: "research", badge: `${waiting} found · choose the right one` };
+    const researched = k === "phone" || k === "email" ? researchFound(account, k) : null;
+    if (researched) return { k, label, value: researched.text, tone: "research", badge: "Found by research · not saved yet", use: true };
     const hint = k === "contact_name" ? fileContact(account) : "";
     if (hint) return { k, label, value: hint, tone: "hint", badge: "In your file, not saved as the contact yet" };
     return { k, label, value: "", tone: "missing", badge: looked ? "Not found" : "Not checked yet" };

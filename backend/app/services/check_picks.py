@@ -86,6 +86,8 @@ def add_picks(acc: Any, before: Dict[str, str], result: Dict[str, Any]) -> int:
         if (before.get(field) or "").strip() or len(cands) < 2:
             continue
         setattr(acc, field, "")
+        if field in (getattr(acc, "field_sources", None) or {}):  # the guess is gone, so is the note of where it came from
+            acc.field_sources = {k: v for k, v in acc.field_sources.items() if k != field}
         research = dict(acc.research or {})
         research["filled"] = [f for f in research.get("filled") or [] if f.get("field") != field]
         acc.research = research

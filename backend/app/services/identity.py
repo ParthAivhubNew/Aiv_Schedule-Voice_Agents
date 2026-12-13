@@ -141,20 +141,9 @@ def find_identity_match(
 
 
 def lead_phone(lead: Any) -> str:
-    """A saved company's phone: the one on the row, else the first one research found."""
-    if getattr(lead, "phone", ""):
-        return lead.phone
-    r = getattr(lead, "research", None) or {}
-    for p in (r.get("phones") or []):
-        if p:
-            return p
-    for t in (r.get("team") or []):
-        if t.get("phone"):
-            return t["phone"]
-    for o in (r.get("other_offices") or []):
-        if o.get("phone"):
-            return o["phone"]
-    return ""
+    """A saved company's phone: the one saved on it, nothing else. A number its web research found but did not save (Enrich could
+    not tell which of several was right, or the person removed it) is never called (contact_view)."""
+    return str(getattr(lead, "phone", "") or "").strip()
 
 
 def match_lead_to_registry(lead: Any, registry_list: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:

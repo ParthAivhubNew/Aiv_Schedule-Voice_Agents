@@ -2,7 +2,16 @@ import { detailMissing } from "../searchGuard";
 import { useEffect, useRef, useState } from "react";
 import { SOCIAL } from "../PickOptions";
 import { api } from "../../../api/apiClient";
-import { domainOf, emailFor, phoneFor } from "../accounts/accountsLogic";
+import { domainOf } from "../accounts/accountsLogic";
+
+// A saved company is the same company as a row on screen when it is tied to the row's record. One tied to no record (saved from a file,
+// say) is matched by website, then by name. One tied to a different record is a different company, even with the same name.
+export function sameCompany(a, c) {
+  if (!a || !c) return false;
+  if (a.business_record_id) return a.business_record_id === c.id;
+  const site = domainOf(c.website);
+  return Boolean(site && a.domain === site) || String(a.name || "").toLowerCase() === String(c.name || "").toLowerCase();
+}
 import { useCompanyCheck, useLocked } from "../CheckCompanies";
 import { useCallDialog } from "../CallFlow";
 import { useConnection } from "../../../hooks/useConnections";
@@ -80,7 +89,7 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
   // The saved copy of a search result, saving it first when it isn't saved yet. Calling needs a saved company
   // so the call, its result and any meeting stay with it.
   const savedCopy = async (c) => {
-    const have = store.accounts.find((a) => (a.business_record_id && a.business_record_id === c.id) || (domainOf(c.website) && a.domain === domainOf(c.website)) || a.name.toLowerCase() === String(c.name || "").toLowerCase());
+    const have = store.accounts.find((a) => sameCompany(a, c));
     if (have) return have;
     const r = await store.save([asAccount(c)], "Unsorted", { quiet: true });
     return r?.accounts?.[0] || null;
@@ -125,17 +134,16 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
       announceCompanyChanged([pairs[a.id]], { ...found, ...(searched ? { searched } : {}) }, "check"); // the drawer and the full page for it read again too
     });
   }, [contactCheck.job, store.accounts]); // eslint-disable-line react-hooks/exhaustive-deps
-  const heldValue = (a, k) => a[k] || (k === "phone" ? phoneFor(a)?.text : k === "email" ? emailFor(a)?.text : "") || "";
+  // Only what is saved on the company: a phone or email its research found but did not save is never put on a row (contact_view on the server).
+  const heldValue = (a, k) => String(a[k] || "").trim();
   const enrichedAccounts = store.accounts.filter((a) => (a.researched_at || a.verification?.checked_at) && ["phone", "email", "website"].some((k) => heldValue(a, k)));
   useEffect(() => {
     if (!enrichedAccounts.length) return;
     const byRecord = new Map(enrichedAccounts.filter((a) => a.business_record_id).map((a) => [a.business_record_id, a]));
-    const byDomain = new Map(enrichedAccounts.filter((a) => a.domain).map((a) => [a.domain, a]));
-    const byName = new Map(enrichedAccounts.map((a) => [String(a.name || "").toLowerCase(), a]));
     setCompanies((rows) => {
       let changed = false;
       const next = rows.map((c) => {
-        const a = byRecord.get(c.id) || (domainOf(c.website) && byDomain.get(domainOf(c.website))) || byName.get(String(c.name || "").toLowerCase());
+        const a = byRecord.get(c.id); // by its record only: two companies can share a name, and a web copy of one shares its website
         if (!a) return c;
         const fill = {};
         ["phone", "email", "website"].forEach((k) => { const v = heldValue(a, k); if (!c[k] && v) fill[k] = v; });
@@ -151,9 +159,8 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
   useEffect(() => {
     if (!enrichedAccounts.length) return;
     const recordIds = new Set(enrichedAccounts.map((a) => a.business_record_id).filter(Boolean));
-    const names = new Set(enrichedAccounts.map((a) => String(a.name || "").toLowerCase()));
     const ids = companies
-      .filter((c) => Object.keys(c.closed || {}).length && !autoOpened.current.has(c.id) && (recordIds.has(c.id) || names.has(String(c.name || "").toLowerCase())))
+      .filter((c) => Object.keys(c.closed || {}).length && !autoOpened.current.has(c.id) && recordIds.has(c.id))
       .map((c) => c.id);
     if (!ids.length) return;
     ids.forEach((id) => autoOpened.current.add(id));
@@ -165,7 +172,7 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
   // A detail the register holds but we haven't shown yet (c.closed) is not missing: Reveal shows it, free. Enrich contact is only for what we have nowhere.
   const missingDetail = detailMissing;
   const getContacts = async (list) => {
-    const savedOf = (c, pool) => pool.find((a) => (a.business_record_id && a.business_record_id === c.id) || (domainOf(c.website) && a.domain === domainOf(c.website)) || a.name.toLowerCase() === String(c.name || "").toLowerCase());
+    const savedOf = (c, pool) => pool.find((a) => sameCompany(a, c));
     setPreparing(true);
     try {
       const missing = list.filter((c) => !savedOf(c, store.accounts));
@@ -191,7 +198,7 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
   const [tpsNumbers, setTpsNumbers] = useState(null);
   const openTps = async (list) => {
     if (!list.some((c) => c.phone)) { store.toast("None of the ticked companies has a phone number yet. Use Enrich contact first."); return; }
-    const savedOf = (c, pool) => pool.find((a) => (a.business_record_id && a.business_record_id === c.id) || (domainOf(c.website) && a.domain === domainOf(c.website)) || a.name.toLowerCase() === String(c.name || "").toLowerCase());
+    const savedOf = (c, pool) => pool.find((a) => sameCompany(a, c));
     setPreparing(true);
     try {
       const missing = list.filter((c) => c.phone && !savedOf(c, store.accounts));
@@ -213,7 +220,7 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
     const withPhone = list.filter((c) => c.phone);
     if (!withPhone.length) { store.toast("None of these companies has a phone number yet."); return; }
     // The ones not saved yet are saved in one go; the call box then shows how many will be called and what it costs.
-    const savedOf = (c, pool) => pool.find((a) => (a.business_record_id && a.business_record_id === c.id) || (domainOf(c.website) && a.domain === domainOf(c.website)) || a.name.toLowerCase() === String(c.name || "").toLowerCase());
+    const savedOf = (c, pool) => pool.find((a) => sameCompany(a, c));
     const missing = withPhone.filter((c) => !savedOf(c, store.accounts));
     let fresh = [];
     if (missing.length) {

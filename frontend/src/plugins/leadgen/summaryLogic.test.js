@@ -39,3 +39,11 @@ describe("the website row", () => {
     expect(summaryRows({ profile: { contact: { website: { value: "", source: "missing" } } } }).website).toBeNull();
   });
 });
+
+describe("the Summary names a saved value's source the way the Overview and the Find Leads row do", () => {
+  it("uses the recorded source when there is one", () => {
+    const rows = summaryRows({ profile: null, account: { phone: "0118 958 1956", email: "info@berkstaxonline.com", field_sources: { phone: "web", email: "scrape" } } });
+    expect(rows.phone.source).toBe("Web search");
+    expect(rows.email.source).toBe("Directory data");
+  });
+});

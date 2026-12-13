@@ -9,7 +9,7 @@ import { personEmail } from "../companyLogic";
 import { NotesButton } from "../Notes";
 import { LookupCost, announceCreditsChanged, useLookupPrice } from "../CreditsChip";
 import { TierBadge, WebRow, muted, text } from "./findParts";
-import { personLine } from "./findLogic";
+import { contactSourceLabel, personLine } from "./findLogic";
 
 export function ContactsPanel({ company }) {
   const lookupPrice = useLookupPrice();
@@ -129,8 +129,27 @@ export function ContactsPanel({ company }) {
           <div>
             <div style={{ ...text, fontSize: 12.5, fontWeight: 600, color: C.ink }}>Contact details</div>
             {data.stored.website || data.stored.phone || data.stored.email ? (
-              <div style={{ ...muted, fontSize: 12.5 }}>{[data.stored.website, data.stored.phone, data.stored.email].filter(Boolean).join(" · ")} <TierBadge tier={data.stored.tier} />{["website", "phone", "email"].map((f) => <FieldMark key={f} flags={company.restricted} field={f} />)}</div>
-            ) : <div style={{ ...muted, fontSize: 12.5 }}>{data.web && data.web.found !== false ? "Not held on the public register. What the web found is below." : "The public register holds no website, phone or email for this company."}</div>}
+              <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 2 }}>
+                {[["website", "Website"], ["phone", "Phone"], ["email", "Email"]].filter(([f]) => data.stored[f]).map(([f, label]) => {
+                  const from = contactSourceLabel((data.stored.sources || {})[f]);
+                  const v = data.stored[f];
+                  return (
+                    <WebRow key={f} label={label}>
+                      {f === "website" ? <a href={/^https?:/.test(v) ? v : `https://${v}`} target="_blank" rel="noreferrer" style={{ color: C.cobalt }}>{domainOf(v) || v}</a>
+                        : f === "phone" ? <a href={`tel:${v.replace(/\s+/g, "")}`} style={{ color: C.textInk }}>{v}</a> : <a href={`mailto:${v}`} style={{ color: C.textInk }}>{v}</a>}
+                      {from ? <span style={{ color: C.slate }}> · {from}</span> : null}
+                      <FieldMark flags={company.restricted} field={f} />
+                    </WebRow>
+                  );
+                })}
+                {data.stored.saved ? <div style={{ ...muted, fontSize: 12 }}>The same details as the Find Leads row, from your saved copy of this company where you have one.</div> : <div><TierBadge tier={data.stored.tier} /></div>}
+              </div>
+            ) : <div style={{ ...muted, fontSize: 12.5 }}>{data.web && data.web.found !== false ? "Not held on the public register. What the web found is below." : "We hold no website, phone or email for this company yet."}</div>}
+            {Object.entries(data.stored.picks || {}).map(([f, n]) => (
+              <div key={f} role="status" style={{ ...muted, fontSize: 12.5, marginTop: 6, color: C.warning }}>
+                Enrich found {n} different {f === "phone" ? "phone numbers" : "email addresses"} and couldn't tell which is this company's, so none was saved. Choose the right one on the Summary tab.
+              </div>
+            ))}
             {data.web ? (
               data.web.found === false ? <div style={{ ...muted, fontSize: 12.5, marginTop: 4 }}>The web search found no website, phone or email we could tie to this company, so nothing is shown and nothing was charged.</div> : (
                 <div style={{ marginTop: 8, padding: "8px 10px", border: `1px solid ${C.borderLight}`, borderRadius: 8, background: C.surface, display: "flex", flexDirection: "column", gap: 4 }}>
@@ -141,7 +160,7 @@ export function ContactsPanel({ company }) {
                   {(data.web.team || []).map((t) => <WebRow key={t.name} label="Team">{t.name}{t.title ? `, ${t.title}` : ""}{t.email ? <> · <a href={`mailto:${t.email}`} style={{ color: C.textInk }}>{t.email}</a></> : null}</WebRow>)}
                 </div>
               )
-            ) : (
+            ) : data.stored.website && data.stored.phone ? null : (
               <button type="button" title={`Search the web for this company's website and phone. ${lookupPrice || "Charged"} only if something is found`} className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy} onClick={() => load(true)} style={{ marginTop: 8 }}>
                 {busy ? <Spinner size={13} /> : <Globe size={13} />} Look for website &amp; phone on the web · <LookupCost />
               </button>

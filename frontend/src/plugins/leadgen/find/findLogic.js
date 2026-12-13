@@ -150,3 +150,15 @@ export function draftTitle(draft) {
   if (draft?.sample) return "A sample search, to show how it works. Change any filter, or clear them to start your own.";
   return "Draft from the AI assistant";
 }
+
+// Where a company's phone, email or website came from, in words: "Web search", "Your file", "Official register (CQC)". "" when unknown.
+const SOURCE_WORDS_FOR_CONTACT = {
+  website: "Company website", register: "Official register", user: "Added by you", import: "Your file", web: "Web search",
+  check: "Number check", google_places: "Google", apollo: "Apollo", licensed: "Licensed business data", scrape: "Directory data",
+  research: "Web research", record: "Company record",
+};
+export function contactSourceLabel(src) {
+  const [key, detail] = String(src || "").split(":");
+  const word = SOURCE_WORDS_FOR_CONTACT[key] || "";
+  return word && detail && key === "register" ? `${word} (${detail.toUpperCase()})` : word;
+}
