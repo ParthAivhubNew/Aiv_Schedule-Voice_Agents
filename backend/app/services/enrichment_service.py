@@ -61,13 +61,30 @@ def _visible_text(el) -> str:
     return re.sub(r"\s+([,.;:!?)])", r"\1", joined).strip()
 
 
+def host_listed(host: str, entries) -> bool:
+    """Is this host one of these sites? An entry matches whole host labels, never the inside of one: "x.com" is x.com and its subdomains, not
+    insightaccountax.com; "bing.com" is not smithplumbing.com; "craft.co" is not woodcraft.co.uk. An entry ending in a dot ("yelp.") is that
+    name under any ending (yelp.com, yelp.co.uk), and one without a dot ("cylex") any host label starting with it (cylex-uk.co.uk)."""
+    h = "." + str(host or "").lower().strip(".").removeprefix("www.")
+    for e in entries:
+        e = str(e).lower()
+        if "/" in e:
+            continue  # a path (bing.com/maps) can't be told from a host alone
+        if e.endswith(".") or "." not in e:
+            if "." + e in h:
+                return True
+        elif h.endswith("." + e):
+            return True
+    return False
+
+
 def _is_junk_web_host(host_or_url: str) -> bool:
     h = (host_or_url or "").lower()
     if "://" in h or "/" in h:
         h = _host_of(h)
     if not h:
         return True
-    return any(j in h for j in _JUNK_WEB_HOSTS)
+    return host_listed(h, _JUNK_WEB_HOSTS)
 
 
 # Words in a search that say nothing about which business or place is meant.
@@ -2036,7 +2053,7 @@ def _company_name_from_title(title: str, url: str, query: str = "", snippet: str
 
 def _is_directory_host(url: str) -> bool:
     host = _host_of(url)
-    return bool(host) and any(d in host for d in _DIRECTORY_HOSTS)
+    return bool(host) and host_listed(host, _DIRECTORY_HOSTS)
 
 
 # Anywhere in a title, these mean a page about many businesses (or a data broker's page about

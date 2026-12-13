@@ -123,8 +123,8 @@ def test_the_scale_is_110_and_scores_are_not_capped():
 
 
 # ── the whole lookup, one scenario at a time ─────────────────────────────────────────────────────────
-def _web(monkeypatch, answers, pages=None, dead=(), blocked=()):
-    """answers: {query text contains: [results]}. pages: {url: (title, text)} for the company's own site."""
+def _web(monkeypatch, answers, pages=None, dead=(), blocked=(), redirects=None):
+    """answers: {query text contains: [results]}. pages: {url: (title, text)} for the company's own site. redirects: {guessed url: where it ends}."""
     log = {"queries": [], "include": [], "depth": []}
 
     async def search_web(query, *, max_results=5, include_domains=None, exclude_domains=None, must_mention=None, depth="basic", meter=None, engine="auto"):
@@ -147,8 +147,19 @@ def _web(monkeypatch, answers, pages=None, dead=(), blocked=()):
             return None
         return {k.rstrip("/"): v for k, v in (pages or {}).items()}.get(url.rstrip("/"))
 
+    async def fetch_text(url, max_chars=6000, timeout=None, links_out=None, final_out=None):
+        """Addresses guessed from the company's name (step 1b): only those in `pages` exist; every other one has no website."""
+        log.setdefault("guessed", []).append(url)
+        got = {k.rstrip("/"): v for k, v in (pages or {}).items()}.get(url.rstrip("/"))
+        if got is None:
+            raise H.FetchRefused("That website could not be found.")
+        if final_out is not None:
+            final_out.append((redirects or {}).get(url.rstrip("/"), url))
+        return got
+
     monkeypatch.setattr(ES, "search_web", search_web)
     monkeypatch.setattr(H, "_read_page", read_page)
+    monkeypatch.setattr(H, "fetch_text", fetch_text)
     return log
 
 
@@ -547,3 +558,70 @@ def test_the_saved_combined_lookup_shows_each_button_its_own_field_without_a_new
 def test_person_email_asks_the_cheapest_providers_and_at_most_four():
     from app.services import enrichment_waterfall as W
     assert W.PROVIDERS[:2] == ["icypeas", "leadmagic"] and W.MAX_PROVIDERS_ASKED == 4
+
+
+# -- Tester 1.3: the company's own site found from its name when no search turns it up -----------------------------------------------------
+INSIGHT = {"name": "INSIGHT ACCOUNTAX LTD", "region": "Reading RG1 4AA", "postcode": "RG1 4AA", "industry": "Accounting", "status": "active",
+           "company_number": "15951883"}
+LOOKALIKE = {"url": "https://www.insight-accounting.com/", "title": "Insight Accounting | Leeds", "snippet": "Accountants in Leeds LS1 2AB. 0113 496 0000",
+             "score": 0.8}
+
+
+def test_the_guessed_domains_are_the_name_run_together_and_hyphenated():
+    assert H.guessed_domains("INSIGHT ACCOUNTAX LTD") == ["insightaccountax.co.uk", "insightaccountax.com", "insightaccountax.uk",
+                                                          "insight-accountax.co.uk", "insight-accountax.com", "insight-accountax.uk"]
+    assert H.guessed_domains("ABC LTD") == []  # too short to be anyone's own
+    assert H.guessed_domains("Smith Jones Brown Green White Black Ltd") == []  # too many words to be typed as an address
+
+
+def test_a_site_no_search_found_is_found_from_the_name_with_its_phone_and_email(monkeypatch):
+    log = _web(monkeypatch, {"Official website": [LOOKALIKE]}, pages={
+        "https://insightaccountax.com": ("Insight Accountax | Accountants in Reading", "Insight Accountax, 12 Station Road, Reading RG1 4AA. "
+                                         "Call 0118 405 0390 or email neaz@insightaccountax.com")})
+    out = run(H.find_company(None, name=INSIGHT["name"], place=INSIGHT["region"], facts=INSIGHT))
+    assert out["website"] == "https://insightaccountax.com" and out["phones"] == ["0118 405 0390"]
+    # a person's own address is never shown, only a shared inbox (info@, hello@): the rule is the same for a guessed site
+    assert out["emails"] == [] and any(a["value"] == "neaz@insightaccountax.com" and "personal-looking" in a["rejected"] for a in out["audit"])
+    assert out["ledger"]["guessed_site"] == "insightaccountax.com"
+    assert not any("advanced" == d for d in log["depth"])  # found for free: no 2-credit search was spent
+
+
+def test_a_guessed_site_without_the_companys_place_is_never_shown(monkeypatch):
+    """Same name, another town: the page names the company but shows a Leeds postcode, not Reading."""
+    _web(monkeypatch, {}, pages={"https://insightaccountax.co.uk": ("Insight Accountax", "Insight Accountax, Leeds LS1 2AB. Call 0113 496 0001")})
+    out = run(H.find_company(None, name=INSIGHT["name"], place=INSIGHT["region"], facts=INSIGHT))
+    assert out["website"] == "" and out["phones"] == []
+
+
+def test_a_parked_guess_is_rejected_and_the_advanced_search_still_runs(monkeypatch):
+    log = _web(monkeypatch, {}, pages={"https://insightaccountax.uk": ("Domain for sale", "This domain may be for sale. Make an offer today.")})
+    out = run(H.find_company(None, name=INSIGHT["name"], place=INSIGHT["region"], facts=INSIGHT))
+    assert out["website"] == "" and "advanced" in log["depth"]
+    assert any(a["value"].endswith("insightaccountax.uk") and "neither the company's name nor its place" in a["rejected"] for a in out["audit"])
+
+
+def test_a_guess_that_redirects_to_another_business_is_dropped(monkeypatch):
+    _web(monkeypatch, {}, pages={"https://insightaccountax.com": ("Insight Accountax", "Insight Accountax Reading RG1 4AA 0118 405 0390")},
+         redirects={"https://insightaccountax.com": "https://www.sedo.com/search/details/?domain=insightaccountax.com"})
+    out = run(H.find_company(None, name=INSIGHT["name"], place=INSIGHT["region"], facts=INSIGHT))
+    assert out["website"] == ""
+
+
+def test_no_guess_is_tried_when_the_search_already_found_the_site(monkeypatch):
+    log = _web(monkeypatch, {"Official website": [TEDDY_SITE, YELL]},
+               pages={OWN: ("Teddybears Pre-School", "Welcome to Teddybears Pre-School, Hitchin SG4 0QY. Call 01462 123456")})
+    run(H.find_company(None, name=NAME, place=FACTS["region"], facts=FACTS))
+    assert not log.get("guessed")
+
+
+def test_listed_sites_match_whole_domains_never_the_inside_of_a_name():
+    """"x.com" (the social site) matched insightaccountax.com, "bing.com" matched every ...plumbing.com, "craft.co" every ...craft.co.uk: each
+    company's own site was thrown out as a directory or a social page."""
+    from app.services import site_check
+
+    for own in ("https://insightaccountax.com", "https://www.smithplumbing.com", "https://woodcraft.co.uk", "https://boxoffice.com", "https://fedex.com"):
+        assert not site_check.is_listing_host(own, "Anything"), own
+    for listed in ("https://x.com/insight", "https://www.bing.com/search?q=a", "https://uk.linkedin.com/company/a", "https://www.yelp.co.uk/biz/a",
+                   "https://www.cylex-uk.co.uk/a", "https://uk.trustpilot.com/review/a", "https://find-and-update.company-information.service.gov.uk/x",
+                   "https://maps.google.co.uk/a", "https://www.yell.com/biz/a"):
+        assert site_check.is_listing_host(listed, "Anything"), listed

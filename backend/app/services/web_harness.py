@@ -113,6 +113,45 @@ async def _read(url: str) -> Tuple[Optional[Tuple[str, str]], bool]:
     return page, bool(_read_page.dead)
 
 
+# Tester 1.3, 13 Dec: Insight Accountax's own site (insightaccountax.com, with its phone and email) never came up in a web search, which only
+# found look-alike firms. A company's site is often just its name, so when the search leaves no confident website the likely addresses are
+# tried. Each is read with our own free reader only (most do not exist), and what it says goes through the same guardrail as a search hit:
+# a guess wins only with the company's postcode or town on its pages, so a parked domain or a same-name firm elsewhere never does.
+GUESS_TLDS = ("co.uk", "com", "uk")
+MAX_GUESSES = 6
+
+
+def guessed_domains(name: str) -> List[str]:
+    """insightaccountax.co.uk, .com, .uk (and insight-accountax.*) for "INSIGHT ACCOUNTAX LTD". Nothing for a name too short to be
+    anyone's own (abc.com) or too long to be typed as an address."""
+    words = G.words_of(name)
+    joined = "".join(words)
+    if not words or len(words) > 4 or not 5 <= len(joined) <= 40:
+        return []
+    labels = [joined] + (["-".join(words)] if len(words) > 1 else [])
+    return [f"{label}.{tld}" for label in labels for tld in GUESS_TLDS][:MAX_GUESSES]
+
+
+async def _read_guess(domain: str, name: str) -> Optional[Tuple[str, str, str]]:
+    """(domain it ended on, title, text) of a guessed address, or None. Our own reader only, never a paid fetch. A guess that redirects to a
+    domain unlike the company's name (a domain-sale or parking page) is no answer; one that moves to another of its names (.co.uk to .com) is."""
+    for url in (f"https://{domain}", f"https://www.{domain}"):
+        where: List[str] = []
+        try:
+            title, text = await fetch_text(url, max_chars=PAGE_CHARS * 5, timeout=READ_TIMEOUT, final_out=where)
+        except FetchRefused as err:
+            if any(m in str(err) for m in _DEAD):
+                return None  # no such website: the www. form of it won't exist either
+            continue
+        except Exception:
+            continue
+        landed = G.registered_domain(where[-1] if where else url)
+        if landed != domain and not G.domain_matches_name(landed, name):
+            return None
+        return landed, title or "", text or ""
+    return None
+
+
 async def confirm_place(name: str, postcode: str, place: Optional[Dict[str, Any]], company_number: str = "") -> Dict[str, str]:
     """A Google business lookup is a LEAD, never a fact we keep. Its website is read, and it is kept only when that page is the
     company's own (it names the company, or shows its postcode). Its phone is kept only when the same page prints that number.
@@ -232,12 +271,19 @@ async def find_company(db: Any, *, name: str, place: str = "", facts: Optional[D
                     c["score"] += points
                     c["points"] = {**c.get("points", {}), "confirmed_by_users": points}
 
+    def guessed_only(c: Dict[str, Any]) -> bool:
+        """Found only by trying an address made from the name (step 1b), not by any search. Sources are built from `raw` in order."""
+        return all(raw[i].get("guessed") for i in c["sources"])
+
     def evaluate() -> Dict[str, Any]:
         src = G.prepare_sources(raw, F)
         wc = G.website_candidates(src, F)
         for c in wc:
             if read_domains.get(c["key"]) is False:
                 c["rejected"] = c["rejected"] or "dead site: the page could not be loaded"
+            elif not c["rejected"] and guessed_only(c) and not any(src[i]["place"] or G.mentions(name, f"{src[i]['title']} {src[i]['text'][:3000]}")
+                                                                    for i in c["sources"]):
+                c["rejected"] = "an address made from the name whose pages show neither the company's name nor its place"
         G.settle_unproven(wc, src, F)
         G.score(wc, src, F, [])
         _boost(wc, "website")
@@ -329,6 +375,39 @@ async def find_company(db: Any, *, name: str, place: str = "", facts: Optional[D
         if await read_own_sites(state):
             state = evaluate()
 
+    # 1b. no confident website and none on file: the addresses the company's name suggests (free, our own reader). A guess that passes the
+    # website checks is then read like a website we hold, so the phone and email on its own pages can be shown.
+    if not known and not state["w"]:
+        guesses = [d for d in guessed_domains(name) if d not in read_domains]
+        if guesses:
+            started = time.monotonic()
+            pages = await asyncio.gather(*(_read_guess(d, name) for d in guesses))
+            meter["extract_pages"] += len(guesses)
+            took(f"tried {len(guesses)} addresses from the name", started)
+            added = set()
+            for got in pages:
+                if not got or got[0] in read_domains or got[0] in added:
+                    continue
+                domain, title, text = got
+                added.add(domain)
+                read_domains[domain] = True
+                home = f"https://{domain}"
+                raw.append({"url": home, "title": title, "text": text, "score": 0.0, "read": True, "guessed": True})
+                if not complete(text) and (G.mentions(name, f"{title} {text[:3000]}") or G._place_hit(text, F["postcode"], F["area"])):
+                    subs = await asyncio.gather(*(_read(home + path) for path in CONTACT_PATHS))
+                    for path, (sub, _dead) in zip(CONTACT_PATHS, subs):
+                        meter["extract_pages"] += 1
+                        if sub:
+                            raw.append({"url": home + path, "title": sub[0], "text": sub[1], "score": 0.0, "read": True, "guessed": True})
+            if added:
+                state = evaluate()
+                if state["w"] and state["w"]["key"] in added:
+                    meter["guessed_site"] = state["w"]["key"]
+                    for r in raw:
+                        if r.get("guessed") and G.registered_domain(r["url"]) == state["w"]["key"]:
+                            r["score"] = 0.75  # as a website we hold (step 0): its own pages vouch for its phone and email
+                    state = evaluate()
+
     # 2. still no confident website: the name written differently and DeepSeek's second opinion, asked together (they do not depend on each other)
     if ask_site and not known and not state["w"] and not over_budget():
         pending = [run(step["query"]) for step in steps if step["retry"]]
@@ -338,7 +417,8 @@ async def find_company(db: Any, *, name: str, place: str = "", facts: Optional[D
             await asyncio.gather(*pending)
             await read_own_sites(evaluate())
             state = evaluate()
-    no_candidate = not any(c["field"] == "website" and not c["rejected"] for c in state["cands"])  # advanced costs 2 credits: only when nothing was found at all
+    # a guessed address that didn't win is not "something found": the advanced search still looks
+    no_candidate = not any(c["field"] == "website" and not c["rejected"] and not guessed_only(c) for c in state["cands"])  # advanced costs 2 credits: only when nothing was found at all
     if ask_site and not known and not state["w"] and no_candidate and meter["searches"] < R.MAX_SEARCHES and not over_budget():
         if await run(steps[0]["query"], depth="advanced"):
             await read_own_sites(evaluate())

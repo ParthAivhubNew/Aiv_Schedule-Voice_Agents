@@ -37,12 +37,12 @@ def _tokens(name: str) -> list:
 
 def is_listing_host(url: str, name: str = "") -> bool:
     """True for a register, rating site, directory, search or social page (never a company's own site)."""
-    from app.services.enrichment_service import _DIRECTORY_HOSTS, _JUNK_WEB_HOSTS
+    from app.services.enrichment_service import _DIRECTORY_HOSTS, _JUNK_WEB_HOSTS, host_listed
 
     host = _host(url)
     if not host:
         return True
-    if any(d in host for d in _DIRECTORY_HOSTS) or any(j in host for j in _JUNK_WEB_HOSTS):
+    if host_listed(host, _DIRECTORY_HOSTS) or host_listed(host, _JUNK_WEB_HOSTS):
         return True
     from app.services import listing_pages
 
