@@ -1168,8 +1168,20 @@ def held_contact(kind: str):
     B = BusinessRecord
     own = func.coalesce(B.phone if kind == "phone" else B.email, "") != ""
     saved_col = LeadAccount.phone if kind == "phone" else LeadAccount.email
-    mine = B.id.in_(select(LeadAccount.business_record_id).where(LeadAccount.business_record_id.isnot(None), func.coalesce(saved_col, "") != ""))
-    return or_(own, mine)
+    return or_(own, _record_id_in(LeadAccount.business_record_id.isnot(None), func.coalesce(saved_col, "") != ""))
+
+
+def _record_id_in(*where):
+    """The company is one of your saved copies' records matching `where`: the ids are gathered once into an array and looked up by the
+    primary key. A plain IN (subquery) on lead_accounts, under its row-level security, was run row by row over the whole register and
+    timed out (the Enriched filter, 13 Dec); without the security it was 0.5 s."""
+    from sqlalchemy import any_
+    from sqlalchemy.dialects.postgresql import ARRAY
+
+    from app.models.models import LeadAccount
+
+    ids = select(func.coalesce(func.array_agg(LeadAccount.business_record_id), cast(literal_column("'{}'"), ARRAY(String)))).where(*where).scalar_subquery()
+    return BusinessRecord.id == any_(cast(ids, ARRAY(String)))  # the cast makes it one array value, not "= ANY (subquery)" row by row
 
 
 def enriched_condition(only: bool = True):
@@ -1179,7 +1191,7 @@ def enriched_condition(only: bool = True):
 
     done = or_(LeadAccount.researched_at.isnot(None),
                func.coalesce(func.json_extract_path_text(LeadAccount.verification, literal_column("'checked_at'")), "") != "")
-    mine = BusinessRecord.id.in_(select(LeadAccount.business_record_id).where(LeadAccount.business_record_id.isnot(None), done))
+    mine = _record_id_in(LeadAccount.business_record_id.isnot(None), done)
     return mine if only else ~mine
 
 
