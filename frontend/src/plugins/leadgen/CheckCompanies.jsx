@@ -633,7 +633,7 @@ function RunResults({ results, limit = 8 }) {
           </details>
         );
       })}
-      {results.length > limit ? <div style={{ ...muted, fontSize: 12.5, paddingTop: 6 }}>And {(results.length - limit).toLocaleString()} more. See them all with "See these companies".</div> : null}
+      {results.length > limit ? <div style={{ ...muted, fontSize: 12.5, paddingTop: 6 }}>And {(results.length - limit).toLocaleString()} more. See them all with "{seeCompanies(results.length).label}".</div> : null}
     </div>
   );
 }
@@ -792,10 +792,10 @@ const TRAIL_STEPS = [
   ["social", "", "Social pages", "company"],
 ];
 const TRAIL_WHY = {
-  records_recent: "our records were recent enough",
-  already_known: "our records or the register already knew them",
+  records_recent: "our copy of the register entry is recent, so the register wasn't asked again",
+  already_known: "the register already confirms the company exists. This step only checks that a company is real; it doesn't look for a phone, email or website",
   register_pending: "the register's answer was still on its way",
-  no_phone: "no phone number on file",
+  no_phone: "there's no phone number to check, so nothing was checked or charged",
   bad_phone: "the number on file isn't a usable phone number",
   no_contact: "no contact name, and no current director on the company register to look up instead",
   email_on_file: "the email on file already matches the contact",
@@ -809,7 +809,7 @@ const TRAIL_WHY = {
 };
 // The same reasons in two or three words, for the status on the right.
 const TRAIL_SHORT = {
-  records_recent: "not needed", already_known: "not needed", register_pending: "waiting on the register", no_phone: "no numbers", bad_phone: "no usable numbers",
+  records_recent: "up to date", already_known: "company confirmed", register_pending: "waiting on the register", no_phone: "no number to check", bad_phone: "no usable numbers",
   no_contact: "no contact or director", email_on_file: "email on file", researched_before: "searched before", person: "people only",
   checked_recently: "checked recently", couldnt_check: "couldn't check", not_set_up: "not set up", search_off: "off in company rules", no_record: "no register match",
 };
@@ -819,7 +819,7 @@ const howMany = (v, unit) => `${v.toLocaleString()} ${v === 1 ? unit : unit === 
 // source a run with nothing ticked would use. The person can force these to be asked anyway (plan 17, A2).
 export const FORCEABLE = {
   register: { when: "our records are strong and recent", why: "records_recent", id: "companies_house" },
-  web: { when: "our records or the register already know the company", why: "already_known", id: "key_google_places" },
+  web: { when: "the register already confirms the company exists", why: "already_known", id: "key_google_places" },
   finder: { when: "the email on file already matches the contact", why: "email_on_file", id: "" },
   research: { when: "the company was searched before", why: "researched_before", id: "key_tavily" },
   screening: { when: "the number was screened in the last 14 days", why: "checked_recently", id: "provero_tps" },
@@ -828,6 +828,10 @@ export const FORCEABLE = {
 // The ids to tick and force for "Run again with this source" on a trail step that was skipped for a forceable reason, else null.
 function rerunIds(key, from, t, picked) {
   const f = FORCEABLE[key];
+  if (f && !t) { // ticked but not reached in this run: run it on the same companies
+    const ticked = picked.filter((p) => p.step === from).map((p) => p.id);
+    return ticked.length ? ticked : f.id ? [f.id] : null;
+  }
   if (!f || !t || t.asked || !(t.skipped || {})[f.why]) return null;
   let ids = picked.filter((p) => p.step === from).map((p) => p.id);
   if (!ids.length && key === "register") ids = picked.filter((p) => p.id === "ds_companies_house").map((p) => p.id);
@@ -891,9 +895,9 @@ export function trailLines(job) {
         if (notHeld.length) lines.push(`Not in ${notHeld.join(", ")}.`);
       }
     }
-    Object.entries(t?.skipped || {}).forEach(([why, n]) => lines.push(`Not asked for ${howMany(n, unit)}: ${TRAIL_WHY[why] || why}.`));
+    Object.entries(t?.skipped || {}).forEach(([why, n]) => lines.push(`Not asked for ${howMany(n, why === "no_phone" ? "company" : unit)}: ${TRAIL_WHY[why] || why}.`));
     const chip = trailChip(key, t);
-    const rerun = chip.tone === "skip" ? rerunIds(key, from, t, picked) : null;
+    const rerun = chip.tone === "skip" ? rerunIds(key, from, t, picked) : null; // never for a step with nothing to ask (TPS with no number)
     out.push({ key, title, names, chip, lines, rerun: rerun || undefined });
   }
   return out;
@@ -916,8 +920,8 @@ function SourceTrail({ job, onRerun = null }) {
               <Logo size={22} />
               <span style={{ ...text, fontSize: 13.5, fontWeight: 600, color: r.chip.tone === "skip" ? C.slate : C.ink, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.title}</span>
               {onRerun && r.rerun ? (
-                <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={`Open the box for the same companies with ${r.title} ticked, asked even where we already have the details`}
-                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRerun(r.rerun); }}>Run again with this source</button>
+                <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title={`Open the box for the same companies with ${r.title} ticked, asked even where we already have the details. You see the price before anything runs`}
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRerun(r.rerun); }}>{r.chip.text === "Not used" ? "Run it" : "Run it anyway"}</button>
               ) : null}
               <span style={{ ...text, fontSize: 12, fontWeight: 600, color: fg, background: bg, border: r.chip.tone === "skip" ? `1px solid ${C.border}` : "none", borderRadius: 999, padding: "2px 9px", whiteSpace: "nowrap", flex: "none" }}>{r.chip.text}</span>
               <ChevronDown size={14} className="cr-src-more" aria-hidden="true" />
@@ -1100,8 +1104,8 @@ export function CheckRun({ check, openSignal = 0, title = "Enriching", onMore, o
             </button>
           ) : null}
           {onShowCompanies && (job.results || []).length ? (
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Open these companies in Lists, Companies, with what was found and checked for each"
-              onClick={() => { setOpen(false); onShowCompanies(job.results.map((r) => r.id), job); }}>See these companies</button>
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title={seeCompanies(job.results.length).tip}
+              onClick={() => { setOpen(false); onShowCompanies(job.results.map((r) => r.id), job); }}>{seeCompanies(job.results.length).label}</button>
           ) : null}
           {running
             ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Keep it running and carry on working. It shows at the foot of the screen" onClick={() => setOpen(false)}>Run in background</button>
@@ -1208,7 +1212,7 @@ function UsedBefore({ used, more }) {
   return (
     <div role="status" style={{ ...text, fontSize: 13, color: C.textInk, background: C.paperSoft, borderRadius: 6, padding: "8px 12px", lineHeight: 1.5 }}>
       {used.length ? <>Already used on these companies: <strong>{used.map((s) => s.name).join(", ")}</strong>. They are left unticked; tick one to run it again.</> : "Pick the sources to run on these companies."}
-      {more ? null : <> Every source you can use was already used. Connect another with Connect another with &quot;Add data source&quot;quot;Add newConnect another with &quot;Add data source&quot;quot;.</>}
+      {more ? null : <> Every source you can use was already used. Connect another with &quot;Add data source&quot;.</>}
     </div>
   );
 }
@@ -1218,6 +1222,14 @@ function UsedBefore({ used, more }) {
 export function addSource(hash = typeof window !== "undefined" ? window.location.hash : "") {
   if (String(hash || "").startsWith("#/leadgen")) navigateHash("#/leadgen/connectors");
   else openConnectionSettings();
+}
+
+// The button that opens a run's companies in Lists, worded for how many there are.
+export function seeCompanies(count) {
+  const n = Number(count) || 0;
+  return n === 1
+    ? { label: "See this company", tip: "Open this company in your Lists, on the Companies tab, with what was found and checked" }
+    : { label: `See these ${n.toLocaleString()} companies`, tip: `Open these ${n.toLocaleString()} companies in your Lists, on the Companies tab, with what was found and checked for each` };
 }
 
 // "Run again with this source" opens the box through the screen's own "Try other sources" (onMore), which knows the companies. The

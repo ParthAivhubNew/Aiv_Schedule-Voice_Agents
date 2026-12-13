@@ -7,14 +7,14 @@ import { ConnectorPricing } from "./ConnectorPricing";
 import { OWN_KEY_TARGET, OwnKeyForm } from "./OwnKeyForm";
 import { DATA_PROVIDER_FORMS, DataProviderForm, OwnAiForm } from "./ConnectForms";
 import { Pill } from "../../app/ui";
-import { Loader } from "../../app/Loader";
+import { Loader, Spinner } from "../../app/Loader";
 import { GoogleG } from "./SourceMark";
 import {
   AirtableLogo, ApolloLogo, AwsS3Logo, BigQueryLogo, CharityCommissionLogo, CompaniesHouseLogo, CqcLogo, CsvLogo, CustomLlmLogo, DeepSeekLogo, DirectorMatchLogo, DossierAiLogo, DynamicsLogo,
   BLabLogo, ExperianLogo, FsaLogo, GenderPayGapLogo, HubspotLogo, IcoLogo, InboundIntentLogo, MarketLocationLogo, NhsLogo, OpenAiLogo, OrdnanceSurveyLogo, OscrLogo, PipedriveLogo, PostgresLogo,
   SalesforceLogo, SnowflakeLogo, TavilyLogo, TpsLogo, WebCrawlerLogo, ZohoLogo, letterLogo,
 } from "./ConnectorLogos";
-import { byGroup, countLine, filterConnectors, kindLabels, shortDate, summary, TONE_COLOURS, toneOf } from "./connectorsLogic";
+import { byGroup, countLine, filterConnectors, kindLabels, savedShareText, shortDate, summary, TONE_COLOURS, toneOf, withCounts } from "./connectorsLogic";
 
 // The Leads Connectors screen (plan 10, Phase 3). Everything on it comes from GET /leadgen/connectors: each connector's status, counts
 // and whether it can be tested. Nothing is kept in the browser, and the Test button shows the server's real result, failures included.
@@ -51,13 +51,52 @@ export const Logo = ({ name, size = 32 }) => {
   return <L size={size} />;
 };
 
+// A count the server is still working out (recordsPending): a small spinner where the number goes, until useSlowCounts puts the number in.
+export function PendingRecords({ size = 11, word = true }) {
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap" }}>
+      <Spinner size={size} label="Counting records" />{word ? "records" : null}
+    </span>
+  );
+}
+
+const COUNT_TRIES = 8; // each request waits up to 25 s on the server, so this is a few minutes before the number is left off
+
+// The list shows at once; counts too slow for it come marked recordsPending and are fetched here, then put in place (withCounts).
+export function useSlowCounts(data, setData) {
+  const waiting = Boolean(data?.connectors?.some((c) => c.recordsPending));
+  useEffect(() => {
+    if (!waiting) return undefined;
+    let alive = true;
+    (async () => {
+      for (let i = 0; i < COUNT_TRIES; i += 1) {
+        let res;
+        try {
+          res = await api.getConnectorCounts();
+        } catch (_) {
+          break; // couldn't be read: the number is left off, as for a count the server doesn't have
+        }
+        if (!alive) return;
+        if (!res?.pending) {
+          setData((d) => withCounts(d, res?.counts));
+          return;
+        }
+      }
+      if (alive) setData((d) => withCounts(d, {}));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [waiting, setData]);
+}
+
 export function StatusPill({ c }) {
   return <Pill tone={toneOf(c.status)}>{c.statusLabel}</Pill>; // good, warn, bad, muted or soon: the shared Pill's tones
 }
 
-function Card({ c, onOpen }) {
+function Card({ c, onOpen, saved }) {
   const t = TONE_COLOURS[toneOf(c.status)];
-  const counts = countLine(c);
+  const counts = countLine(c, saved);
   return (
     <button type="button" onClick={() => onOpen(c.id)} className="connector-card"
       style={{ ...text, textAlign: "left", background: C.surface, border: `1px solid ${c.status === "connected" ? t.border : C.border}`, borderRadius: 8,
@@ -66,7 +105,7 @@ function Card({ c, onOpen }) {
       <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minWidth: 0, width: "100%" }}>
         <span style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           <span style={{ flexShrink: 0, display: "flex" }}><Logo name={c.logo} size={40} /></span>
-          <span style={{ ...head, fontSize: 13, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.name}>{c.name}</span>
+          <span style={{ ...head, fontSize: 13, fontWeight: 600, color: C.ink, overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", lineHeight: 1.3 }} title={c.name}>{c.name}</span>
         </span>
         <ArrowRight size={14} aria-hidden="true" style={{ color: C.slateLight, flexShrink: 0 }} />
       </span>
@@ -78,7 +117,8 @@ function Card({ c, onOpen }) {
       <span style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 8px", minWidth: 0 }}>
         <StatusPill c={c} />
         {c.updatedText && c.status !== "connected" ? <span style={{ fontSize: 11, color: C.slate, whiteSpace: "nowrap" }}>{c.updatedText}</span> : null}
-        {counts ? <span style={{ fontSize: 11, color: C.slate, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }} title={counts}>{counts}</span> : null}
+        {c.recordsPending ? <span style={{ fontSize: 11, color: C.slate }}><PendingRecords /></span> : null}
+        {counts ? <span style={{ fontSize: 11, color: C.slate, maxWidth: "100%" }}>{counts}</span> : null}
       </span>
     </button>
   );
@@ -124,7 +164,7 @@ function OwnDetails({ c, onChanged }) {
   return null;
 }
 
-export function ConnectorDetail({ c, kinds, canTest, onClose, onChanged, initialResult = null }) {
+export function ConnectorDetail({ c, kinds, canTest, onClose, onChanged, initialResult = null, saved = null }) {
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState(initialResult);
   useEffect(() => {
@@ -174,11 +214,12 @@ export function ConnectorDetail({ c, kinds, canTest, onClose, onChanged, initial
         ) : null}
         {c.statusText ? <div style={{ fontSize: 13, color: C.textInk, background: C.neutralBg, border: `1px solid ${C.border}`, borderRadius: 8, padding: "10px 12px", lineHeight: 1.5 }}>{c.statusText}</div> : null}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 12 }}>
-          <Fact label="Records" value={num(c.records)} />
-          <Fact label="Your companies using it" value={c.leads ? num(c.leads) : null} />
+          <Fact label="Records" value={c.recordsPending ? <PendingRecords size={14} word={false} /> : num(c.records)} />
+          <Fact label="Your saved companies" value={c.leads ? (saved?.total ? `${num(c.leads)} of ${num(saved.total)}` : num(c.leads)) : null} />
           <Fact label="Look-ups, last 30 days" value={typeof c.uses30d === "number" ? num(c.uses30d) : null} />
           <Fact label="Last updated" value={shortDate(c.lastSyncedAt)} />
         </div>
+        {c.leads && savedShareText(c, saved) ? <p style={{ margin: 0, fontSize: 12.5, color: C.slate, lineHeight: 1.5 }}>{savedShareText(c, saved)}</p> : null}
         {gives.length ? (
           <div>
             <div style={{ fontSize: 12, fontWeight: 600, color: C.slate, marginBottom: 6 }}>{c.status === "coming_soon" ? "It would give you" : "It gives you"}</div>
@@ -236,6 +277,7 @@ export function ConnectorsView({ initialData = null }) {
   useEffect(() => {
     if (!initialData) load();
   }, [initialData, load]);
+  useSlowCounts(data, setData);
 
   const list = useMemo(() => data?.connectors || [], [data]);
   const shown = useMemo(() => filterConnectors(list, { group, kind, query }), [list, group, kind, query]);
@@ -307,7 +349,7 @@ export function ConnectorsView({ initialData = null }) {
             <section key={g.id} aria-label={g.label}>
               <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", color: C.slate, margin: "2px 0 8px" }}>{g.label}</div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(max(215px, calc((100% - 48px) / 5)), 1fr))", gap: 12 }}>
-                {g.items.map((c) => <Card key={c.id} c={c} onOpen={setOpenId} />)}
+                {g.items.map((c) => <Card key={c.id} c={c} onOpen={setOpenId} saved={data?.saved} />)}
               </div>
             </section>
           )) : (
@@ -318,7 +360,7 @@ export function ConnectorsView({ initialData = null }) {
         </>
       ) : null}
 
-      {open ? <ConnectorDetail c={open} kinds={data?.kinds} canTest={Boolean(data?.canTest)} onClose={close} onChanged={load} /> : null}
+      {open ? <ConnectorDetail c={open} kinds={data?.kinds} canTest={Boolean(data?.canTest)} onClose={close} onChanged={load} saved={data?.saved} /> : null}
     </div>
   );
 }

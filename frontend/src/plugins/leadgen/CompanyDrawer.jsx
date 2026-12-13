@@ -1,6 +1,6 @@
 import React from "react";
 import { C, FONT_BODY } from "../../tokens";
-import { CompanyAvatar, Drawer, Fact, ProfileBadge, SIZE_LABEL, plainSector } from "./FindLeadsParts";
+import { CompanyAvatar, Drawer, Fact, HowComplete, PROFILE, SIZE_LABEL, plainSector, profileOf } from "./FindLeadsParts";
 import { BottomBar, Collapsible, JourneyControl, ProfileTabs, TabPanel, useProfileTab } from "./ProfileLayout";
 import { LatestNote, NotesTab, useNotes } from "./Notes";
 import { LeadActivity } from "./LeadActivity";
@@ -61,8 +61,8 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
               <Fact label="Size (accounts)">{size}</Fact>
               <Fact label="Address">{openCo.address}</Fact>
             </Collapsible>
-            <Collapsible id="drawer:profile" title="How complete" summary={openCo.profile ? "" : "Basic record"}>
-              <ProfileBadge profile={openCo.profile} />
+            <Collapsible id="drawer:profile" title="How complete" summary={PROFILE[profileOf(openCo)]?.short || ""}>
+              <HowComplete co={openCo} />
             </Collapsible>
           </TabPanel>
           <TabPanel idBase={base} id="research" value={tab}>

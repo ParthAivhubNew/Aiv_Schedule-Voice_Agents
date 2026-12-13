@@ -217,7 +217,7 @@ def card(biz) -> Dict[str, Any]:
         "employees": biz.employees, "employees_on": biz.employees_on.isoformat() if biz.employees_on else "", "employees_source": biz.employees_source or "",
         "size_band": biz.size_band or "", "website": _own_site(biz), "phone": biz.phone or "",
         "email": biz.email or "", "tier": tier, "source_count": len(biz.sources or []),
-        "has_officers": bool(biz.officers), "profile": business_records.profile_of(biz.rank_score),
+        "has_officers": bool(biz.officers), "profile": business_records.profile_of(biz.rank_score), "complete": business_records.filled_parts(biz),
         # Found by a web lookup and not yet vouched for by any registry: shown labelled, never mixed into the fields above.
         "web_website": _web_site(biz),
         # When a website, phone or email lookup last ran and found nothing: the table says "not found" instead of offering the untried button.

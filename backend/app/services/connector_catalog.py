@@ -16,10 +16,11 @@ Clients see categories; the platform's own staff also see supplier names, each e
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import select, text
 
@@ -190,6 +191,7 @@ async def refresh_stats() -> Dict[str, Any]:
                    "seconds": round(time.monotonic() - started, 1)}
             await _put_doc(s, STATS_KEY, doc)
             await s.commit()
+    _LIVE_PEOPLE.update(at=time.monotonic(), n=int(people))
     return doc
 
 
@@ -235,6 +237,17 @@ async def _leads_by_origin(db) -> Dict[str, int]:
     return out
 
 
+async def _saved(db) -> Dict[str, int]:
+    """This company's saved companies: how many in all (so a card says "268 of your 1,109"), how many are matched to no register entry,
+    and how many of those came from a file import."""
+    from app.core.tenancy import current_org
+
+    row = (await db.execute(text("SELECT count(*), count(*) FILTER (WHERE business_record_id IS NULL), "
+                                 "count(*) FILTER (WHERE business_record_id IS NULL AND coalesce(source, '') LIKE 'import%') "
+                                 "FROM lead_accounts WHERE org_id = :o"), {"o": current_org()})).one()
+    return {"total": int(row[0] or 0), "unmatched": int(row[1] or 0), "unmatchedImported": int(row[2] or 0)}
+
+
 async def _uses_30d(db, org_id: str) -> Dict[str, int]:
     """{provider id or ledger source: look-ups} for the company in the last 30 days, from the cost ledger. {} when it can't be read."""
     try:
@@ -266,7 +279,7 @@ async def _own_ch(org_id: str) -> bool:
 
 
 async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: bool, people: Optional[int] = None,
-                     own_ch: bool = False) -> List[Dict[str, Any]]:
+                     own_ch: bool = False, people_pending: bool = False) -> List[Dict[str, Any]]:
     from app.models.models import DataSource
 
     runs: Dict[str, List[Any]] = {}
@@ -311,7 +324,7 @@ async def _registers(db, records: Dict[str, int], leads: Dict[str, int], staff: 
             e["runState"] = ds.run_state
         out.append(e)
         if ds.id == PEOPLE_PARENT:
-            out.append(_people_entry(ds, mine, people, staff, own_ch))
+            out.append(_people_entry(ds, mine, people, staff, own_ch, pending=people_pending))
     return out
 
 
@@ -319,7 +332,7 @@ PEOPLE_PARENT = "ds_companies_house"
 PEOPLE_ID = "ds_companies_house_people"
 
 
-def _people_entry(ds: Any, runs: List[Any], people: Optional[int], staff: bool, own: bool = False) -> Dict[str, Any]:
+def _people_entry(ds: Any, runs: List[Any], people: Optional[int], staff: bool, own: bool = False, pending: bool = False) -> Dict[str, Any]:
     """The Companies House API as its own card: the company register above is the bulk file; this one is the per-company download of directors
     and owners, read through the API a few hundred thousand companies at a time (data_sources.py, the "people" job). Its count is the companies
     whose people are loaded so far, which is why it is smaller than the register's."""
@@ -332,7 +345,7 @@ def _people_entry(ds: Any, runs: List[Any], people: Optional[int], staff: bool, 
     # Connected means a key is set: ours on the server (the "people" job and live look-ups use it) or the company's own.
     key_source = "own" if own else ("platform" if ds.api_key else "none")
     loaded = (" Downloaded so far: best-ranked companies first, still growing. A company not read yet is looked up when you open it."
-              if people else " A company's directors and owners are looked up when you open it.")
+              if people or pending else " A company's directors and owners are looked up when you open it.")
     if own:
         status, why = "connected", "Your own key. Your look-ups of directors and owners use it." + loaded
     elif ds.status == "disabled":
@@ -347,7 +360,8 @@ def _people_entry(ds: Any, runs: List[Any], people: Optional[int], staff: bool, 
         status, why = "connected", "Provided by Outreach." + loaded
     e = _entry(PEOPLE_ID, "Companies House (UK): directors and owners", "registers", status,
                "Each company's directors and owners, downloaded through the Companies House API. The count is companies read so far, out of every registered company.",
-               statusText=why, provides=["people"], logo="companies_house", records=people, lastSyncedAt=_iso(synced), updatedText=(f"Last data {_when(synced)}" if synced else None), keySource=key_source)
+               statusText=why, provides=["people"], logo="companies_house", records=people, lastSyncedAt=_iso(synced), updatedText=(f"Last data {_when(synced)}" if synced else None), keySource=key_source,
+               recordsPending=pending or None)
     if staff and latest is not None:
         e["lastError"] = (latest[2] if latest[1] in ("error", "stuck") else "") or ""
         e["runState"] = ds.run_state
@@ -498,18 +512,61 @@ async def _yours(by_origin: Dict[str, int]) -> List[Dict[str, Any]]:
     ]
 
 
-_LIVE_PEOPLE = {"at": 0.0, "n": None}
+# The directors-and-owners count reads every shared company record: 15 to 45 s on the full register (7M records, 2026-12-12). The list never
+# waits for it. A count under PEOPLE_EVERY seconds old is in the list; an older one is left out and marked recordsPending, a fresh count starts
+# in the background, and the screen shows a spinner in its place until GET /leadgen/connectors/counts (live_counts) gives the number.
+PEOPLE_EVERY = 600
+PEOPLE_WAIT = 25  # seconds one counts request waits for the running count before it says "ask again" (the proxy allows 180)
+_LIVE_PEOPLE: Dict[str, Any] = {"at": None, "n": None, "task": None}
 
 
-async def _live_people(db, fallback: Optional[int]) -> Optional[int]:
-    if time.monotonic() - _LIVE_PEOPLE["at"] < 60 and _LIVE_PEOPLE["n"] is not None:
-        return _LIVE_PEOPLE["n"]
+async def _count_people() -> None:
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+
     try:
-        n = int((await db.execute(text("SELECT count(*) FROM business_records WHERE people_checked_at IS NOT NULL"))).scalar() or 0)
-    except Exception:
-        return fallback
-    _LIVE_PEOPLE.update(at=time.monotonic(), n=n)
-    return n
+        with system_scope():
+            async with AsyncSessionLocal() as s:
+                n = int((await s.execute(text("SELECT count(*) FROM business_records WHERE people_checked_at IS NOT NULL"))).scalar() or 0)
+        _LIVE_PEOPLE.update(at=time.monotonic(), n=n)
+    except Exception as err:
+        _LIVE_PEOPLE["at"] = time.monotonic()  # not tried again on every visit: the last count (or the daily one) stays shown
+        logger.info(f"[connectors] people count not refreshed: {err}")
+
+
+def _people_due() -> bool:
+    at = _LIVE_PEOPLE["at"]
+    return at is None or time.monotonic() - at >= PEOPLE_EVERY
+
+
+def _people_task() -> "asyncio.Task":
+    """The running count, started if none is. One count at a time, however many screens ask."""
+    task = _LIVE_PEOPLE["task"]
+    if task is None or task.done():
+        task = _LIVE_PEOPLE["task"] = asyncio.get_running_loop().create_task(_count_people())  # kept in _LIVE_PEOPLE, so it isn't collected mid-run
+    return task
+
+
+def _live_people(fallback: Optional[int]) -> Tuple[Optional[int], bool]:
+    """(count, pending) for the list. Pending: the count is out of date and a fresh one is running, so the list leaves the number off."""
+    if _people_due():
+        _people_task()
+        return None, True
+    return (_LIVE_PEOPLE["n"] if _LIVE_PEOPLE["n"] is not None else fallback), False
+
+
+async def live_counts(db) -> Dict[str, Any]:
+    """The counts the list marked recordsPending: {"counts": {connector id: n}, "pending": False}, or {"counts": {}, "pending": True} when
+    the count is still running after PEOPLE_WAIT seconds, so the screen asks again. A count that failed gives the daily one."""
+    if _people_due():
+        try:
+            await asyncio.wait_for(asyncio.shield(_people_task()), PEOPLE_WAIT)  # shield: a closed page doesn't stop the count for the next one
+        except asyncio.TimeoutError:
+            return {"counts": {}, "pending": True}
+    n = _LIVE_PEOPLE["n"]
+    if n is None:
+        n = (await _stats(db)).get("people")
+    return {"counts": {PEOPLE_ID: n}, "pending": False}
 
 
 async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
@@ -518,10 +575,12 @@ async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
     records = stats.get("records") or {}
     leads = await _leads_by_raw_key(db)
     by_origin = await _leads_by_origin(db)
+    saved = await _saved(db)
     uses = await _uses_30d(db, org_id)
     empty = await _empty_balances(db)
     items: List[Dict[str, Any]] = []
-    items += await _registers(db, records, leads, staff, await _live_people(db, stats.get("people")), own_ch=await _own_ch(org_id))
+    people, people_pending = _live_people(stats.get("people"))
+    items += await _registers(db, records, leads, staff, people, own_ch=await _own_ch(org_id), people_pending=people_pending)
     items += _datasets(records, leads, staff)
     items += await _services(org_id, records, stats, uses, staff, empty)
     items += await _keys(org_id, uses, staff, empty)
@@ -533,7 +592,7 @@ async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
         items.append(_entry(c["id"], c["name"], c["group"], "not_connected", c["desc"], statusText="Not connected. Nothing is called and nothing is charged.",
                             provides=list(c["provides"]), logo=c["logo"], askable=False))
     return {"connectors": items, "groups": [{"id": g, "label": l} for g, l in GROUPS], "kinds": [{"id": k, "label": l} for k, l in KINDS],
-            "countsAt": stats.get("at"), "staff": staff}
+            "countsAt": stats.get("at"), "staff": staff, "saved": saved}
 
 
 async def enrich_sources(db, org_id: str) -> Dict[str, Any]:

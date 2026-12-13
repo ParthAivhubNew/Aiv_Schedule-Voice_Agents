@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ShieldCheck, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
-import { Logo, StatusPill } from "./ConnectorsView";
+import { Logo, PendingRecords, StatusPill, useSlowCounts } from "./ConnectorsView";
 import { byGroup, countLine, kindLabels } from "./connectorsLogic";
 
 // "Where your data comes from" on Lists: the sources that are switched on for the account, read from the server (GET /leadgen/connectors,
@@ -25,6 +25,7 @@ export function EnrichmentSourcesModal({ open, onClose, initialData = null }) {
       alive = false;
     };
   }, [open, data]);
+  useSlowCounts(open ? data : null, setData);
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -79,7 +80,7 @@ export function EnrichmentSourcesModal({ open, onClose, initialData = null }) {
               <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", color: C.slate, marginBottom: 8 }}>{g.label}</div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {g.items.map((c) => {
-                  const counts = countLine(c);
+                  const counts = countLine(c, data?.saved);
                   const gives = kindLabels(c, data?.kinds);
                   return (
                     <div key={c.id} style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "10px 12px", border: `1px solid ${C.border}`, borderRadius: 8 }}>
@@ -90,7 +91,12 @@ export function EnrichmentSourcesModal({ open, onClose, initialData = null }) {
                           <StatusPill c={c} />
                         </div>
                         <div style={{ fontSize: 12.5, color: C.textInk, lineHeight: 1.45 }}>{c.desc}</div>
-                        {counts || gives.length ? <div style={{ fontSize: 11.5, color: C.slate }}>{[gives.join(", "), counts].filter(Boolean).join(" · ")}</div> : null}
+                        {counts || gives.length || c.recordsPending ? (
+                          <div style={{ fontSize: 11.5, color: C.slate, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 4 }}>
+                            <span>{[gives.join(", "), counts].filter(Boolean).join(" · ")}</span>
+                            {c.recordsPending ? <>{gives.length || counts ? <span aria-hidden="true">·</span> : null}<PendingRecords /></> : null}
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   );

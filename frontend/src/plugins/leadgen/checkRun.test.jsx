@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CheckRun, SourceRow, forceChoices, handRerun, runEta, runFinds, takeRerun, trailLines } from "./CheckCompanies";
+import { CheckRun, SourceRow, forceChoices, handRerun, runEta, runFinds, seeCompanies, takeRerun, trailLines } from "./CheckCompanies";
 import { SelectAllNotice } from "../../components/SelectAllNotice";
 
 const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
@@ -132,7 +132,8 @@ describe("after a run, what each ticked source did", () => {
     const tpsListed = trailLines({ trail: { screening: { asked: 2, found: 2, skipped: {}, result: { clear: 1, listed: 1 } } } })[0];
     expect(tpsListed.chip).toEqual({ text: "1 on TPS · 1 clear", tone: "warn" });
     const tickedOnly = trailLines({ picked: [{ id: "key_tavily", name: "Tavily (search key)", step: "research" }], trail: {} });
-    expect(tickedOnly).toEqual([{ key: "research", title: "Web research", names: ["Tavily (search key)"], chip: { text: "Not used", tone: "skip" }, lines: ["Sources: Tavily (search key).", "Not asked in this run."] }]);
+    expect(tickedOnly).toEqual([{ key: "research", title: "Web research", names: ["Tavily (search key)"], chip: { text: "Not used", tone: "skip" }, lines: ["Sources: Tavily (search key).", "Not asked in this run."],
+      rerun: ["key_tavily"] }]); // ticked but not reached: it can be run from here
     expect(trailLines(null)).toEqual([]);
   });
 
@@ -194,7 +195,7 @@ describe("asking a source again where the run would skip it (plan 17, A2)", () =
     const got = forceChoices(SRC, picked);
     expect(got.map((c) => [c.step, c.ids, c.name])).toEqual([
       ["web", ["key_google_places"], "Google Places (key)"], ["finder", ["hunter", "icypeas"], "Email finders"], ["screening", ["provero_tps"], "TPS & CTPS screening"]]);
-    expect(got[0].tip).toBe("Google Places (key) is usually skipped when our records or the register already know the company. Tick to ask it anyway.");
+    expect(got[0].tip).toBe("Google Places (key) is usually skipped when the register already confirms the company exists. Tick to ask it anyway.");
     expect(got[1].tip).toContain("Email finders are usually skipped when the email on file already matches the contact");
     // the phone check is never skipped, unticked sources can't be forced, and research is only skipped in Check & improve
     expect(forceChoices(SRC, new Set(["telnyx_lookup", "companies_house"])).map((c) => c.step)).toEqual(["register"]);
@@ -227,7 +228,28 @@ describe("asking a source again where the run would skip it (plan 17, A2)", () =
     expect(rows.screening.rerun).toBeUndefined(); // no numbers: asking again wouldn't change anything
     const google = trailLines({ trail: { web: { asked: 0, found: 0, skipped: { already_known: 4 } } } })[0];
     expect(google.rerun).toEqual(["key_google_places"]); // nothing was ticked in that run: the source the run used
-    expect(read("./CheckCompanies.jsx")).toContain(">Run again with this source</button>");
+    expect(read("./CheckCompanies.jsx")).toContain('{r.chip.text === "Not used" ? "Run it" : "Run it anyway"}</button>');
+  });
+
+  it("says plainly why a step wasn't needed (tester 1.5)", () => {
+    const rows = Object.fromEntries(trailLines({ trail: {
+      web: { asked: 0, found: 0, skipped: { already_known: 1 } },
+      register: { asked: 0, found: 0, skipped: { records_recent: 1 } },
+      screening: { asked: 0, found: 0, skipped: { no_phone: 1 }, result: {} },
+    } }).map((r) => [r.key, r]));
+    expect(rows.web.chip.text).toBe("Skipped · company confirmed");
+    expect(rows.web.lines[0]).toContain("doesn't look for a phone, email or website");
+    expect(rows.register.chip.text).toBe("Skipped · up to date");
+    expect(rows.screening.chip.text).toBe("Skipped · no number to check");
+    expect(rows.screening.lines).toEqual(["Not asked for 1 company: there's no phone number to check, so nothing was checked or charged."]);
+    expect(rows.screening.rerun).toBeUndefined();
+  });
+
+  it("words the open-in-Lists button for one company or many (tester 1.6)", () => {
+    expect(seeCompanies(1).label).toBe("See this company");
+    expect(seeCompanies(1).tip).not.toMatch(/these/);
+    expect(seeCompanies(3).label).toBe("See these 3 companies");
+    expect(read("./CheckCompanies.jsx")).not.toContain("Connect another with Connect another");
   });
 
   it("hands the source to the next box only, and only for a few seconds", () => {

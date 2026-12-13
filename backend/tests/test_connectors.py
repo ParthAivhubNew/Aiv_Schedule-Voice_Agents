@@ -159,6 +159,7 @@ async def test_every_status_and_count_comes_from_the_server(db, client, keys):
     soon = {c["id"] for c in CC.COMING_SOON}
     assert all(by[i]["status"] == "coming_soon" for i in soon)
     assert body["canTest"] is True and body["countsAt"]
+    assert body["saved"] == {"total": 2, "unmatched": 1, "unmatchedImported": 0}  # "1 of your 2 saved companies" (tester 1.1)
     # Telnyx and Provero are named only as the service behind their own card (owner request 2026-12-07); no other supplier is named.
     assert by["telnyx_lookup"]["via"] == [{"id": "telnyx", "name": "Telnyx"}] and by["telnyx_lookup"]["name"] == "Phone number check"
     assert by["provero_tps"]["via"] == [{"id": "provero", "name": "Provero"}]
@@ -514,6 +515,46 @@ async def test_the_new_registers_have_labels_words_and_a_freshness_limit():
     for ds in ("ds_ico", "ds_oscr", "ds_nhs_ods"):
         assert ds in SC.REGISTERS and ds in CC.REGISTER_TEXT and ds in CC.STALE_AFTER_DAYS
     assert "sole" in CC.REGISTER_TEXT["ds_ico"]["provides"]
+
+
+def test_how_complete_lists_the_six_things_the_tier_counts():
+    from app.services import business_records as BR
+
+    row = SimpleNamespace(website="", domain="", phone="", email="", description="", officers=[{"name": "A"}], shared_research=None,
+                          raw_data={}, size_band="", company_category="", sources=[], rank_score=0)
+    assert BR.filled_parts(row) == {"website": False, "phone": False, "email": False, "description": False, "directors": True, "research": False}
+    assert BR.profile_of(BR.row_rank(row)) == "basic"
+    row.phone, row.website, row.email = "0118 405 0390", "https://insightaccountax.com", "a@insightaccountax.com"
+    assert BR.profile_of(BR.row_rank(row)) == "full"  # 4 of the 6
+
+
+async def test_the_slow_people_count_never_holds_up_the_list(db, client, keys, monkeypatch):
+    """The directors-and-owners count reads every company record (15 to 45 s live): the list comes without it, marked recordsPending, and the
+    screen fetches it from /connectors/counts, which says "ask again" while it is still running. A count under PEOPLE_EVERY old is in the list."""
+    import asyncio
+
+    await _registers_and_records(db)
+    await db.execute(text("UPDATE business_records SET people_checked_at = now() WHERE id = 'br1'"))
+    await db.commit()
+    if CC._LIVE_PEOPLE["task"] is not None:
+        await CC._LIVE_PEOPLE["task"]  # an earlier test's count, so it can't land in this test's state
+    monkeypatch.setattr(CC, "_LIVE_PEOPLE", {"at": None, "n": None, "task": None})
+    gate, real = asyncio.Event(), CC._count_people
+
+    async def slow():
+        await gate.wait()
+        await real()
+
+    monkeypatch.setattr(CC, "_count_people", slow)
+    monkeypatch.setattr(CC, "PEOPLE_WAIT", 0.05)
+    ppl = {c["id"]: c for c in (await client.get("/api/leadgen/connectors")).json()["connectors"]}[CC.PEOPLE_ID]
+    assert ppl["recordsPending"] is True and ppl["records"] is None  # the list didn't wait
+    assert (await client.get("/api/leadgen/connectors/counts")).json() == {"counts": {}, "pending": True}
+    gate.set()
+    monkeypatch.setattr(CC, "PEOPLE_WAIT", 10)
+    assert (await client.get("/api/leadgen/connectors/counts")).json() == {"counts": {CC.PEOPLE_ID: 1}, "pending": False}
+    ppl = {c["id"]: c for c in (await client.get("/api/leadgen/connectors")).json()["connectors"]}[CC.PEOPLE_ID]
+    assert ppl["records"] == 1 and "recordsPending" not in ppl  # counted just now: in the list itself
 
 
 async def test_a_register_never_loaded_isnt_shown_as_connected(db, client, keys):

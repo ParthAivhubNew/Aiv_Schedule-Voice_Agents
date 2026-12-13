@@ -511,6 +511,7 @@ export const api = {
   getDataAccess: () => apiRequest('/org/data-access'),
   getPlatformProvided: () => apiRequest('/connections/platform-provided'),
   getConnectors: () => apiRequest('/leadgen/connectors'),
+  getConnectorCounts: () => apiRequest('/leadgen/connectors/counts'),
   testConnector: (id) => apiRequest(`/leadgen/connectors/${encodeURIComponent(id)}/test`, { method: 'POST' }),
   getLeadSources: () => apiRequest('/leadgen/sources'),
   getLeadSourcesSummary: () => apiRequest('/leadgen/sources/summary'),

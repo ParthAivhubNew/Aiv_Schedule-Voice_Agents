@@ -120,11 +120,21 @@ describe("the Connectors screen", () => {
 
   it("shows the server's statuses and counts, and nothing made up", () => {
     expect(html).toContain("Updates paused");
-    expect(html).toContain("71,797 records · 12 of your companies");
+    expect(html).toContain("71,797 records · 12 of your saved companies");
     expect(html).toContain("Coming soon");
     expect(html).toContain("1 connected");
     expect(html).toContain("1 need a look");
     expect(html).not.toMatch(/Authentication verified|\d+ms|5,200,000|Connected &amp; Active/);
+  });
+
+  it("shows a spinner where a count still being worked out goes, not a number", () => {
+    const people = { id: "ds_companies_house_people", name: "Companies House (UK): directors and owners", group: "registers", status: "connected",
+      statusLabel: "Connected", logo: "companies_house", desc: "Directors and owners.", provides: ["people"], records: null, recordsPending: true };
+    const pending = renderToStaticMarkup(<ConnectorsView initialData={{ ...SERVER, connectors: [people] }} />);
+    expect(pending).toContain('aria-label="Counting records"');
+    expect(pending).not.toMatch(/\d records/);
+    const detail = renderToStaticMarkup(<ConnectorDetail c={people} kinds={[]} canTest={false} onClose={() => {}} />);
+    expect(detail).toContain('aria-label="Counting records"');
   });
 
   it("keeps nothing in the browser and fakes no test", () => {

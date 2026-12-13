@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byGroup, countLine, filterConnectors, kindLabels, summary, toneOf } from "./connectorsLogic";
+import { byGroup, countLine, filterConnectors, kindLabels, savedShareText, summary, toneOf, withCounts } from "./connectorsLogic";
 
 // The Connectors screen only arranges what the server sent (GET /leadgen/connectors): these helpers never decide a status.
 const LIST = [
@@ -21,10 +21,28 @@ describe("connectors", () => {
     expect(byGroup(LIST, groups).map((g) => [g.id, g.items.length])).toEqual([["registers", 2], ["data", 1]]);
   });
   it("says only the counts the server knows", () => {
-    expect(countLine(LIST[0])).toBe("71,797 records · 12 of your companies");
+    expect(countLine(LIST[0])).toBe("71,797 records · 12 of your saved companies");
+    expect(countLine(LIST[0], { total: 1109 })).toBe("71,797 records · 12 of your 1,109 saved companies");
     expect(countLine(LIST[1])).toBe("987 records");
     expect(countLine(LIST[2])).toBe("40 look-ups in 30 days");
     expect(countLine(LIST[3])).toBe("");
+  });
+  it("puts a slow count in place once the server has it, and stops waiting either way", () => {
+    const data = { groups: [], connectors: [{ id: "ds_companies_house_people", records: null, recordsPending: true }, LIST[1]] };
+    const got = withCounts(data, { ds_companies_house_people: 1735643 });
+    expect(got.connectors[0]).toEqual({ id: "ds_companies_house_people", records: 1735643, recordsPending: false });
+    expect(got.connectors[1]).toBe(LIST[1]);
+    expect(countLine(got.connectors[0])).toBe("1,735,643 records");
+    expect(withCounts(data, {}).connectors[0]).toEqual({ id: "ds_companies_house_people", records: null, recordsPending: false });
+    expect(withCounts(null, {})).toBe(null);
+  });
+  it("explains what the saved-companies share means (tester 1.1)", () => {
+    const saved = { total: 1109, unmatched: 783, unmatchedImported: 780 };
+    const text = savedShareText({ group: "registers", leads: 268 }, saved);
+    expect(text).toBe("268 of your 1,109 saved companies are matched to their entry on this register, so the details it holds (company number, status, address, "
+      + "industry and more) show for them. The other 841 aren't matched to it. 783 of your saved companies aren't matched to any register entry yet, most of them from your file imports.");
+    expect(savedShareText({ group: "yours", leads: 1018 }, saved)).toBe("1,018 of your 1,109 saved companies came in this way.");
+    expect(savedShareText({ group: "registers", leads: 5 }, null)).toBe("");
   });
   it("counts what works, what needs a look and what isn't built", () => {
     expect(summary(LIST)).toEqual({ connected: 1, attention: 2, soon: 1, other: 0 });

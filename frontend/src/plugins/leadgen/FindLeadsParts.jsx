@@ -24,12 +24,51 @@ const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
 
 export const SIZE_LABEL = { micro: "Micro", small: "Small", medium_large: "Medium / large", dormant: "Dormant" };
 
-// What each group of results means, in the words shown above it.
+// What each group of results means, in the words shown above it. The tier counts six things (business_records.filled_parts).
+const SIX = "website, phone, email, description, directors, research";
 export const PROFILE = {
-  full: { label: "Full profiles", short: "Full", note: "Website, phone, email and more on file", fg: C.green, bg: C.greenSoft },
-  partial: { label: "Partial profiles", short: "Partial", note: "Some contact details on file", fg: C.amber, bg: C.amberSoft },
-  basic: { label: "Basic records", short: "Basic", note: "Registry facts only: name, address, sector, status", fg: C.slate, bg: C.paperSoft },
+  full: { label: "Full profiles", short: "Full", note: `4 or more of these on file: ${SIX}`, fg: C.green, bg: C.greenSoft },
+  partial: { label: "Partial profiles", short: "Partial", note: `2 or 3 of these on file: ${SIX}`, fg: C.amber, bg: C.amberSoft },
+  basic: { label: "Basic records", short: "Basic", note: `0 or 1 of these on file: ${SIX}`, fg: C.slate, bg: C.paperSoft },
 };
+export const PROFILE_PARTS = [["website", "Website"], ["phone", "Phone"], ["email", "Email"], ["description", "Description"], ["directors", "Directors"], ["research", "Research"]];
+
+// The tier from the six parts the server sent (complete), so the badge and the list under it always agree; else the stored tier.
+export function profileOf(co) {
+  const parts = co?.complete;
+  if (!parts) return co?.profile || "basic";
+  const n = PROFILE_PARTS.filter(([k]) => parts[k]).length;
+  return n >= 4 ? "full" : n >= 2 ? "partial" : "basic";
+}
+
+// "How complete" on a company: the tier, which of the six things are on file, and what the tiers mean.
+export function HowComplete({ co }) {
+  const parts = co?.complete;
+  const profile = profileOf(co);
+  const have = parts ? PROFILE_PARTS.filter(([k]) => parts[k]).length : null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <ProfileBadge profile={profile} />
+        <span style={{ ...muted, fontSize: 12.5 }}>{have === null ? PROFILE[profile].note : `${have} of the 6 things we look for ${have === 1 ? "is" : "are"} on file.`}</span>
+      </div>
+      {parts ? (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "4px 12px" }}>
+          {PROFILE_PARTS.map(([k, label]) => (
+            <span key={k} aria-label={`${label}: ${parts[k] ? "on file" : "missing"}`} style={{ ...text, fontSize: 12.5, display: "inline-flex", alignItems: "center", gap: 5, color: parts[k] ? C.ink : C.slateLight }}>
+              {parts[k] ? <Check size={13} aria-hidden="true" style={{ color: C.green }} /> : <X size={13} aria-hidden="true" />}
+              <span aria-hidden="true">{label}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <div style={{ ...muted, fontSize: 12 }}>
+        Full means 4 or more of these are on file, Partial 2 or 3, Basic 0 or 1. Details shown live from Google aren't kept, so they don't count here.
+        Enrich contact looks for a missing website, phone or email.
+      </div>
+    </div>
+  );
+}
 
 // "47110 - Retail sale in non-specialised stores" reads better in a table as the words alone.
 export const plainSector = (v) => String(v || "").replace(/^\d{4,5}\s*-\s*/, "");

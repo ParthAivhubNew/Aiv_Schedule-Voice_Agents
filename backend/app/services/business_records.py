@@ -70,6 +70,13 @@ TIER_STEP = 10000
 TIER_NAMES = {2: "full", 1: "partial", 0: "basic"}
 
 
+def filled_parts(row: Any) -> Dict[str, bool]:
+    """The six things the Full / Partial / Basic tier counts, for a stored company. The company panel lists them under "How complete"."""
+    raw = row.raw_data or {}
+    return {"website": bool(row.website or row.domain), "phone": bool(row.phone), "email": bool(row.email), "description": bool(row.description),
+            "directors": bool(row.officers), "research": bool(row.shared_research or raw.get("contacts_web"))}
+
+
 def filled_count(*, website="", phone="", email="", description="", has_officers=False, has_dossier=False) -> int:
     return sum(1 for v in (website, phone, email, description, has_officers, has_dossier) if v)
 
@@ -98,9 +105,7 @@ def _prominence_part(rank: Optional[int]) -> int:
 
 def row_rank(row: Any, previous: Optional[int] = None) -> int:
     """The rank of a stored company, never lowering a prominence bonus the backfill job added earlier."""
-    raw = row.raw_data or {}
-    filled = filled_count(website=row.website or row.domain, phone=row.phone, email=row.email, description=row.description,
-                          has_officers=bool(row.officers), has_dossier=bool(row.shared_research or raw.get("contacts_web")))
+    filled = sum(filled_parts(row).values())
     prominence = prominence_points(size_band=row.size_band or "", company_category=row.company_category or "",
                                    source_count=len(row.sources or []), has_site=bool(row.website or row.domain))
     return rank_score_of(filled=filled, prominence=max(prominence, _prominence_part(previous)))

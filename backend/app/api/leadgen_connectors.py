@@ -1,6 +1,7 @@
 """Leads: the Connectors screen and the list of lead sources (plan 10, Phases 1 and 3; plan 11, step 6).
 
 GET  /leadgen/connectors             every connector the company can see, with its real status and counts (any signed-in user)
+GET  /leadgen/connectors/counts      the counts too slow for that list (marked recordsPending there), waited for (any signed-in user)
 POST /leadgen/connectors/{id}/test   runs the connector's real check and shows its real result, failures included (organisation admin)
 GET  /leadgen/sources                every origin and provenance key a screen may meet, with its label (any signed-in user)
 GET  /leadgen/sources/summary        the company's saved companies by origin and how far they got, and where their phones, e-mails and
@@ -30,6 +31,12 @@ async def list_connectors(request: Request, db: AsyncSession = Depends(get_db)) 
     out = await CC.catalogue(db, ctx["org_id"])
     out["canTest"] = bool(ctx.get("is_admin"))
     return out
+
+
+@router.get("/connectors/counts")
+async def connector_counts(request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    current(request)
+    return await CC.live_counts(db)
 
 
 @router.post("/connectors/{connector_id}/test")
