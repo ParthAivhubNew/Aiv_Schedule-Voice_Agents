@@ -174,15 +174,20 @@ async def _business_line(db: AsyncSession, request: Request) -> str:
 
 
 async def _exact_total(db: AsyncSession, filters: Dict[str, Any], total: int, capped: bool) -> tuple:
-    """The real number of matches past the 10,000 the fast count stops at, so the chat says what we hold, not "10,000+". If the exact count
-    takes too long it stays the capped figure, shown with a plus."""
+    """The real number of matches when the fast count stopped at 10,000 or ran out of time, so the chat says what we hold, not "10,000+".
+    The summary gives it in "total" when it is under the cap (0 included: a slow count is not a big one) and in "total_all" above it.
+    If the summary can't finish either, it stays the capped figure, shown with a plus."""
     if not capped:
         return total, False
     try:
-        got = (await business_records.search_summary(db, filters)).get("total_all")
+        got = await business_records.search_summary(db, filters)
     except Exception:
-        got = None
-    return (int(got), False) if got else (total, True)
+        return total, True
+    if got.get("total_all") is not None:
+        return int(got["total_all"]), False
+    if got.get("total") is not None and not got.get("total_capped"):
+        return int(got["total"]), False
+    return total, True
 
 
 async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:

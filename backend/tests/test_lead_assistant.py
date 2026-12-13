@@ -348,3 +348,32 @@ async def test_the_stream_refuses_a_burst_before_it_opens(db, fakes, monkeypatch
         assert (await c.post("/api/leads/assistant/ask/stream", json={"message": "hi"})).status_code == 200
         assert (await c.post("/api/leads/assistant/ask/stream", json={"message": "again"})).status_code == 429
     AE._hits.clear()
+
+
+async def test_a_slow_count_that_finds_nobody_is_not_called_10000(monkeypatch):
+    """Tester 1.7: electricians in OX with an email or phone. The quick count ran out of time (it stands at 10,000+), the exact count said 0,
+    and the chat still said "10,000+" because a 0 from the summary was read as "no answer". The grid said 0."""
+    async def summary(db, filters):
+        return {"total": 0, "total_capped": False, "total_all": None}
+
+    monkeypatch.setattr(business_records, "search_summary", summary)
+    assert await LA._exact_total(None, {}, 10_000, True) == (0, False)
+
+    async def under_cap(db, filters):
+        return {"total": 37, "total_capped": False, "total_all": None}
+
+    monkeypatch.setattr(business_records, "search_summary", under_cap)
+    assert await LA._exact_total(None, {}, 10_000, True) == (37, False)
+
+    async def over_cap(db, filters):
+        return {"total": 10_000, "total_capped": True, "total_all": 57_000}
+
+    monkeypatch.setattr(business_records, "search_summary", over_cap)
+    assert await LA._exact_total(None, {}, 10_000, True) == (57_000, False)
+
+    async def too_slow(db, filters):
+        raise RuntimeError("canceling statement due to statement timeout")
+
+    monkeypatch.setattr(business_records, "search_summary", too_slow)
+    assert await LA._exact_total(None, {}, 10_000, True) == (10_000, True)  # still unknown: stays "10,000+"
+    assert await LA._exact_total(None, {}, 19, False) == (19, False)
