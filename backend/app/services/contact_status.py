@@ -320,7 +320,8 @@ def count_columns() -> list:
     territory.activity_tiles, read from the stored row."""
     C = ContactStatus
     call, email = C.can_call == "yes", C.can_email == "yes"
-    return [func.count().label("all"), func.count().filter(call).label("call"), func.count().filter(email).label("email"),
+    phone = call | (C.call_reason == "check_tps")  # the "call" tile lists every number we hold, rechecks due included; call_ready is the strict count
+    return [func.count().label("all"), func.count().filter(phone).label("call"), func.count().filter(call).label("call_ready"), func.count().filter(email).label("email"),
             func.count().filter((~call) & (~email) & ((C.can_visit == "yes") | (C.can_post == "yes"))).label("visit"),
             func.count().filter(C.contacted).label("contacted"), func.count().filter(~C.contacted).label("not_contacted"),
             func.count().filter(C.has_visit).label("visited"), func.count().filter(C.has_call).label("called"),
@@ -335,7 +336,7 @@ def tile_condition(tile: str):
     """The SQL condition of a tile over contact_status (None for "all"); a tile the table does not hold (follow_up, flagged) gives False."""
     C = ContactStatus
     call, email = C.can_call == "yes", C.can_email == "yes"
-    return {"all": None, "call": call, "email": email, "visit": (~call) & (~email) & ((C.can_visit == "yes") | (C.can_post == "yes")),
+    return {"all": None, "call": call | (C.call_reason == "check_tps"), "call_ready": call, "email": email, "visit": (~call) & (~email) & ((C.can_visit == "yes") | (C.can_post == "yes")),
             "contacted": C.contacted, "not_contacted": ~C.contacted, "visited": C.has_visit, "called": C.has_call, "wrote": C.has_letter,
             "permission": C.has_permission, "interested": C.was_interested, "noted": C.has_note, "dnc": C.dnc, "tps_due": C.call_reason == "check_tps"}.get(tile, False)
 

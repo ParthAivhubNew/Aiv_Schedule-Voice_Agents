@@ -989,6 +989,8 @@ async def _table_list(db, org: str, snap, q: str, tile: str, owner: str, today: 
     else:
         cond = CS.tile_condition(tile)
         total = counts.get(tile, counts["all"]) if tile in counts else counts["all"]
+        if tile == "call":  # numbers that can be called today come before those waiting for a recheck
+            order = [(C.can_call == "yes").desc(), *order]
         q_ids = _joined(F.business_id).where(*where, *([cond] if cond is not None else [])).order_by(*order).limit(size).offset((page - 1) * size)
         page_ids = list((await db.execute(q_ids)).scalars().all())
     return {"counts": counts, "total": total, "page_ids": page_ids, "follow_ups": due}

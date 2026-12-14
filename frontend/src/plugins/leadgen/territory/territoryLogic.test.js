@@ -15,7 +15,7 @@ describe("My territory page logic", () => {
 
   it("keeps the four tiles in the note's order with the server's counts", () => {
     const cards = tileCards({ all: 10, call: 3, email: 4, visit: 2, tps_due: 5 });
-    expect(cards.map((c) => [c.label, c.count])).toEqual([["All businesses", 10], ["Can call now", 3], ["Can email now", 4], ["Visit or post first", 2], ["Needs TPS check", 5], ["Follow-ups due", 0]]);
+    expect(cards.map((c) => [c.label, c.count])).toEqual([["All businesses", 10], ["Can call", 3], ["Can email now", 4], ["Visit or post first", 2], ["Follow-ups due", 0]]);
   });
 
   it("says who last touched a business and when", () => {

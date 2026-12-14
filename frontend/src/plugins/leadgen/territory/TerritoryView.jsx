@@ -3,13 +3,13 @@ import { Loader } from "../../../app/Loader";
 import { createPortal } from "react-dom";
 import { useHeadSlot, useWideHead } from "../../../hub/headSlot";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronRight, Download, MapPin, RefreshCw, Search, ShieldCheck, Sparkles, X } from "lucide-react";
+import { ChevronRight, Download, MapPin, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
 import { saveBlob } from "../importMatchLogic";
 import { CHANNELS, DNC_STATUS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, VIEW_DEFAULT, VIEW_SIZES, LIST_DEFAULT, clampNewSize, clampListSize, LIST_SIZES, readListSize, writeListSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
-  savePendingCall, TODAY_EMPTY, doneLine, reportLine, todayLine, telHref, writeNewSize, showMoreText, territoryQuery, tileCards, tileMissLine, tpsLine, tpsRowLine, tpsRunLine } from "./territoryLogic";
+  savePendingCall, TODAY_EMPTY, doneLine, reportLine, todayLine, telHref, writeNewSize, showMoreText, territoryQuery, tileCards, tileMissLine, tpsLine, tpsRow, tpsRunLine } from "./territoryLogic";
 import { announceCreditsChanged } from "../CreditsChip";
 import { CopyName } from "./CopyName";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
@@ -48,6 +48,11 @@ const css = `
 .tr-clear { all: unset; box-sizing: border-box; position: absolute; right: 4px; top: 4px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; color: var(--ui-muted); }
 .tr-clear:hover { background: rgba(0,0,0,.05); color: var(--ui-ink); }
 .tr-clear:focus-visible { outline: 2px solid var(--ui-accent); }
+.tr-tps { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; width: fit-content; }
+.tr-tps-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.tr-tps.is-ok { color: #15803d; background: #f0fdf4; }
+.tr-tps.is-due { color: #b45309; background: #fffbeb; }
+.tr-tps.is-never { color: #b91c1c; background: #fef2f2; }
 .tr-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .tr-chip { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 999px;
   font-family: ${FONT_BODY}; font-size: 12.5px; font-weight: 600; color: var(--ui-ink-2); background: var(--ui-surface); border: 1px solid var(--ui-line); white-space: nowrap; }
@@ -85,7 +90,8 @@ function ActivityChips({ counts, active, onPick }) {
 // One business: the row opens the side panel; under it, the four buttons (plan 17, C2).
 function Row({ row, onOpen, canEdit, onAction, onRecheck, rechecking }) {
   const last = lastLine(row.last);
-  const tpsDue = Boolean(row.tps && row.tps.due && !row.dnc);
+  const tps = row.dnc ? null : tpsRow(row.tps);
+  const tpsDue = Boolean(tps && tps.tone !== "ok");
   const recheck = tpsDue && canEdit && onRecheck ? (
     <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ minHeight: 44 }} disabled={rechecking}
       onClick={(e) => { e.stopPropagation(); onRecheck(row); }} title="Check this number against TPS and CTPS now (uses credits)">
@@ -105,8 +111,7 @@ function Row({ row, onOpen, canEdit, onAction, onRecheck, rechecking }) {
         </span>
         {row.dnc ? <span style={{ display: "block", ...muted, color: C.textInk }}>Asked not to be contacted</span>
           : row.reason ? <span style={{ display: "block", ...muted, color: C.textInk }}>{row.reason}</span> : null}
-        {row.tps ? <span style={{ display: "flex", gap: 4, alignItems: "center", ...muted, color: tpsDue ? C.amber : C.slate, fontWeight: tpsDue ? 600 : 400 }}>
-          <ShieldCheck size={13} aria-hidden="true" />{tpsRowLine(row.tps)}</span> : null}
+        {tps ? <span className={`tr-tps is-${tps.tone}`}><span className="tr-tps-dot" aria-hidden="true" />{tps.text}</span> : null}
         {row.tags?.length ? <span style={{ display: "block", ...muted, color: C.textInk, fontWeight: 600 }}>{row.tags.join(" · ")}</span> : null}
         {row.contacted ? <span style={{ display: "block", ...muted, color: C.textInk, fontWeight: 600 }}>{doneLine(row)}</span> : null}
         {last ? <span style={{ display: "block", ...muted }}>{last}</span> : null}

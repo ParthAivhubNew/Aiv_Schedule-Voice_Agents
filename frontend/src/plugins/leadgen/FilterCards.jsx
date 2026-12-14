@@ -51,6 +51,7 @@ const css = `
 }
 .fc-card[aria-pressed="true"] .fc-label { color: var(--ui-ink-2); }
 .fc-count { font-size: 22px; font-weight: 600; line-height: 1.1; color: var(--ui-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fc-sub { font-size: 11.5px; color: var(--ui-muted); line-height: 1.3; }
 @media (max-width: 480px) {
   .fc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .fc-count { font-size: 20px; }
@@ -69,6 +70,7 @@ export function FilterCards({ cards, active, onPick }) {
           style={{ "--fc-tone": c.tone }} onClick={() => onPick(active === c.id && c.id !== "all" ? "all" : c.id)}>
           <span className="fc-label">{c.label}</span>
           <span className="fc-count">{c.count.toLocaleString()}</span>
+          {c.sub ? <span className="fc-sub">{c.sub}</span> : null}
         </button>
       ))}
     </div>

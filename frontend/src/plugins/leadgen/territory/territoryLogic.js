@@ -12,15 +12,14 @@ export const CHANNELS = [
 
 export const TILES = [
   { id: "all", label: "All businesses", tip: "Every business in this territory, members left out" },
-  { id: "call", label: "Can call now", tip: "A number that passed TPS/CTPS and nothing blocks a call" },
+  { id: "call", label: "Can call", tip: "Every phone number we hold. Green bullet: TPS/CTPS checked in the last 14 days, call now. Amber or red: recheck first." },
   { id: "email", label: "Can email now", tip: "A company, or a sole trader or partnership who gave permission" },
   { id: "visit", label: "Visit or post first", tip: "No call or email allowed yet, but a visit or a letter is" },
-  { id: "tps_due", label: "Needs TPS check", tip: "A phone number we hold whose TPS/CTPS check is missing or more than 14 days old. Recheck to call." },
   { id: "follow_up", label: "Follow-ups due", tip: "Your follow-ups due today or earlier, oldest first. Logging anything on the business closes it." },
   { id: "flagged", label: "Calls to check", tip: "Calls logged when the rules said not to call (TPS, CTPS, do not contact, or no recent check). Kept, never refused.", only: true },
 ];
 
-const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber, tps_due: C.filterOrange, follow_up: C.amber, flagged: C.dangerInk };
+const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber, follow_up: C.amber, flagged: C.dangerInk };
 
 // Plan 17, D4: the filters on an advisor's list opened by their regional manager, from what was logged against each business. Counted over
 // the whole territory by the server, like the tiles above.
@@ -47,7 +46,13 @@ export const readOnlyLine = (name) => `View only: ${name || "this advisor"}'s li
 // "Calls to check" only comes in the counts for administrators (plan 17, C6), so it only shows for them.
 export function tileCards(counts) {
   const c = counts || {};
-  return TILES.filter((t) => !t.only || t.id in c).map(({ only: _only, ...t }) => ({ ...t, tone: TILE_TONES[t.id], count: Number(c[t.id] || 0) }));
+  return TILES.filter((t) => !t.only || t.id in c).map(({ only: _only, ...t }) => ({ ...t, tone: TILE_TONES[t.id], count: Number(c[t.id] || 0),
+    sub: t.id === "call" ? callSub(c) : "" }));
+}
+
+function callSub(c) {
+  const ready = Number(c.call_ready ?? c.call ?? 0), due = Number(c.tps_due || 0);
+  return due ? `${ready.toLocaleString("en-GB")} ready now · ${due.toLocaleString("en-GB")} recheck due` : "";
 }
 
 // The pill for one channel: ✓ green allowed, ? amber ask first, struck-through grey not allowed. Google: read live when opened.
@@ -403,8 +408,8 @@ export function tpsLine(counts) {
   const due = Number(counts?.tps_due || 0);
   if (!due) return "";
   const aged = Number(counts?.tps_aged || 0);
-  const head = `${due.toLocaleString("en-GB")} ${due === 1 ? "business has" : "businesses have"} a phone number that needs a TPS/CTPS check before calling`;
-  return aged ? `${head}: ${aged.toLocaleString("en-GB")} of them were checked more than 14 days ago, the rest never.` : `${head}.`;
+  const head = `${due.toLocaleString("en-GB")} ${due === 1 ? "number needs" : "numbers need"} a TPS/CTPS recheck before calling`;
+  return aged ? `${head}: ${aged.toLocaleString("en-GB")} last checked more than 14 days ago, the rest never checked.` : `${head}.`;
 }
 
 export async function copyText(value) {
@@ -426,15 +431,17 @@ export async function copyText(value) {
 export const TPS_DAYS = 14;
 const shortDay = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
-// The TPS cell on a row: when the number was last checked and when it needs checking again.
-export function tpsRowLine(tps, now = Date.now()) {
-  if (!tps) return "";
+// The TPS bullet on a row: when the number was last checked and when it needs checking again. tone: ok (green), due (amber), never (red).
+export function tpsRow(tps, now = Date.now()) {
+  if (!tps) return null;
   const t = tps.checked_at ? Date.parse(tps.checked_at) : NaN;
-  if (Number.isNaN(t)) return "TPS/CTPS never checked: check before calling";
+  if (Number.isNaN(t)) return { tone: "never", text: "TPS/CTPS never checked · check before calling" };
   const due = t + TPS_DAYS * 86400000;
-  if (tps.due || due <= now) return `TPS/CTPS checked ${shortDay(t)}: recheck due since ${shortDay(due)}`;
-  return `TPS/CTPS checked ${shortDay(t)}: next check by ${shortDay(due)}`;
+  if (tps.due || due <= now) return { tone: "due", text: `TPS/CTPS last checked ${shortDay(t)} · recheck due since ${shortDay(due)}` };
+  return { tone: "ok", text: `TPS/CTPS checked ${shortDay(t)} · recheck by ${shortDay(due)}` };
 }
+
+export const tpsRowLine = (tps, now) => tpsRow(tps, now)?.text || "";
 
 export function tpsRunLine(done, total) {
   return `Checked ${done.toLocaleString("en-GB")} of ${total.toLocaleString("en-GB")} numbers…`;
