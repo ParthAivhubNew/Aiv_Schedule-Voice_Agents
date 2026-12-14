@@ -50,7 +50,7 @@ const readNudgeOff = () => { try { return sessionStorage.getItem(NUDGE_KEY) === 
 // The chat belongs to the person who had it: when someone else signs in to this tab, or the sign-in is lost, every assistant starts
 // empty, and an answer still streaming for the last person is stopped (its run number moves on, so nothing it sends lands).
 const stores = {};
-const freshChat = (run = 0) => ({ messages: [], busy: false, live: { status: "", steps: [] }, acts: {}, suggest: [], filters: {}, chatId: `a_${Date.now()}`, run, turnState: {} });
+const freshChat = (run = 0) => ({ messages: [], busy: false, live: { status: "", steps: [], draft: "" }, acts: {}, suggest: [], filters: {}, chatId: `a_${Date.now()}`, run, turnState: {} });
 const storeFor = (id) => stores[id] || (stores[id] = { s: freshChat(), subs: new Set(), aborter: null }); // aborter stops the answer that is being streamed
 let chatOwner = signedInId();
 let chatSession = 0; // moves on with each new person, so a panel that stays on screen reloads their memory and earlier chats
@@ -204,7 +204,7 @@ const PRESETS = [
     { title: "Check my mailbox health", prompt: "Check the health of my sending mailboxes." },
     { title: "Why might my emails land in spam?", prompt: "Look at my mailboxes and tell me what could make my emails land in spam, and what to fix first." }] },
 ];
-const STAGES = ["Understanding your request", "Searching the company register", "Putting the answer together"];
+const STAGES = ["Understanding your request", "Searching the register", "Putting the answer together"];
 
 const css = `
 .as-wrap{flex:0 0 400px;width:400px;height:100vh;overflow:hidden;position:relative;z-index:70;animation:as-grow .28s var(--mo-ease,cubic-bezier(.2,.8,.2,1)) both}
@@ -435,6 +435,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   const setActs = settable(sh, "acts");
   const setSuggest = settable(sh, "suggest");
   const [stage, setStage] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
   const [needsProfile, setNeedsProfile] = useState(false);
   const [gaps, setGaps] = useState([]); // what the business profile still lacks, for the "Customize your AI" banner
   const [nudgeOff, setNudgeOff] = useState(readNudgeOff);
@@ -493,12 +494,15 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     return () => clearTimeout(t);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!busy) return undefined;
+    if (!busy) { setElapsed(0); return undefined; }
     setStage(0);
+    setElapsed(0);
+    const startedAt = Date.now();
     const t = setInterval(() => setStage((s) => Math.min(s + 1, STAGES.length - 1)), 3200);
-    return () => clearInterval(t);
+    const tick = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 250);
+    return () => { clearInterval(t); clearInterval(tick); };
   }, [busy]);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [messages, busy, acts]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [messages, busy, acts, live.draft]);
   useEffect(() => { if (open && view === "chat") setTimeout(() => boxRef.current?.focus(), 80); }, [open, view]);
   // The box is one line until the text needs more, then grows to about six lines; past that it scrolls, with no scrollbar showing.
   useEffect(() => {
@@ -525,6 +529,8 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     if (doneNow) saveRef.current?.();
   }, [doneNow]);
 
+  const [keepOffer, setKeepOffer] = useState(null); // D-7, see fresh()
+  const searching = useRef(false); // D-8: the Find Leads list waits (loading rows, no Draft banner) from the moment the AI starts a search
   if (!render && !page) return null;
 
   const remember = (list) => {
@@ -551,28 +557,39 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     const mine = ++run.current;
     let res = null;
     let failure = null;
-    setLive({ status: "Thinking", steps: [] });
+    setLive({ status: "Thinking", steps: [], draft: "" });
     sh.aborter = new AbortController();
+    let timedOut = false;
+    const timeoutId = cfg.leads ? setTimeout(() => { timedOut = true; sh.aborter?.abort(); }, 15000) : null;
     try {
       const body = cfg.leads
         ? { message: text, history: prior, filters: filters.current, lists: (lists || []).map((l) => ({ id: l.id, name: l.name, count: l.count })), memory: memory.map((m) => m.text), web_search: web, state: turn.current, listed: listed.current || null, ...(workspace ? { workspace: workspace() } : {}) }
         : { message: text, history: prior, memory: memory.map((m) => m.text), state: turn.current, ...(workspace ? { workspace: workspace() } : {}) };
       await cfg.ask(body, (ev) => {
         if (mine !== run.current) return;
+        if (ev.type === "tool" && (ev.name === "search_companies" || ev.name === "size_market") && !searching.current) { searching.current = true; onSearch?.(null, { thinking: true }); }
         if (ev.type === "status" || ev.type === "tool") setLive((l) => ({ ...l, status: ev.text }));
         else if (ev.type === "step") setLive((l) => ({ ...l, steps: [...l.steps, ev.step] }));
+        else if (ev.type === "delta") setLive((l) => ({ ...l, draft: (l.draft || "") + (ev.text || "") }));
         else if (ev.type === "ui" && ev.action === "filters") filters.current = ev.filters;
         else if (ev.type === "final") res = ev.result;
         else if (ev.type === "error") failure = new Error(ev.message);
       }, sh.aborter.signal);
       if (!res && !failure) failure = new Error("The answer stopped part way. Try again.");
     } catch (err) {
-      if (err?.name === "AbortError") return;
-      failure = err;
+      if (err?.name === "AbortError") {
+        if (!timedOut) return;
+        failure = new Error("That search took longer than 15 seconds and was stopped. Try narrowing it by town, postcode or trade.");
+      } else {
+        failure = err;
+      }
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
     if (mine !== run.current) return;
     setBusy(false);
-    setLive({ status: "", steps: [] });
+    setLive({ status: "", steps: [], draft: "" });
+    if (searching.current) { searching.current = false; if (!res?.found?.filters) onSearch?.(null, { thinking: false }); } // no new list after all: the one on screen comes back
     let next;
     if (failure) {
       next = [...asked, { id: `a${Date.now()}`, role: "assistant", error: true, retry: text, text: failure.message || "I couldn't reach the AI. Try again in a moment." }];
@@ -603,8 +620,10 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     } catch { if (!quiet) say(["I couldn't save that. Try again in a moment."]); }
   };
   const showMemory = () => say([memory.length ? "Here is what I remember. Use the Earlier chats clock, then Remembered, to remove any." : "I haven't been asked to remember anything yet. Use /remember followed by what to remember."]);
-  const stop = () => { run.current += 1; sh.aborter?.abort(); setBusy(false); setLive({ status: "", steps: [] }); };
-  const fresh = () => { const keep = Object.keys(filters.current || {}).length > 0 && window.confirm("Keep the current filters for the new chat?"); run.current += 1; sh.aborter?.abort(); setBusy(false); setSuggest([]); setMessages([]); setInput(""); setActs({}); if (!keep) filters.current = {}; turn.current = {}; listed.current = null; chatId.current = `a_${Date.now()}`; setPreset(""); setView("chat"); if (!keep) onSearch?.({}, { reset: true }); };
+  const stop = () => { run.current += 1; sh.aborter?.abort(); setBusy(false); setLive({ status: "", steps: [], draft: "" }); if (searching.current) { searching.current = false; onSearch?.(null, { thinking: false }); } };
+  // D-7: a new chat starts clean; the filters it had are offered back in the panel ("Keep filters"), never through a browser pop-up.
+  const fresh = () => { searching.current = false; const had = Object.keys(filters.current || {}).length > 0 ? filters.current : null; run.current += 1; sh.aborter?.abort(); setBusy(false); setSuggest([]); setMessages([]); setInput(""); setActs({}); filters.current = {}; turn.current = {}; listed.current = null; chatId.current = `a_${Date.now()}`; setPreset(""); setView("chat"); setKeepOffer(had); onSearch?.({}, { reset: true }); };
+  const keepFilters = () => { const f = keepOffer; setKeepOffer(null); if (!f) return; filters.current = f; onSearch?.(f, {}); };
   const showHistory = () => {
     setView("history");
     setHistoryReady(false);
@@ -902,7 +921,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                   <Steps steps={m.steps} tookMs={m.tookMs} />
                   {m.error ? m.text : <RichText text={m.text} />}
                   {m.error && m.retry ? <div><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ marginTop: 8 }} disabled={busy} onClick={() => { setMessages((l) => l.filter((x) => x.id !== m.id)); send(m.retry); }}><RotateCcw size={13} aria-hidden="true" /> Try again</button></div> : null}
-                  {m.view ? <ViewCard view={m.view} onOpen={() => openView(m)} /> : null}
+                  {m.view ? <ViewCard view={m.view} hideSummary={Boolean(m.found?.summary)} onOpen={() => openView(m)} /> : null}
                   {(m.proposals || []).map((p) => {
                     if (p.kind === "plan_run") return <PlanCard key={p.id} plan={p.params.run} />;
                     if (p.kind === "workflow") return <WorkflowCard key={p.id} rule={p.params.rule} />;
@@ -944,9 +963,15 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                 </div>
               )))}
 
+              {busy && live.draft ? (
+                <div className="as-bot" style={{ ...text, color: C.ink }}>
+                  <RichText text={live.draft} />
+                </div>
+              ) : null}
               {busy ? (
                 <div role="status" aria-live="polite" style={{ ...muted, display: "flex", alignItems: "center", gap: 8 }}>
                   <Spinner size={14} /> <span>{live.status || STAGES[stage]}<span className="as-dots" aria-hidden="true"><i /><i /><i /></span></span>
+                  <span style={{ fontVariantNumeric: "tabular-nums", fontSize: 12, opacity: 0.8 }}>{elapsed}s</span>
                   <button type="button" className="ui-link" style={{ marginLeft: "auto" }} onClick={stop}>Stop</button>
                 </div>
               ) : null}
@@ -964,6 +989,13 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
 
         {view === "chat" ? (
           <div className="as-foot">
+            {keepOffer && !messages.length ? (
+              <div className="as-card" role="group" aria-label="Filters for the new chat" data-keep-offer style={{ margin: "0 0 8px", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ ...muted, flex: "1 1 200px" }}>New chat started without the last chat's filters.</span>
+                <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={() => setKeepOffer(null)}>Start clean</button>
+                <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={keepFilters}>Keep filters</button>
+              </div>
+            ) : null}
             {nudge ? <CustomizeBanner line={customizeText(gaps)} onOpen={() => setView("context")} onDismiss={hideNudge} /> : null}
             {slash.length ? (
               <div className="as-menu" role="listbox" aria-label="Commands">

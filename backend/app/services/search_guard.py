@@ -69,6 +69,7 @@ class Guarded:
     changes: List[str] = field(default_factory=list)  # one plain sentence per thing the code changed, shown to the person
     clarify: Optional[Dict[str, Any]] = None  # {"question": ..., "options": [...]}
     refuse: str = ""  # why the search was not run
+    widen_offers: List[Dict[str, Any]] = field(default_factory=list)  # D-10: related trades not asked for, offered as one-tap buttons instead of widened by default
 
 
 def _squash(text: str) -> str:
@@ -340,24 +341,39 @@ def _typed_codes(message: str) -> set:
     return codes
 
 
-def _widening(message: str, filters: Dict[str, Any], out: Guarded) -> None:
-    """AI-10: a trade code the person did not ask for ("restaurants" on a "cafes" search) stays in the search only as a visible, removable
-    "also including" chip: filters["widened_from"] lists what was added, with its codes, so removing the chip can take exactly those out."""
+_RELATED_TRADES: Dict[str, tuple] = {
+    "56102": ("56101",),  # cafes -> offer restaurants
+    "56101": ("56102",),  # restaurants -> offer cafes
+}
+
+
+def _widening(message: str, filters: Dict[str, Any], out: Guarded, current: Optional[Dict[str, Any]] = None) -> None:
+    """D-10: a trade code the person did not ask for ("restaurants" on a "cafes" search) is NOT included by default.
+    Any unasked SIC codes are stripped from filters["sic_codes"] and returned in out.widen_offers so the chat can offer
+    a one-tap button ("Also include restaurants (+59)"). Related sibling trades (e.g. restaurants for cafes) are also offered."""
     codes = [str(c) for c in filters.get("sic_codes") or []]
     if not codes or not str(message or "").strip():
         return
     typed = _typed_codes(message) | {c for c in codes if re.search(rf"\b{re.escape(c)}\b", str(message))}
+    if re.match(r"^\s*also\s+include\b", str(message or ""), re.I):
+        typed |= {str(c) for c in (current or {}).get("sic_codes") or []}
     if not typed:
         return
     extra = [c for c in codes if c not in typed]
-    if not extra:
-        return
-    wide = []
+    if extra:
+        filters["sic_codes"] = [c for c in codes if c in typed]
+    seen_offer = set(filters.get("sic_codes") or [])
+    offers: List[Dict[str, Any]] = []
     for c in extra:
-        label = search_synonyms.sic_label([c])
-        wide.append({"term": label, "sic_codes": [c]})
-    filters["widened_from"] = wide
-    out.changes.append("Also including " + ", ".join(w["term"] for w in wide) + " (shown as a chip you can remove)")
+        if c not in seen_offer:
+            seen_offer.add(c)
+            offers.append({"term": search_synonyms.sic_label([c]), "short": search_synonyms.trade_short_name([c]), "sic_codes": [c]})
+    for c in list(filters.get("sic_codes") or []):
+        for rel in _RELATED_TRADES.get(c, ()):
+            if rel not in seen_offer and rel not in typed:
+                seen_offer.add(rel)
+                offers.append({"term": search_synonyms.sic_label([rel]), "short": search_synonyms.trade_short_name([rel]), "sic_codes": [rel]})
+    out.widen_offers = offers
 
 
 def county_label(prefixes: List[str]) -> str:
@@ -417,16 +433,24 @@ def _county_spelling(message: str, out: Guarded) -> str:
 _WHO = ("keyword", "sector", "sic_codes", "industry_types", "towns", "postcode_prefixes", "local_authorities", "near")
 
 
-def _follow_up(filters: Dict[str, Any], current: Optional[Dict[str, Any]], out: Guarded) -> None:
+def _follow_up(filters: Dict[str, Any], current: Optional[Dict[str, Any]], out: Guarded, message: str = "") -> None:
     """N-2: a follow-up that names no trade and no place ("only ones with a phone") refines the search on screen instead of starting again.
-    The filters on screen, edited by hand or not, are the base; what the follow-up sets replaces the same condition."""
+    "Also include <trade>" also keeps the search on screen and merges the new trade with the existing ones."""
     cur = {k: v for k, v in (current or {}).items() if v not in (None, "", [], {})}
-    if not any(cur.get(k) for k in _WHO) or any(filters.get(k) for k in _WHO):
+    if not any(cur.get(k) for k in _WHO):
+        return
+    also_include = bool(re.match(r"^\s*also\s+include\b", str(message or ""), re.I))
+    if any(filters.get(k) for k in _WHO) and not also_include:
         return
     carried = [k for k in cur if k not in filters]
     for k in carried:
         filters[k] = list(cur[k]) if isinstance(cur[k], list) else cur[k]
-    if carried:
+    if also_include:
+        for k in ("sic_codes", "sector"):
+            if cur.get(k) and filters.get(k):
+                merged = list(cur[k]) + [x for x in filters[k] if x not in cur[k]]
+                filters[k] = merged
+    if carried or also_include:
         out.changes.append("Kept the search already on screen and added what you asked for")
 
 
@@ -455,7 +479,10 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     _staff_numbers(message, f, out)
     if out.refuse:
         return out
-    _follow_up(f, current, out)
+    _follow_up(f, current, out, message)
+    if f.get("legal_form") == "sole" and not any(f.get(k) for k in _WHO):
+        out.clarify = {"question": "Where should I look for sole traders? Name a town or a postcode, for example Brighton or BN1.", "options": []}
+        return out
     _turnover(message, f, current or {}, out)
     if out.refuse or out.clarify:
         return out
@@ -463,7 +490,7 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     _contact_logic(message, f, out)
     if not blab:
         _trades_to_sic(f, out, message)
-        _widening(message, f, out)
+        _widening(message, f, out, current)
     _county(_county_spelling(message, out), f, out)
     if out.clarify:
         return out
@@ -480,11 +507,15 @@ def count_words(total: int, capped: bool = False, pending: bool = False) -> str:
     return f"{int(total or 0):,}{'+' if capped else ''}"
 
 
+def _short(chip: str) -> str:
+    return chip[len("Town: "):] if chip.startswith("Town: ") else chip
+
+
 def summary_line(filters: Dict[str, Any], total: int, capped: bool = False, with_phone: Optional[int] = None, pending: bool = False) -> str:
     """The one line under a search, built from the filters and the count, never written by the model: "Plumbers ... · 415 companies · 12 with a phone"."""
     from app.services import lead_filters
 
-    parts = lead_filters.describe(filters)
+    parts = [_short(c) for c in lead_filters.describe(filters) if c != "Status: Active" and not c.startswith("Excluding ")]  # D-9: the defaults are not news
     if pending:
         parts.append("companies still being counted, the full list shows the number")
         return " · ".join(parts)
@@ -571,11 +602,30 @@ def tidy_changes(changes: List[str]) -> List[str]:
 
 
 def reply_text(summary: str, changes: List[str], extras: List[str], ai_text: str = "") -> str:
-    """The answer to a search, written by code: the count and the filters come from the query, never from the model. Only sentences of the
-    model's own wording that carry no number are kept, so a count can never disagree with the card."""
-    kept = [x.strip() for x in re.split(r"(?<=[.!?])\s+", str(ai_text or "")) if x.strip() and not re.search(r"\d", x)]
-    lines = [f"{summary}."] + [f"{c}." for c in tidy_changes(changes)] + [e for e in extras if e]
-    return " ".join(lines + kept[:2])
+    """D-9: the answer to a search is one line built from the filters and the count, then one sentence of advice; the buttons follow. The
+    count and the filters come from the query, never from the model. The search's adjustments and any further notes go under "Worked for"
+    (see work_steps). The advice is the first note the code has (closest match, broadened trade, few phones, nobody with contacts); without one,
+    the model's first sentence that carries no number and does not restate the search."""
+    advice = next((str(e).strip() for e in extras if e and str(e).strip()), "")
+    if not advice:
+        said = [x.strip() for x in re.split(r"(?<=[.!?])\s+", str(ai_text or "")) if x.strip()]
+        advice = next((x for x in said if not re.search(r"\d", x) and len(x) <= 180 and not _RESTATES.search(x)), "")
+    return f"{summary}." + (f" {advice}" if advice else "")
+
+
+_RESTATES = re.compile(r"\b(I (?:found|searched|looked)|here (?:are|is)|searched|SIC code|main activity|matching companies|companies (?:in|that))\b", re.I)
+
+
+def work_steps(steps: List[Dict[str, Any]], changes: List[str], extras: List[str], shown: str = "") -> List[Dict[str, Any]]:
+    """D-9: what was left out of the short answer goes under "Worked for": every adjustment once, in one step, and the notes not used as advice."""
+    out = [s for s in steps or [] if s.get("label") != "Adjusted the search"]
+    tidy = tidy_changes(changes)
+    if tidy:
+        out.append({"label": "Adjusted the search", "detail": "; ".join(tidy)})
+    rest = [str(e).strip() for e in extras if e and str(e).strip() and str(e).strip() not in shown]
+    if rest:
+        out.append({"label": "Also noted", "detail": " ".join(rest)})
+    return out
 
 
 def thin_contacts(total: int, with_phone: Optional[int]) -> str:

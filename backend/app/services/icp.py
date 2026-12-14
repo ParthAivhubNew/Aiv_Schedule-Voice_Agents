@@ -178,15 +178,21 @@ async def sic_search(db: AsyncSession, q: str, limit: int = 20) -> List[Dict[str
     from app.services.search_synonyms import expand
 
     B = BusinessRecord
+    from app.services import sic2003
+
     digits = re.sub(r"\D", "", q)
-    if digits and digits == q.replace(" ", ""):
+    now = sic2003.modern(digits) if sic2003.is_old(digits) else []
+    if digits and digits == q.replace(" ", "") and now:
+        where = or_(*[B.sic_codes.like(f"%|{n}|%") for n in now])  # a typed SIC 2003 code is looked up as its 2007 code(s)
+        wanted = lambda code, words: code in now  # noqa: E731
+    elif digits and digits == q.replace(" ", ""):
         where = B.sic_codes.like(f"%|{digits}%")
         wanted = lambda code, words: code.startswith(digits)  # noqa: E731
     else:
         words, codes = expand(q)
         where = or_(*[B.sic_text.ilike(f"%{w}%") for w in words], *[B.sic_codes.like(f"%|{c}|%") for c in codes])
         wanted = lambda code, text: any(w in text.lower() for w in words) or code in codes  # noqa: E731
-    rows = []
+    rows, failed = [], False
     try:
         async with db.begin_nested():
             if db.get_bind().dialect.name == "postgresql":
@@ -196,17 +202,48 @@ async def sic_search(db: AsyncSession, q: str, limit: int = 20) -> List[Dict[str
             rows = (await db.execute(select(B.sic_text).where(B.sic_text.isnot(None), where).limit(400))).scalars().all()
     except Exception as err:
         logger.warning("[icp] SIC lookup for %r failed: %s", q, err)
+        failed = True
     seen: Dict[str, str] = {}
+    old: Dict[str, str] = {}
     for sic_text in rows:
         for part in str(sic_text or "").split(" | "):
             m = _SIC_PART.match(part)
-            if m and m.group(1) not in seen and wanted(m.group(1), m.group(2)):
+            if not m or not wanted(m.group(1), m.group(2)):
+                continue
+            if sic2003.is_old(m.group(1)):
+                old.setdefault(m.group(1), m.group(2))
+            elif m.group(1) not in seen:
                 seen[m.group(1)] = m.group(2)
+    # D-11 (F-4): only SIC 2007 codes are offered; an old 2003 code shows as its 2007 code, with the 2007 wording where the register has it
+    for code, words in [*old.items(), *([(digits, "")] if now else [])]:
+        for new in sic2003.modern(code):
+            if new not in seen:
+                seen[new] = await _sic_label(db, new) or words
     out = [{"code": c, "text": t} for c, t in sorted(seen.items())]
     if len(_SIC_CACHE) > 500:
         _SIC_CACHE.clear()
-    _SIC_CACHE[key] = out
+    if not failed:
+        _SIC_CACHE[key] = out  # a lookup that timed out is asked again next time, not remembered as "no codes"
     return out[:limit]
+
+
+async def _sic_label(db: AsyncSession, code: str) -> str:
+    B = BusinessRecord
+    try:
+        async with db.begin_nested():
+            if db.get_bind().dialect.name == "postgresql":
+                from sqlalchemy import text as sql
+
+                await db.execute(sql("SET LOCAL statement_timeout = '2s'"))
+            texts = (await db.execute(select(B.sic_text).where(B.sic_codes.like(f"%|{code}|%"), B.sic_text.isnot(None)).limit(5))).scalars().all()
+    except Exception:
+        return ""
+    for t in texts:
+        for part in str(t or "").split(" | "):
+            m = _SIC_PART.match(part)
+            if m and m.group(1) == code:
+                return m.group(2)
+    return ""
 
 
 async def sic_labels(db: AsyncSession, codes: List[str]) -> Dict[str, str]:

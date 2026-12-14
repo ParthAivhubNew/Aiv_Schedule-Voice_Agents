@@ -425,3 +425,13 @@ export const ApolloLogo = imageLogo(apolloPng, "Apollo");
 export const TavilyLogo = imageLogo(tavilyPng, "Tavily");
 export const OpenAiLogo = imageLogo(openAiPng, "OpenAI");
 export const DeepSeekLogo = imageLogo(deepSeekPng, "DeepSeek");
+
+export function DunBradstreetLogo({ size = 24 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label="Dun & Bradstreet" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="32" height="32" rx="6" fill="#003B71" />
+      <text x="16" y="20" textAnchor="middle" fill="#FFFFFF" fontSize="11.5" fontWeight="800" letterSpacing="-0.5" fontFamily="Arial, sans-serif">D&amp;B</text>
+      <rect x="6" y="23.5" width="20" height="2" rx="1" fill="#00A3E0" />
+    </svg>
+  );
+}

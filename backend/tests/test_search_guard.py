@@ -134,8 +134,8 @@ def test_one_named_town_is_kept():
 
 def test_reply_is_built_from_the_count_and_drops_model_numbers():
     from app.services.search_guard import reply_text
-    out = reply_text("Plumbers · 415 companies", ["Read \"phone and email\" as both"], [], "I found 9,205 of them. Here is the list.")
-    assert "415 companies" in out and "9,205" not in out and "Here is the list." in out
+    out = reply_text("Plumbers · 415 companies", ["Read \"phone and email\" as both"], [], "I found 9,205 of them. Here is the list. Start with the ones that have a website.")
+    assert out == "Plumbers · 415 companies. Start with the ones that have a website."
 
 
 def test_why_matched_names_trade_place_and_contact():
@@ -256,10 +256,19 @@ def test_other_turnover_amounts_are_refused():
     assert guard("revenue under £10 million", {}).refuse
 
 
-def test_a_code_nobody_asked_for_becomes_a_removable_widening():
+def test_a_code_nobody_asked_for_is_not_widened_by_default():
     g = guard("cafes in OX1 and OX2", {"sector": ["cafes"], "sic_codes": ["56102", "56101"], "postcode_prefixes": ["OX1", "OX2"]})
-    assert g.filters["widened_from"] == [{"term": "Restaurants (SIC 56101)", "sic_codes": ["56101"]}]
-    assert any("Also including" in c for c in g.changes)
+    assert g.filters["sic_codes"] == ["56102"]
+    assert "widened_from" not in g.filters
+    assert g.widen_offers == [{"term": "Restaurants (SIC 56101)", "short": "restaurants", "sic_codes": ["56101"]}]
+
+
+def test_also_include_merges_with_current_search():
+    cur = {"sic_codes": ["56102"], "towns": ["Brighton"], "has_phone": True, "has_email": True}
+    g = guard("Also include restaurants", {"sector": ["restaurants"]}, current=cur)
+    assert g.filters["towns"] == ["Brighton"]
+    assert g.filters["has_phone"] is True and g.filters["has_email"] is True
+    assert set(g.filters["sic_codes"]) == {"56102", "56101"}
 
 
 def test_asked_trades_are_not_a_widening():

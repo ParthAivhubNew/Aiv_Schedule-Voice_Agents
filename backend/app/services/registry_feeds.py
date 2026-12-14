@@ -409,7 +409,7 @@ async def check_fca(limit: int = 200) -> Dict[str, int]:
 
 # ---------- ONS Postcode Directory ----------
 
-async def load_onspd(url: str = "", prefix: str = AREA, path: str = "") -> Dict[str, int]:
+async def load_onspd(url: str = "", prefix: str = "ALL", path: str = "") -> Dict[str, int]:
     """Loads the ONS Postcode Directory (the zip from the ONS Open Geography portal, or a CSV) from a link or an uploaded file.
     `prefix` "ALL" loads every live postcode in the file; otherwise only postcodes starting with it. Rows are read one by one and written in batches,
     so the whole of the UK never sits in memory. The local authority is stored by name, taken from the file's own names list."""
@@ -456,6 +456,7 @@ async def _load_onspd_file(path: str, prefix: str, source: str) -> Dict[str, int
 
     prefix = "" if prefix.upper() == "ALL" else prefix.upper()
     names: Dict[str, str] = {}
+    zf = None
     if zipfile.is_zipfile(path):
         zf = zipfile.ZipFile(path)
         csvs = [n for n in zf.namelist() if n.lower().endswith(".csv")]
@@ -465,18 +466,12 @@ async def _load_onspd_file(path: str, prefix: str, source: str) -> Dict[str, int
         names = _la_names(zf)
         area = [n for n in csvs if prefix and re.search(rf"_{re.escape(re.sub(r'[^A-Z]', '', prefix)[:2])}\.csv$", n, re.I)]
         data = [n for n in csvs if "multi_csv" not in n.lower().replace("\\", "/") and "documents" not in n.lower().replace("\\", "/")]
-        pick = area or data or csvs
-        handle = io.TextIOWrapper(zf.open(pick[0]), encoding="utf-8-sig", errors="replace")
+        multi = [n for n in csvs if "multi_csv" in n.lower().replace("\\", "/")]
+        files = area or ([data[0]] if data else multi or [csvs[0]])
     else:
-        handle = open(path, encoding="utf-8-sig", errors="replace")
-    reader = csv.DictReader(handle)
-    cols = {c.lower(): c for c in (reader.fieldnames or [])}
-    pc_col = cols.get("pcds") or cols.get("pcd") or cols.get("pcd2")
-    if not pc_col:
-        await patch_state("onspd", status="error", error="This file has no postcode column (pcds).")
-        return {"loaded": 0}
+        files = [path]
 
-    def num(rec: Dict[str, Any], key: str):
+    def num(rec: Dict[str, Any], cols: Dict[str, str], key: str):
         try:
             return float(rec.get(cols.get(key, ""), "") or 0) or None
         except ValueError:
@@ -491,20 +486,34 @@ async def _load_onspd_file(path: str, prefix: str, source: str) -> Dict[str, int
                 "district", "lat", "lng", "local_authority", "county", "ward", "region", "country", "loaded_from")}))
             await s.commit()
 
-    for rec in reader:
-        pc = str(rec.get(pc_col) or "").upper().strip()
-        if not pc or not pc.startswith(prefix) or rec.get(cols.get("doterm", ""), "x") not in ("", "x", None):
-            continue  # postcodes that have been terminated carry a termination date
-        code = rec.get(cols.get("oslaua", ""), "") or ""
-        batch.append({"postcode": pc, "district": pc.split(" ")[0], "lat": num(rec, "lat"), "lng": num(rec, "long"),
-                      "local_authority": names.get(code, code), "county": (rec.get(cols.get("cty", ""), "") or "").strip(), "ward": rec.get(cols.get("osward", ""), "") or "",
-                      "region": rec.get(cols.get("rgn", ""), "") or "", "country": rec.get(cols.get("ctry", ""), "") or "", "loaded_from": source})
-        if len(batch) >= 5000:
-            await flush()
-            loaded += len(batch)
-            batch = []
-            await patch_state("onspd", status="running", seen=loaded, kept=loaded)
-    handle.close()
+    for member in files:
+        handle = io.TextIOWrapper(zf.open(member), encoding="utf-8-sig", errors="replace") if zf else open(member, encoding="utf-8-sig", errors="replace")
+        try:
+            reader = csv.DictReader(handle)
+            cols = {c.lower(): c for c in (reader.fieldnames or [])}
+            pc_col = cols.get("pcds") or cols.get("pcd") or cols.get("pcd2")
+            if not pc_col:
+                if member == files[0] and len(files) == 1:
+                    await patch_state("onspd", status="error", error="This file has no postcode column (pcds).")
+                    return {"loaded": 0}
+                continue
+            for rec in reader:
+                pc = str(rec.get(pc_col) or "").upper().strip()
+                if not pc or not pc.startswith(prefix) or rec.get(cols.get("doterm", ""), "x") not in ("", "x", None):
+                    continue  # postcodes that have been terminated carry a termination date
+                code = rec.get(cols.get("oslaua", ""), "") or ""
+                batch.append({"postcode": pc, "district": pc.split(" ")[0], "lat": num(rec, cols, "lat"), "lng": num(rec, cols, "long"),
+                              "local_authority": names.get(code, code), "county": (rec.get(cols.get("cty", ""), "") or "").strip(), "ward": rec.get(cols.get("osward", ""), "") or "",
+                              "region": rec.get(cols.get("rgn", ""), "") or "", "country": rec.get(cols.get("ctry", ""), "") or "", "loaded_from": source})
+                if len(batch) >= 5000:
+                    await flush()
+                    loaded += len(batch)
+                    batch = []
+                    await patch_state("onspd", status="running", seen=loaded, kept=loaded)
+        finally:
+            handle.close()
+    if zf:
+        zf.close()
     if batch:
         await flush()
         loaded += len(batch)

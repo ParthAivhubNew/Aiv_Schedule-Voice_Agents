@@ -363,6 +363,7 @@ export default function LeadGenerationPlugin({
     ...(showDataAccess ? [{ id: "administration", label: "Administration", icon: Shield, group: "Settings", title: "Users, roles and what each person can see and do" }] : []),
     { id: "subscription", label: "Plan & credits", icon: CreditCard, group: "Settings", title: "Your Leads plan and credits" },
   ], embedViews);
+  const sidebarPages = new Set(allNavItems.flatMap((item) => [item.id, ...(item.embedIds || [])])); // a page opened from the menu has no Back
   const navItems = managerOnly ? allNavItems.filter((item) => item.id === "team") : allNavItems;
   const [leadsGroup, engageGroup, setupGroup] = [["Leads"], ["Engagement"], ["Settings"]].map(([label]) => ({
     label,
@@ -436,7 +437,7 @@ export default function LeadGenerationPlugin({
       {/* ----------------- RIGHT WORKSPACE AREA ----------------- */}
       <div className="app-main" style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, height: "100vh" }}>
         
-        <PluginHeader assistant={false} nav={nav} onBack={trailLen > 0 && view !== "company" && view !== "account" ? goPrev : null} slot={(view === "find_leads" || SAVED_VIEWS.includes(view) || view === "administration" || view === "team" || view === "territory") && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
+        <PluginHeader assistant={false} nav={nav} onBack={trailLen > 0 && !sidebarPages.has(view) && view !== "company" && view !== "account" ? goPrev : null} slot={(view === "find_leads" || SAVED_VIEWS.includes(view) || view === "administration" || view === "team" || view === "territory") && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
           accountBar={accountBar ? cloneElement(accountBar, { wallet: !isLocked || view === "subscription" ? "leadgen" : null, app: "Leads", onOpenPlan: () => setView("subscription") }) : null}>
           {!isLocked && !embedViews && !managerOnly && view !== "assistant" ? <AssistantButton open={assistantOpen} onClick={() => setAssistantOpen((v) => !v)} /> : null}
           {(view === "lists" || view === "saved_companies" || view === "saved_people") && (

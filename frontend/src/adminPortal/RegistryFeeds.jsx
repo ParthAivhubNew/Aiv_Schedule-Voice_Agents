@@ -75,6 +75,15 @@ export function RegistryFeeds({ canEdit }) {
         ))}
       </Table>
       <div style={{ fontSize: 12, color: C.slate, margin: "6px 0 0" }}>Postcodes loaded from the ONS directory: {fmt(data?.postcodes)}</div>
+      {(() => {
+        const acc = (data?.feeds || []).find((f) => f.id === "accounts") || {};
+        return (
+          <div style={{ fontSize: 12, color: C.slate, margin: "4px 0 0" }}>
+            {acc.coverage_active ? `Employee figure held for ${acc.coverage_pct}% of active companies (${fmt(acc.coverage_held)} of ${fmt(acc.coverage_active)}), worked out ${when(acc.coverage_at)}.` : "Employee figure coverage not worked out yet."}
+            {acc.note ? ` ${acc.note}.` : ""}
+          </div>
+        );
+      })()}
 
       {canEdit ? (
         <div style={{ display: "grid", gap: 10, marginTop: 14 }}>
@@ -96,6 +105,8 @@ export function RegistryFeeds({ canEdit }) {
             <button type="button" style={btn(false, !onspdUrl.trim())} disabled={!onspdUrl.trim()} onClick={() => start({ job: "onspd", url: onspdUrl.trim(), prefix: "ALL" }, "Postcode load started for every UK postcode.")}>Load all UK postcodes from the link</button>
             <input style={{ ...input, flex: "1 1 260px" }} aria-label="Companies House accounts download link" placeholder="Link to a Companies House accounts zip (employee numbers)" value={accountsUrl} onChange={(e) => setAccountsUrl(e.target.value)} />
             <button type="button" style={btn(false, !accountsUrl.trim())} disabled={!accountsUrl.trim()} onClick={() => start({ job: "accounts", url: accountsUrl.trim() }, "Accounts load started: employee numbers from filed accounts.")}>Load employee numbers from the link</button>
+            <button type="button" style={btn(false)} onClick={() => start({ job: "accounts_all" }, "Reading every new Companies House accounts file (daily and monthly).")}>Load all new accounts files</button>
+            <button type="button" style={btn(false)} onClick={() => start({ job: "accounts_coverage" }, "Working out employee figure coverage.")}>Work out coverage</button>
             <label style={{ ...btn(false, pcProgress !== null), display: "inline-block", cursor: pcProgress !== null ? "default" : "pointer" }}>
               {pcProgress !== null ? `Uploading ${Math.round(pcProgress * 100)}%` : "Upload the postcode zip"}
               <input type="file" accept=".zip,.csv" aria-label="Upload the ONS Postcode Directory file" disabled={pcProgress !== null} style={{ display: "none" }}

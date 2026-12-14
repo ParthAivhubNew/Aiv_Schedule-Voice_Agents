@@ -133,7 +133,7 @@ def test_the_badges():
             {"name": "E", "contacted": 1, "email_permissions": 0, "follow_ups_overdue": 5, "last_activity": now - timedelta(days=6)},
             {"name": "F", "contacted": 0, "email_permissions": 0, "follow_ups_overdue": 0, "last_activity": None}]
     TA.badges(rows, now)
-    assert [r["badges"] for r in rows] == [["champion"], ["champion", "support"], ["champion"], ["support"], ["on_track"], ["support"]]
+    assert [r["badges"] for r in rows] == [["champion"], ["champion", "support"], ["champion"], ["support"], ["on_track"], ["new"]]
     nobody = [{"name": "Z", "contacted": 0, "email_permissions": 0, "follow_ups_overdue": 0, "last_activity": now}]
     TA.badges(nobody, now)
     assert nobody[0]["badges"] == ["on_track"]  # nobody is champion of nothing

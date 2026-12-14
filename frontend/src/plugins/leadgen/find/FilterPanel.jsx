@@ -67,8 +67,8 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
         <FilterGroup title="Industry & keywords" active={activeIn("industry")} open={groups.industry} onToggle={() => setGroup("industry")} onClear={() => clearGroup("industry")} chips={chipsFor("industry")}>
           <label style={field}><LabelTip style={label} tip="Words are matched against what each company does and its name. Related words are included, like dental for dentist. A common word on its own can be slow across the whole register: add a town to speed it up.">Include</LabelTip>
             <input className="ui-input" value={form.sector} onChange={(e) => setField("sector", e.target.value)} placeholder="accountancy, software, a company name, or a company number" /></label>
-          <div style={field}><LabelTip style={label} tip="Leave out companies whose name or sector has any of these words, or that are in one of these categories">Leave out</LabelTip>
-            <ExclusionBox label="Leave out" value={form.notSector} onChange={(v) => setField("notSector", v)} placeholder="franchise, holdings, Hospitals" /></div>
+          <div style={field}><LabelTip style={label} tip="Leave out companies whose name or sector has any of these words, or that are in one of these categories. Empty by default — nothing is excluded here unless you add words (org-wide rules live in Administration → Exclusions).">Leave out</LabelTip>
+            <ExclusionBox label="Leave out" value={form.notSector} onChange={(v) => setField("notSector", v)} placeholder="e.g. franchise, holdings, Hospitals" /></div>
           <div style={field}><LabelTip style={label} tip="Pick from the industries on the register, with how many companies each has. A short SIC code takes every code that starts with it">Industry</LabelTip>
             <IndustryPicker codes={splitList(form.sic)} labels={sicLabels} types={form.industryTypes || []}
               onChange={({ codes, labels, types }) => { setForm((f) => ({ ...f, sic: codes.join(", "), industryTypes: types })); setSicLabels(labels); }} /></div>
@@ -163,7 +163,7 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
           <label style={field} title="Leave out these legal forms, for example Registered Society or Royal Charter Company"><span style={label}>Leave out types</span>
             <input className="ui-input" value={form.notCategory} onChange={(e) => setField("notCategory", e.target.value)} placeholder="LLP, Registered Society" /></label>
           <div style={field}><LabelTip style={label} tip={CHECK_TIPS.excludeItems}>Exclusion list</LabelTip>
-            <ExclusionBox label="Exclusion list" value={form.excludeItems} onChange={(v) => setField("excludeItems", v)} placeholder="56101, BN9, 01234567, church, Places of Worship" /></div>
+            <ExclusionBox label="Exclusion list" value={form.excludeItems} onChange={(v) => setField("excludeItems", v)} placeholder="e.g. 56101, BN9, 01234567, church, Places of Worship" /></div>
         </FilterGroup>
         <FilterGroup title="Sources" active={activeIn("sources")} open={groups.sources} onToggle={() => setGroup("sources")} onClear={() => clearGroup("sources")} chips={chipsFor("sources")}>
           <span style={label} id="found-on">Registers and records</span>

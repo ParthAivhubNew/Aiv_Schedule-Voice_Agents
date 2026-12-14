@@ -109,3 +109,12 @@ def sic_label(codes: List[str]) -> str:
     if named and not rest:
         return " · ".join(named)
     return "SIC: " + ", ".join(have)
+
+
+def trade_short_name(codes: List[str]) -> str:
+    """Short lowercase label for a set of SIC codes (e.g. 'restaurants' for ['56101'])."""
+    have = set(str(c) for c in codes or [])
+    for group, (_words, sics) in GROUPS.items():
+        if sics and set(sics) == have:
+            return LABELS.get(group, group).lower()
+    return "SIC " + ", ".join(str(c) for c in codes or [])

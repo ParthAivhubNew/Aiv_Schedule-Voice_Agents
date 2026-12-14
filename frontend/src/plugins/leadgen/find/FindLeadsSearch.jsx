@@ -165,6 +165,35 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const [error, setError] = useState("");
   const [contactGap, setContactGap] = useState(null); // an empty result for a phone/email search: what is held, what could be looked up
   const [noFigure, setNoFigure] = useState(0); // companies a staff-number search left out for having no employee figure
+  const [noFigureInfo, setNoFigureInfo] = useState({ more: false, known: true, coverage: "", counting: false });
+  const noFigureRun = useRef(0);
+  // D-2: past 10,000 the no-figure count goes on slice by slice, like the total, so the note ends on the real number.
+  const countNoFigure = async (filtersObj) => {
+    const mine = ++noFigureRun.current;
+    const SPLIT = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+    const queue = Array.from({ length: 27 }, (_, part) => ({ part, prefix: "" }));
+    let sum = 0;
+    let partial = false;
+    setNoFigureInfo((i) => ({ ...i, counting: true }));
+    try {
+      while (queue.length) {
+        const { part, prefix } = queue.shift();
+        const r = await api.searchCountPart({ filters: filtersObj, part, prefix, no_employee_figure: true });
+        if (mine !== noFigureRun.current) return;
+        if (r.count == null) {
+          if (part < 26 && prefix.length < 2) queue.unshift(...SPLIT.map((c) => ({ part, prefix: (prefix || String.fromCharCode(65 + part)) + c })));
+          else partial = true;
+          continue;
+        }
+        sum += r.count;
+        if (sum > 0) setNoFigure((n) => Math.max(n, sum));
+      }
+      setNoFigure(partial ? (n) => Math.max(n, sum) : sum);
+      setNoFigureInfo((i) => ({ ...i, more: partial, known: true, counting: false }));
+    } catch {
+      if (mine === noFigureRun.current) setNoFigureInfo((i) => ({ ...i, counting: false }));
+    }
+  };
   const [accessNotice, setAccessNotice] = useState(""); // set by the server when this account's areas narrowed or refused the search
   // Phones: which pane shows. Search holds the Filters drop-down; Results holds the companies.
   const [pane, setPane] = useState("chat");
@@ -385,6 +414,8 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     if (!incoming || incoming.id === seenIncoming.current) return;
     seenIncoming.current = incoming.id;
     if (incoming.meta?.reset) { resetSearch(); return; } // a new assistant chat starts the Find Leads page clean too
+    if (incoming.meta?.thinking) { openingActive.current = false; lastSummary.current = ""; runId.current += 1; setDraft(null); setCompanies([]); setTotal(0); setCapped(false); sumRun.current += 1; setCounting(false); setBusy(true); return; } // D-8
+    if (incoming.meta?.thinking === false) { setBusy(false); search(null, form, 0, null, undefined, undefined, true); return; }
     const f = filtersToForm(incoming.filters || {});
     // "Give me 20": the table shows exactly those 20, best first, instead of a page of 25.
     const asked = Number(incoming.meta?.asked) || 0;
@@ -425,12 +456,13 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     let r;
     const query = { filters: formToFilters(f), exclude_ids: fresh ? [] : excluded, drop_terms: drop, sort: sortOverride || sort };
     // A search for something different empties the old list at once (the loading rows show), so results of the last search never sit under the new one.
-    if (!offset && JSON.stringify(lastQuery.current?.filters || {}) !== JSON.stringify(query.filters)) { setCompanies([]); setTotal(0); }
+    // ...and the last search's count, still adding up its slices, must stop too, or it writes its number beside the new search (D-1).
+    if (!offset && JSON.stringify(lastQuery.current?.filters || {}) !== JSON.stringify(query.filters)) { sumRun.current += 1; setCounting(false); setCompanies([]); setTotal(0); setCapped(false); }
     try {
       r = await api.searchCompanies({ ...query, limit: pageRef.current, offset });
     } catch (err) {
       // A later page that couldn't be read keeps the page already on screen; a first page that failed leaves nothing that belongs to it.
-      if (myRun === runId.current) searchHold.settle(() => { if (myRun !== runId.current) return; if (!offset) { lastSummary.current = ""; setCompanies([]); setTotal(0); setTiers(null); setSlowNote(""); } if (isOutsideAccess(err)) { setAccessNotice(err.message); } else { setError(err.message || "The search didn't finish. Try again."); } setBusy(false); });
+      if (myRun === runId.current) searchHold.settle(() => { if (myRun !== runId.current) return; if (!offset) { lastSummary.current = ""; sumRun.current += 1; setCounting(false); setCompanies([]); setTotal(0); setCapped(false); setTiers(null); setSlowNote(""); } if (isOutsideAccess(err)) { setAccessNotice(err.message); } else { setError(err.message || "The search didn't finish. Try again."); } setBusy(false); });
       return;
     }
     if (myRun !== runId.current) return; // cancelled while it was running
@@ -444,7 +476,10 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       lastQuery.current = query;
       setSelKey(JSON.stringify([query.filters, query.sort, query.drop_terms]));
       setAccessNotice(r.access_notice || "");
-      setNoFigure(Number(r.no_employee_figure) || 0);
+      setNoFigure(r.no_employee_figure_known === false ? 1 : Number(r.no_employee_figure) || 0);
+      setNoFigureInfo({ more: Boolean(r.no_employee_figure_more), known: r.no_employee_figure_known !== false, coverage: r.employee_coverage || "", counting: false });
+      noFigureRun.current += 1;
+      if (!offset && (r.no_employee_figure_more || r.no_employee_figure_known === false)) countNoFigure(query.filters);
       setContactGap(r.contact_gap || null);
       setRanked(r.ranked !== false);
       // The slower figures (real total, group counts, saved) arrive a moment after the page is already on screen. They belong to the
@@ -549,6 +584,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   // Back to a clean start: empty filters, no area, no results, nothing running.
   const resetSearch = () => {
     runId.current += 1;
+    setDraft(null); // D-8: the opening list is not the AI's draft
     searchHold.clear();
     supersedeArea();
     pausedRef.current = false;
@@ -651,7 +687,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     }
     if (myRun !== runId.current) return;
     setAccessNotice(r.access_notice || "");
-    setNoFigure(0);
+    setNoFigure(0); noFigureRun.current += 1;
     setContactGap(null);
     setSlowNote(r.slow_note || "");
     setPeople(r.people);
@@ -955,11 +991,14 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       ) : null}
       {!busy && noFigure > 0 && !form.includeNoEmployees ? (
         <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          {noFigure.toLocaleString()} {noFigure === 1 ? "company has" : "companies have"} no employee figure, so {noFigure === 1 ? "it is" : "they are"} left out. Include them?
+          {!noFigureInfo.known ? "Some companies have no employee figure, so they are left out."
+            : `${noFigure.toLocaleString()}${noFigureInfo.more || noFigureInfo.counting ? "+" : ""} ${noFigure === 1 && !noFigureInfo.more ? "company has" : "companies have"} no employee figure, so ${noFigure === 1 && !noFigureInfo.more ? "it is" : "they are"} left out.`} Include them?
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => {
             const next = { ...form, includeNoEmployees: true };
-            setForm(next); setNoFigure(0); search(null, next, 0, null, undefined, undefined, true);
+            noFigureRun.current += 1; setForm(next); setNoFigure(0); search(null, next, 0, null, undefined, undefined, true);
           }}>Include them</button>
+          {noFigureInfo.counting ? <span style={{ fontSize: 12 }}>Counting the rest…</span> : null}
+          {noFigureInfo.coverage ? <span style={{ flexBasis: "100%", fontSize: 12 }}>{noFigureInfo.coverage}</span> : null}
         </div>
       ) : null}
       {!busy && Object.keys(didYouMean).length ? (
@@ -992,7 +1031,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, failed: Boolean(error), tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
       </div>
       </div>

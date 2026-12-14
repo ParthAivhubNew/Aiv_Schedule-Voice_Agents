@@ -150,5 +150,19 @@ export function nameAsKeywordTown(name) {
   const town = at > 0 ? words.slice(at + 1) : words.slice(-1);
   if (!keyword.length || !town.length) return null;
   const cap = (t) => t.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ");
-  return { keyword: keyword.join(" ").toLowerCase(), town: cap(town) };
+  const kw = keyword.join(" ").toLowerCase();
+  // D-1: "sole traders" is a kind of business, not a trade word; "BN1, BN2 and BN3" are postcode districts, not a town.
+  const sole = /^sole[\s-]?traders?$/.test(kw);
+  const codes = town.join(" ").toUpperCase().replace(/^POSTCODES?\s+/, "").split(/\s*(?:,|\bAND\b|\s)\s*/).filter(Boolean);
+  const postcode = codes.length && codes.every((c) => /^[A-Z]{1,2}\d[A-Z\d]?$/.test(c)) ? codes.join(", ") : "";
+  return { keyword: sole ? "" : kw, sole, town: postcode ? "" : cap(town), postcode };
+}
+
+// What the "Search ... instead" button says and the form it searches with.
+export function keywordTownLabel(g) {
+  return `${g.sole ? "sole traders" : g.keyword} in ${g.postcode || g.town}`;
+}
+
+export function keywordTownForm(form, g) {
+  return { ...form, name: "", sector: g.keyword, town: g.town, postcode: g.postcode || form.postcode || "", ...(g.sole ? { legalForm: "sole" } : {}) };
 }

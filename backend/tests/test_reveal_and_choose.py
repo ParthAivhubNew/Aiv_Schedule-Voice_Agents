@@ -34,22 +34,18 @@ async def _search(c):
 
 
 @pytest.mark.db
-async def test_registry_contacts_stay_hidden_until_this_organisation_opens_them(db):
+async def test_registry_contacts_show_in_the_row_for_every_organisation(db):
     biz = await _seed(db)
     _, mine = await make_user(db, "rv1", "Admin", org_id="org_acme")
     _, theirs = await make_user(db, "rv2", "Admin", org_id="org_other")
     async with _client(mine) as c, _client(theirs) as o:
         first = await _search(c)
-        assert first["website"] == "" and first["phone"] and first["email"]  # a held phone and email show in the row (L-1); the website still opens with a click
-        assert first["held"] == {"website": True, "phone": True, "email": True} and first["closed"] == {"website": True}
-        r = await c.post(f"/api/leads/companies/{biz.id}/reveal", json={"kind": "website"})
-        assert r.status_code == 200 and r.json()["company"]["website"]
-        again = await c.post(f"/api/leads/companies/{biz.id}/reveal", json={"kind": "website"})
-        assert again.status_code == 200  # opening twice is the same as once
-        seen = await _search(c)
-        assert seen["website"] and seen["phone"]
+        assert first["website"] and first["phone"] and first["email"]  # D-14: the website shows as a link, like the phone and email
+        assert first["held"] == {"website": True, "phone": True, "email": True} and first["closed"] == {}
         other = await _search(o)
-        assert other["website"] == ""  # another organisation has not opened it
+        assert other["website"] == first["website"]
+        r = await c.post(f"/api/leads/companies/{biz.id}/reveal", json={"kind": "website"})
+        assert r.status_code == 200 and r.json()["company"]["website"]  # an old screen's Reveal still answers
         bad = await c.post(f"/api/leads/companies/{biz.id}/reveal", json={"kind": "linkedin"})
         assert bad.status_code == 404
 

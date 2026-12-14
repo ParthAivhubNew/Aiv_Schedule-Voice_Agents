@@ -635,7 +635,7 @@ export const api = {
   cancelCompanyCheck:(id) => apiRequest(`/leads/checks/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   deepSearchLeadAccount: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}/deep-search`, { method: 'POST', timeoutMs: 30000 }),
   fillContactGaps: (payload, extra = {}) => apiRequest('/enrichment/fill-gaps', { method: 'POST', body: payload, signal: extra.signal }),
-  assistantAsk: (body) => apiRequest('/leads/assistant/ask', { method: 'POST', body, timeoutMs: 90000 }),
+  assistantAsk: (body) => apiRequest('/leads/assistant/ask', { method: 'POST', body, timeoutMs: 15000 }),
   assistantStream: (body, onEvent, signal) => postEventStream('/leads/assistant/ask/stream', body, onEvent, { signal }),
   agentRuns: () => apiRequest('/agent/runs'),
   agentStart: (id) => apiRequest(`/agent/runs/${encodeURIComponent(id)}/start`, { method: 'POST' }),

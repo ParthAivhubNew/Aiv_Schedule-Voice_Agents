@@ -77,8 +77,7 @@ export function Clients({ canEdit, openId, open }) {
         {shown.map((o) => {
           const hasCredit = WALLETS.some((w) => (o.wallets?.[w] || 0) > 0);
           const allEmpty = !hasCredit;
-          const warn = o.emptyWallets?.length || o.lowWallets?.length;
-          const tone = allEmpty ? C.red : warn ? C.amber : undefined;
+          const tone = hasCredit ? C.green : C.red;
           return (
           <tr key={o.id} onClick={() => open(o.id)} style={{ cursor: "pointer" }}>
             <td style={{ ...cell, ...(tone ? { borderLeft: `4px solid ${tone}` } : {}) }}>
@@ -91,7 +90,7 @@ export function Clients({ canEdit, openId, open }) {
             <td style={cell}><Pill tone={statusTone(o.status)}>{o.status}</Pill></td>
             <td style={cell}>{o.users}</td>
             <td style={cell}>{o.numbers}</td>
-            {WALLETS.map((w) => <td key={w} style={{ ...cell, ...mono, color: (o.wallets?.[w] || 0) > 0 ? C.textInk : allEmpty ? C.red : C.slate }}>{fmt(o.wallets?.[w])}</td>)}
+            {WALLETS.map((w) => <td key={w} style={{ ...cell, ...mono, color: (o.wallets?.[w] || 0) > 0 ? C.green : allEmpty ? C.red : C.slate, fontWeight: (o.wallets?.[w] || 0) > 0 ? 600 : undefined }}>{fmt(o.wallets?.[w])}</td>)}
             <td style={cell}>{o.enforce ? "Yes" : "No"}</td>
             <td style={cell}>{o.verification || "—"}</td>
             <td style={cell}>{o.subscription}</td>

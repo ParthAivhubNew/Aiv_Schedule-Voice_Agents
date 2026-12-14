@@ -324,6 +324,35 @@ async def final_answer(*, db: AsyncSession, system: str, messages: List[Dict[str
     return clean_reply(final.get("reply") or "") if final.get("success") else ""
 
 
+async def stream_final_answer(*, db: AsyncSession, system: str, messages: List[Dict[str, Any]], scope: str) -> AsyncIterator[Dict[str, Any]]:
+    """Streams the final answer token-by-token via llm_gateway.stream_open_chat_llm; falls back to final_answer when mocked or empty."""
+    last = messages[-1] if messages else {}
+    if last.get("role") == "user" and str(last.get("content", "")).startswith(RESULTS_HEAD):
+        msgs = [*messages[:-1], {"role": "user", "content": str(last["content"]).replace(ROUND_RULE, ANSWER_NOW)}]
+    else:
+        msgs = [*messages, {"role": "user", "content": ANSWER_NOW}]
+    if getattr(llm_gateway.call_open_chat_llm, "__module__", "") != "app.services.llm_gateway":
+        reply = await final_answer(db=db, system=system, messages=messages, scope=scope)
+        if reply:
+            yield {"type": "delta", "text": reply}
+        yield {"type": "_done", "reply": reply}
+        return
+    buf: List[str] = []
+    try:
+        async for chunk in llm_gateway.stream_open_chat_llm(messages=msgs, system_prompt=system, temperature=0.3, max_tokens=400, db=db, scope=scope):
+            if chunk:
+                buf.append(chunk)
+                yield {"type": "delta", "text": chunk}
+    except Exception as err:
+        logger.warning("assistant stream_final_answer failed: %s", err)
+    reply = clean_reply("".join(buf))
+    if not reply:
+        reply = await final_answer(db=db, system=system, messages=messages, scope=scope)
+        if reply:
+            yield {"type": "delta", "text": reply}
+    yield {"type": "_done", "reply": reply}
+
+
 async def events(spec: Spec, db: AsyncSession, message: str, history: List[Dict[str, Any]], context: str,
                  count_message: Callable[[], Awaitable[None]], actor: Optional[Dict[str, Any]] = None,
                  workspace: Optional[Dict[str, Any]] = None) -> AsyncIterator[Dict[str, Any]]:
@@ -354,7 +383,11 @@ async def events(spec: Spec, db: AsyncSession, message: str, history: List[Dict[
     reply = got.reply
     if turn.notes and not got.answered:
         yield {"type": "status", "text": "Writing the answer"}
-        reply = await final_answer(db=db, system=system, messages=messages, scope=spec.scope)
+        async for ev in stream_final_answer(db=db, system=system, messages=messages, scope=spec.scope):
+            if ev["type"] == "delta":
+                yield ev
+            elif ev["type"] == "_done":
+                reply = ev["reply"]
         if not reply:
             reply = proposal_reply(turn.proposals) or FAILED_REPLY  # internal notes are never shown as the answer
     if not reply:

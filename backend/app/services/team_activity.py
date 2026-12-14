@@ -54,8 +54,8 @@ BANNER = ("View only. You can see each advisor's activity and list, but can't lo
           "Every view is recorded.")
 BADGES = {
     "champion": {"label": "★ Champion {period}", "help": "Top of the team for businesses contacted, or for email permissions captured."},
-    "support": {"label": "May need support", "help": f"No activity for {QUIET_DAYS} days, or more than {MANY_OVERDUE} follow-ups overdue."},
-    "new": {"label": "Just set up", "help": f"Set up in the last {QUIET_DAYS} days, so no activity is expected yet."},
+    "support": {"label": "May need support", "help": f"Low activity for {QUIET_DAYS} days after starting, or more than {MANY_OVERDUE} follow-ups overdue."},
+    "new": {"label": "No activity yet", "help": "Nothing logged in this period yet."},
     "on_track": {"label": "On track", "help": "Logging activity, with follow-ups under control."},
 }
 NOT_ALLOWED = "Team activity is for administrators and regional managers."
@@ -224,9 +224,9 @@ async def counts(db, org: str, ids: List[str], start: datetime, end: datetime, n
 
 
 def badges(rows: List[Dict[str, Any]], now: Optional[datetime] = None) -> None:
-    """Sets each row's badges, from activity they logged only: champion (top for businesses contacted, or for email permissions; ties share it)
-    and/or support (nothing logged for QUIET_DAYS, or more than MANY_OVERDUE follow-ups overdue); on_track otherwise. Someone set up in the last
-    QUIET_DAYS days is "new", not "support", for having logged nothing yet."""
+    """Sets each row's badges, from activity they logged only: champion (top for businesses contacted, or for email permissions; ties share it),
+    support (more than MANY_OVERDUE follow-ups overdue, or stale for QUIET_DAYS after having started), new ("No activity yet" when nothing
+    has been logged yet / quiet in the period), or on_track otherwise."""
     now = now or datetime.utcnow()
     top_contacted = max((r["contacted"] for r in rows), default=0)
     top_permissions = max((r["email_permissions"] for r in rows), default=0)
@@ -234,12 +234,12 @@ def badges(rows: List[Dict[str, Any]], now: Optional[datetime] = None) -> None:
         b = []
         if (top_contacted and r["contacted"] == top_contacted) or (top_permissions and r["email_permissions"] == top_permissions):
             b.append("champion")
-        made = r.get("created_at")
-        new = bool(made and made > now - timedelta(days=QUIET_DAYS))
-        quiet = r["last_activity"] is None or r["last_activity"] < now - timedelta(days=QUIET_DAYS)
-        if r["follow_ups_overdue"] > MANY_OVERDUE or (quiet and not new):
+        started = r["last_activity"] is not None
+        logged_in_period = any(r.get(k, 0) > 0 for k in ("contacted", "visits", "calls", "letters", "email_permissions", "interested", "joined"))
+        stale = started and r["last_activity"] < now - timedelta(days=QUIET_DAYS)
+        if r["follow_ups_overdue"] > MANY_OVERDUE or (stale and logged_in_period):
             b.append("support")
-        elif new and not b:
+        elif (not started or (stale and not logged_in_period)) and not b:
             b.append("new")
         r["badges"] = b or ["on_track"]
 

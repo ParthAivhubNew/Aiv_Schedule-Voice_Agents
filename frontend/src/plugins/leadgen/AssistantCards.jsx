@@ -57,7 +57,7 @@ export const cardsCss = `
 `;
 
 // The draft card: what the answer found, in a line, and a click that opens the full list on the left.
-export function ViewCard({ view, onOpen }) {
+export function ViewCard({ view, onOpen, hideSummary = false }) {
   const Icon = view.kind === "calls" ? PhoneCall : view.kind === "posts" ? CalendarDays : Building2;
   const count = viewCountText(view);
   const filters = filtersText(view.filter_count);
@@ -73,7 +73,7 @@ export function ViewCard({ view, onOpen }) {
       <span className="as-view-ic" aria-hidden="true"><Icon size={16} /></span>
       <span className="as-view-body">
         <span className="as-view-title">{view.title} <span className="as-tag as-tag--draft">Draft</span></span>
-        {view.summary ? <span className="as-view-sum">{view.summary}</span> : null}
+        {view.summary && !hideSummary ? <span className="as-view-sum">{view.summary}</span> : null}
         <span className="as-view-meta">
           {filters ? <span className="as-view-chip" data-tip={filterTip || undefined}><SlidersHorizontal size={12} aria-hidden="true" /> {filters}</span> : null}
           <span className="as-view-chip" data-tip={countTip}>{count}</span>

@@ -27,7 +27,8 @@ _SCHEMA = {
         "sector": {"type": "array", "items": {"type": "string"},
                    "description": "The trade the person asked for, ALWAYS set when they named one: the trade word AND its "
                                   "close synonyms as they appear in an official industry (SIC) description, e.g. accountants -> "
-                                  "['accountants', 'accounting', 'bookkeeping']; restaurants -> ['restaurant', 'cafe']. Lower-case. "
+                                  "['accountants', 'accounting', 'bookkeeping']; cafes -> ['cafe', 'coffee shop']. Lower-case. "
+                                  "Do not add a different trade unless asked (for example, do not add 'restaurant' when asked for 'cafes'). "
                                   "It matches companies whose MAIN activity (or name) is the trade."},
         "include_secondary_activity": {"type": "boolean",
                                        "description": "Only if the person asks to include companies that do the trade as a side "
@@ -196,6 +197,17 @@ def _more_contacts(biz, kind: str, shown: str) -> List[str]:
     return out[:10]
 
 
+REGISTER_NAMES = (("ds_ico", "ICO register"), ("ds_food_hygiene", "Food hygiene register"), ("ds_cqc", "CQC register"), ("ds_nhs_ods", "NHS register"))
+
+
+def register_of(biz) -> str:
+    """The official register that lists a business with no Companies House number (D-1), "" for a company or a business no register lists."""
+    if re.fullmatch(r"[A-Z0-9]{8}", (biz.registration_number or "").strip()):
+        return ""
+    ids = {s.get("source_id") for s in (biz.sources or []) if isinstance(s, dict)}
+    return next((name for sid, name in REGISTER_NAMES if sid in ids), "")
+
+
 def card(biz) -> Dict[str, Any]:
     """One company as the Find Leads table shows it. Every field is copied from the stored record
     (nothing computed by a model), and `tier` says how far to trust it."""
@@ -211,7 +223,7 @@ def card(biz) -> Dict[str, Any]:
     trading = (biz.raw_data or {}).get("trading_address")
     trading = trading if isinstance(trading, dict) and (trading.get("postcode") or trading.get("address")) else {}  # a trading address we hold (licensed data), used in place of the registered office
     return {
-        "id": biz.id, "name": biz.name, "registration_number": biz.registration_number or "",
+        "id": biz.id, "name": biz.name, "registration_number": biz.registration_number or "", "register": register_of(biz),
         "status": biz.status or "", "industry": sic_first, "sic_text": biz.sic_text or "",
         "region": region, "postcode": trading.get("postcode") or biz.trading_postcode or biz.postcode or "", "address": trading.get("address") or biz.address or "",
         "address_kind": "Trading address" if (trading or biz.trading_postcode) else ("Registered office" if (biz.registration_number or "").strip() else ""),

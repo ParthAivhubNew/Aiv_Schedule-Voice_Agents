@@ -28,9 +28,20 @@ describe("a contact our registry holds but this organisation has not opened", ()
 describe("nameAsKeywordTown", () => {
   it("reads a trade and a town typed as a company name", async () => {
     const { nameAsKeywordTown } = await import("./companyLogic");
-    expect(nameAsKeywordTown("accountants reading")).toEqual({ keyword: "accountants", town: "Reading" });
-    expect(nameAsKeywordTown("Plumbers in high wycombe")).toEqual({ keyword: "plumbers", town: "High Wycombe" });
+    expect(nameAsKeywordTown("accountants reading")).toEqual({ keyword: "accountants", sole: false, town: "Reading", postcode: "" });
+    expect(nameAsKeywordTown("Plumbers in high wycombe")).toEqual({ keyword: "plumbers", sole: false, town: "High Wycombe", postcode: "" });
     expect(nameAsKeywordTown("Tesco")).toBe(null);
+  });
+  it("reads sole traders as the kind of business and districts as postcodes (D-1)", async () => {
+    const { nameAsKeywordTown, keywordTownForm, keywordTownLabel } = await import("./companyLogic");
+    const town = nameAsKeywordTown("sole traders in Brighton");
+    expect(town).toEqual({ keyword: "", sole: true, town: "Brighton", postcode: "" });
+    expect(keywordTownLabel(town)).toBe("sole traders in Brighton");
+    expect(keywordTownForm({ name: "sole traders in Brighton" }, town)).toMatchObject({ name: "", sector: "", town: "Brighton", legalForm: "sole" });
+    const codes = nameAsKeywordTown("sole traders in BN1, BN2 and BN3");
+    expect(codes).toMatchObject({ sole: true, town: "", postcode: "BN1, BN2, BN3" });
+    expect(keywordTownLabel(codes)).toBe("sole traders in BN1, BN2, BN3");
+    expect(nameAsKeywordTown("sole traders in postcode BN1")).toMatchObject({ sole: true, postcode: "BN1" });
   });
 });
 

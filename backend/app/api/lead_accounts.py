@@ -744,6 +744,8 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     if not body.area and not body.exclude_ids:
         body.filters, default_on = business_records.with_default_browse(body.filters)  # nothing asked for: open on software companies
     shown_filters = business_records.normalize_filters(body.filters)  # what the user typed: this is what comes back
+    if default_on and shown_filters.get("legal_form") == "sole" and not (await TP.effective(db)).user_districts:
+        raise HTTPException(status_code=422, detail=business_records.SOLE_NEEDS_PLACE)  # D-1: every UK register row has no index order to walk
     understood: List[Dict[str, Any]] = []
     try:
         if body.area:
@@ -847,7 +849,9 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
         from app.services import accounts_employees
 
-        answer["no_employee_figure"] = await accounts_employees.no_figure_count(db, shown_f)
+        nf = await accounts_employees.no_figure(db, shown_f)
+        answer.update(no_employee_figure=nf["count"], no_employee_figure_more=nf["more"], no_employee_figure_known=nf["known"],
+                      employee_coverage=await accounts_employees.coverage_line())
     from app.services import search_towns
 
     guess = search_towns.suggest((body.filters or {}).get("towns") or [])
@@ -865,6 +869,7 @@ class CountPartIn(BaseModel):
     part: int = 0
     broadened: bool = False
     prefix: str = ""  # a finer slice (two or three postcode characters) when a whole letter ran out of time
+    no_employee_figure: bool = False  # count the companies a staff-number search left out for having no employee figure
 
 
 @router.post("/search/count-part")
@@ -875,7 +880,8 @@ async def search_count_part(body: CountPartIn, db: AsyncSession = Depends(get_db
         raise HTTPException(status_code=422, detail="That slice does not exist.")
     try:
         filters = business_records.with_default_browse(body.filters)[0]
-        return {"part": body.part, "parts": parts, "count": await business_records.count_part(db, filters, body.part, body.broadened, body.prefix)}
+        return {"part": body.part, "parts": parts, "count": await business_records.count_part(db, filters, body.part, body.broadened, body.prefix,
+                                                                                                no_employee_figure=body.no_employee_figure)}
     except ValueError as err:
         raise HTTPException(status_code=422, detail=str(err))
     except Exception as err:

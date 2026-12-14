@@ -4,7 +4,7 @@ import { ArrowLeft, List, Map as MapIcon, Plus, ShieldCheck, Star, Users, X } fr
 import { C } from "../../../tokens";
 import { CheckDialog, CheckRun } from "../CheckCompanies";
 import { TpsCheckDialog } from "../TpsCheckDialog";
-import { nameAsKeywordTown } from "../companyLogic";
+import { keywordTownForm, keywordTownLabel, nameAsKeywordTown } from "../companyLogic";
 import { LeadsMap } from "../LeadsMap";
 import { PAGE_SIZES, amountChoices, typedAmount } from "../drawShape";
 import { SearchStatus } from "../SearchStatus";
@@ -23,7 +23,7 @@ import { muted, text } from "./findParts";
 // Find Leads' results card: the draft strip, the companies and people tables, the map and the pager. Moved out of FindLeadsSearch unchanged. What it uses comes in five groups (results, searching, mapArea, selection, contacts), unpacked
 // here under the same names, so the body reads as it did inside the screen.
 function ResultsCardBody({
-  results: { companies, rows, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
+  results: { companies, rows, total, capped, counting, searched, failed, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
@@ -55,7 +55,7 @@ function ResultsCardBody({
   return (
     <div className="ui-card fl-card" data-map={view === "map" ? "true" : undefined} style={{ overflow: "hidden", position: "relative" }}>
       <TopBar show={busy} />
-      {draft && !area && tab === "companies" && searched ? (
+      {draft && !area && tab === "companies" && searched && !busy ? (
         <div role="status" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "9px 14px", borderBottom: `1px solid ${C.border}`, background: C.cobaltSoft }}>
           <span style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink }}>{draftTitle(draft)}</span>
           <span style={{ ...muted, fontSize: 12.5 }}>
@@ -345,13 +345,13 @@ function ResultsCardBody({
               onOpen={(c) => { setOpenPerson(null); setOpenCo(c); }} isSaved={(c) => isSaved(c) || c.saved} onSave={saveOne} onFindSite={findSite} onReveal={reveal} onRevealRow={revealRow} lookups={lookups} />
           ) : mapNarrowed && companies.length ? (
             <div style={{ ...muted, padding: 16 }}>None of these companies matches the map's filter. Use "Show everything" to see them all.</div>
-          ) : searched && !inArea && !busy ? (
+          ) : searched && !inArea && !busy && !failed ? (
             <div style={{ ...muted, padding: 16, display: "grid", gap: 8, justifyItems: "start" }}>
               {nameAsKeywordTown(form.name) ? (
                 <>
                   <div>No company is named "{form.name.trim()}".</div>
-                  <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => { const g = nameAsKeywordTown(form.name); const next = { ...form, name: "", sector: g.keyword, town: g.town }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }}>
-                    Search {nameAsKeywordTown(form.name).keyword} in {nameAsKeywordTown(form.name).town} instead
+                  <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => { const next = keywordTownForm(form, nameAsKeywordTown(form.name)); setForm(next); search(null, next, 0, null, undefined, undefined, true); }}>
+                    Search {keywordTownLabel(nameAsKeywordTown(form.name))} instead
                   </button>
                 </>
               ) : <div>No companies match these filters. Try a wider town, a broader industry word, or tick "Include closed".</div>}

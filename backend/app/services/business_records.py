@@ -628,7 +628,7 @@ SEARCH_WORK_MEM = "64MB"
 
 # How long one search statement may run. 25s for anything a person types; the opening list (nothing asked for) is a fixed, known query
 # that is read once and kept (see lead_accounts.search_companies), so it may take longer the first time a person's areas are read from disk.
-SEARCH_TIMEOUTS = ("25s", "60s", "120s")
+SEARCH_TIMEOUTS = ("8s", "25s", "60s", "120s")
 SEARCH_TIMEOUT: "contextvars.ContextVar[str]" = contextvars.ContextVar("search_timeout", default="25s")
 
 
@@ -638,6 +638,32 @@ async def _search_limits(db: AsyncSession) -> None:
     await db.execute(text(f"SET LOCAL statement_timeout = '{limit if limit in SEARCH_TIMEOUTS else '25s'}'"))
     await db.execute(text(f"SET LOCAL work_mem = '{SEARCH_WORK_MEM}'"))
     await _custom_plans(db)
+    await _check_trading_index(db)
+
+
+# [when checked, whether a postcode search may also read trading_postcode]. None until checked (SQLite, tests): the column is read.
+_TRADING_IX: List[Any] = [0.0, None]
+
+
+async def _check_trading_index(db: AsyncSession) -> None:
+    """D-1: without ix_business_records_trading_postcode the trading_postcode arm of a postcode search makes Postgres read the whole
+    table (15 s on 0.8M rows, a time-out on live). Until that index is built on a big store, a postcode search reads the registered
+    postcode only, which its own index serves."""
+    import time
+
+    if time.monotonic() - _TRADING_IX[0] < 60:
+        return
+    try:
+        ok = (await db.execute(text(
+            "SELECT COALESCE((SELECT MAX(reltuples) FROM pg_class WHERE relname = 'business_records'), 0) < 200000 OR EXISTS ("
+            "SELECT 1 FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid "
+            "WHERE c.relname = 'ix_business_records_trading_postcode' AND i.indisvalid AND i.indisready)"))).scalar()
+    except Exception as err:
+        logger.warning(f"[business_records] trading postcode index check failed: {err}")
+        return
+    if not ok and _TRADING_IX[1] is not False:
+        logger.warning("[business_records] ix_business_records_trading_postcode is missing: postcode searches skip trading_postcode until it is built")
+    _TRADING_IX[0], _TRADING_IX[1] = time.monotonic(), bool(ok)
 
 
 async def _custom_plans(db: AsyncSession) -> None:
@@ -1203,7 +1229,11 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
         conds.append(func.lower(B.status) == f["status"].lower())
     conds += _trade_conditions(f, any_activity)
     if f.get("towns"):
-        conds.append(or_(*[B.region.ilike(_like(t, exact=True), escape="\\") for t in f["towns"]]))
+        by_town = or_(*[B.region.ilike(_like(t, exact=True), escape="\\") for t in f["towns"]])
+        if f.get("_town_districts"):  # register rows carry a council name or no town: matched by the town's postcode districts (D-1)
+            by_town = or_(by_town, and_(~func.coalesce(B.registration_number, "").op("~")(_CH_NUMBER),
+                                        or_(*[_postcode_match(d) for d in f["_town_districts"]])))
+        conds.append(by_town)
     if f.get("postcode_prefixes"):
         by_area = or_(*[_postcode_match(p) for p in f["postcode_prefixes"]])
         from app.services import search_guard as SG
@@ -1213,8 +1243,11 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
             from app.models.models import PostcodeLookup as PL
 
             by_area = or_(by_area, B.postcode.in_(select(PL.postcode).where(PL.county == county)))
-        trading = or_(*[BusinessRecord.trading_postcode.like(_like(p, prefix_only=True) if " " in p or not p[-1:].isdigit() else _like(p, exact=True) + " %", escape="\\") for p in (x.strip().upper() for x in f["postcode_prefixes"]) if p])
-        conds.append(or_(by_area, trading))
+        if _TRADING_IX[1] is False:
+            conds.append(by_area)
+        else:
+            trading = or_(*[BusinessRecord.trading_postcode.like(_like(p, prefix_only=True) if " " in p or not p[-1:].isdigit() else _like(p, exact=True) + " %", escape="\\") for p in (x.strip().upper() for x in f["postcode_prefixes"]) if p])
+            conds.append(or_(by_area, trading))
     if f.get("local_authorities"):
         from app.models.models import PostcodeLookup as PL
 
@@ -1370,6 +1403,9 @@ RECORD_SOURCES = {"ch": "ds_companies_house", "charity": "ds_charity_commission"
                   "nhs": "ds_nhs_ods", "gpg": "ds_gender_pay_gap", "bcorp": "ds_bcorp", "other": ""}
 _NAMED_SOURCES = tuple(k for k in RECORD_SOURCES if k != "other")
 _CH_NUMBER = "^[A-Z0-9]{8}$"
+
+
+SOLE_NEEDS_PLACE = ("Sole traders are listed by where they trade. Add a town or a postcode (for example Brighton, or BN1) and search again.")
 
 
 def _legal_form(form: str) -> Any:
@@ -1664,6 +1700,7 @@ async def matching(db: AsyncSession, f: Dict[str, Any], extra: Optional[list] = 
     if apply_policy:
         extra += (await TP.effective(db)).conditions()
         extra += await contacted_conditions(db, f)
+    f = await with_town_districts(db, f)
     strict = and_(*_filter_conditions(f), *extra)
     n = await count(db, strict)
     if not broaden or n >= BROADEN_BELOW or not can_broaden(f):
@@ -2105,7 +2142,8 @@ async def exact_total(db: AsyncSession, where, f: Dict[str, Any], exclude_ids: O
 COUNT_PARTS = [chr(c) for c in range(ord("A"), ord("Z") + 1)] + [""]  # postcodes by first letter, then companies with no usable postcode
 
 
-async def count_part(db: AsyncSession, filters: Dict[str, Any], part: int, broadened: bool = False, prefix: str = "") -> int:
+async def count_part(db: AsyncSession, filters: Dict[str, Any], part: int, broadened: bool = False, prefix: str = "",
+                     no_employee_figure: bool = False) -> int:
     """How many companies match in one slice of the register (postcodes starting with one letter), so a big count can be added up slice by slice
     and shown growing while it runs. Slices are disjoint and together cover every company; each has its own time limit."""
     check_filters(filters)
@@ -2116,7 +2154,12 @@ async def count_part(db: AsyncSession, filters: Dict[str, Any], part: int, broad
     if fine and not re.fullmatch(r"[A-Z][A-Z0-9]{0,2}", fine):
         raise ValueError("That slice does not exist.")
     chunk = B.postcode.like(f"{fine}%") if fine else B.postcode.like(f"{letter}%") if letter else or_(B.postcode.is_(None), ~B.postcode.op("~")("^[A-Za-z]"))
-    where = and_(*_filter_conditions(f, any_activity=broadened), *(await TP.effective(db)).conditions(), chunk)
+    extra = []
+    if no_employee_figure:  # D-2: the companies a staff-number search left out, counted in full the same way
+        f = {k: v for k, v in f.items() if k not in ("employees_min", "employees_max", "include_no_employees")}
+        extra = [B.employees.is_(None), *(await contacted_conditions(db, f))]
+    f = await with_town_districts(db, f)
+    where = and_(*_filter_conditions(f, any_activity=broadened), *(await TP.effective(db)).conditions(), chunk, *extra)
     async with db.begin_nested():
         if db.get_bind().dialect.name == "postgresql":
             await db.execute(text("SET LOCAL statement_timeout = '25s'"))
@@ -2344,6 +2387,65 @@ async def districts_for_town(db: AsyncSession, town: str, include_closed: bool =
         _DISTRICTS.clear()
     _DISTRICTS[key] = (time.monotonic(), out)
     return out
+
+
+_TOWN_DISTRICTS: Dict[str, Any] = {}  # town -> (when, districts whose main post town it is)
+_TOWN_MIN = 5  # a district where only a few companies give this town is a stray address, not part of the town
+
+
+async def town_districts(db: AsyncSession, town: str) -> List[str]:
+    """The postcode districts whose main post town is `town`, read from Companies House addresses: BRIGHTON -> BN1, BN2, BN41, BN42
+    (BN3 is Hove). Register rows (food hygiene, CQC, ICO) store a council name or no town at all, so a town search reaches them through
+    these districts. Remembered for a while per town; [] when it can't be read in time, and the town then matches by name only."""
+    import time
+
+    name = re.sub(r"\s+", " ", str(town or "")).strip().lower()[:60]
+    if len(name) < 2:
+        return []
+    hit = _TOWN_DISTRICTS.get(name)
+    if hit and time.monotonic() - hit[0] < _DISTRICTS_TTL:
+        return hit[1]
+    B = BusinessRecord
+    code = func.upper(func.substring(B.postcode, _OUTCODE)).label("d")
+    company = func.coalesce(B.registration_number, "").op("~")(_CH_NUMBER)
+
+    async def read() -> List[str]:
+        mine = (await db.execute(select(code, func.count()).where(B.region.ilike(_like(name, exact=True), escape="\\"), company)
+                                 .group_by(code))).all()
+        ours = {d: int(n) for d, n in mine if d and int(n) >= _TOWN_MIN}
+        if not ours:
+            return []
+        # Each district's most common town among its companies: the district belongs to this town only if it is that one.
+        rows = (await db.execute(select(code, func.upper(func.btrim(B.region)), func.count())
+                                 .where(or_(*[_postcode_match(d) for d in ours]), company, func.coalesce(B.region, "") != "")
+                                 .group_by(code, func.upper(func.btrim(B.region))))).all()
+        top: Dict[str, Tuple[str, int]] = {}
+        for d, region, n in rows:
+            if d in ours and int(n) > top.get(d, ("", 0))[1]:
+                top[d] = (region, int(n))
+        return sorted((d for d in ours if top.get(d, ("", 0))[0].lower() == name), key=_natural)
+
+    try:
+        out, done = await _within(db, 6, read) if db.get_bind().dialect.name == "postgresql" else (await read(), True)
+    except Exception as err:
+        logger.warning(f"[business_records] districts of {name} not read: {err}")
+        return []
+    if not done:
+        return []
+    if len(_TOWN_DISTRICTS) > 500:
+        _TOWN_DISTRICTS.clear()
+    _TOWN_DISTRICTS[name] = (time.monotonic(), out)
+    return out
+
+
+async def with_town_districts(db: AsyncSession, f: Dict[str, Any]) -> Dict[str, Any]:
+    """The filters with `_town_districts` added for a town search (see town_districts); unchanged otherwise."""
+    if not f.get("towns") or "_town_districts" in f:
+        return f
+    found: List[str] = []
+    for t in f["towns"]:
+        found += [d for d in await town_districts(db, t) if d not in found]
+    return {**f, "_town_districts": found}
 
 
 AREA_CHUNK = 1500  # companies read per step from the postcode districts an area touches, before the shape is applied

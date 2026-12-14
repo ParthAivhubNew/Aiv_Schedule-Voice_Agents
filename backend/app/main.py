@@ -311,11 +311,12 @@ async def _find_leads_warm_loop():
 
 
 async def _registry_feeds_start():
-    """The two Companies House live streams and the daily Gazette pull. Each one waits quietly when its key is not saved yet."""
+    """The two Companies House live streams, the daily Gazette pull and the accounts files (employee figures). Each one waits quietly when its key is not saved yet."""
+    from app.services import accounts_employees as AE
     from app.services import registry_feeds as RF
 
     await asyncio.sleep(30)
-    tasks = [asyncio.create_task(RF.stream_loop(feed)) for feed in RF.STREAMS] + [asyncio.create_task(RF.gazette_loop())]
+    tasks = [asyncio.create_task(RF.stream_loop(feed)) for feed in RF.STREAMS] + [asyncio.create_task(RF.gazette_loop()), asyncio.create_task(AE.accounts_loop())]
     try:
         await asyncio.gather(*tasks)
     except asyncio.CancelledError:

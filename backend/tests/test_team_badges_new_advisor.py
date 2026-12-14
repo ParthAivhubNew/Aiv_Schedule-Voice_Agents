@@ -17,8 +17,15 @@ def test_someone_set_up_this_week_is_just_set_up_not_flagged_for_support():
     assert rows[0]["badges"] == ["new"]
 
 
-def test_an_established_advisor_with_nothing_logged_is_still_flagged():
+def test_an_established_advisor_with_nothing_logged_shows_no_activity_yet():
     rows = [row()]
+    TA.badges(rows, NOW)
+    assert rows[0]["badges"] == ["new"]
+    assert TA.BADGES["new"]["label"] == "No activity yet"
+
+
+def test_an_advisor_with_low_stale_activity_still_needs_support():
+    rows = [row(contacted=1, last_activity=NOW - timedelta(days=8)), row(contacted=5, last_activity=NOW)]
     TA.badges(rows, NOW)
     assert rows[0]["badges"] == ["support"]
 

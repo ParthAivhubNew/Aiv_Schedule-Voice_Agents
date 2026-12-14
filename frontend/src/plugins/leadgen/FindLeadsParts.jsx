@@ -411,6 +411,7 @@ export function Reach({ value, kind, onFind, web, state, missed, closed, onOpen,
       </button>
     );
   }
+  if (value && kind === "website") return <span title={source ? `From ${source}` : undefined} style={{ whiteSpace: "nowrap" }}>{link(value)}</span>;
   if (value) return kind === "phone" ? <><a href={`tel:${value.replace(/\s+/g, "")}`} onClick={(e) => e.stopPropagation()} style={{ color: C.textInk, fontVariantNumeric: "tabular-nums" }}>{value}</a> <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Call this number from your browser" aria-label={`Call ${who || value} in the browser`} onClick={(e) => { e.stopPropagation(); openPhone({ number: value, name: who || "" }); }}><PhoneCall size={13} /></button></> : <a href={`mailto:${value}`} onClick={(e) => e.stopPropagation()} style={{ color: C.textInk }}>{value}</a>;
   const cost = price || "credits";
   // One quiet "Enrich contact" per row, in the first empty cell; the other empty cells stay plain. The most it can cost shows on hover.
@@ -648,7 +649,7 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
                         </div>
                         {/* The company number and where its details came from share one line, so a row is two lines, not three. */}
                         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, marginTop: 1 }}>
-                          {c.registration_number ? <span style={{ ...muted, fontSize: 11, lineHeight: 1.25, whiteSpace: "nowrap" }}>{regNumberLabel(c.registration_number)}</span> : null}
+                          {c.registration_number || c.register ? <span data-register title={c.register ? `Listed on the ${c.register}` : undefined} style={{ ...muted, fontSize: 11, lineHeight: 1.25, whiteSpace: "nowrap" }}>{c.registration_number ? regNumberLabel(c.registration_number) : c.register}</span> : null}
                           <span onClick={(e) => e.stopPropagation()} style={{ display: "inline-flex", minWidth: 0, gap: 8, alignItems: "center" }}><SourceBadge account={c} /><SearchedMark company={c} /></span>
                         </div>
                         {c.why ? <div title={c.why_sources || c.why} data-why-matched style={{ ...muted, fontSize: 11, lineHeight: 1.25, marginTop: 1, whiteSpace: "normal", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>Matched: {c.why}</div> : null}

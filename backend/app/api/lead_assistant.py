@@ -9,6 +9,7 @@ anything that spends credits or changes a list is returned as a proposal the per
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -41,6 +42,8 @@ logger = logging.getLogger("lead_assistant")
 router = APIRouter(prefix="/leads/assistant", tags=["Leads"])
 
 MAX_ROUNDS = 4  # planning rounds per message: each round sees what the tools returned in the one before
+TURN_TIMEOUT_S = 15.0  # D-6: every search/reply stops cleanly at 15s with a clear message
+TIMEOUT_MESSAGE = "That search took longer than 15 seconds and was stopped. Try narrowing it by town, postcode or trade."
 TOP = 8
 MAX_LISTED = 200  # the most companies one answer can list: the chat shows a card, the Find Leads table shows the rows
 NAMES_IN_PROMPT = 25  # of those, how many names the model is shown (the rest are on screen, not in its prompt)
@@ -195,6 +198,7 @@ async def _exact_total(db: AsyncSession, filters: Dict[str, Any], total: int, ca
 async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
     from app.services import reveals as RV
 
+    t_start = time.monotonic()
     try:
         asked = min(max(int(args.get("limit") or 0), 0), MAX_LISTED)
     except (TypeError, ValueError):
@@ -205,24 +209,30 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
     except ValueError as err:
         return {"needs": str(err), "filters": business_records.normalize_filters(args), "total": 0, "top": []}
     filters = business_records.normalize_filters(args)
+    tok = business_records.SEARCH_TIMEOUT.set("8s")
     try:
-        from app.services import search_resolve
-
-        found, _, relaxed = await search_resolve.resolve(
-            db, filters, None, lambda f: business_records.search_filtered(db, f, limit=shown, exclude_ids=[], stats=False))
-    except ValueError as err:
-        return {"needs": str(err), "filters": filters, "total": 0, "top": []}
-    found["total"], found["total_capped"], pending = await _exact_total(db, filters, found["total"], bool(found["total_capped"]), bool(found.get("total_pending")))
-    out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "pending": pending, "asked": asked,
-           "broadened": bool(found.get("broadened")), "top": await RV.mask(db, [lead_filters.card(r) for r in found["rows"]])}
-    for c in out["top"]:
-        c["why"] = search_guard.why_matched(c, out["filters"])
-    with_phone = None
-    if found["total"] and not out["filters"].get("has_phone"):
         try:
-            with_phone = (await business_records.search_filtered(db, {**out["filters"], "has_phone": True}, limit=1, exclude_ids=[], stats=False, broaden=False))["total"]
-        except Exception:
-            with_phone = None  # the count line is left out rather than shown wrong
+            from app.services import search_resolve
+
+            found, _, relaxed = await search_resolve.resolve(
+                db, filters, None, lambda f: business_records.search_filtered(db, f, limit=shown, exclude_ids=[], stats=False))
+        except ValueError as err:
+            return {"needs": str(err), "filters": filters, "total": 0, "top": []}
+        pending = bool(found.get("total_pending"))
+        if found["total_capped"] and time.monotonic() - t_start < 6.0:
+            found["total"], found["total_capped"], pending = await _exact_total(db, filters, found["total"], bool(found["total_capped"]), pending)
+        out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "pending": pending, "asked": asked,
+               "broadened": bool(found.get("broadened")), "top": await RV.mask(db, [lead_filters.card(r) for r in found["rows"]])}
+        for c in out["top"]:
+            c["why"] = search_guard.why_matched(c, out["filters"])
+        with_phone = None
+        if found["total"] and not out["filters"].get("has_phone") and time.monotonic() - t_start < 6.0:
+            try:
+                with_phone = (await business_records.search_filtered(db, {**out["filters"], "has_phone": True}, limit=1, exclude_ids=[], stats=False, broaden=False))["total"]
+            except Exception:
+                with_phone = None  # the count line is left out rather than shown wrong
+    finally:
+        business_records.SEARCH_TIMEOUT.reset(tok)
     out["with_phone"] = with_phone
     out["summary"] = search_guard.summary_line(out["filters"], found["total"], bool(found["total_capped"]), with_phone, pending=pending)
     if relaxed:  # the same closest companies the panel shows, with what was changed, so the assistant says "closest", not "none found"
@@ -270,17 +280,27 @@ async def _campaigns(db: AsyncSession) -> List[Dict[str, Any]]:
 
 
 async def _market(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
+    t_start = time.monotonic()
     filters = business_records.normalize_filters(args)
     out: Dict[str, Any] = {"filters": filters}
-    base = await business_records.search_filtered(db, filters, limit=1, exclude_ids=[], stats=True)
-    base["total"], base["total_capped"], pending = await _exact_total(db, filters, base["total"], bool(base["total_capped"]), bool(base.get("total_pending")))
-    out.update(total=base["total"], capped=base["total_capped"], pending=pending, tiers=base.get("tiers"), saved=base.get("saved_total"), broadened=base["broadened"])
-    # The website/email/phone figures count within the same companies as the total: the same main-activity rule, never
-    # broadened on their own.
-    same = {**filters, "include_secondary_activity": True} if base["broadened"] else filters
-    for key in ("has_website", "has_email", "has_phone"):
-        got = await business_records.search_filtered(db, {**same, key: True}, limit=1, exclude_ids=[], stats=False, broaden=False)
-        out[key] = got["total"]
+    tok = business_records.SEARCH_TIMEOUT.set("8s")
+    try:
+        base = await business_records.search_filtered(db, filters, limit=1, exclude_ids=[], stats=True)
+        pending = bool(base.get("total_pending"))
+        if base["total_capped"] and time.monotonic() - t_start < 6.0:
+            base["total"], base["total_capped"], pending = await _exact_total(db, filters, base["total"], bool(base["total_capped"]), pending)
+        out.update(total=base["total"], capped=base["total_capped"], pending=pending, tiers=base.get("tiers"), saved=base.get("saved_total"), broadened=base["broadened"])
+        # The website/email/phone figures count within the same companies as the total: the same main-activity rule, never
+        # broadened on their own.
+        same = {**filters, "include_secondary_activity": True} if base["broadened"] else filters
+        for key in ("has_website", "has_email", "has_phone"):
+            if time.monotonic() - t_start >= 7.0:
+                out[key] = None
+                continue
+            got = await business_records.search_filtered(db, {**same, key: True}, limit=1, exclude_ids=[], stats=False, broaden=False)
+            out[key] = got["total"]
+    finally:
+        business_records.SEARCH_TIMEOUT.reset(tok)
     return out
 
 
@@ -361,7 +381,17 @@ def found_view(found: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
                      total=int(found.get("total") or 0), capped=bool(found.get("capped")), pending=bool(found.get("pending")), asked=int(found.get("asked") or 0), screen="find_leads")
 
 
-def found_choices(found: Optional[Dict[str, Any]], *, thin: bool = False, web: bool = False) -> List[Dict[str, Any]]:
+def widen_choices(widen: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    out = []
+    for i, w in enumerate(widen or []):
+        if int(w.get("count") or 0) > 0:
+            plus_w = "+" if w.get("capped") else ""
+            out.append(make_choice(f"widen_{i}", f"Also include {w['short']} (+{int(w['count']):,}{plus_w})",
+                                   f"Broaden this search to include {w['term']}", prompt=f"Also include {w['short']}"))
+    return out
+
+
+def found_choices(found: Optional[Dict[str, Any]], *, thin: bool = False, web: bool = False, widen: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """What to do next with a search that found companies. Every option maps to something the assistant or the screen can really do."""
     if not found or not found.get("total"):
         return []
@@ -378,6 +408,7 @@ def found_choices(found: Optional[Dict[str, Any]], *, thin: bool = False, web: b
     if not (have.get("has_email") or have.get("has_phone") or have.get("has_email_or_phone")):
         out.append(make_choice("narrow", "Narrow down the list", "Only the ones with an email or a phone number", prompt="Only the ones with an email or a phone number"))
     out.append(make_choice("save", "Save these to a list", "Keeps exactly the companies listed", prompt="Save these to a new list"))
+    out.extend(widen_choices(widen))
     if thin and web:
         out.append(make_choice("web", "Search the web for more", "Looks beyond the register; you confirm before it costs anything", prompt="Search the web for these"))
     return order_choices(out)
@@ -424,6 +455,7 @@ class _Turn:
         self.changes: List[str] = []
         self.choices: List[Dict[str, Any]] = []  # buttons for a question written by code
         self.access_notice = ""  # set when the place asked for is outside the person's own areas (services/data_access.py)
+        self.widen_offers: List[Dict[str, Any]] = []
         self.gap: Optional[Dict[str, Any]] = None  # a search for a phone/email that found nobody: what is held, and the one free change (contact_gap)
 
 
@@ -491,8 +523,11 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         words = " · ".join(lead_filters.describe(m["filters"])) or "all companies"
         plus = "+" if m["capped"] else ""
         tiers = m["tiers"] or {}
+        def _fmt_n(val):
+            return f"{val:,}" if val is not None else "unknown"
+
         t.notes.append(f"Market ({words}): {search_guard.count_words(m['total'], m['capped'], m.get('pending'))} companies in the register. Profile detail: full {tiers.get('full', 'unknown')}, partial {tiers.get('partial', 'unknown')}, "
-                       f"basic {tiers.get('basic', 'unknown')}. With a website {m['has_website']:,}, with an email {m['has_email']:,}, with a phone {m['has_phone']:,}. "
+                       f"basic {tiers.get('basic', 'unknown')}. With a website {_fmt_n(m.get('has_website'))}, with an email {_fmt_n(m.get('has_email'))}, with a phone {_fmt_n(m.get('has_phone'))}. "
                        f"Already saved by the person: {m['saved'] if m['saved'] is not None else 'unknown'}."
                        + (f" {_BROADENED_TELL.format(note=lead_filters.broadened_note(m['filters']))}" if m.get("broadened") else ""))
         t.steps.append({"label": "Sized the market", "detail": f"{words}: {search_guard.count_words(m['total'], m['capped'], m.get('pending'))}", "ms": _ms(t0)})
@@ -527,10 +562,12 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
         from app.services import accounts_employees
 
-        missing = await accounts_employees.no_figure_count(db, shown_f)
-        if missing:
-            t.notes.append(f"{missing:,} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
-                           f"Tell the person that and ask: include them?")
+        nf = await accounts_employees.no_figure_full(db, shown_f)
+        if nf["count"] or not nf["exact"]:
+            many = f"{nf['count']:,}" + ("" if nf["exact"] else " or more")
+            cover = await accounts_employees.coverage_line()
+            t.notes.append(f"{many} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
+                           + (f"{cover} " if cover else "") + "Tell the person that and ask: include them?")
     before = (t.found or {}).get("filters") or {}
     trade = lambda f: f.get("keyword") or f.get("sector") or f.get("sic_codes")
     if trade(before) and not trade(res["filters"]):
@@ -540,6 +577,19 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         return
     t.found = res
     t.filters = res["filters"]
+    if checked.widen_offers and time.monotonic() - t0 < 6.0:
+        tok = business_records.SEARCH_TIMEOUT.set("8s")
+        try:
+            for w in checked.widen_offers[:2]:
+                try:
+                    w_f = {**{k: v for k, v in shown_f.items() if k not in ("sector", "keyword")}, "sic_codes": list(w["sic_codes"])}
+                    got_w = await business_records.search_filtered(db, w_f, limit=1, exclude_ids=[], stats=False, broaden=False)
+                    if int(got_w.get("total") or 0) > 0:
+                        t.widen_offers.append({**w, "count": int(got_w["total"]), "capped": bool(got_w.get("total_capped"))})
+                except Exception:
+                    pass
+        finally:
+            business_records.SEARCH_TIMEOUT.reset(tok)
     words = " · ".join(lead_filters.describe(res["filters"])) or "your filters"
     t.steps.append({"label": "Searched the company register", "detail": f"{words}: {search_guard.count_words(res['total'], res.get('capped'), res.get('pending'))} found", "ms": _ms(t0)})
     await _area_note(db, t, res["filters"], res["total"])
@@ -755,7 +805,7 @@ async def _run_tool(db: AsyncSession, t: _Turn, name: str, args: Dict[str, Any])
         t.notes.append(f"There is no tool called '{name_in}'. Do not call it again.")
 
 
-_DOING = {"search_companies": "Searching the company register", "my_data": "Reading your account", "show_credits": "Checking your credits",
+_DOING = {"search_companies": "Searching the register", "my_data": "Reading your account", "show_credits": "Checking your credits",
           "company_details": "Reading the company", "create_workflow": "Writing the workflow", "propose_plan": "Writing the plan", "use_plugin": "Checking the other plugin", "add_to_list": "Preparing the list", "check_list": "Finding your list", "start_campaign": "Finding your list", "journeys": "Working on your email campaigns", "search_web": "Preparing a web search"}
 
 
@@ -829,17 +879,46 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         await _count_message(db)
 
     got = AE.Rounds()
-    async for ev in AE.run_rounds(db=db, system=system, tools=tools, messages=messages, notes=turn.notes, run_tool=run_tool, steps=turn.steps,
-                                  scope="leadgen", label="leads", count_message=count, doing=_DOING, after_tool=after_tool, out=got):
-        yield ev
-        if ev["type"] == "error":
-            return
-    reply = got.reply
-    if turn.notes and not got.answered:
-        yield {"type": "status", "text": "Writing the answer"}
-        reply = await AE.final_answer(db=db, system=system, messages=messages, scope="leadgen")
-        if not reply:
-            reply = proposal_reply(turn.proposals) or AE.FAILED_REPLY  # internal notes are never shown as the answer
+    deadline = time.monotonic() + TURN_TIMEOUT_S
+    ait = AE.run_rounds(db=db, system=system, tools=tools, messages=messages, notes=turn.notes, run_tool=run_tool, steps=turn.steps,
+                        scope="leadgen", label="leads", count_message=count, doing=_DOING, after_tool=after_tool, out=got).__aiter__()
+    try:
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise asyncio.TimeoutError
+            try:
+                ev = await asyncio.wait_for(ait.__anext__(), timeout=rem)
+            except StopAsyncIteration:
+                break
+            yield ev
+            if ev["type"] == "error":
+                return
+        reply = got.reply
+        if turn.notes and not got.answered:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise asyncio.TimeoutError
+            yield {"type": "status", "text": "Writing the answer"}
+            s_it = AE.stream_final_answer(db=db, system=system, messages=messages, scope="leadgen").__aiter__()
+            while True:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise asyncio.TimeoutError
+                try:
+                    ev = await asyncio.wait_for(s_it.__anext__(), timeout=rem)
+                except StopAsyncIteration:
+                    break
+                if ev["type"] == "delta":
+                    yield ev
+                elif ev["type"] == "_done":
+                    reply = ev["reply"]
+            if not reply:
+                reply = proposal_reply(turn.proposals) or AE.FAILED_REPLY  # internal notes are never shown as the answer
+    except asyncio.TimeoutError:
+        logger.warning("leads assistant timed out after %.1fs for message=%r", TURN_TIMEOUT_S, body.message[:80])
+        yield {"type": "error", "status": 504, "message": TIMEOUT_MESSAGE}
+        return
     if not reply:
         reply = "I'm not sure what to do with that. Tell me who you want to find, for example “cafes in Leeds”."
     reply = AE.check_reply(reply, system)
@@ -854,8 +933,9 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         if not found.get("pending"):  # a share of a count still running would be made up
             extras.append(search_guard.thin_contacts(found["total"], found.get("with_phone")))
         if turn.gap and not found["total"]:
-            extras.append(turn.gap["text"])
+            extras.insert(0, turn.gap["text"])  # nobody found: why, and the free change that helps, is the advice
         reply = search_guard.reply_text(found["summary"], turn.changes, extras, reply)
+        turn.steps = search_guard.work_steps(turn.steps, turn.changes, extras, reply)
     if found or turn.said:
         try:
             await audit.record(db, "search.ai", target=body.message[:200], actor_id=str(ctx_auth.get("operator_id") or ""),
@@ -873,8 +953,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         "found": ({"total": found["total"], "capped": found.get("capped", False), "pending": bool(found.get("pending")), "filters": found["filters"], "top": found["top"], "asked": found.get("asked", 0),
                    "broadened": bool(found.get("broadened")), "summary": found.get("summary", "")} if found else None),
         **({"access_notice": turn.access_notice} if turn.access_notice else {}),
-        "view": found_view(found), "choices": turn.choices or gap_choices(turn.gap if found and not found["total"] else None)
-                                               or found_choices(found, thin=thin, web=body.web_search), "filters": turn.filters or {},
+        "view": found_view(found), "choices": turn.choices or ([*gap_choices(turn.gap), *widen_choices(turn.widen_offers)] if found and not found["total"] and turn.gap else None)
+                                               or found_choices(found, thin=thin, web=body.web_search, widen=turn.widen_offers), "filters": turn.filters or {},
         "state": {"last_total": found["total"] if found else last.get("last_total"),
                   # a sized search lists nobody, so "the second one" still means the companies listed before it
                   "last_names": [c["name"] for c in found["top"]] if found and not found.get("sized") else last.get("last_names", [])}}}

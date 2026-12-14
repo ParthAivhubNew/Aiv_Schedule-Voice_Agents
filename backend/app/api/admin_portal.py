@@ -1336,8 +1336,9 @@ async def registry_feeds_overview(request: Request, limit: int = 10, offset: int
         by_source = {r[0]: r[1] for r in (await db.execute(select(RegistryEvent.source, func.count()).group_by(RegistryEvent.source))).all()}
         postcodes = (await db.execute(select(func.count()).select_from(PostcodeLookup))).scalar() or 0
     labels = {"ch_companies": "Companies House: company changes (live)", "ch_officers": "Companies House: directors joining or leaving (live)",
-              "gazette": "The Gazette: insolvency notices (daily)", "fca": "FCA register check (run by staff)", "onspd": "ONS Postcode Directory (file load)"}
-    feeds = [{"id": k, "label": v, **(state.get(k) or {"status": "not started"})} for k, v in labels.items()]
+              "gazette": "The Gazette: insolvency notices (daily)", "fca": "FCA register check (run by staff)", "onspd": "ONS Postcode Directory (file load)",
+              "accounts": "Companies House accounts: employee figures (twice a day)"}
+    feeds = [{"id": k, "label": v, **{a: b for a, b in (state.get(k) or {"status": "not started"}).items() if a != "files"}} for k, v in labels.items()]
     return {"keys": await RF.keys_present(), "feeds": feeds, "total": total, "limit": limit, "offset": max(offset, 0), "bySource": by_source, "postcodes": postcodes,
             "events": [{"at": e.event_date.isoformat() + "Z" if e.event_date else None, "source": e.source, "company": e.company_name, "number": e.company_number,
                         "kind": e.kind, "field": e.field, "old": e.old_value, "new": e.new_value, "link": e.link} for e in events]}
@@ -1431,15 +1432,23 @@ async def registry_feeds_run(body: Dict[str, Any], request: Request):
             elif job == "fca":
                 await RF.check_fca(limit=min(max(int(body.get("limit") or 200), 1), 2000))
             elif job == "onspd":
-                await RF.load_onspd(str(body.get("url") or ""), prefix=str(body.get("prefix") or "BN"))
+                await RF.load_onspd(str(body.get("url") or ""), prefix=str(body.get("prefix") or "ALL"))
             elif job == "accounts":
                 from app.services import accounts_employees
 
                 await accounts_employees.load_from_url(str(body.get("url") or ""))
-        except Exception as err:
-            await RF.patch_state(job, status="error", error=str(err)[:200])
+            elif job == "accounts_all":
+                from app.services import accounts_employees
 
-    if job not in ("gazette", "fca", "onspd", "accounts"):
+                await accounts_employees.load_new_files()
+            elif job == "accounts_coverage":
+                from app.services import accounts_employees
+
+                await accounts_employees.refresh_coverage()
+        except Exception as err:
+            await RF.patch_state("accounts" if job.startswith("accounts") else job, status="error", error=str(err)[:200])
+
+    if job not in ("gazette", "fca", "onspd", "accounts", "accounts_all", "accounts_coverage"):
         raise HTTPException(status_code=400, detail="Unknown job.")
     if job == "onspd" and not str(body.get("url") or "").startswith("http"):
         raise HTTPException(status_code=400, detail="Paste the download link of the ONS Postcode Directory zip.")
