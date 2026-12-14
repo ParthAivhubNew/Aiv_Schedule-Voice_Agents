@@ -36,6 +36,16 @@ async def activity(request: Request, period: str = "this_week", db: AsyncSession
     return out
 
 
+@router.get("/activity/items")
+async def activity_items(request: Request, card: str = "", period: str = "this_week", db: AsyncSession = Depends(get_db)):
+    """The visits, calls, letters, permissions or follow-ups behind one card, for the people the page shows (an advisor: their own)."""
+    q = request.query_params
+    try:
+        return await TA.items(db, current(request), card, period=period, start=q.get("from", ""), end=q.get("to", ""), advisor=q.get("advisor", ""))
+    except TA.TeamProblem as err:
+        raise HTTPException(status_code=err.status, detail=err.detail)
+
+
 @router.get("/activity.csv")
 async def activity_csv(request: Request, period: str = "this_week", db: AsyncSession = Depends(get_db)):
     q = request.query_params

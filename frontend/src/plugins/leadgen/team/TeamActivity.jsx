@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useHeadSlot, useRoomyHead } from "../../../hub/headSlot";
 import { ArrowLeft, Download, Eye, Search, Users } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
-import { Banner, EmptyState, Pill, StatTile } from "../../../app/ui";
+import { Banner, EmptyState, Pill } from "../../../app/ui";
 import { Loader } from "../../../app/Loader";
 import { saveBlob } from "../importMatchLogic";
 import { Pager } from "../../../components/Pager";
@@ -12,7 +12,9 @@ import { CSS as LISTS_CSS, SortHead } from "../ListsAdmin";
 import { teamApi } from "./teamApi";
 import { TerritoryView } from "../territory/TerritoryView";
 import { readOnlyLine } from "../territory/territoryLogic";
-import { BADGE_TONES, COLUMNS, EMPTY_DATES, LOAD_ERROR, PERIODS, csvName, headline, lastActiveText, periodQuery } from "./teamLogic";
+import { FilterCards } from "../FilterCards";
+import { errorText } from "../territory/territoryLogic";
+import { BADGE_TONES, COLUMNS, EMPTY_DATES, TERRITORY_FILTER, advisorsWith, itemLine, itemsHeading, statCards, LOAD_ERROR, PERIODS, csvName, headline, lastActiveText, periodQuery } from "./teamLogic";
 
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
@@ -66,16 +68,18 @@ const firstDir = (k) => (k === "name" ? "asc" : "desc"); // names A to Z first, 
 const ADVISOR_PAGE_SIZES = [7, 10, 25, 50]; // seven advisors to a page, then the rest on the next
 
 // The page's drawing, apart from the loading, so each state can be shown on its own.
-export function TeamActivityBody({ data, error, loading, period, from, to, onPeriod, onFrom, onTo, onDownload, downloading = false, now, onOpen = null }) {
+export function TeamActivityBody({ data, error, loading, period, from, to, onPeriod, onFrom, onTo, onDownload, downloading = false, now, onOpen = null, onShowInTerritory = null, query = null }) {
   const everyone = data?.rows || [];
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(ADVISOR_PAGE_SIZES[0]);
   const [find, setFind] = useState("");
   const [badge, setBadge] = useState("all");
+  const [card, setCard] = useState("");
+  const pickCard = (id) => { const on = id && id !== "all" && id !== card ? id : ""; setCard(on); setSort(on ? { key: on, dir: "desc" } : { key: "", dir: "desc" }); };
   const [sort, setSort] = useState({ key: "", dir: "desc" }); // no sort chosen: the order the server sent
-  useEffect(() => { setPage(1); }, [data, size, find, badge, sort]);
+  useEffect(() => { setPage(1); }, [data, size, find, badge, sort, card]);
   const needle = find.trim().toLowerCase();
-  const all = everyone
+  const all = advisorsWith(everyone, card)
     .filter((r) => (badge === "all" ? true : (r.badges || []).includes(badge)))
     .filter((r) => !needle || `${r.name} ${(r.districts || []).join(" ")}`.toLowerCase().includes(needle))
     .map((r, i) => [r, i])
@@ -120,16 +124,25 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
           {data.message ? <EmptyState icon={Users} title="No advisors to show" body={data.message} /> : null}
           {everyone.length && data.scope === "self" ? (
             <>
-              <section aria-label="Your totals" style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
-                {COLUMNS.map((c) => <StatTile key={c.id} label={c.label} value={data.totals?.[c.id] ?? 0} tone={c.id === "flagged_calls" && data.totals?.[c.id] ? "alert" : undefined} />)}
+<section aria-label="Your totals">
+              <FilterCards cards={statCards(data.totals, card)} active={card} onPick={pickCard} />
               </section>
-              <div style={muted}>These count what you logged yourself in this period. Your territory list also shows what anyone else logged on those businesses at any time, so its numbers can be higher.</div>
+              <div style={muted}>These count what you logged yourself in this period. Click a card to see the entries behind it.</div>
+              {card ? <CardItems card={card} query={query} own onClose={() => pickCard("")}
+                onTerritory={onShowInTerritory ? () => onShowInTerritory(TERRITORY_FILTER[card] || "all") : null} /> : null}
             </>
           ) : everyone.length ? (
             <>
-              <section aria-label="Team totals" style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
-                {COLUMNS.map((c) => <StatTile key={c.id} label={c.label} value={data.totals?.[c.id] ?? 0} tone={c.id === "flagged_calls" && data.totals?.[c.id] ? "alert" : undefined} />)}
+<section aria-label="Team totals">
+              <FilterCards cards={statCards(data.totals, card)} active={card} onPick={pickCard} />
               </section>
+              {card ? (
+                <div style={{ ...muted, color: C.textInk, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <span>Advisors with {(COLUMNS.find((c) => c.id === card) || {}).label?.toLowerCase()} this period, most first. The entries are listed below the table.</span>
+                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => pickCard("")}>Show all advisors</button>
+                </div>
+              ) : null}
+              {card ? <CardItems card={card} query={query} onClose={() => pickCard("")} /> : null}
               <div style={muted}>These count what each advisor logged themselves in this period. An advisor's own list also shows what anyone else, administrators included, logged on those businesses at any time, so its numbers can be higher.</div>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <style>{LISTS_CSS}</style>
@@ -174,7 +187,7 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
                         <td style={td}><Badges codes={r.badges} words={data.badges} /></td>
                       </tr>
                     ))}
-                    {!rows.length ? <tr><td colSpan={COLUMNS.length + 3} style={{ ...td, textAlign: "center", color: C.slate }}>Nobody matches. Clear the search or pick All.</td></tr> : null}
+                    {!rows.length ? <tr><td colSpan={COLUMNS.length + 3} style={{ ...td, textAlign: "center", color: C.slate }}>Nobody matches. Clear the search, pick All or click the card again.</td></tr> : null}
                   </tbody>
                 </table>
                 {all.length > ADVISOR_PAGE_SIZES[0] ? <Pager page={at} size={size} total={all.length} shown={rows.length} onPage={setPage} sizes={ADVISOR_PAGE_SIZES} onSize={setSize} unit="Advisors" /> : null}
@@ -233,7 +246,61 @@ function StageChanges({ queryKey }) {
 }
 
 // own: an advisor's My activity (only their own figures, no team, no stage changes).
-export function TeamActivity({ toast, own = false }) {
+// The entries behind one card: what was logged, by whom, on which business, newest first.
+function CardItems({ card, query, own = false, onClose, onTerritory = null }) {
+  const [got, setGot] = useState(null);
+  const [err, setErr] = useState("");
+  const key = JSON.stringify(query);
+  useEffect(() => {
+    let live = true;
+    setGot(null); setErr("");
+    teamApi.items(query || {}, card).then((r) => { if (live) setGot(r); }).catch((e) => { if (live) setErr(errorText(e, "Couldn't load these entries. Try again.")); });
+    return () => { live = false; };
+  }, [card, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = got?.items || [];
+  return (
+    <section aria-label="Entries behind the card" style={{ border: `1px solid ${C.border}`, borderRadius: 12, background: C.surface, padding: "10px 12px", display: "grid", gap: 8 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <strong style={{ ...text, fontSize: 14, color: C.textInk }}>{got ? itemsHeading(card, list.length, got.capped) : "Loading the entries…"}</strong>
+        <span style={{ flex: 1 }} />
+        {onTerritory ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={onTerritory}>Open in My territory</button> : null}
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onClose}>Close</button>
+      </div>
+      {err ? <div role="alert" style={{ ...muted, color: C.red }}>{err}</div> : null}
+      {got && !list.length ? <div style={muted}>Nothing logged for this card in this period.</div> : null}
+      {list.length ? (
+        <div style={{ overflowX: "auto", maxHeight: "50vh", overflowY: "auto" }}>
+          <table className="ui-table ls-tbl" style={{ borderCollapse: "collapse", width: "100%", minWidth: 640 }}>
+            <thead>
+              <tr>
+                <th style={{ ...th, textAlign: "left" }}>When</th>
+                {own ? null : <th style={{ ...th, textAlign: "left" }}>Advisor</th>}
+                <th style={{ ...th, textAlign: "left" }}>Business</th>
+                <th style={{ ...th, textAlign: "left" }}>What</th>
+                <th style={{ ...th, textAlign: "left" }}>Note</th>
+                <th style={{ ...th, textAlign: "left" }}>Follow-up</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((it, i) => (
+                <tr key={`${it.by_id}-${it.business_id}-${it.at}-${i}`}>
+                  <td style={{ ...td, textAlign: "left", whiteSpace: "nowrap" }}>{it.at ? new Date(it.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}</td>
+                  {own ? null : <td style={{ ...td, textAlign: "left" }}>{it.advisor}</td>}
+                  <td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{it.business}</td>
+                  <td style={{ ...td, textAlign: "left" }}>{itemLine(it)}</td>
+                  <td style={{ ...td, textAlign: "left", maxWidth: 320, whiteSpace: "normal" }}>{it.note}</td>
+                  <td style={{ ...td, textAlign: "left", whiteSpace: "nowrap" }}>{it.follow_up_due ? new Date(it.follow_up_due).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+export function TeamActivity({ toast, own = false, onShowInTerritory = null }) {
   const [period, setPeriod] = useState("this_week");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -275,7 +342,7 @@ export function TeamActivity({ toast, own = false }) {
   return (
     <div style={{ display: "grid", gap: 20 }}>
       <TeamActivityBody data={data} error={error} loading={loading} period={period} from={from} to={to} onPeriod={setPeriod} onFrom={setFrom} onTo={setTo}
-        onDownload={download} downloading={downloading} onOpen={own ? null : setAdvisor} />
+        onDownload={download} downloading={downloading} onOpen={own ? null : setAdvisor} onShowInTerritory={onShowInTerritory} query={query} />
       {query && !error && !own && data?.scope !== "self" ? <StageChanges queryKey={key} /> : null}
     </div>
   );

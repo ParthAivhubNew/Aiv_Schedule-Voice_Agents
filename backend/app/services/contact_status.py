@@ -23,7 +23,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 from sqlalchemy import delete, func, literal, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.models.models import BusinessRecord, ContactStatus, ContactStatusDirty, ContactStatusSharedDirty
+from app.models.models import BusinessActivity, BusinessRecord, ContactStatus, ContactStatusDirty, ContactStatusSharedDirty
 from app.services import contact_rules as CR
 
 logger = logging.getLogger("contact_status")
@@ -257,6 +257,16 @@ async def sweep_tps(db) -> int:
             by_org.setdefault(org, []).append(biz)
         for org, ids in by_org.items():
             n += await mark(db, org, ids, "tps_aged")
+        A = BusinessActivity
+        with_note = select(A.id).where(A.org_id == ContactStatus.org_id, A.business_id == ContactStatus.business_id, A.deleted_at.is_(None),
+                                       func.coalesce(func.trim(A.note), "") != "").exists()
+        unnoted = (await db.execute(select(ContactStatus.org_id, ContactStatus.business_id).where(ContactStatus.has_note.is_(False), with_note)
+                                    .limit(20000))).all()  # rows stored before a visit's or call's note counted for "Has notes"
+        by_org = {}
+        for org, biz in unnoted:
+            by_org.setdefault(org, []).append(biz)
+        for org, ids in by_org.items():
+            n += await mark(db, org, ids, "noted")
         stale = (await db.execute(select(ContactStatus.org_id, ContactStatus.business_id).where(ContactStatus.calc_version < VERSION).limit(20000))).all()
         by_org = {}
         for org, biz in stale:

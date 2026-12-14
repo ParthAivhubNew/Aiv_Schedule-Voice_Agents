@@ -139,8 +139,8 @@ _PATH_RULES: List[Tuple[re.Pattern, Optional[str]]] = [
     (re.compile(r"^/org/auto-tps$"), None),  # phone screening switch: admins only, checked in the handlers
     (re.compile(r"^/org/activity$"), "team"),  # admin activity history: Users & roles (the handler also requires an admin)
     (re.compile(r"^/inbound(/|$)"), "leadgen"),
-    (re.compile(r"^/territory(/|$)"), "leadgen"),  # My territory: reading needs Leads View, recording a permission, visit or do-not-contact needs Full
-    (re.compile(r"^/team/activity(\.csv)?$"), "leadgen"),  # Team activity (plan 17, D3): reading only; the handler allows admins, regional managers and an advisor (their own row)
+    (re.compile(r"^/territory(/|$)"), None),  # My territory: any signed-in person, whatever their role; the handlers keep each to their own territory
+    (re.compile(r"^/team/activity(\.csv|/items)?$"), None),  # My activity / Team activity: reading only; the handler gives an advisor their own row only
     (re.compile(r"^/human-calls(/|$)"), "calling"),
     (re.compile(r"^/voice/call-permissions(/|$)"), "calling"),
     (re.compile(r"^/jobs(/|$)"), None),  # filtered inside by what the organisation has bought

@@ -291,3 +291,59 @@ def report_csv(out: Dict[str, Any]) -> bytes:
     lines.append(["Team total", f"{out['advisors']} advisors", "", t["contacted"], t["visits"], t["calls"], t["letters"],
                   t["email_permissions"], t["interested"], t["joined"], t["follow_ups_overdue"], t["flagged_calls"], ""])
     return to_csv(lines)
+
+
+ITEMS_MAX = 500
+PER_BUSINESS = {"contacted", "interested", "joined", "follow_ups_overdue", "email_permissions"}  # these cards count businesses, not entries
+
+
+async def items(db, ctx: Dict[str, Any], card: str, period: str = "this_week", start: str = "", end: str = "", advisor: str = "",
+                now: Optional[datetime] = None) -> Dict[str, Any]:
+    """The entries behind one card of the page, newest first, for the same people the page shows (an advisor: their own only)."""
+    from app.models.models import BusinessActivity as A
+    from app.models.models import BusinessRecord
+    from app.models.models import ContactPermission as CP
+    from app.services import territory as T
+
+    if card not in COUNTS:
+        raise TeamProblem(400, "Pick one of the cards.")
+    p = period_bounds(period, start, end, now)
+    scope, people = await audience(db, ctx, allow_self=True)
+    names = {x["id"]: x["name"] for x in people}
+    ids = [i for i in names if not advisor or i == advisor]
+    org = str(ctx.get("org_id") or "")
+    out: List[Dict[str, Any]] = []
+    if ids:
+        when, alive = _when(), _alive()
+        if card == "email_permissions":
+            rows = (await db.execute(select(CP).where(CP.org_id == org, CP.by_id.in_(ids), CP.channel == "email", CP.granted.is_(True),
+                                                      CP.at >= p["start"], CP.at < p["end"]).order_by(CP.at.desc()).limit(ITEMS_MAX * 2))).scalars().all()
+            out = [{"at": _iso(r.at), "by_id": r.by_id, "business_id": r.business_id, "kind": "permission", "outcome": "Said yes to email",
+                    "note": getattr(r, "wording", "") or "", "follow_up_due": None} for r in rows]
+        else:
+            cond = {"contacted": A.kind.in_(CONTACT_KINDS), "visits": A.kind == "visit", "calls": A.kind == "call", "letters": A.kind == "letter",
+                    "interested": A.outcome == "interested", "joined": A.outcome == "joined",
+                    "flagged_calls": and_(A.kind == "call", func.coalesce(A.flag, "") != "")}.get(card)
+            if card == "follow_ups_overdue":
+                where = [A.follow_up_due.isnot(None), A.follow_up_due < today(now), A.follow_up_done_at.is_(None)]
+            else:
+                where = [cond, when >= p["start"], when < p["end"]]
+            rows = (await db.execute(select(A).where(A.org_id == org, A.by_id.in_(ids), alive, *where).order_by(when.desc())
+                                     .limit(ITEMS_MAX * 2))).scalars().all()
+            out = [{"at": _iso(T.when_of(r)), "by_id": r.by_id, "business_id": r.business_id, "kind": r.kind,
+                    "outcome": T.OUTCOMES[r.outcome][0] if (r.outcome or "") in T.OUTCOMES else "", "note": r.note or "",
+                    "follow_up_due": r.follow_up_due.isoformat() if r.follow_up_due else None} for r in rows]
+        if card in PER_BUSINESS:
+            seen, kept = set(), []
+            for r in out:
+                if (r["by_id"], r["business_id"]) not in seen:
+                    seen.add((r["by_id"], r["business_id"]))
+                    kept.append(r)
+            out = kept
+        out = out[:ITEMS_MAX]
+        biz = sorted({r["business_id"] for r in out})
+        known = dict((await db.execute(select(BusinessRecord.id, BusinessRecord.name).where(BusinessRecord.id.in_(biz)))).all()) if biz else {}
+        for r in out:
+            r["business"] = known.get(r["business_id"]) or "Business no longer listed"
+            r["advisor"] = names.get(r["by_id"], "")
+    return {"card": card, "scope": scope, "period": {k: p[k] for k in ("key", "words", "from", "to")}, "items": out, "capped": len(out) >= ITEMS_MAX}

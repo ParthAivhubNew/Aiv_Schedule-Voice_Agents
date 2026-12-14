@@ -749,7 +749,7 @@ def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any
                 recent[a.by_id or ""] = {"by_name": a.by_name or "", "kind": a.kind, "at": _iso(when_of(a))}
         flagged_by = {a.by_id or "" for a in acts if a.kind == "call" and a.flag}
         out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts), "follow_ups": follow_ups, "recent": recent,
-                       "flagged_by": flagged_by, "kinds": {a.kind for a in acts if a.kind != "note"}, "noted": any(a.kind == "note" for a in acts),
+                       "flagged_by": flagged_by, "kinds": {a.kind for a in acts if a.kind != "note"}, "noted": any(a.kind == "note" or (a.note or "").strip() for a in acts),
                        "interested": any((a.outcome or "") == "interested" for a in acts)}
     return out
 

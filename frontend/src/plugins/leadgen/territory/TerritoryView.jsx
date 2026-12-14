@@ -41,9 +41,11 @@ const css = `
 .tr-newhead:hover .tr-arrow, .tr-newhead:focus-visible .tr-arrow { opacity: 1; }
 .tr-newhead[aria-expanded="true"] .tr-arrow { transform: rotate(90deg); }
 .tr-list { display: grid; gap: 8px; align-content: start; }
-.tr-newrow { display: flex; gap: 6px; align-items: stretch; }
-.tr-newrow > .tr-row { flex: 1 1 auto; min-width: 0; }
-.tr-copy { align-self: center; min-width: 40px; min-height: 40px; justify-content: center; color: var(--ui-muted); }
+.tr-newname { display: flex; gap: 2px; align-items: center; min-width: 0; }
+.tr-newlink { all: unset; cursor: pointer; font-size: 14px; font-weight: 700; color: var(--ui-ink); overflow-wrap: anywhere; border-radius: 4px; }
+.tr-newlink:hover { text-decoration: underline; }
+.tr-newlink:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.tr-copy { flex: none; min-width: 32px; min-height: 32px; padding: 0; justify-content: center; color: var(--ui-muted); }
 .tr-copy:hover { color: var(--ui-ink); }
 .tr-clear { all: unset; box-sizing: border-box; position: absolute; right: 4px; top: 4px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; color: var(--ui-muted); }
 .tr-clear:hover { background: rgba(0,0,0,.05); color: var(--ui-ink); }
@@ -149,15 +151,15 @@ function NewInArea({ info, forQ, onOpen, toast }) {
         <ChevronRight className="tr-arrow" size={16} aria-hidden="true" />
       </button>
       {open ? (shown.rows || []).map((r) => (
-        <div key={r.id} className="tr-newrow">
-          <button type="button" className="tr-row" onClick={() => onOpen(r.id)} aria-label={`${r.name}. ${r.why}`}>
-            <span style={{ minWidth: 0 }}>
-              <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{r.name}</span>
-              <span style={{ display: "block", ...muted }}>{[r.type, r.postcode].filter(Boolean).join(" \u00b7 ")}</span>
+        <div key={r.id} className="tr-row" onClick={() => onOpen(r.id)}>
+          <span style={{ minWidth: 0 }}>
+            <span className="tr-newname">
+              <button type="button" className="tr-newlink" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} aria-label={`${r.name}. ${r.why}`}>{r.name}</button>
+              <CopyName name={r.name} toast={toast} />
             </span>
-            <span style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{r.why}</span>
-          </button>
-          <CopyName name={r.name} toast={toast} />
+            <span style={{ display: "block", ...muted }}>{[r.type, r.postcode].filter(Boolean).join(" \u00b7 ")}</span>
+          </span>
+          <span style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{r.why}</span>
         </div>
       )) : null}
       {open && (pg.total > NEW_DEFAULT || size !== NEW_DEFAULT) ? (
@@ -521,6 +523,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
       {view === "all" && !q && data?.counts ? <TpsRecheckAll counts={data.counts} forQ={forQ} canEdit={editable} toast={toast} onDone={refresh} /> : null}
 
       {view === "all" && (data?.counts || q) ? (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <label style={{ position: "relative", display: "block", width: "100%", maxWidth: 320 }}>
           <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Find a business by name or postcode</span>
           <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
@@ -528,6 +531,13 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
             placeholder="Search by name or postcode" style={{ height: 36, paddingLeft: 30, paddingRight: typed ? 34 : 12, width: "100%" }} />
           {typed ? <button type="button" className="tr-clear" aria-label="Clear search" title="Clear search" onClick={(e) => { e.preventDefault(); clearSearch(); document.getElementById("tr-q")?.focus(); }}><X size={15} aria-hidden="true" /></button> : null}
         </label>
+        {typed || tile !== "all" ? (
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 36 }} onClick={() => { clearSearch(); setTile("all"); }}
+            title="Clear the search and the picked card or filter, and show every business">
+            <X size={14} aria-hidden="true" /> Clear filters
+          </button>
+        ) : null}
+        </div>
       ) : null}
       {view === "all" && data?.counts ? <ActivityChips counts={data.counts} active={tile} onPick={(id) => setTile(id)} /> : null}
 

@@ -38,8 +38,9 @@ def test_the_role_is_view_only_on_leads_and_nothing_else():
     assert {k: v for k, v in spec["levels"].items() if k != "leadgen"} == {k: P.NONE for k in P.SECTION_KEYS if k != "leadgen"}
     perms = P.merge([spec["levels"]])
     assert P.allows(perms, "leadgen", P.VIEW) and not P.allows(perms, "leadgen", P.FULL)
-    for method in ("POST", "PUT", "PATCH", "DELETE"):  # every territory write needs Leads Full, which this role never has
-        assert P.required("/territory/business/b1/activities", method) == ("leadgen", P.FULL)
+    for method in ("GET", "POST", "PUT", "PATCH", "DELETE"):  # My territory is open to any signed-in person; its handlers keep each to their own
+        assert P.required("/territory/business/b1/activities", method) is None
+    assert P.required("/team/activity", "GET") is None
 
 
 def test_only_regional_manager():

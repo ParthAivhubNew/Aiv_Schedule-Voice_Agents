@@ -1,3 +1,4 @@
+import { C } from "../../../tokens";
 // The Regional manager (plan 17, workstream D): who has the role, who manages whom, and the words the Data access screen uses for it.
 
 export const REGIONAL_MANAGER = "Regional manager";
@@ -51,6 +52,28 @@ export const COLUMNS = [
   { id: "follow_ups_overdue", label: "Follow-ups overdue", short: "Overdue" },
   { id: "flagged_calls", label: "Calls to check", short: "To check", title: "Calls logged to a number the rules didn't allow. Kept, and shown here to check." },
 ];
+
+// A card on My activity opens My territory under the matching filter (that list counts what anyone logged, at any time).
+export const TERRITORY_FILTER = { contacted: "contacted", visits: "visited", calls: "called", letters: "wrote", email_permissions: "permission",
+  interested: "interested", joined: "all", follow_ups_overdue: "follow_up", flagged_calls: "called" };
+
+export function statCards(totals, active) {
+  return COLUMNS.map((c) => ({ id: c.id, label: c.label, tip: c.title || "", count: Number(totals?.[c.id] ?? 0),
+    tone: c.id === "flagged_calls" ? C.red : active === c.id ? "var(--ui-accent)" : C.slateLight }));
+}
+
+const KIND_WORDS = { visit: "Visit", call: "Call", letter: "Letter", note: "Note", email: "Email", permission: "Email permission" };
+
+export function itemLine(it) {
+  return [KIND_WORDS[it.kind] || it.kind, it.outcome].filter(Boolean).join(" · ");
+}
+
+export function itemsHeading(card, n, capped) {
+  const label = (COLUMNS.find((c) => c.id === card) || {}).label || "";
+  return `${label}: ${capped ? `the newest ${n}` : n} ${n === 1 ? "entry" : "entries"}`;
+}
+
+export const advisorsWith = (rows, card) => (card ? rows.filter((r) => Number(r[card] || 0) > 0) : rows);
 
 export const EMPTY_DATES = "Choose a start and an end date.";
 export const LOAD_ERROR = "Couldn't load team activity. Try again.";

@@ -28,7 +28,7 @@ export const ACTIVITY_FILTERS = [
   { id: "visited", label: "Visited", tip: "A visit was logged on the business, by anyone, at any time" },
   { id: "called", label: "Called", tip: "A call was logged on the business, by anyone, at any time" },
   { id: "wrote", label: "Wrote", tip: "A letter was logged on the business, by anyone, at any time" },
-  { id: "noted", label: "Has notes", tip: "A note was logged on the business, by anyone, at any time" },
+  { id: "noted", label: "Has notes", tip: "A note was logged on the business, or written with a visit, call or letter, by anyone, at any time" },
   { id: "follow_up_set", label: "Follow-up set", tip: "Your open follow-ups, on any date, soonest first" },
   { id: "dnc", label: "Do not contact", tip: "Marked do not contact: every channel is closed" },
   { id: "permission", label: "Email permission", tip: "They said yes to email, and haven't withdrawn it" },
