@@ -23,7 +23,7 @@ import { muted, text } from "./findParts";
 // Find Leads' results card: the draft strip, the companies and people tables, the map and the pager. Moved out of FindLeadsSearch unchanged. What it uses comes in five groups (results, searching, mapArea, selection, contacts), unpacked
 // here under the same names, so the body reads as it did inside the screen.
 function ResultsCardBody({
-  results: { companies, rows, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
+  results: { companies, rows, total, capped, counting, searched, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
@@ -338,7 +338,7 @@ function ResultsCardBody({
           ) : null}
           <SelectAllNotice sel={sel} pageIds={rows.map((c) => c.id)} total={inArea || mapNarrowed ? rows.length : total} capped={!inArea && !mapNarrowed && capped} reach={selectReach} busy={selecting} onSelectAll={selectAllMatching} quiet />
           {rows.length ? (
-            <CompaniesTable contactOn={{ has_phone: form.hasPhone, has_email: form.hasEmail }} onToggleContact={(key) => { const next = { ...form, [key]: !form[key] }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }} rowStates={rowStates} newOn={newOn} onGetContacts={getContacts} busy={busy} rows={rows} picked={sel.ids} activeId={openCo?.id} grouped={sort === "best" && ranked && !area} tiers={tiers} capped={capped}
+            <CompaniesTable contactOn={{ has_phone: form.hasPhone, has_email: form.hasEmail }} onToggleContact={(key) => { const next = { ...form, [key]: !form[key] }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }} rowStates={rowStates} newOn={newOn} onGetContacts={getContacts} busy={busy} rows={rows} picked={sel.ids} activeId={openCo?.id}
               showFit={icpSet} fitSorted={sort === "fit"} onSortFit={area ? undefined : () => changeSort("fit")} sortKey={sort} onSortBy={area ? undefined : changeSort}
               onPick={sel.toggle}
               onPickAll={() => sel.togglePage(rows.map((c) => c.id))}

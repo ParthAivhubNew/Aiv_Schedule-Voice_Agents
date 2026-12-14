@@ -85,8 +85,8 @@ export function BalanceCard({ w, wallet, children, buys, onTopUp }) {
   );
 }
 
-// What one action costs, grouped, in credits or in money at any plan's rate.
-export function CostGrid({ rates, wallet, plans = [], currentPlanId = "", cheapest, currency }) {
+// What one action costs, grouped, in credits or in money at the selected plan's rate.
+export function CostGrid({ rates, wallet, cheapest, currency }) {
   const [mode, setMode] = useState("credits");
   const list = Object.entries(rates).filter(([, r]) => r.credits > 0);
   if (!list.length) return null;
@@ -96,19 +96,12 @@ export function CostGrid({ rates, wallet, plans = [], currentPlanId = "", cheape
   const rest = list.filter(([k]) => !placed.has(k));
   if (rest.length) groups.push([known.length ? "Other" : "Prices", rest]);
   const top = Math.max(...list.map(([, r]) => r.credits));
-  const rateList = planRates(plans);
-  const fallbackRates = !rateList.length && cheapest ? [cheapest] : rateList;
-  const activeRate = fallbackRates.find((r) => r.plan.id === mode) || null;
-  const show = (c) => (activeRate ? money(c * activeRate.cents, activeRate.plan.currency || currency) : num(c));
-  const segOptions = [
-    ["credits", "Credits"],
-    ...fallbackRates.map((r) => [r.plan.id, `Money · ${r.plan.name}${r.plan.id === currentPlanId ? " (yours)" : ""}`]),
-  ];
+  const show = (c) => (mode === "money" && cheapest ? money(c * cheapest.cents, currency) : num(c));
   return (
     <section style={box}>
       <div style={sectionHead}>
         <div><h2 style={title}>What each thing costs</h2><p style={sub}>Price of one action.</p></div>
-        {fallbackRates.length > 0 && <Seg label="Show prices in" value={activeRate ? activeRate.plan.id : "credits"} onChange={setMode} options={segOptions} />}
+        {cheapest && <Seg label="Show prices in" value={mode} onChange={setMode} options={[["credits", "Credits"], ["money", `Money · ${cheapest.plan.name} rate`]]} />}
       </div>
       {groups.map(([name, items]) => (
         <div key={name} style={{ marginBottom: 18 }}>
@@ -120,7 +113,7 @@ export function CostGrid({ rates, wallet, plans = [], currentPlanId = "", cheape
                 <div key={k} style={{ border: `1px solid ${C.border}`, borderRadius: 12, padding: "12px 14px", display: "grid", gap: 2 }}>
                   <span style={{ fontWeight: 600, fontSize: 13.5, color: C.textInk }}>{r.label}</span>
                   <span style={{ fontFamily: FONT_DISPLAY, fontSize: 22, fontWeight: 700, color: WALLET_COLOUR[wallet] || C.cobalt }}>
-                    {show(r.credits)}{!activeRate && <small style={{ fontSize: 12, fontWeight: 500, color: C.slate }}> credit{r.credits === 1 ? "" : "s"}</small>}
+                    {show(r.credits)}{mode === "credits" && <small style={{ fontSize: 12, fontWeight: 500, color: C.slate }}> credit{r.credits === 1 ? "" : "s"}</small>}
                     <small style={{ fontSize: 12, fontWeight: 500, color: C.slate }}> {per}</small>
                   </span>
                   {r.charged === false && <span style={{ fontSize: 12, color: C.slate }}>Not charged yet</span>}

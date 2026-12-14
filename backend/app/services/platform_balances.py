@@ -416,36 +416,24 @@ async def _maybe_alert(db: AsyncSession, assessed: Dict[str, Any]) -> None:
         return
     await _put_doc(db, f"{ALERT_PREFIX}{provider}", {"at": now.isoformat(), "status": assessed["status"]})
     try:
-        from app.core.mailer import render_owner, send_system_email
-        from app.services.ai_errors import _staff_emails
+        from app.services.ai_errors import alert_staff
 
-        recipients = await _staff_emails()
-        if not recipients:
-            return
-        level = "CRITICAL" if assessed["status"] == "critical" else "Low balance"
         unit = assessed.get("unit", "")
-        subject = f"{level}: {assessed['name']} is running low"
-        lines = [f"<b>{assessed['name']}</b>: {assessed.get('remaining', 0):,.2f} {unit} remaining."]
+        parts = [f"{assessed['name']}: {assessed.get('remaining', 0):,.2f} {unit} remaining."]
         if assessed.get("runwayDays") is not None:
-            lines.append(f"At the current pace, that's about <b>{assessed['runwayDays']} day(s)</b> of runway left.")
+            parts.append(f"About {assessed['runwayDays']} day(s) of runway left at the current pace.")
         if assessed.get("headroomUsd") is not None:
-            lines.append(f"Headroom after covering what customers are still owed: <b>${assessed['headroomUsd']:,.2f}</b>.")
+            parts.append(f"Headroom after what customers are still owed: ${assessed['headroomUsd']:,.2f}.")
         if assessed.get("recommendedTopupUsd"):
-            lines.append(f"Recommended top-up: about <b>${assessed['recommendedTopupUsd']:,.2f}</b> (2 weeks at the current pace).")
+            parts.append(f"Recommended top-up: about ${assessed['recommendedTopupUsd']:,.2f} (2 weeks at the current pace).")
         floor = FLOORS_USD.get(provider)
         if floor and assessed.get("remaining", 0) <= floor["low"]:
-            lines.append(f"The balance is at or below the ${floor['low']:.2f} warning line (critical at ${floor['critical']:.2f}). "
-                         "Please top it up: calls and numbers on this account can stop working when it runs out. "
-                         "You'll get this reminder once a day until the balance is back above the line.")
+            parts.append(f"At or below the ${floor['low']:.2f} warning line (critical at ${floor['critical']:.2f}); reminded once a day until topped up.")
             if provider == "telnyx":
-                lines.append(f'To recharge, sign in to Telnyx at <a href="{TELNYX_PORTAL_URL}">{TELNYX_PORTAL_URL}</a> '
-                             "and go to Billing &rarr; Payment &amp; Top-up.")
-        lines.append("The Balances page of the owner portal has the full picture.")
-        msg = render_owner(subject, lines, page="balances", button_label="Open Balances")
-        for to in recipients:
-            await send_system_email(to, subject, msg["html"], msg["text"])
+                parts.append(f"Recharge at {TELNYX_PORTAL_URL} under Billing > Payment & Top-up.")
+        await alert_staff("BAL-02" if assessed["status"] == "critical" else "BAL-01", " ".join(parts), org_id="platform")
     except Exception as err:
-        logger.warning(f"[platform_balances] alert email failed for {provider}: {err}")
+        logger.warning(f"[platform_balances] alert failed for {provider}: {err}")
 
 
 async def get_platform_balances_overview(db: AsyncSession) -> Dict[str, Any]:

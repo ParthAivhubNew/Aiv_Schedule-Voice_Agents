@@ -31,9 +31,15 @@ export function chipText(b, meta) {
   return `${blockText(b, meta)}: ${path(b.then) || "nothing"}${b.else?.length ? `, otherwise ${path(b.else)}` : ""}`;
 }
 
+// The kind and result a workflow waits for, in words: "letter", "not now", "visit: interested".
+export function whenText(w, meta) {
+  const outcome = w.when?.outcome ? (meta.territory_outcomes?.[w.when.outcome] || w.when.outcome.replace(/_/g, " ")) : "";
+  return [w.when?.kind, outcome].filter(Boolean).join(": ");
+}
+
 export function summary(w, meta) {
   const info = meta.event_info[w.event];
-  const when = `${info ? info.hint : w.event}${w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}`;
+  const when = `${info ? info.hint : w.event}${whenText(w, meta) ? `: ${whenText(w, meta)}` : ""}`;
   const flow = (w.do || []).map((b) => blockText(b, meta)).join(", then ");
   return `${when} → ${flow}`;
 }
@@ -43,7 +49,7 @@ export const LIST_EVENTS = ["list.imported", "check.completed", "enrich.complete
 // Where a run on a list is, in a few words (the steps, counts and credits used are in its log lines).
 export const whereItIs = (r) => (!LIST_EVENTS.includes(r.event) ? "" : r.status === "approval" ? "Waiting for your approval." : r.status === "waiting" ? "Waiting for the check to finish. It looks again every minute." : "");
 export const LIST_ACTIONS =["check_list", "enrich_list", "ask_campaign"];
-const NO_VALUE = ["add_dnc", ...LIST_ACTIONS];
+const NO_VALUE = ["add_dnc", "territory_follow_up", ...LIST_ACTIONS];
 
 // The one line a person reads before approving a check or enrich in a workflow: the list, the companies, the most it can cost and the room left today.
 export function quoteLine(q) {

@@ -109,11 +109,10 @@ export function OverviewPage({ onOpenPost, onRetry, onReconnect, onOpenApprovals
   if (embedded) {
     const next = data.upcoming[0];
     const stat = (value, title, hint, tone) => (
-      <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "2px 20px", flex: "1 1 190px", minWidth: 0, borderLeft: `1px solid ${C.border}` }} className="ov-stat">
-        <b style={{ fontSize: 28, lineHeight: 1, minWidth: 22, color: tone === "alert" ? C.red : C.ink, fontVariantNumeric: "tabular-nums" }}>{value}</b>
-        <span style={{ display: "flex", flexDirection: "column", gap: 2, lineHeight: 1.25, minWidth: 0 }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: C.ink }}>{title}</span>
-          <span style={{ fontSize: 12, color: C.slate }}>{hint}</span>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4, padding: "2px 16px", flex: "1 1 130px", minWidth: 0, borderLeft: `1px solid ${C.border}` }} className="ov-stat">
+        <b style={{ fontSize: 26, lineHeight: 1, color: tone === "alert" ? C.red : C.ink, fontVariantNumeric: "tabular-nums" }}>{value}</b>
+        <span style={{ fontSize: 12, lineHeight: 1.35, color: C.slate }}>
+          {title} · {hint}
         </span>
       </div>
     );
@@ -121,7 +120,7 @@ export function OverviewPage({ onOpenPost, onRetry, onReconnect, onOpenApprovals
       <div style={{ ...card, padding: 0, overflow: "hidden" }} aria-label="Overview">
         <style>{`.ov-stat:first-child{border-left:none!important;padding-left:18px!important}`}</style>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", padding: "12px 0", gap: "10px 0" }}>
-          <div style={{ display: "flex", flexWrap: "wrap", flex: "1 1 520px", gap: "10px 0", minWidth: 0 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", flex: "1 1 440px", gap: "10px 0", minWidth: 0 }}>
             {stat(c.today, "Posts today", "going out today")}
             {stat(c.nextSevenDays, "Scheduled", "in the next 7 days")}
             {stat(c.failed, "Failed", c.failed ? "didn't publish, needs a fix" : "all posts published fine", c.failed ? "alert" : "")}

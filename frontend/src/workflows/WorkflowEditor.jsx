@@ -5,7 +5,7 @@ import { Spinner } from "../app/Loader";
 import { C, FONT_BODY } from "../tokens";
 import { Canvas, canvasCss, nodeTitle } from "./WorkflowCanvas";
 import { tidy } from "./workflowLayout";
-import { LIST_ACTIONS, LIST_EVENTS, PLUGIN_NAME, blankAction, blockAt, blockText, canMoveTo, childId, conditionText, insertAt, moveAt, moveTo, opLabel, problem, removeAt, setupIssues, simulate, updateAt } from "./workflowModel";
+import { LIST_ACTIONS, LIST_EVENTS, PLUGIN_NAME, blankAction, whenText, blockAt, blockText, canMoveTo, childId, conditionText, insertAt, moveAt, moveTo, opLabel, problem, removeAt, setupIssues, simulate, updateAt } from "./workflowModel";
 
 // The builder is a canvas and an inspector. The canvas is the workflow as a column of steps with a + between them and the two paths of an if side by
 // side; choosing a step opens its fields on the right. Anyone can build a whole workflow from nothing here: every event, filter and step the server
@@ -81,10 +81,11 @@ function Field({ label, hint, children }) {
   return <label className="wb-field"><span className="wb-fl">{label}</span>{children}{hint ? <span className="wb-fh">{hint}</span> : null}</label>;
 }
 
-const newBlock = (type) => (type === "wait" ? { type: "wait", hours: 24 } : type === "stop" ? { type: "stop" }
-  : type === "if" ? { type: "if", cond: { field: "stage", op: "is", value: "new" }, then: [blankAction()], else: [] } : blankAction());
+const firstAction = (meta) => (meta.actions.add_note ? blankAction() : { ...blankAction(), action: Object.keys(meta.actions)[0], days: undefined });
+const newBlock = (type, meta) => (type === "wait" ? { type: "wait", hours: 24 } : type === "stop" ? { type: "stop" }
+  : type === "if" ? { type: "if", cond: { field: "stage", op: "is", value: "new" }, then: [blankAction()], else: [] } : firstAction(meta));
 
-const ACTIONS_WITH_TEXT = (a) => !["set_stage", "add_to_list", "webhook", "add_dnc", ...LIST_ACTIONS].includes(a);
+const ACTIONS_WITH_TEXT = (a) => !["set_stage", "add_to_list", "webhook", "add_dnc", "territory_follow_up", ...LIST_ACTIONS].includes(a);
 
 // What a person picks for one filter or if: the thing to check, how to compare, and the value.
 function ConditionFields({ cond, onChange, meta, label }) {
@@ -136,7 +137,7 @@ function StepFields({ block, onChange, meta }) {
   return (
     <>
       <Field label="What to do">
-        <Select label="What to do" value={a} onChange={(action) => set({ action, value: action === "set_stage" ? "interested" : "", days: action === "follow_up" ? 1 : undefined, subject: "" })}>
+        <Select label="What to do" value={a} onChange={(action) => set({ action, value: action === "set_stage" ? "interested" : "", days: action === "follow_up" ? 1 : action === "territory_follow_up" ? 7 : undefined, subject: "" })}>
           {Object.entries(meta.actions).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </Select>
       </Field>
@@ -146,9 +147,10 @@ function StepFields({ block, onChange, meta }) {
       {LIST_ACTIONS.includes(a) ? <Field label="List" hint={a === "ask_campaign" ? "Only tells you. You start the campaign yourself." : "Shows the price first and waits for your approval."}><input className="ui-input" aria-label="List name" placeholder="List name (empty: the event's list)" value={block.value} onChange={(e) => set({ value: e.target.value })} /></Field> : null}
       {a === "add_dnc" ? <p className="wb-fh" style={{ margin: 0 }}>Adds the company to your Do-Not-Contact list. Every app stops contacting it again.</p> : null}
       {a === "follow_up" ? <Field label="Due in (days)"><input className="ui-input" type="number" min={0} max={365} value={block.days ?? 1} onChange={(e) => set({ days: Math.max(0, Number(e.target.value) || 0) })} /></Field> : null}
+      {a === "territory_follow_up" ? <Field label="Due in (days)" hint="Shows in Follow-ups due on that day. A follow-up already set on the business is kept."><input className="ui-input" type="number" min={0} max={365} value={block.days ?? 7} onChange={(e) => set({ days: Math.max(0, Number(e.target.value) || 0) })} /></Field> : null}
       {a === "send_email" ? <Field label="Subject"><input className="ui-input" placeholder="Subject" value={block.subject || ""} onChange={(e) => set({ subject: e.target.value })} /></Field> : null}
       {ACTIONS_WITH_TEXT(a) ? (
-        <Field label={a === "send_email" ? "Message" : a === "follow_up" ? "Task" : "Text"} hint="{{first_name}} and {{company}} fill in for each company.">
+        <Field label={a === "send_email" ? "Message" : a === "follow_up" ? "Task" : "Text"} hint={meta.own ? "{{business}} fills in with the business name." : "{{first_name}} and {{company}} fill in for each company."}>
           <textarea className="wb-msg" rows={a === "send_email" ? 5 : 3} value={block.value} placeholder={a === "follow_up" ? "What to do, e.g. Call {{company}} back" : "Write it here."} onChange={(e) => set({ value: e.target.value })} />
         </Field>
       ) : null}
@@ -186,7 +188,7 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   const lastPush = useRef(0);
   const resultRef = useRef(null);
   useEffect(() => { if (trial) resultRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [trial]);
-  useEffect(() => { api.getWorkflowTestCompanies().then((r) => { setPeople(r.companies || []); setSamples(r.samples || []); }).catch(() => {}); }, []);
+  useEffect(() => { if (!meta.own) api.getWorkflowTestCompanies().then((r) => { setPeople(r.companies || []); setSamples(r.samples || []); }).catch(() => {}); }, [meta.own]);
   // The run plays one line at a time so the canvas shows where the company is; "Show all" or reduced motion jumps to the end.
   useEffect(() => {
     if (!playing || !trial) return undefined;
@@ -236,7 +238,7 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
       let capped = false;
       while (queue.length) {
         const f = queue.shift();
-        const r = await api.testWorkflow(wf, leadId, f);
+        const r = meta.own ? await api.testMyWorkflow(wf, f) : await api.testWorkflow(wf, leadId, f);
         who = r;
         if (both && r.decisions.length > f.length) {
           if (raw.length + queue.length + 2 <= 8) { queue.push([...f, true], [...f, false]); continue; }
@@ -279,7 +281,7 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
   };
 
   const select = (id) => { setSel(id); setPanel("edit"); };
-  const insert = (container, kind, i) => { const b = newBlock(kind); change((x) => ({ ...x, do: insertAt(x.do, container, i, b) })); setSel(childId(container, i)); setPanel("edit"); };
+  const insert = (container, kind, i) => { const b = newBlock(kind, meta); change((x) => ({ ...x, do: insertAt(x.do, container, i, b) })); setSel(childId(container, i)); setPanel("edit"); };
   const chosen = sel === "trigger" ? null : blockAt(w.do, sel);
   const slash = sel.lastIndexOf("/");
   const index = Number(sel.slice(slash + 1));
@@ -311,12 +313,14 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
       </div>
       <div className="wb-ibody">
         {!trial ? <div className="wb-tl" aria-label="In order, for any company">
-          <div><b>Day 0</b> {info ? info.hint : "It starts"}{w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}</div>
+          <div><b>Day 0</b> {info ? info.hint : "It starts"}{whenText(w, meta) ? `: ${whenText(w, meta)}` : ""}</div>
           {(w.conditions || []).map((c, i) => <div key={`c${i}`}>Only if {conditionText(c, meta).toLowerCase()}</div>)}
           {steps.map(([t, d], i) => <div key={i}>{t}<i>{d ? `Day ${d}` : "Same day"}</i></div>)}
         </div> : null}
         <span className="wb-fh">Nothing is sent or changed. Pick a company, and the canvas walks it through the steps.</span>
-        {info && !info.lead ? (
+        {info?.kinds ? (
+          <span className="wb-fh">It is tried on a made-up business in your territory, as if you had just logged it.</span>
+        ) : info && !info.lead ? (
           <span className="wb-fh">{LIST_EVENTS.includes(w.event) ? "This starts from a list, not one company. Steps on a list show what they would do; steps that need one company are skipped." : "No company is behind this event, so steps that need one are skipped."}</span>
         ) : (
           <Field label="Company to try it on" hint="Made-up companies are never saved. Pick different ones to see an if go either way.">
@@ -375,15 +379,23 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
             {byPlugin.map(([p, list]) => <optgroup key={p} label={PLUGIN_NAME[p]}>{list.map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</optgroup>)}
           </select>
         </Field>
-        {info?.outcomes?.length ? (
-          <Field label="Only when the result is">
-            <Select label="Only when the result is" value={w.when?.outcome || ""} onChange={(o) => set({ when: o ? { outcome: o } : {} })}>
-              <option value="">any result</option>{info.outcomes.map((o) => <option key={o} value={o}>{o.replace(/_/g, " ")}</option>)}
+        {info?.kinds?.length ? (
+          <Field label="Only for">
+            <Select label="Only for" value={w.when?.kind || ""} onChange={(k) => set({ when: { ...(w.when || {}), kind: k || undefined } })}>
+              <option value="">any visit, call, letter or note</option>{info.kinds.map((k) => <option key={k} value={k}>{k === "visit" ? "a visit" : k === "call" ? "a call" : k === "letter" ? "a letter" : "a note"}</option>)}
             </Select>
           </Field>
         ) : null}
-        {!info?.lead ? <span className="wb-fh">{LIST_EVENTS.includes(w.event) ? "A list is behind this event: check, enrich and notify steps work on that list. Steps that need one company are left out." : "No company is behind this event, so only steps that do not need one will run (a notification or a web address)."}</span> : null}
-        {info?.lead ? (
+        {info?.outcomes?.length ? (
+          <Field label="Only when the result is">
+            <Select label="Only when the result is" value={w.when?.outcome || ""} onChange={(o) => set({ when: { ...(w.when || {}), outcome: o || undefined } })}>
+              <option value="">any result</option>{info.outcomes.map((o) => <option key={o} value={o}>{meta.territory_outcomes?.[o] && info.kinds ? meta.territory_outcomes[o] : o.replace(/_/g, " ")}</option>)}
+            </Select>
+          </Field>
+        ) : null}
+        {info?.kinds ? <span className="wb-fh">{meta.own ? "Runs only for what you log yourself, on businesses in your territory. Your administrator can see it and switch it off." : "Runs for what anyone logs in My territory."}</span> : null}
+        {!info?.lead && !info?.kinds ? <span className="wb-fh">{LIST_EVENTS.includes(w.event) ? "A list is behind this event: check, enrich and notify steps work on that list. Steps that need one company are left out." : "No company is behind this event, so only steps that do not need one will run (a notification or a web address)."}</span> : null}
+        {info?.lead && Object.keys(meta.condition_fields || {}).length ? (
           <div className="wb-sep">
             <span className="wb-fl">Only for some companies (optional)</span>
             {(w.conditions || []).map((c, i) => (
@@ -435,7 +447,7 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
         {todo ? <button type="button" className="wb-state wb-state--todo" onClick={firstIssue}>{todo} to finish</button> : <span className="wb-state wb-state--ok">Ready</span>}
       </div>
       <Canvas w={w} meta={meta} sel={sel} selected={panel === "edit"} issues={issueMap} sim={sim} run={run ? { entries: run.entries, cursor, name: trial.lead.name } : null}
-        trigger={{ icon: <TriggerIcon size={16} />, title: info?.label || "Choose what starts it", summary: info ? `${info.hint.replace(/^when /i, "When ")}${w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}${(w.conditions || []).length ? ` · ${(w.conditions || []).length} ${(w.conditions || []).length === 1 ? "filter" : "filters"}` : ""}` : "Not chosen yet" }}
+        trigger={{ icon: <TriggerIcon size={16} />, title: info?.label || "Choose what starts it", summary: info ? `${info.hint.replace(/^when /i, "When ")}${whenText(w, meta) ? `: ${whenText(w, meta)}` : ""}${(w.conditions || []).length ? ` · ${(w.conditions || []).length} ${(w.conditions || []).length === 1 ? "filter" : "filters"}` : ""}` : "Not chosen yet" }}
         banner={run && run.entries[cursor] ? (
           <div className="wb-banner" role="status" aria-live="polite">
             <div><strong>{trial.lead.name} · Day {run.entries[cursor].day} ({cursor + 1}/{run.entries.length}){trial.scenarios.length > 1 ? ` · Path ${sc + 1} of ${trial.scenarios.length}` : ""}</strong><span>{run.entries[cursor].label}: {run.entries[cursor].result}</span></div>
@@ -454,6 +466,7 @@ export function WorkflowEditor({ meta, initial, onSave, onCancel, canEdit }) {
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onCancel}>Cancel</button>
         <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!!busy || !canEdit} onClick={save}>{busy === "save" ? <Spinner size={13} /> : "Save workflow"}</button>
         {!canEdit ? <span className="wb-hint">Only people who can edit company settings can save.</span> : null}
+        {meta.own ? <span className="wb-hint">Try it uses a made-up business. Nothing is changed.</span> : null}
       </div>
     </div>
   );

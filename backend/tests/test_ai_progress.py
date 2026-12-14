@@ -98,9 +98,10 @@ async def test_failed_writing_shows_a_code_and_tells_staff_about_our_keys(client
     assert "invalid api key" not in post.gen_error  # users never see the provider's error
     assert await K.wallet_balance(db, "scheduler") == 10  # nothing charged
 
-    # Staff: one banner alert per failure, but one email per code and company.
+    # Staff: one banner alert per failure, and one digest email (urgent, so it does not wait for the hour).
     alerts = await ai_errors.alerts(db)
     assert alerts and alerts[0]["code"] == "AI-02" and "invalid api key" in alerts[0]["detail"]
+    await ai_errors.send_digest()
     assert sent == [("owner@example.com", sent[0][1])] and "URGENT" in sent[0][1]
 
     # The batch is over: a note in the bell, and progress says it is done.

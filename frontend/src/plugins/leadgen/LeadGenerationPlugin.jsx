@@ -36,7 +36,7 @@ import {
   FileSpreadsheet,
   Upload,
   Workflow,
-  FileText, FileUp, CalendarClock, CreditCard, MapPin, UsersRound } from "lucide-react";
+  FileText, FileUp, CalendarClock, CreditCard, MapPin, UsersRound, BarChart3 } from "lucide-react";
 import { PluginHeader, PluginSidebar } from "../../hub/PluginShell";
 import { AppChrome } from "../../app/ui";
 import { MobileNavBackdrop, MobileNavButton, useMobileNav } from "../../components/MobileNav";
@@ -350,7 +350,8 @@ export default function LeadGenerationPlugin({
     { id: "find_leads", label: "Find Leads", short: "Find", icon: Search, group: "Leads" },
     { id: "lists", label: "Lists", short: "Lists", icon: List, count: store.accounts.length || null, group: "Leads", embedIds: ["lists", "saved_people", "saved_companies"] }, // Companies and People are tabs on the same page
     { id: "territory", label: "My territory", short: "Territory", icon: MapPin, group: "Leads", title: "Who you may contact in your postcode districts, and how" },
-    ...(showTeam && !embedViews ? [{ id: "team", label: "Team activity", short: "Team", icon: UsersRound, group: "Leads", title: "What each advisor logged, for their regional manager" }] : []),
+    ...(embedViews ? [] : showTeam ? [{ id: "team", label: "Team activity", short: "Team", icon: UsersRound, group: "Leads", title: "What each advisor logged, for their regional manager" }]
+      : [{ id: "team", label: "My activity", short: "Activity", icon: BarChart3, group: "Leads", title: "What you logged: businesses contacted, visits, calls, letters and follow-ups" }]),
     { id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engagement" },
     { id: "mail", label: "Email Center", icon: Mail, group: "Engagement", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
     { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
@@ -406,7 +407,8 @@ export default function LeadGenerationPlugin({
     saved_companies: { title: "Lists · Companies", desc: "Every company you saved or imported, whichever list it is in. Check and improve them, then start an email campaign." },
     lists: { title: "Lists", desc: "Everything you save or import lands in a list. Get contact details, fix what is wrong, then start an email campaign." },
     territory: { title: "My territory", desc: "Every business in your postcode districts, and whether you may visit, write, call or email it. The rules are checked on the server." },
-    team: { title: "Team activity", desc: "What each advisor logged: visits, calls, letters, email permissions and follow-ups." },
+    team: showTeam ? { title: "Team activity", desc: "What each advisor logged: visits, calls, letters, email permissions and follow-ups." }
+      : { title: "My activity", desc: "What you logged in your territory: businesses contacted, visits, calls, letters, email permissions and follow-ups." },
     outreach: { title: "Email campaigns", desc: "A path through emails, calls and tasks for each person: set it up once, and it stops when they reply, book or opt out." },
     mail: { title: "Email Center", desc: "Everything your email campaigns sent and got back: replies, sent emails and the do-not-email list." },
     inbound_forms: { title: "Forms", desc: "Build a web form, share its link, and every answer with a working email becomes a lead in the list you choose." },
@@ -514,7 +516,7 @@ export default function LeadGenerationPlugin({
 
           {view === "mailboxes" && <MailboxesView outreach={outreach} onViewSent={(id) => { setInboxStart({ sub: "sent", mailboxId: id }); setView("mail"); }} />}
           {view === "territory" && !managerOnly && <TerritoryView isAdmin={isAdminOperator(operator)} toast={showToast} userKey={String(operator?.id || operator?.email || "")} />}
-          {view === "team" && showTeam && <TeamActivity toast={showToast} />}
+          {view === "team" && <TeamActivity toast={showToast} own={!showTeam} />}
           {view === "inbound_forms" && <InboundFormsView toast={showToast} onOpenLead={async (id) => { await Promise.all([store.reload(), listsStore.reload()]); setWantedLead(id); setView("saved_companies"); }} />}
           {view === "import_match" && !embedViews && canUseRecords(operator) && <ImportMatchView operator={operator} toast={showToast} onReviewCount={setReviewWaiting} />}
           {view === "changes" && !embedViews && canUseRecords(operator) && <MonthlyChangesView toast={showToast} />}
@@ -526,7 +528,7 @@ export default function LeadGenerationPlugin({
           {view === "data_access" && showDataAccess && <DataAccess />}
           {view === "administration" && showDataAccess && <AdministrationView operator={operator} />}
 
-          {(!KNOWN_VIEWS.includes(view) || ((view === "data_access" || view === "administration") && !showDataAccess) || (view === "team" && !showTeam)) && (
+          {(!KNOWN_VIEWS.includes(view) || ((view === "data_access" || view === "administration") && !showDataAccess)) && (
             <div role="alert" style={{ padding: "48px 16px", display: "grid", gap: 10, justifyItems: "start", maxWidth: 520 }}>
               <h2 style={{ margin: 0, fontSize: 20 }}>Page not found</h2>
               <p style={{ margin: 0, color: "#4B5260" }}>There is no page at this address. It may have moved, or the link may be mistyped.</p>

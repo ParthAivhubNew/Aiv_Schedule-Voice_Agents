@@ -32,9 +32,9 @@ from app.services import tenant_policy as TP
 from app.services import contact_points as CP
 from app.services import reveals as RV
 from app.services import social_lookup as SL
-from app.services.person_record import is_person_account, is_role_inbox
+from app.services.person_record import drop_named_emails, is_person_account, is_role_inbox
 from app.services.timezone_service import normalize_phone
-from app.services.enrichment_service import _host_of, enrich_prospect_intelligence, looks_like_person_name, search_deeper, search_google_places
+from app.services.enrichment_service import _host_of, enrich_prospect_intelligence, host_listed, looks_like_person_name, search_deeper, search_google_places
 
 logger = logging.getLogger("lead_accounts")
 
@@ -296,9 +296,9 @@ def _out(a: LeadAccount, biz: Optional[BusinessRecord] = None, seen: Optional[se
         "id": a.id, "name": a.name, "domain": a.domain or _domain(shown["website"]), "website": shown["website"], "phone": shown["phone"],
         "email": shown["email"], "contact_name": a.contact_name or "", "contact_title": a.contact_title or "",
         "industry": shown["industry"], "region": shown["region"], "notes": a.notes or "", "source": a.source or "manual",
-        "source_url": a.source_url or "", "business_record_id": a.business_record_id or "", "research": a.research or None,
+        "source_url": a.source_url or "", "business_record_id": a.business_record_id or "", "research": drop_named_emails(a.research) or None,
         "researched_at": a.researched_at.isoformat() + "Z" if a.researched_at else None, "researched_by": a.researched_by or "",
-        "research_history": a.research_history or [],
+        "research_history": [{**h, "research": drop_named_emails(h.get("research"))} if isinstance(h, dict) else h for h in (a.research_history or [])],
         "verification": a.verification or None, "custom": a.custom or {},
         "registration_number": shown["registration_number"], "postcode": shown["postcode"], "address": shown["address"],
         "country": a.country or "", "linkedin_url": a.linkedin_url or "", "import_flags": a.import_flags or [],
@@ -1611,10 +1611,18 @@ async def _email_through_google(db: AsyncSession, biz: BusinessRecord, hint: str
         return False
     own = G.registered_domain(site)
     crawled = await ES.crawl_homepage_contacts(site)
-    emails = [e for e in crawled.get("emails") or [] if own and G.registered_domain("https://" + e.split("@")[-1]) == own]
-    if not emails:
-        return False
+    on_site = [e for e in crawled.get("emails") or [] if own and G.registered_domain("https://" + e.split("@")[-1]) == own]
+    from app.services import optouts
+
+    opted_out, _ = await optouts.blocked(db, on_site, [])
+    emails = [e for e in on_site if is_role_inbox(e) and optouts.clean_email(e) not in opted_out]  # a named person's address is never shown
     raw = dict(biz.raw_data or {})
+    if not emails:
+        if any(not is_role_inbox(e) for e in on_site):
+            raw["contacts_web"] = {**(raw.get("contacts_web") or {}), "named_email_hidden": True}
+            biz.raw_data = raw
+            await db.commit()
+        return False
     web = dict(raw.get("contacts_web") or {})
     web.update({"emails": emails[:1], "source": "web", "guardrail": True, "verified": False, "fetched_at": datetime.utcnow().isoformat() + "Z"})
     raw["contacts_web"] = web
@@ -1669,8 +1677,14 @@ async def _find_email(db: AsyncSession, biz: BusinessRecord, hint: str = "") -> 
     await db.commit()
     await CP.sync_safely(db, biz)
     shown = _options(biz, "email", got)
+    named = not got and (bool(web.get("named_email_hidden")) or bool(((biz.raw_data or {}).get("contacts_web") or {}).get("named_email_hidden")))
     return {"found": got, "source": source, "person": person, "charged": charged, "options": shown, "company": await RV.mask_one(db, lead_filters.card(biz)),
-            "note": "" if got or shown else "Nothing confirmed for the email yet. We searched the web, read the company's own pages and asked the email finders for its directors. Add details and search again."}
+            "named_email_hidden": named,
+            "note": "" if got or shown else NAMED_EMAIL_NOTE if named else "Nothing confirmed for the email yet. We searched the web, read the company's own pages and asked the email finders for its directors. Add details and search again."}
+
+
+NAMED_EMAIL_NOTE = ("This company's website lists only a named person's email address. We don't show personal addresses found on websites, "
+                    "so nothing was charged. Use Find email on the people at this company, or call them.")
 
 
 EMAIL_PEOPLE = 2  # directors asked about when the company itself published no address: a miss costs two finder calls each at most
@@ -2749,7 +2763,7 @@ async def _apply_shared_record(db: AsyncSession, row: LeadAccount) -> Optional[B
                 row.email = _clean(shared.email, 200).lower()
                 _CF.set_source(row, "email", src)
         if shared.shared_research and not row.research:
-            row.research = shared.shared_research
+            row.research = drop_named_emails(shared.shared_research)
             row.researched_at = row.updated_at = shared.updated_at or datetime.utcnow()
             team = [t for t in shared.shared_research.get("team") or [] if isinstance(t, dict) and looks_like_person_name(t.get("name"))]
             if team and not row.contact_name:
@@ -2881,7 +2895,7 @@ def _wrong_business(row: LeadAccount, data: Dict[str, Any]) -> bool:
     if not _is_uk(row):
         return False
     host = _domain(str(data.get("domain") or ""))
-    if host and any(site in host for site in _LISTING_SITES):
+    if host and host_listed(host, _LISTING_SITES):
         return True
     digits = re.sub(r"\D", "", str(data.get("primaryPhone") or ""))
     return bool(digits) and not digits.startswith(("0", "44"))
@@ -2925,7 +2939,7 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
         history = list(row.research_history or [])
         history.insert(0, {"research": row.research, "researched_at": row.researched_at.isoformat() + "Z"})
         row.research_history = history[:10]
-    row.research = {
+    row.research = drop_named_emails({
         "overview": "" if overview == "No detailed summary found." else _clean(overview, 2000),
         "people": people,
         "team": team,
@@ -2935,7 +2949,8 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
         "other_offices": (data.get("otherOffices") or [])[:8],
         "socials": data.get("socials") or {},
         "sources": [c for c in (data.get("citations") or [])][:8],
-    }
+    })
+    email_contacts = row.research["email_contacts"]
     if not row.domain and data.get("domain") and site_check.plausible_site(row.name, data["domain"], strict=True):  # never a register or directory page
         row.domain = _domain(data["domain"])
         if not row.website:
@@ -2946,6 +2961,7 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
     if row.phone and not had_phone:
         _set_source(row, "phone", "web")
     found_email = _clean(data.get("primaryEmail"), 200).lower()
+    found_email = found_email if is_role_inbox(found_email) else ""  # a named person's address from the web is never kept
     # A company's general inbox (support@, info@) is not the email of the named person on this record.
     if not (row.contact_name and is_role_inbox(found_email)):
         if found_email and not row.email:

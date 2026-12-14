@@ -4,7 +4,7 @@ import { ArrowLeft, ChevronRight, Check, Copy, Mic, Plus, RotateCcw, Search, Sha
 import { api } from "../api/apiClient";
 import { Loader } from "../app/Loader";
 import { C, FONT_BODY } from "../tokens";
-import { PLUGIN_NAME, STATUS_LABEL, blankWorkflow, blockText, chipText, conditionText, quoteLine, when, whereItIs } from "./workflowModel";
+import { PLUGIN_NAME, STATUS_LABEL, blankWorkflow, blockText, chipText, conditionText, quoteLine, when, whenText, whereItIs } from "./workflowModel";
 import { setWorkflowsOpen } from "./openWorkflows";
 import { useHeadSlot, useWideHead } from "../hub/headSlot";
 import { GlobalAssistant } from "../hub/GlobalAssistant";
@@ -21,6 +21,8 @@ import { Select, WorkflowEditor, editorCss } from "./WorkflowEditor";
 // or an example; the builder (WorkflowEditor) lets anyone build a whole workflow from nothing.
 
 const css = `
+[data-wf-anchor]{z-index:125 !important}
+.app-head-slot > :not([data-wf-tabs]){display:none !important}
 .wf{position:fixed;inset:0;right:var(--as-w,0px);z-index:120;background:var(--ui-bg,#F5F6F8);overflow-y:auto;font-family:${FONT_BODY};color:var(--ui-ink,#111827)}
 .wf-top{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px clamp(12px,4vw,32px);background:var(--ui-surface,#fff);border-bottom:1px solid var(--ui-line,#E3E6EB)}
 .wf-top h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -138,7 +140,7 @@ const muted = { fontFamily: FONT_BODY, fontSize: 13, color: C.slate };
 // "When a call ends (no answer) → Plan a follow-up → Send me a notification": the whole workflow on one line.
 function lineOf(w, meta) {
   const info = meta.event_info[w.event];
-  const trigger = `When ${info ? info.hint.replace(/^when /i, "") : w.event}${w.when?.outcome ? ` (${w.when.outcome.replace(/_/g, " ")})` : ""}`;
+  const trigger = `When ${info ? info.hint.replace(/^when /i, "") : w.event}${whenText(w, meta) ? ` (${whenText(w, meta)})` : ""}`;
   const only = (w.conditions || []).map((c) => `only if ${conditionText(c, meta).toLowerCase()}`);
   return [trigger, ...only, ...(w.do || []).map((b) => chipText(b, meta))].join(" → ");
 }
@@ -153,7 +155,7 @@ function healthOf(st = {}) {
 // The row's path as chips: what starts it, then its first two steps and how many more there are.
 function FlowChips({ w, meta }) {
   const info = meta.event_info[w.event];
-  const start = `${info ? info.label : w.event}${w.when?.outcome ? ` (${w.when.outcome.replace(/_/g, " ")})` : ""}`;
+  const start = `${info ? info.label : w.event}${whenText(w, meta) ? ` (${whenText(w, meta)})` : ""}`;
   const steps = w.do || [];
   return (
     <span className="wf-flow" title={lineOf(w, meta)}>
@@ -189,7 +191,9 @@ function RunTitle({ r, meta, showFlow }) {
   );
 }
 
-function RunItem({ r, meta, canEdit, onAct, open = true, onToggle = null, showFlow = false }) {
+const runsApi = (own) => (own ? api.myWorkflowRuns : api.workflowRuns);
+
+function RunItem({ r, meta, canEdit, own = false, onAct, open = true, onToggle = null, showFlow = false }) {
   return (
     <div className="wf-run">
       <div className="wf-run-head">
@@ -226,8 +230,8 @@ function RunItem({ r, meta, canEdit, onAct, open = true, onToggle = null, showFl
       ) : null}
       {canEdit && (r.status === "failed" || r.status === "waiting") ? (
         <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
-          {r.status === "failed" ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => onAct(() => api.retryWorkflowRun(r.id), "Trying it again.")}><RotateCcw size={13} /> Try again</button> : null}
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => onAct(() => api.cancelWorkflowRun(r.id), "Stopped.")}><Square size={12} /> Stop</button>
+          {r.status === "failed" && !own ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => onAct(() => api.retryWorkflowRun(r.id), "Trying it again.")}><RotateCcw size={13} /> Try again</button> : null}
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => onAct(() => (own ? api.cancelMyWorkflowRun(r.id) : api.cancelWorkflowRun(r.id)), "Stopped.")}><Square size={12} /> Stop</button>
         </div>
       ) : null}
     </div>
@@ -258,12 +262,12 @@ function DailyLimit({ canEdit, flash }) {
 }
 
 // ── Activity: every run, newest first ───────────────────────────────────────
-function Activity({ meta, workflowId, setWorkflowId, canEdit, flash }) {
+function Activity({ meta, workflowId, setWorkflowId, canEdit, own, flash }) {
   const [runs, setRuns] = useState(null);
   const [status, setStatus] = useState("");
   const [open, setOpen] = useState("");
   const [error, setError] = useState("");
-  const load = useCallback(() => api.workflowRuns(workflowId, status).then((r) => { setRuns(r.runs); setError(""); }).catch((e) => setError(e.message || "Could not load the activity.")), [workflowId, status]);
+  const load = useCallback(() => runsApi(own)(workflowId, status).then((r) => { setRuns(r.runs); setError(""); }).catch((e) => setError(e.message || "Could not load the activity.")), [workflowId, status, own]);
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
   const act = async (fn, done) => { try { await fn(); await load(); flash(done); } catch (e) { flash(failText(e, "That did not work."), true); } };
   return (
@@ -278,7 +282,7 @@ function Activity({ meta, workflowId, setWorkflowId, canEdit, flash }) {
       ) : (
         <div className="wf-rows" style={{ padding: "4px 16px" }}>
           <div className="wf-runs">
-            {runs.map((r) => <RunItem key={r.id} r={r} meta={meta} canEdit={canEdit} onAct={act} showFlow open={open === r.id} onToggle={() => setOpen(open === r.id ? "" : r.id)} />)}
+            {runs.map((r) => <RunItem key={r.id} r={r} meta={meta} canEdit={canEdit} own={own} onAct={act} showFlow open={open === r.id} onToggle={() => setOpen(open === r.id ? "" : r.id)} />)}
           </div>
         </div>
       )}
@@ -320,10 +324,10 @@ function Start({ meta, first, canEdit, onPick, onTemplate }) {
 }
 
 // The side panel for the workflow chosen in the list.
-function Drawer({ w, meta, canEdit, busy, askDelete, setAskDelete, onClose, onEdit, onDelete, onDuplicate, onToggle, onSeeAll, flash, top }) {
+function Drawer({ w, meta, canEdit, own, busy, askDelete, setAskDelete, onClose, onEdit, onDelete, onDuplicate, onToggle, onSeeAll, flash, top }) {
   const [runs, setRuns] = useState(null);
   const info = meta.event_info[w.event];
-  const load = useCallback(() => api.workflowRuns(w.id, "").then((r) => setRuns(r.runs.slice(0, 6))).catch(() => setRuns([])), [w.id]);
+  const load = useCallback(() => runsApi(own)(w.id, "").then((r) => setRuns(r.runs.slice(0, 6))).catch(() => setRuns([])), [w.id, own]);
   useEffect(() => { setRuns(null); load(); }, [load, w.stats?.runs]);
   const act = async (fn, done) => { try { await fn(); await load(); flash(done); } catch (e) { flash(failText(e, "That did not work."), true); } };
   const st = w.stats || {};
@@ -333,8 +337,8 @@ function Drawer({ w, meta, canEdit, busy, askDelete, setAskDelete, onClose, onEd
         <div className="wf-dh">
           <div style={{ minWidth: 0 }}>
             <label className="wf-row" style={{ gap: 10, marginBottom: 6 }}>
-              <input type="checkbox" role="switch" className="wf-switch" checked={w.enabled} disabled={!canEdit || busy} aria-label={`Turn ${w.name} ${w.enabled ? "off" : "on"}`} onChange={(e) => onToggle(e.target.checked)} />
-              <span style={muted}>{w.enabled ? "Switched on" : "Switched off"} · {st.runs || 0} {st.runs === 1 ? "run" : "runs"}</span>
+              <input type="checkbox" role="switch" className="wf-switch" checked={w.enabled} disabled={!canEdit || busy || !!w.off_by_admin} aria-label={`Turn ${w.name} ${w.enabled ? "off" : "on"}`} onChange={(e) => onToggle(e.target.checked)} />
+              <span style={muted}>{w.off_by_admin ? "Switched off by your administrator" : w.enabled ? "Switched on" : "Switched off"} · {st.runs || 0} {st.runs === 1 ? "run" : "runs"}</span>
             </label>
             <h2>{w.name}</h2>
           </div>
@@ -360,7 +364,7 @@ function Drawer({ w, meta, canEdit, busy, askDelete, setAskDelete, onClose, onEd
           <div>
             <h3 className="wf-h3">What this workflow does</h3>
             <div className="wf-story">
-              <div className="wf-si"><span className="wf-sb">When</span><span>{info ? info.hint.replace(/^when /i, "") : w.event}{w.when?.outcome ? `: ${w.when.outcome.replace(/_/g, " ")}` : ""}</span></div>
+              <div className="wf-si"><span className="wf-sb">When</span><span>{info ? info.hint.replace(/^when /i, "") : w.event}{whenText(w, meta) ? `: ${whenText(w, meta)}` : ""}</span></div>
               {(w.conditions || []).map((c, i) => <div key={i} className="wf-si"><span className="wf-sb">Only if</span><span>{conditionText(c, meta).toLowerCase()}</span></div>)}
               <Story steps={w.do || []} meta={meta} />
             </div>
@@ -371,7 +375,7 @@ function Drawer({ w, meta, canEdit, busy, askDelete, setAskDelete, onClose, onEd
               {st.runs || st.skipped ? <button type="button" className="wf-link" onClick={onSeeAll}>See all activity</button> : null}
             </div>
             {!runs ? <Loader compact label="Loading" /> : runs.length ? (
-              <div className="wf-runs">{runs.map((r) => <RunItem key={r.id} r={r} meta={meta} canEdit={canEdit} onAct={act} />)}</div>
+              <div className="wf-runs">{runs.map((r) => <RunItem key={r.id} r={r} meta={meta} canEdit={canEdit} own={own} onAct={act} />)}</div>
             ) : <p style={muted}>No runs yet. Runs show here once it starts for a company.</p>}
           </div>
         </div>
@@ -380,9 +384,51 @@ function Drawer({ w, meta, canEdit, busy, askDelete, setAskDelete, onClose, onEd
   );
 }
 
+function OwnNote({ meta }) {
+  return (
+    <div className="wf-card" style={{ ...text, margin: "0 0 12px" }}>
+      These are your own workflows. They start only from what you log in My territory, on businesses in your territory, and can plan a follow-up, add a note or remind you. Your administrator can see them and switch them off. You can have up to {meta.max || 10}.
+    </div>
+  );
+}
+
+// Administrators see the workflows advisors made for their own territory, and can switch one off.
+function AdvisorFlows({ meta, flash, onChanged }) {
+  const [busy, setBusy] = useState("");
+  const flip = async (w, on) => {
+    setBusy(w.id);
+    try { await api.setAdvisorWorkflowEnabled(w.id, on); await onChanged(); flash(`${w.name} is ${on ? "on" : "off"}.`); } catch (e) { flash(failText(e, "That did not save."), true); }
+    setBusy("");
+  };
+  return (
+    <div className="wf-lane">
+      <div className="wf-lane-h">
+        <span><span className="wf-lane-ic" aria-hidden="true"><Users size={13} /></span><h2>Advisors' own workflows</h2><span className="wf-lane-n">{meta.advisor_workflows.length}</span></span>
+        <span className="wf-lane-w">They run only on what each advisor logs in their own territory</span>
+      </div>
+      <div className="wf-rows">
+        {meta.advisor_workflows.map((w) => (
+          <div key={w.id} className="wf-r" data-off={!w.enabled} style={{ cursor: "default" }}>
+            <input type="checkbox" role="switch" className="wf-switch" checked={w.enabled} disabled={busy === w.id} aria-label={`Turn ${w.name} by ${w.owner_name || "an advisor"} ${w.enabled ? "off" : "on"}`} onChange={(e) => flip(w, e.target.checked)} />
+            <span style={{ minWidth: 0 }}>
+              <b>{w.name}</b>
+              <span className="wf-runs-sub">{w.owner_name || "An advisor"} · {w.stats?.runs || 0} {w.stats?.runs === 1 ? "run" : "runs"}</span>
+            </span>
+            <FlowChips w={w} meta={meta} />
+            <span className="wf-health"><span className={`wf-dot${w.enabled ? "" : " wf-dot--o"}`} aria-hidden="true" />{w.enabled ? "On" : "Off"}{w.stats?.last ? ` · ${when(w.stats.last)}` : ""}</span>
+            <span aria-hidden="true" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ── The page ────────────────────────────────────────────────────────────────
-export function WorkflowsPage({ context, onClose, canEdit = true }) {
+export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true }) {
   const [meta, setMeta] = useState(null);
+  const own = Boolean(meta?.own); // an advisor without company settings builds their own, for what they log in My territory
+  const canEdit = companyEdit || own;
   const [tab, setTab] = useState("workflows");
   const [plugin, setPlugin] = useState("");
   const [find, setFind] = useState("");
@@ -397,12 +443,14 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
   const heading = useRef(null);
   const mainRef = useRef(null);
   const focusTop = () => (heading.current || mainRef.current)?.focus();
-  const load = useCallback(() => api.getWorkflows().then(setMeta).catch((e) => setError(e.message || "Could not load your workflows.")), []);
+  const [ownRefused, setOwnRefused] = useState(""); // why this person cannot have their own workflows (no territory yet), in the server's words
+  const read = useCallback(() => (companyEdit ? api.getWorkflows() : api.getMyWorkflows().catch((e) => { if (e.status !== 403) throw e; setOwnRefused(e.message || ""); return api.getWorkflows(); })), [companyEdit]);
+  const load = useCallback(() => read().then(setMeta).catch((e) => setError(e.message || "Could not load your workflows.")), [read]);
   useEffect(() => { load(); focusTop(); }, [load]);
   // A workflow that reaches a check or enrich shows its price in a popup. Approve starts it; Stop here ends that run and nothing is spent.
   const [asking, setAsking] = useState(null);
   const [later, setLater] = useState([]); // "Later" puts the popup away; the run stays in Activity with its own Approve and Stop here
-  const watchApproval = useCallback(() => api.workflowRuns("", "approval").then((r) => setAsking((r.runs || []).find((x) => !later.includes(x.id)) || null)).catch(() => {}), [later]);
+  const watchApproval = useCallback(() => (!companyEdit ? Promise.resolve() : api.workflowRuns("", "approval").then((r) => setAsking((r.runs || []).find((x) => !later.includes(x.id)) || null))).catch(() => {}), [later, companyEdit]);
   useEffect(() => { watchApproval(); const t = setInterval(watchApproval, 8000); return () => clearInterval(t); }, [watchApproval]);
   const answer = async (action, done) => {
     try { await api.approveWorkflowRun(asking.id, action); flash(done); } catch (e) { flash(failText(e, "That did not work."), true); }
@@ -438,6 +486,7 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
     if (bar()) ro?.observe(bar());
     window.addEventListener("resize", measure);
     const onPick = (e) => {
+      if (e.target.closest?.("[data-leaves-page]")) { onClose(); return; }
       const item = e.target.closest?.(".app-sidebar button, .app-sidebar a, .app-sidebar [role='button']");
       if (!item || item.classList.contains("sidebar-toggle")) return;
       const label = `${item.textContent} ${item.getAttribute("title") || ""} ${item.getAttribute("aria-label") || ""}`;
@@ -451,8 +500,8 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
   // Every change starts from what the server holds now and is applied by id, which narrows the window for two quick changes or a second tab
   // to overwrite each other. It does not close it: the API has no version check, so a save between this read and this write is still lost.
   const persist = async (change) => {
-    const fresh = (await api.getWorkflows()).workflows.map(strip);
-    await api.saveWorkflows(change(fresh));
+    const fresh = (await (own ? api.getMyWorkflows() : api.getWorkflows())).workflows.map(strip);
+    await (own ? api.saveMyWorkflows(change(fresh)) : api.saveWorkflows(change(fresh)));
     await load();
   };
   const [busyId, setBusyId] = useState("");
@@ -496,14 +545,14 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={inFlow ? back : onClose} aria-label={inFlow ? "Back to your workflows" : "Back"}><ArrowLeft size={14} aria-hidden="true" /> Back</button>
           <Workflow size={18} aria-hidden="true" />
           <h1 ref={heading} tabIndex={-1} style={{ margin: 0, fontSize: 17, fontWeight: 600, outline: "none" }}>{title}</h1>
-          <span style={{ ...muted, flex: 1 }} className="hide-mobile">{inFlow ? "" : "When something happens in Leads, Voice or Social, do something automatically."}</span>
+          <span style={{ ...muted, flex: 1 }} className="hide-mobile">{inFlow ? "" : own ? "Your own workflows: when you log something in My territory, do something automatically." : "When something happens in Leads, Voice or Social, do something automatically."}</span>
           {!inFlow && canEdit && meta && meta.workflows.length ? newButton : null /* an empty page has one create button, in its card */}
           {/* No app is open behind this page (the home screen), so it carries its own chat: the first app the company has. */}
           {chatPlugin ? <GlobalAssistant plugin={chatPlugin} /> : null}
         </div>
       )}
       {chosen && tab === "workflows" && mode === "list" ? (
-        <Drawer w={chosen} meta={meta} canEdit={canEdit} busy={busyId === chosen.id} askDelete={askDelete} setAskDelete={setAskDelete} flash={flash} top={top}
+        <Drawer w={chosen} meta={meta} canEdit={canEdit} own={own} busy={busyId === chosen.id} askDelete={askDelete} setAskDelete={setAskDelete} flash={flash} top={top}
           onClose={() => { setSel(""); setAskDelete(""); }} onEdit={() => edit(chosen)}
           onToggle={(on) => act(chosen.id, (list) => list.map((x) => (x.id === chosen.id ? { ...x, enabled: on } : x)), `${chosen.name} is ${on ? "on" : "off"}.`)}
           onDuplicate={() => act(chosen.id, (list) => [...list, { ...JSON.parse(JSON.stringify(strip(chosen))), id: undefined, name: `${chosen.name} (copy)`.slice(0, 80), enabled: false }], `${chosen.name} copied. The copy is off.`)}
@@ -519,7 +568,7 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
         ) : null}
         {error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null}
         {!meta ? <Loader compact label="Loading" /> : mode === "start" ? (
-          <Start meta={meta} first={context?.from} canEdit={canEdit} onPick={(event) => editNew(blankWorkflow(event))} onTemplate={(t) => editNew(fromTemplate(t))} />
+          <Start meta={meta} first={context?.from} canEdit={canEdit} onPick={(event) => editNew(own ? { ...blankWorkflow(event), do: [{ type: "action", action: "territory_follow_up", value: "", days: 7 }] } : blankWorkflow(event))} onTemplate={(t) => editNew(fromTemplate(t))} />
         ) : mode === "edit" ? (
           <WorkflowEditor meta={meta} initial={editing.workflow} canEdit={canEdit} onCancel={back}
             onSave={async (w) => { await persist((list) => (editing.id ? list.map((x) => (x.id === editing.id ? w : x)) : [...list, w])); back(); setTab("workflows"); flash(`${w.name || "Workflow"} saved.`); }} />
@@ -527,7 +576,7 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
           <div>
             <div style={{ minWidth: 0, display: "grid", gap: 16 }}>
               <div className="wf-tools">
-                {inBar ? createPortal(<div style={{ marginLeft: 14 }}>{tabsNode}</div>, headSlot) : tabsNode}
+                {inBar ? createPortal(<div data-wf-tabs="" style={{ marginLeft: 14 }}>{tabsNode}</div>, headSlot) : tabsNode}
                 {tab === "workflows" && meta.workflows.length ? (
                   <>
                     <label className="wf-search">
@@ -551,13 +600,13 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
                   <div className="wf-stat"><span className="wf-stat-l">Needs attention</span><span className="wf-stat-v" style={{ color: totals.failed ? "#B42318" : "#0F7B55" }}>{totals.failed}</span><span className="wf-stat-s">{totals.failed ? "Open a workflow to try again" : "All healthy"}</span></div>
                 </div>
               ) : null}
-              <DailyLimit canEdit={canEdit} flash={flash} />
+              {own ? <OwnNote meta={meta} /> : <DailyLimit canEdit={canEdit} flash={flash} />}
               {tab === "workflows" ? (
                 !meta.workflows.length ? (
                   <div className="wf-empty">
                     <h2>No workflows yet</h2>
-                    <div style={{ ...muted, maxWidth: 520 }}>A workflow waits for one event, like a call ending or a reply arriving, then does the steps you set: move the lead, add a note, plan a follow-up, send an email. You can build one from nothing, or start from an example. It does nothing until you save it and switch it on.</div>
-                    {canEdit ? <button type="button" className="ui-btn ui-btn--primary" onClick={() => setMode("start")}><Plus size={14} /> Create a workflow</button> : <div style={muted}>Only people who can edit company settings can create one.</div>}
+                    <div style={{ ...muted, maxWidth: 520 }}>{own ? "Your own workflow starts when you log a visit, call, letter or note in My territory. It can plan a follow-up, add a note to the business, or remind you, after a wait if you like. It runs only for what you log yourself. Your administrator can see it and switch it off." : <>A workflow waits for one event, like a call ending or a reply arriving, then does the steps you set: move the lead, add a note, plan a follow-up, send an email. You can build one from nothing, or start from an example. It does nothing until you save it and switch it on.</>}</div>
+                    {canEdit ? <button type="button" className="ui-btn ui-btn--primary" onClick={() => setMode("start")}><Plus size={14} /> Create a workflow</button> : <div style={muted}>{ownRefused || "Only people who can edit company settings can create one. Ask your administrator to set one up for you, or to give you that access."}</div>}
                     {canEdit && meta.templates.length ? (
                       <div className="wf-chips"><span style={muted}>Or start from an example:</span>{meta.templates.slice(0, 4).map((t) => <button key={t.id} type="button" title={t.about} onClick={() => editNew(fromTemplate(t))}>{t.name}</button>)}</div>
                     ) : null}
@@ -583,7 +632,7 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
                           return (
                             <div key={w.id} className="wf-r" role="button" tabIndex={0} aria-current={sel === w.id ? "true" : undefined} data-off={!w.enabled}
                               onClick={pick} onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); pick(); } }}>
-                              <input type="checkbox" role="switch" className="wf-switch" checked={w.enabled} disabled={!canEdit || busyId === w.id} aria-label={`Turn ${w.name} ${w.enabled ? "off" : "on"}`}
+                              <input type="checkbox" role="switch" className="wf-switch" checked={w.enabled} disabled={!canEdit || busyId === w.id || !!w.off_by_admin} aria-label={`Turn ${w.name} ${w.enabled ? "off" : "on"}`}
                                 onClick={(e) => e.stopPropagation()} onChange={(e) => flip({ enabled: e.target.checked })} />
                               <span style={{ minWidth: 0 }}>
                                 <b>{w.name}</b>
@@ -596,7 +645,7 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
                               <FlowChips w={w} meta={meta} />
                               <span className={`wf-health${w.enabled && dot === "f" ? " wf-health--f" : w.enabled && dot === "w" ? " wf-health--w" : ""}`}>
                                 <span className={`wf-dot${w.enabled ? (dot ? ` wf-dot--${dot}` : "") : " wf-dot--o"}`} aria-hidden="true" />
-                                {!w.enabled ? "Off" : dot === "f" ? "Failed" : dot === "w" ? "Waiting" : st.runs ? "OK" : "No runs yet"}{st.last ? ` · ${when(st.last)}` : ""}
+                                {w.off_by_admin ? "Off: by your administrator" : !w.enabled ? "Off" : dot === "f" ? "Failed" : dot === "w" ? "Waiting" : st.runs ? "OK" : "No runs yet"}{st.last ? ` · ${when(st.last)}` : ""}
                               </span>
                               <span className="wf-chev" aria-hidden="true"><ChevronRight size={15} /></span>
                             </div>
@@ -606,13 +655,14 @@ export function WorkflowsPage({ context, onClose, canEdit = true }) {
                     </div>
                   );
                 })
-              ) : <Activity meta={meta} workflowId={runsFor} setWorkflowId={setRunsFor} canEdit={canEdit} flash={flash} />}
+              ) : <Activity meta={meta} workflowId={runsFor} setWorkflowId={setRunsFor} canEdit={canEdit} own={own} flash={flash} />}
+              {tab === "workflows" && meta.advisor_workflows?.length ? <AdvisorFlows meta={meta} flash={flash} onChanged={load} /> : null}
             </div>
           </div>
         )}
       </div>
       {toast}
-      {canEdit && asking ? (
+      {companyEdit && asking ? (
         <div role="presentation" style={{ position: "fixed", inset: 0, zIndex: 130, background: "rgba(18,20,28,.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
           <div role="alertdialog" aria-modal="true" aria-labelledby="wf-ap-title" aria-describedby="wf-ap-text" style={{ background: "#fff", borderRadius: 14, padding: 20, width: "min(440px, 100%)", fontFamily: FONT_BODY, color: C.ink, boxShadow: "0 16px 48px rgba(18,20,28,.3)" }}>
             <div id="wf-ap-title" style={{ fontSize: 15, fontWeight: 600 }}>{asking.workflow_name} needs your approval</div>

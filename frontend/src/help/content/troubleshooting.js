@@ -41,7 +41,8 @@ export const troubleshootingDoc = {
           rows: [
             ["“The search didn't finish. Try again.”", "The search did not complete. The list is cleared.", "Press “Find companies” again. If it keeps happening, add a filter such as a town to make the search smaller."],
             ["“Request timed out — backend may be restarting or unreachable. Try again.”", "The server did not answer in time.", "Wait a minute and try again."],
-            ["“The server didn't answer. Nothing was saved. Try again in a minute.”", "The service was briefly unavailable.", "Try again in a minute. Nothing was saved, so repeat the action."],
+            ["“The server didn't answer. Try again in a minute.”", "The service was briefly unavailable while loading.", "Try again in a minute."],
+            ["“The server took too long to answer, so we can't tell whether it was saved.”", "A save reached the server but the answer came back too late.", "Look at the business first (for a letter, the row says “Wrote today”). Pressing Letter again within 10 minutes never logs a second letter."],
             ["“No companies match these filters. Try a wider town, a broader industry word, or tick ‘Include closed’.”", "No company fits every filter.", "Remove a filter, widen the town, or use a broader industry word."],
             ["“Nothing found inside this area. Our data covers the UK…”", "The drawn shape is outside the UK or too small.", "Draw over a UK town or a few postcodes, or use “Redraw area”."],
             ["“No company in this area matches your filters.”", "The map area is fine but the other filters remove everything.", "Press “Show every company in this area”."],

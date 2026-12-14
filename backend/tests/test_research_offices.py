@@ -79,3 +79,17 @@ async def test_research_reads_the_office_page_first(monkeypatch):
     await E.enrich_prospect_intelligence("Bishop Fleming", company="Bishop Fleming", domain="bishopfleming.co.uk",
                                          page_url="https://www.yell.com/biz/bishop-fleming", deep=False)
     assert read == ["https://bishopfleming.co.uk"]
+
+
+def test_research_keeps_shared_inboxes_and_drops_named_peoples_emails():
+    from app.services.person_record import drop_named_emails
+
+    out = drop_named_emails({"team": [{"name": "Neaz", "title": "Partner", "phone": "0118 405 0390", "email": "neaz@insightaccountax.com"},
+                                      {"name": "Front desk", "email": "info@insightaccountax.com"}],
+                             "email_contacts": [{"email": "neaz@insightaccountax.com", "name": "Neaz"}, {"email": "hello@insightaccountax.com", "name": ""}],
+                             "emails": ["neaz@insightaccountax.com", "accounts@insightaccountax.com"], "overview": "Accountants in Reading"})
+    assert out["team"][0] == {"name": "Neaz", "title": "Partner", "phone": "0118 405 0390", "email": ""}
+    assert out["team"][1]["email"] == "info@insightaccountax.com"
+    assert out["email_contacts"] == [{"email": "hello@insightaccountax.com", "name": ""}]
+    assert out["emails"] == ["accounts@insightaccountax.com"] and out["overview"] == "Accountants in Reading"
+    assert drop_named_emails(None) is None

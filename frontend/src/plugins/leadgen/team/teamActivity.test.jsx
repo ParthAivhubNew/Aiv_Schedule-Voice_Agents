@@ -93,3 +93,17 @@ describe("where a regional manager lands", () => {
     expect(src("../../../App.jsx")).toContain('replaceHash("#/leadgen/team");');
   });
 });
+
+describe("My activity (Improvement 2.3): an advisor's own figures", () => {
+  const own = { ...data, scope: "self", banner: "", advisors: 1, badges: {}, rows: [row("a", "Ann", { contacted: 5, visits: 4, badges: [] })],
+    totals: { ...data.totals, contacted: 5, visits: 4 } };
+  it("says You, shows the totals and no team table, badges or advisor search", () => {
+    const h = body({ data: own });
+    expect(headline(own)).toBe("You · this week");
+    expect(h).toContain("You · this week");
+    expect(h).toContain('aria-label="Your totals"');
+    expect(h).not.toContain("<table");
+    expect(h).not.toContain("Search advisors");
+    expect(h).not.toContain("Champion");
+  });
+});

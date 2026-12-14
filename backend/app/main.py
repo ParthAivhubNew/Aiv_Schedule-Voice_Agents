@@ -262,6 +262,20 @@ async def _source_refresh_loop():
         await asyncio.sleep(21600)
 
 
+async def _staff_digest_loop():
+    """Every few minutes: one email to staff admins with every new alert (app.services.ai_errors.send_digest), not one per alert."""
+    from app.services.ai_errors import DIGEST_TICK_SECONDS, send_digest
+    await asyncio.sleep(90)
+    while True:
+        try:
+            await send_digest()
+        except asyncio.CancelledError:
+            raise
+        except Exception as loop_err:
+            logger.warning(f"[Alerts] Staff digest failed: {loop_err}")
+        await asyncio.sleep(DIGEST_TICK_SECONDS)
+
+
 async def _telnyx_floor_loop():
     """Every 15 minutes: one cheap Telnyx balance read, emailing staff at the $2 / $1.5 floors
     (see app.services.platform_balances.check_telnyx_floor). Emails repeat at most once a day."""
@@ -1068,6 +1082,7 @@ async def lifespan(app: FastAPI):
     number_health_task = job("telnyx_number_health", _telnyx_number_health_loop)
     balance_check_task = job("platform_balances", _platform_balance_check_loop)
     telnyx_floor_task = job("telnyx_floor", _telnyx_floor_loop)
+    staff_digest_task = job("staff_digest", _staff_digest_loop)
     source_refresh_task = job("source_refresh", _source_refresh_loop)
     social_token_task = job("social_token_refresh", _social_token_refresh_loop)
     social_results_task = job("social_results", _social_results_loop)
@@ -1122,6 +1137,7 @@ async def lifespan(app: FastAPI):
     balance_check_task.cancel()
     source_refresh_task.cancel()
     telnyx_floor_task.cancel()
+    staff_digest_task.cancel()
     social_token_task.cancel()
     logger.info("Shutting down Outreach by Aivhub Voice Agent API...")
 

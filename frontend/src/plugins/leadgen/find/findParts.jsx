@@ -10,6 +10,7 @@ export const CHECK_TIPS = {
   includeSecondary: "Also show companies that list this trade only as a side activity. By default a trade matches a company's main activity or its name",
   hasPhone: "Only companies we already hold a phone number for",
   hasEmail: "Only companies we already hold an email for",
+  hasEmailOrPhone: "Only companies we already hold an email or a phone number for (either one is enough)",
   includeClosed: "Also show companies that have closed or been dissolved",
   noCharities: "Leave out charities and companies on the charity register",
   excludeItems: "Type what to leave out, separated by commas. SIC codes (56101, or just 56 for every code starting with it), postcode districts (BN9), company numbers (01234567) and words in the name or trade (church, casino) are all understood",

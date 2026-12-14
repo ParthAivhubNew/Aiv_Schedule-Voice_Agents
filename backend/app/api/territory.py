@@ -77,8 +77,8 @@ async def _business(db, ctx, for_id: str, business_id: str):
         raise HTTPException(status_code=err.status, detail=err.detail)
 
 
-async def _detail(db, ctx, terr, business_id: str) -> Dict[str, Any]:
-    out = await T.detail(db, ctx["org_id"], terr["districts"], business_id, viewer=str(ctx.get("operator_id") or ""))
+async def _detail(db, ctx, terr, business_id: str, biz=None) -> Dict[str, Any]:
+    out = await T.detail(db, ctx["org_id"], terr["districts"], business_id, viewer=str(ctx.get("operator_id") or ""), biz=biz)
     out["wording"] = {c: CR.default_wording(c, await _org_name(db, ctx["org_id"])) for c in ("email", "call")}
     return out
 
@@ -235,6 +235,47 @@ async def check_tps(business_id: str, body: TpsBody, request: Request, db: Async
     return {**result, "business": await _detail(db, ctx, terr, business_id)}
 
 
+async def _own_territory(request: Request, db):
+    ctx = _ctx(request)
+    terr = await _territory(db, ctx, request.query_params.get("for", ""))
+    _write_guard(ctx, terr)
+    return ctx, terr
+
+
+@router.post("/check-tps-all/estimate")
+async def check_tps_all_estimate(request: Request, db: AsyncSession = Depends(get_db)):
+    from app.api import tps_check
+    from app.services import call_permission as CP
+    from app.services import credits as K
+
+    ctx, terr = await _own_territory(request, db)
+    _, left = await T.tps_due_batch(db, ctx["org_id"], terr["districts"], limit=0)
+    item = "lead_tps_check"
+    rate = (await K.rates(db)).get(item, {}).get("credits", 2)
+    return {"to_check": left, "credits": tps_check.credits_for(left, rate), "balance": await K.wallet_balance(db, K.wallet_of(item)),
+            "batch": T.TPS_BATCH, "ready": (await CP.provider()).configured()}
+
+
+class TpsAllBody(BaseModel):
+    after: str = ""  # the last business id of the batch before; "" to start
+
+
+@router.post("/check-tps-all")
+async def check_tps_all(body: TpsAllBody, request: Request, db: AsyncSession = Depends(get_db)):
+    """One batch of "Recheck all": screens up to TPS_BATCH numbers (each charged like any TPS check) and works their rows out again. The page
+    calls again with `next` until `left` is 0."""
+    from app.api import tps_check
+
+    ctx, terr = await _own_territory(request, db)
+    batch, left = await T.tps_due_batch(db, ctx["org_id"], terr["districts"], after=body.after)
+    if not batch:
+        return {"checked": 0, "left": 0, "next": "", "credits_charged": 0, "note": "", "summary": {}}
+    out = await tps_check.run(tps_check.CheckBody(numbers=[p for _, p in batch], wallet="leadgen"), db)
+    await T.patch(db, ctx["org_id"], [i for i, _ in batch])
+    return {"checked": len(batch), "left": max(0, left - len(batch)), "next": batch[-1][0], "credits_charged": out.get("credits_charged") or 0,
+            "note": out.get("note") or "", "summary": out.get("summary") or {}}
+
+
 class PermissionBody(BaseModel):
     channel: str  # email | call
     granted: bool = True
@@ -292,7 +333,12 @@ async def activities(business_id: str, body: ActivityBody, request: Request, db:
         saved = None
         saved = await T.saved_by_client_id(db, body.client_id)
     await T.patch(db, ctx["org_id"], [business_id])  # the list and tile counts follow at once
-    out = await _detail(db, ctx, terr, business_id)
+    if saved:  # workflows that start from a territory entry; a replay has the same id, so it starts nothing twice
+        from app.services import connections as CONN
+
+        CONN.emit(ctx["org_id"], "territory.logged", {"id": saved["id"], "activity_id": saved["id"], "business_id": business_id, "business_name": biz.name or "",
+                                                      "kind": body.kind, "outcome": saved.get("outcome") or "", **_who(ctx)}, event_id=saved["id"])
+    out = await _detail(db, ctx, terr, business_id, biz)
     return {**out, "saved": saved, "message": T.saved_message(saved)}
 
 
@@ -307,7 +353,7 @@ async def do_not_contact(business_id: str, body: DncBody, request: Request, db: 
     await T.mark_dnc(db, biz, reason=body.reason, **_who(ctx))
     await db.commit()
     await T.patch(db, ctx["org_id"], [business_id])  # the list and tile counts follow at once
-    return await _detail(db, ctx, terr, business_id)
+    return await _detail(db, ctx, terr, business_id, biz)
 
 
 @router.get("/activities.csv")

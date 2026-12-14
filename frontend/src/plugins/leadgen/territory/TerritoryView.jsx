@@ -3,13 +3,15 @@ import { Loader } from "../../../app/Loader";
 import { createPortal } from "react-dom";
 import { useHeadSlot, useWideHead } from "../../../hub/headSlot";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronRight, Download, MapPin, Search, Sparkles } from "lucide-react";
+import { ChevronRight, Download, MapPin, RefreshCw, Search, ShieldCheck, Sparkles, X } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { FilterCards } from "../FilterCards";
 import { saveBlob } from "../importMatchLogic";
-import { CHANNELS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, VIEW_DEFAULT, VIEW_SIZES, LIST_DEFAULT, clampNewSize, clampListSize, LIST_SIZES, readListSize, writeListSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
-  savePendingCall, TODAY_EMPTY, doneLine, reportLine, todayLine, telHref, writeNewSize, showMoreText, territoryQuery, tileCards } from "./territoryLogic";
+import { CHANNELS, DNC_STATUS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, VIEW_DEFAULT, VIEW_SIZES, LIST_DEFAULT, clampNewSize, clampListSize, LIST_SIZES, readListSize, writeListSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
+  savePendingCall, TODAY_EMPTY, doneLine, reportLine, todayLine, telHref, writeNewSize, showMoreText, territoryQuery, tileCards, tileMissLine, tpsLine, tpsRowLine, tpsRunLine } from "./territoryLogic";
+import { announceCreditsChanged } from "../CreditsChip";
+import { CopyName } from "./CopyName";
 import { Pill, TerritoryPanel } from "./TerritoryPanel";
 import { ActionButtons, OutcomeSheet, StatusChip, logLetter } from "./OutcomeSheet";
 
@@ -39,6 +41,23 @@ const css = `
 .tr-newhead:hover .tr-arrow, .tr-newhead:focus-visible .tr-arrow { opacity: 1; }
 .tr-newhead[aria-expanded="true"] .tr-arrow { transform: rotate(90deg); }
 .tr-list { display: grid; gap: 8px; align-content: start; }
+.tr-newrow { display: flex; gap: 6px; align-items: stretch; }
+.tr-newrow > .tr-row { flex: 1 1 auto; min-width: 0; }
+.tr-copy { align-self: center; min-width: 40px; min-height: 40px; justify-content: center; color: var(--ui-muted); }
+.tr-copy:hover { color: var(--ui-ink); }
+.tr-clear { all: unset; box-sizing: border-box; position: absolute; right: 4px; top: 4px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; color: var(--ui-muted); }
+.tr-clear:hover { background: rgba(0,0,0,.05); color: var(--ui-ink); }
+.tr-clear:focus-visible { outline: 2px solid var(--ui-accent); }
+.tr-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.tr-chip { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 999px;
+  font-family: ${FONT_BODY}; font-size: 12.5px; font-weight: 600; color: var(--ui-ink-2); background: var(--ui-surface); border: 1px solid var(--ui-line); white-space: nowrap; }
+.tr-chip:hover { border-color: var(--ui-line-strong); }
+.tr-chip:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.tr-chip .tr-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tr-tone); }
+.tr-chip .tr-n { color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+.tr-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--tr-tone) 12%, var(--ui-surface)); border-color: var(--tr-tone); color: var(--ui-ink); }
+.tr-chip[aria-pressed="true"] .tr-n { color: var(--ui-ink); }
+@media (pointer: coarse) { .tr-chip { min-height: 40px; } }
 .tr-fit { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .tr-fit > * { flex-shrink: 0; }
 .tr-fit > .tr-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
@@ -46,22 +65,48 @@ const css = `
 @media (max-width: 640px) { .tr-row { grid-template-columns: minmax(0, 1fr); } .tr-pills { justify-content: flex-start; } }
 `;
 
+// What was logged on each business, as one row of filters under the search box: picking one shows only those businesses; picking it again clears it.
+function ActivityChips({ counts, active, onPick }) {
+  const cards = activityCards(counts);
+  if (!cards.length) return null;
+  return (
+    <div className="tr-chips" role="group" aria-label="Filter by what was logged">
+      <span style={{ ...muted, fontWeight: 600, color: C.textInk, marginRight: 2 }}>Filter by what was logged:</span>
+      {cards.map((c) => (
+        <button key={c.id} type="button" className="tr-chip" aria-pressed={active === c.id ? "true" : "false"} title={c.tip} style={{ "--tr-tone": c.tone }}
+          onClick={() => onPick(active === c.id ? "all" : c.id)}>
+          <span className="tr-dot" aria-hidden="true" />{c.label}<span className="tr-n">{c.count.toLocaleString("en-GB")}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // One business: the row opens the side panel; under it, the four buttons (plan 17, C2).
-function Row({ row, onOpen, canEdit, onAction }) {
+function Row({ row, onOpen, canEdit, onAction, onRecheck, rechecking }) {
   const last = lastLine(row.last);
+  const tpsDue = Boolean(row.tps && row.tps.due && !row.dnc);
+  const recheck = tpsDue && canEdit && onRecheck ? (
+    <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ minHeight: 44 }} disabled={rechecking}
+      onClick={(e) => { e.stopPropagation(); onRecheck(row); }} title="Check this number against TPS and CTPS now (uses credits)">
+      <RefreshCw size={14} aria-hidden="true" /> {rechecking ? "Checking…" : "Recheck"}
+    </button>
+  ) : null;
   return (
     <div className={row.dnc ? "tr-card is-dnc" : "tr-card"}>
       <button type="button" className={row.dnc ? "tr-row is-dnc" : "tr-row"} onClick={() => onOpen(row.id)} aria-label={`${row.name}. ${row.reason || "Every channel allowed"}`}>
       <span style={{ minWidth: 0 }}>
         <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 14.5, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{row.name}</span>
-          <StatusChip status={row.status} />
+          <StatusChip status={row.dnc ? DNC_STATUS : row.status} />
         </span>
         <span style={{ display: "block", ...muted }}>
           {[row.type, row.postcode || row.district, row.area, row.fit != null ? `Fit ${Math.round(row.fit)}` : ""].filter(Boolean).join(" · ")}
         </span>
         {row.dnc ? <span style={{ display: "block", ...muted, color: C.textInk }}>Asked not to be contacted</span>
           : row.reason ? <span style={{ display: "block", ...muted, color: C.textInk }}>{row.reason}</span> : null}
+        {row.tps ? <span style={{ display: "flex", gap: 4, alignItems: "center", ...muted, color: tpsDue ? C.amber : C.slate, fontWeight: tpsDue ? 600 : 400 }}>
+          <ShieldCheck size={13} aria-hidden="true" />{tpsRowLine(row.tps)}</span> : null}
         {row.tags?.length ? <span style={{ display: "block", ...muted, color: C.textInk, fontWeight: 600 }}>{row.tags.join(" · ")}</span> : null}
         {row.contacted ? <span style={{ display: "block", ...muted, color: C.textInk, fontWeight: 600 }}>{doneLine(row)}</span> : null}
         {last ? <span style={{ display: "block", ...muted }}>{last}</span> : null}
@@ -70,14 +115,14 @@ function Row({ row, onOpen, canEdit, onAction }) {
       </span>
       <span className="tr-pills">{CHANNELS.map((c) => <Pill key={c.id} channel={c.id} answer={row.channels?.[c.id]} />)}</span>
       </button>
-      <ActionButtons row={row} canEdit={canEdit} onAction={(k) => onAction(k, row)} />
+      <ActionButtons row={row} canEdit={canEdit} onAction={(k) => onAction(k, row)} extra={recheck} />
     </div>
   );
 }
 
 // "New in your areas" (plan 16, step 1.3): businesses registered, or with a new director, in the last 30 days, newest first, 5 to a page.
 // The first page comes with the list; Previous and Next ask the server for the others. Each row opens the same side panel as the list.
-function NewInArea({ info, forQ, onOpen }) {
+function NewInArea({ info, forQ, onOpen, toast }) {
   const [shown, setShown] = useState(info);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -99,13 +144,16 @@ function NewInArea({ info, forQ, onOpen }) {
         <ChevronRight className="tr-arrow" size={16} aria-hidden="true" />
       </button>
       {open ? (shown.rows || []).map((r) => (
-        <button key={r.id} type="button" className="tr-row" onClick={() => onOpen(r.id)} aria-label={`${r.name}. ${r.why}`}>
-          <span style={{ minWidth: 0 }}>
-            <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{r.name}</span>
-            <span style={{ display: "block", ...muted }}>{[r.type, r.postcode].filter(Boolean).join(" \u00b7 ")}</span>
-          </span>
-          <span style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{r.why}</span>
-        </button>
+        <div key={r.id} className="tr-newrow">
+          <button type="button" className="tr-row" onClick={() => onOpen(r.id)} aria-label={`${r.name}. ${r.why}`}>
+            <span style={{ minWidth: 0 }}>
+              <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{r.name}</span>
+              <span style={{ display: "block", ...muted }}>{[r.type, r.postcode].filter(Boolean).join(" \u00b7 ")}</span>
+            </span>
+            <span style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{r.why}</span>
+          </button>
+          <CopyName name={r.name} toast={toast} />
+        </div>
       )) : null}
       {open && (pg.total > NEW_DEFAULT || size !== NEW_DEFAULT) ? (
         <div>
@@ -114,6 +162,58 @@ function NewInArea({ info, forQ, onOpen }) {
         </div>
       ) : null}
     </section>
+  );
+}
+
+// "Recheck all": the price first, then batches of numbers until none is left, with a way to stop between batches.
+function TpsRecheckAll({ counts, forQ, canEdit, toast, onDone }) {
+  const [stage, setStage] = useState("idle");
+  const [est, setEst] = useState(null);
+  const [done, setDone] = useState(0);
+  const [spent, setSpent] = useState(0);
+  const stop = useRef(false);
+  const line = tpsLine(counts);
+  if (!line) return null;
+  const ask = async () => {
+    setStage("pricing");
+    try { setEst(await api.territoryTpsAllEstimate(forQ)); setStage("confirm"); } catch (e) { toast?.(errorText(e)); setStage("idle"); }
+  };
+  const go = async () => {
+    stop.current = false; setStage("running"); setDone(0); setSpent(0);
+    let after = "", n = 0, cost = 0, note = "";
+    try {
+      for (;;) {
+        const r = await api.territoryTpsAll(after, forQ);
+        n += r.checked; cost += Number(r.credits_charged || 0); note = r.note || note;
+        setDone(n); setSpent(cost);
+        if (!r.left || !r.next || stop.current || r.note) break;
+        after = r.next;
+      }
+      toast?.(`${n.toLocaleString("en-GB")} numbers rechecked${cost ? ` for ${cost} credits` : ""}.${note ? ` ${note}` : ""}${stop.current ? " Stopped." : ""}`);
+    } catch (e) { toast?.(`${errorText(e)}${n ? ` ${n.toLocaleString("en-GB")} were rechecked before that.` : ""}`); }
+    announceCreditsChanged();
+    setStage("idle"); setEst(null);
+    onDone();
+  };
+  return (
+    <div role="note" style={{ ...muted, color: C.textInk, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+      <span style={{ flex: "1 1 320px" }}>{line}</span>
+      {canEdit && stage === "idle" ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={ask}><RefreshCw size={14} aria-hidden="true" /> Recheck all</button> : null}
+      {stage === "pricing" ? <span>Working out the price…</span> : null}
+      {stage === "confirm" && est ? (
+        <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span>{est.ready ? `Check ${Number(est.to_check).toLocaleString("en-GB")} numbers for up to ${Number(est.credits || 0).toLocaleString("en-GB")} credits (you have ${Number(est.balance || 0).toLocaleString("en-GB")}). Numbers checked lately by anyone are free.` : "TPS and CTPS checking is not switched on yet. Ask your administrator."}</span>
+          {est.ready && est.to_check ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={go}>Start</button> : null}
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => { setStage("idle"); setEst(null); }}>Cancel</button>
+        </span>
+      ) : null}
+      {stage === "running" ? (
+        <span role="status" style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+          <span>{tpsRunLine(done, Number(est?.to_check || 0))}{spent ? ` ${spent} credits so far.` : ""}</span>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => { stop.current = true; }}>Stop</button>
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -224,6 +324,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
   }, [picking]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per mode; the remembered person is checked against the list it returns
 
   useEffect(() => { const t = setTimeout(() => setQ(typed), 300); return () => clearTimeout(t); }, [typed]);
+  const clearSearch = () => { setTyped(""); setQ(""); };
 
   const load = useCallback(async (nextPage = 1) => {
     if (picking && !forId) { setData(null); setRows([]); return; }
@@ -317,7 +418,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
         if (r && r.id === openId) setFresh(r);
         toast?.("Letter logged.");
         refresh();
-      } catch (e) { toast?.(errorText(e)); }
+      } catch (e) { toast?.(errorText(e)); refresh(); }
       tapping.current = false;
       setActing(false);
       return;
@@ -336,6 +437,19 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
     }
     setSheet({ target: { id: target.id, name: target.name, kind: target.kind, channels: target.channels, dnc: target.dnc }, kind, forQ });
   }, [forQ, openId, refresh, startCall, toast]);
+
+  const [rechecking, setRechecking] = useState("");
+  const recheckOne = useCallback(async (row) => {
+    setRechecking(row.id);
+    try {
+      const r = await api.territoryCheckTps(row.id, { google: false }, forQ);
+      const call = r.business?.channels?.call;
+      toast?.(r.note || (call?.state === "yes" ? `${row.name}: checked, you can call now.` : `${row.name}: checked. ${call?.reason || ""}`.trim()));
+      announceCreditsChanged();
+      refresh();
+    } catch (e) { toast?.(errorText(e)); }
+    setRechecking("");
+  }, [forQ, refresh, toast]);
 
   const saved = (r) => {
     setSheet(null);
@@ -378,7 +492,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
       {isAdmin && !viewFor && forId && data ? <div role="note" style={{ ...muted, color: C.textInk }}>{readOnlyLine(person?.name)}</div> : null}
       {!isAdmin && !viewFor && data ? <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}><MyActivityExport toast={toast} /><PrivacyNote /></div> : null}
 
-      {data?.counts && data.new_in_area && !q ? <NewInArea key={`${who}:${data.built_at || ""}`} info={data.new_in_area} forQ={forQ} onOpen={setOpenId} /> : null}
+      {data?.counts && data.new_in_area && !q ? <NewInArea key={`${who}:${data.built_at || ""}`} info={data.new_in_area} forQ={forQ} onOpen={setOpenId} toast={toast} /> : null}
 
       {data?.counts ? (
         <div role="tablist" aria-label="My territory" style={{ display: "flex", gap: 6 }}>
@@ -399,20 +513,18 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
         </div>
       ) : null}
       {view === "all" && data?.counts ? <FilterCards cards={tileCards(data.counts)} active={tile} onPick={(id) => setTile(id)} /> : null}
-      {view === "all" && viewFor && data?.counts ? (
-        <div style={{ display: "grid", gap: 6 }}>
-          <div style={{ ...muted, color: C.textInk, fontWeight: 600 }}>What has been done</div>
-          <FilterCards cards={activityCards(data.counts)} active={tile} onPick={(id) => setTile(id)} />
-        </div>
-      ) : null}
+      {view === "all" && !q && data?.counts ? <TpsRecheckAll counts={data.counts} forQ={forQ} canEdit={editable} toast={toast} onDone={refresh} /> : null}
 
       {view === "all" && (data?.counts || q) ? (
         <label style={{ position: "relative", display: "block", width: "100%", maxWidth: 320 }}>
           <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Find a business by name or postcode</span>
           <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
-          <input id="tr-q" className="ui-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search by name or postcode" style={{ height: 36, paddingLeft: 30, width: "100%" }} />
+          <input id="tr-q" className="ui-input" value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && typed) { e.preventDefault(); clearSearch(); } }}
+            placeholder="Search by name or postcode" style={{ height: 36, paddingLeft: 30, paddingRight: typed ? 34 : 12, width: "100%" }} />
+          {typed ? <button type="button" className="tr-clear" aria-label="Clear search" title="Clear search" onClick={(e) => { e.preventDefault(); clearSearch(); document.getElementById("tr-q")?.focus(); }}><X size={15} aria-hidden="true" /></button> : null}
         </label>
       ) : null}
+      {view === "all" && data?.counts ? <ActivityChips counts={data.counts} active={tile} onPick={(id) => setTile(id)} /> : null}
 
       {pending && !sheet ? (
         <div role="status" style={{ ...muted, color: C.textInk, border: `1px solid ${C.border}`, borderRadius: 10, padding: 10, background: C.surface, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -429,7 +541,12 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
       {data?.notice ? <div role="status" style={{ ...muted, color: C.textInk }}>{data.notice}</div> : null}
       {err ? <div role="alert" style={{ ...muted, color: C.dangerInk }}>{err}</div> : null}
 
-      {data?.counts && !rows.length && !loading ? <div style={muted}>{q ? "No business matches that." : "No business in this view."}</div> : null}
+      {data?.counts && !rows.length && !loading ? (q && tileMissLine(tile, data.counts) ? (
+        <div role="status" style={{ ...muted, color: C.textInk, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <span>{tileMissLine(tile, data.counts)}</span>
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => setTile("all")}>Show in All businesses</button>
+        </div>
+      ) : <div style={muted}>{q ? "No business matches that." : "No business in this view."}</div>) : null}
       <div className="tr-scroll" hidden={view !== "all" && Boolean(data?.counts)} aria-busy={loading ? "true" : "false"}>
         {waiting || (loading && !(picking && !forId)) ? (
           // The app's one loading look, centred in the space the list will fill (when a person is picked, a filter changes, or the territory is being built).
@@ -438,7 +555,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
           </div>
         ) : (
         <div className="tr-list">
-          {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} />)}
+          {rows.map((r) => <Row key={r.id} row={r} onOpen={setOpenId} canEdit={editable && !acting} onAction={onAction} onRecheck={recheckOne} rechecking={rechecking === r.id} />)}
         </div>
         )}
       </div>

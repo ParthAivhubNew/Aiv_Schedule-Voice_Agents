@@ -121,16 +121,16 @@ export function UserProfileMenu({ operator, onLogout, commonAi, onOpenCommonAi, 
             </div>
           </div>
 
-          <MenuItem icon={User} title="Your profile" sub="Photo, details and security" onClick={() => { setOpen(false); onOpenProfileSettings(); }} />
+          <MenuItem leaves icon={User} title="Your profile" sub="Photo, details and security" onClick={() => { setOpen(false); onOpenProfileSettings(); }} />
           {onOpenSettings ? (
-            <MenuItem icon={Settings} title="Settings" sub="People, plans, rules and everything you set up" onClick={() => { setOpen(false); onOpenSettings(); }} />
+            <MenuItem leaves icon={Settings} title="Settings" sub="People, plans, rules and everything you set up" onClick={() => { setOpen(false); onOpenSettings(); }} />
           ) : null}
           <MenuItem icon={Headset} title="Support" sub="Report an issue or ask a question" onClick={() => { setOpen(false); openSupport({ plugin: helpForHere().plugin }); }} />
           <MenuItem icon={BookOpen} title="Documentation" sub="Open documentation in a new tab" onClick={() => { setOpen(false); window.open(helpForHere().docs, "_blank"); }} />
 
           {/* AI Configuration (Outreach's own organisation only) */}
           {isAdmin && onOpenCommonAi ? (
-            <MenuItem icon={Settings2} title="AI Configuration" sub="App models & API keys" badge={isFullyConnected ? "All active" : isPartiallyConnected ? `${configuredCount} / ${totalProvidersCount} connected` : "Not configured"}
+            <MenuItem leaves icon={Settings2} title="AI Configuration" sub="App models & API keys" badge={isFullyConnected ? "All active" : isPartiallyConnected ? `${configuredCount} / ${totalProvidersCount} connected` : "Not configured"}
               onClick={() => { setOpen(false); onOpenCommonAi(); }} />
           ) : null}
 
@@ -143,11 +143,13 @@ export function UserProfileMenu({ operator, onLogout, commonAi, onOpenCommonAi, 
 }
 
 // One row of the profile menu. Every row looks the same: an icon in a tile, a title, a line under it, and a badge if it has one.
-function MenuItem({ icon: Icon, title, sub, badge, danger, onClick }) {
+// leaves: the item opens another page, so a page laid over the screen (Workflows) closes for it.
+function MenuItem({ icon: Icon, title, sub, badge, danger, onClick, leaves = false }) {
   const tone = danger ? { bg: C.redSoft, fg: C.red } : { bg: C.cobaltSoft, fg: C.cobalt };
   return (
     <button
       type="button"
+      data-leaves-page={leaves ? "" : undefined}
       onClick={onClick}
       style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "8px 10px", borderRadius: 10, border: "none", background: "transparent", cursor: "pointer", textAlign: "left", boxSizing: "border-box" }}
       onMouseEnter={(e) => { e.currentTarget.style.background = danger ? C.redSoft : C.paperSoft; }}

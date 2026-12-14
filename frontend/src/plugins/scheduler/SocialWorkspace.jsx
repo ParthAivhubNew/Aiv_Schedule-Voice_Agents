@@ -1,4 +1,4 @@
-import React, { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ProfileTabs } from "../../components/ProfileTabs";
 import { Loader } from "../../app/Loader";
 import { useBrand } from "../../brand/BrandContext";
@@ -1073,15 +1073,18 @@ function ApprovalsBoard({
     const map = {};
     allPosts.forEach((p) => {
       const d = p.date || "undated";
-      if (!map[d]) map[d] = { date: d, waiting: 0, total: 0 };
+      if (!map[d]) map[d] = { date: d, waiting: 0, approved: 0, posted: 0, total: 0 };
       map[d].total += 1;
       if (needsAction(p.status)) map[d].waiting += 1;
+      if (p.status === "approved" || p.status === "scheduled" || p.status === "publishing") map[d].approved += 1;
+      if (p.status === "posted") map[d].posted += 1;
     });
     return Object.keys(map).sort().map((d) => map[d]);
   }, [allPosts]);
 
   const [dateTab, setDateTab] = useState("");
   const [scope, setScope] = useState("waiting"); // waiting | approved | posted | all
+  const visibleDateTabs = useMemo(() => (scope === "all" ? dateTabs : dateTabs.filter((t) => t[scope] > 0)), [dateTabs, scope]);
   const [editMode, setEditMode] = useState(false);
   const [editTab, setEditTab] = useState("copy"); // copy | image | video
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -1113,30 +1116,30 @@ function ApprovalsBoard({
   }, [requestedScope]);
 
   useEffect(() => {
-    if (!dateTabs.length) {
+    if (!visibleDateTabs.length) {
       setDateTab("");
       return;
     }
-    if (initialDate && initialDate !== lastSyncedInitial.current && dateTabs.some((t) => t.date === initialDate)) {
+    if (initialDate && initialDate !== lastSyncedInitial.current && visibleDateTabs.some((t) => t.date === initialDate)) {
       lastSyncedInitial.current = initialDate;
       userPickedDate.current = false;
       setDateTab(initialDate);
       return;
     }
     setDateTab((cur) => {
-      if (cur && dateTabs.some((t) => t.date === cur)) return cur;
-      if (userPickedDate.current) return cur || dateTabs[0].date;
+      if (cur && visibleDateTabs.some((t) => t.date === cur)) return cur;
+      if (userPickedDate.current && cur && visibleDateTabs.some((t) => t.date === cur)) return cur;
       // Open on today; otherwise the next day with posts, else the most recent one.
       const now = new Date();
       const today = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
-      const dated = dateTabs.filter((t) => t.date !== "undated");
+      const dated = visibleDateTabs.filter((t) => t.date !== "undated");
       const pick = dated.find((t) => t.date === today)
         || dated.find((t) => t.date > today)
         || dated[dated.length - 1]
-        || dateTabs[0];
+        || visibleDateTabs[0];
       return pick.date;
     });
-  }, [dateTabs, initialDate]);
+  }, [visibleDateTabs, initialDate]);
 
   const activePosts = useMemo(() => {
     const day = allPosts.filter((p) => (p.date || "undated") === dateTab);
@@ -1370,9 +1373,9 @@ function ApprovalsBoard({
           }}
           className="aiv-hide-scrollbar"
         >
-          {dateTabs.length === 0 ? (
-            <div style={{ padding: "10px 4px", fontSize: 13, color: C.slate }}>No dates yet</div>
-          ) : dateTabs.map((t) => {
+          {visibleDateTabs.length === 0 ? (
+            <div style={{ padding: "10px 4px", fontSize: 13, color: C.slate }}>{dateTabs.length === 0 ? "No dates yet" : `Nothing in “${scope}”`}</div>
+          ) : visibleDateTabs.map((t) => {
             const active = dateTab === t.date;
             return (
               <button
@@ -1443,6 +1446,10 @@ function ApprovalsBoard({
         {!dateTabs.length ? (
           <div style={{ padding: 28, color: C.slate, fontSize: 13, border: `1px dashed ${C.border}`, borderRadius: 12, textAlign: "center" }}>
             No posts yet. Generate a draft first.
+          </div>
+        ) : !visibleDateTabs.length ? (
+          <div style={{ padding: 28, color: C.slate, fontSize: 13, border: `1px dashed ${C.border}`, borderRadius: 12, textAlign: "center" }}>
+            Nothing in “{scope}” right now.
           </div>
         ) : !channels.length ? (
           <div style={{ padding: 28, color: C.slate, fontSize: 13, border: `1px dashed ${C.border}`, borderRadius: 12, textAlign: "center" }}>
@@ -3971,7 +3978,28 @@ export function SocialWorkspace({
     setApprovalOpen(false);
     setPage(id);
   };
-  const [assistantOpen, setAssistantOpen] = useState(false); // the AI assistant panel beside the page
+  const shellRef = useRef(null);
+  useLayoutEffect(() => {
+    const root = shellRef.current;
+    if (!root) return undefined;
+    const hdr = root.querySelector("[data-wf-anchor]");
+    if (!hdr) return undefined;
+    const sync = () => {
+      const h = hdr.getBoundingClientRect().height;
+      if (h > 0) root.style.setProperty("--social-head-h", `${h}px`);
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(sync);
+    ro.observe(hdr);
+    return () => ro.disconnect();
+  }, []);
+  const [assistantOpen, setAssistantOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth > 820 : true)); // the AI assistant panel beside the page
+  const [assistantSeed, setAssistantSeed] = useState(null);
+  const openAiWithPrompt = (text) => {
+    setAssistantSeed({ id: Date.now(), text });
+    setAssistantOpen(true);
+  };
   // Leaving the full-screen assistant for another page docks it in the right corner, so the chat carries on beside the page.
   const lastPage = useRef(page);
   useEffect(() => {
@@ -4046,15 +4074,15 @@ export function SocialWorkspace({
   };
   const topTitle = topTitles[approvalOpen ? "approvals" : page] || ["Social", ""];
   return (
-    <div className={nav.open ? "app-shell is-nav-open" : "app-shell"} style={{ display: "flex", height: "100vh", background: C.paper, fontFamily: FONT_BODY, "--ui-accent": "#0C8C7D", "--ui-accent-hover": "#0A7468", "--ui-accent-soft": "#E4F5F2", "--ui-accent-ink": "#065F54", "--ui-ring": "rgba(12, 140, 125, 0.22)", "--ui-side-active-icon": "#5FD3C3" }}>
+    <div ref={shellRef} className={nav.open ? "app-shell is-nav-open" : "app-shell"} style={{ display: "flex", height: "100vh", background: C.paper, fontFamily: FONT_BODY, "--ui-accent": "#0C8C7D", "--ui-accent-hover": "#0A7468", "--ui-accent-soft": "#E4F5F2", "--ui-accent-ink": "#065F54", "--ui-ring": "rgba(12, 140, 125, 0.22)", "--ui-side-active-icon": "#5FD3C3" }}>
       <MobileNavBackdrop nav={nav} />
       <AppChrome />
       <PluginSidebar appId="scheduler" name="Social" icon={CalendarDays} accent={C.teal} groups={navGroups} settings={settingsItems} wallet="scheduler" operator={operator}
         onOpenPlan={() => { setApprovalOpen(false); setPage("subscription"); }} onHome={onBackToHub} onLogout={onLogout} refreshKey={page} nav={nav} tabs={["plan", "approvals", "insights", "accounts"]} />
 
       <div className="app-main" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <PluginHeader assistant={false} assistantPlugin="social" nav={nav} title={topTitle[0]} sub={topTitle[1]} accountBar={socialBar}>
-          {page !== "assistant" && !pluginLocked ? <AssistantButton label="AI Assistant" open={assistantOpen} onClick={() => setAssistantOpen((o) => !o)} /> : null}
+        <PluginHeader assistant={false} assistantPlugin="social" nav={nav} title={topTitle[0]} sub={topTitle[1]} accountBar={socialBar} onBack={page === "assistant" ? () => goPage("plan") : null}>
+          {page !== "assistant" && !pluginLocked ? <span className="social-hdr-ai-btn"><AssistantButton label="AI Assistant" open={assistantOpen} onClick={() => setAssistantOpen((o) => !o)} /></span> : null}
         </PluginHeader>
         <CreditsPaused count={pausedPosts.length} reason={pausedPosts[0] && pausedPosts[0].genError} busy={resumeBusy}
           onContinue={() => resumeGeneration("continue")} onStartNew={() => resumeGeneration("new")}
@@ -4244,28 +4272,47 @@ export function SocialWorkspace({
         <div className="split-view pane-root" data-active="main" style={{ flex: 1, display: "flex", minHeight: 0, overflow: "hidden" }}>
           <div data-pane="main" className="split-main" style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 18, background: HUB_PAPER, display: "flex", flexDirection: "column", gap: 14 }}>
             <div id="cal-anchor" style={{ flexShrink: 0, scrollMarginTop: 12 }} />
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <button type="button" onClick={() => setCal((c) => (c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 }))} style={navBtn} className="cal-nav" aria-label="Previous month">
-                <ChevronLeft size={16} />
+            {drafts.length ? (
+              <button type="button" onClick={() => openApprovals()} title="Review, edit and approve the drafts waiting for you"
+                style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: "10px 14px", textAlign: "left", border: `1px solid ${C.border}`, borderLeft: `3px solid ${C.teal}`, borderRadius: 10, background: C.surface, cursor: "pointer", fontFamily: FONT_BODY, flexShrink: 0 }}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 13.5, fontWeight: 600, color: C.ink }}>Posts to approve</span>
+                  <span style={{ display: "block", fontSize: 12, color: C.slate, marginTop: 1 }}>{drafts.length} draft{drafts.length === 1 ? "" : "s"} waiting for your approval</span>
+                </span>
+                <span style={{ fontSize: 12, fontWeight: 600, color: C.teal, flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  Review &amp; approve <ChevronRight size={14} aria-hidden="true" />
+                </span>
               </button>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
-                <div style={{ textAlign: "center" }}>
+            ) : null}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <button type="button" onClick={() => setCal((c) => (c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 }))} style={navBtn} className="cal-nav" aria-label="Previous month">
+                    <ChevronLeft size={16} />
+                  </button>
+                  <button type="button" onClick={() => { const n = new Date(); setCal({ year: n.getFullYear(), month: n.getMonth() }); }} style={{ ...secBtn, height: 32, padding: "0 10px", fontSize: 12 }} title="Jump to current month">
+                    Today
+                  </button>
+                  <button type="button" onClick={() => setCal((c) => (c.month === 11 ? { year: c.year + 1, month: 0 } : { year: c.year, month: c.month + 1 }))} style={navBtn} className="cal-nav" aria-label="Next month">
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
+                <div>
                   <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16, color: C.ink }}>{plan.rangeLabel || monthLabel(cal.year, cal.month)}</div>
                   <div style={{ fontSize: 11.5, color: C.slate, marginTop: 1 }}>{companyName(profile)} · Times in {tzLabel(org.timezone)}</div>
                 </div>
-                <button type="button" onClick={() => setVoiceOpen(true)} title="How your posts should sound" style={{ ...secBtn, height: 30, fontSize: 12 }}>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" onClick={() => setVoiceOpen(true)} title="How your posts should sound" style={{ ...secBtn, height: 32, fontSize: 12 }}>
                   <BookOpen size={14} /> Brand voice
                 </button>
-                <button type="button" onClick={() => goPage("theme")} title="Your logo, colours and what your business does, used in every post" style={{ ...secBtn, height: 30, fontSize: 12 }}>
+                <button type="button" onClick={() => goPage("theme")} title="Your logo, colours and what your business does, used in every post" style={{ ...secBtn, height: 32, fontSize: 12 }}>
                   <Palette size={14} /> Theme
                 </button>
-                <button type="button" onClick={() => setSchedulesOpen(true)} title="Post right now, once, or on a repeating schedule" style={{ ...secBtn, height: 30, fontSize: 12 }}>
+                <button type="button" onClick={() => setSchedulesOpen(true)} title="Post right now, once, or on a repeating schedule" style={{ ...secBtn, height: 32, fontSize: 12 }}>
                   <CalendarClock size={14} /> Schedule
                 </button>
               </div>
-              <button type="button" onClick={() => setCal((c) => (c.month === 11 ? { year: c.year + 1, month: 0 } : { year: c.year, month: c.month + 1 }))} style={navBtn} className="cal-nav" aria-label="Next month">
-                <ChevronRight size={16} />
-              </button>
             </div>
             {pinnedDates.length ? (
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
@@ -4288,7 +4335,7 @@ export function SocialWorkspace({
               </div>
             ) : (
               <div style={{ fontSize: 12, color: C.slate }}>
-                <span className="phone-hide">Single-click a day to pin it. Double-click to see every post that day. Several days can stay pinned at once.</span>
+                <span className="phone-hide">Click a day to pin it · Double-click to view all posts for that day.</span>
                 <span className="phone-only">Tap a day to see its posts.</span>
               </div>
             )}
@@ -4346,7 +4393,7 @@ export function SocialWorkspace({
                       ) : null}
                     </div>
                     {dayPosts.length === 0 ? (
-                      <div className="phone-gone" style={{ fontSize: 10.5, color: C.slate, lineHeight: 1.35, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{pinned ? "Pinned" : "Pin this day"}</div>
+                      pinned ? <div className="phone-gone" style={{ fontSize: 10.5, color: C.teal, fontWeight: 600, lineHeight: 1.35 }}>Pinned</div> : null
                     ) : dayPosts.slice(0, DAY_POST_LIMIT).map((p) => (
                       <div
                         key={p.id}
@@ -4487,17 +4534,6 @@ export function SocialWorkspace({
               <DayAgenda date={phone ? phoneDay : dateDraft} focus="social" hideKinds={["post"]}
                 heading={`The rest of ${(phone ? phoneDay : dateDraft) === todayIso() ? "today" : dayLabel(phone ? phoneDay : dateDraft)}`} />
             </section>
-
-            {drafts.length ? (
-              <button type="button" onClick={() => openApprovals()} title="Review, edit and approve the drafts waiting for you"
-                style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", minHeight: 48, padding: "8px 14px", textAlign: "left", border: `1px solid ${C.border}`, borderLeft: `3px solid ${C.teal}`, borderRadius: 10, background: C.surface, cursor: "pointer", fontFamily: FONT_BODY, flexShrink: 0 }}>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: "block", fontSize: 13.5, fontWeight: 600, color: C.ink }}>Post approve</span>
-                  <span style={{ display: "block", fontSize: 12, color: C.slate, marginTop: 1 }}>{drafts.length} draft{drafts.length === 1 ? "" : "s"} waiting for your approval</span>
-                </span>
-                <ChevronRight size={15} color={C.slate} style={{ flexShrink: 0 }} />
-              </button>
-            ) : null}
           </div>
         </div>
         </>
@@ -4511,7 +4547,144 @@ export function SocialWorkspace({
           </div>
         </div>
       ) : null}
-      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" workspace={workspaceNow} onPlanOutline={applyOutline} open={assistantOpen} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
+      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} open={assistantOpen} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
+      {!pluginLocked && page !== "assistant" && !assistantOpen ? (
+        <aside
+          className="social-ai-rail"
+          aria-label="Create posts with AI chat"
+        >
+          <div
+            style={{
+              width: 248,
+              height: "100vh",
+              boxSizing: "border-box",
+              borderLeft: `1px solid ${C.border}`,
+              background: C.surface,
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            <div style={{ height: "var(--social-head-h, 56px)", boxSizing: "border-box", flex: "none", padding: "0 10px 0 16px", borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 13.5, color: C.ink }}>
+                <Sparkles size={15} color={C.teal} aria-hidden="true" /> AI Assistant
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                <button
+                  type="button"
+                  className="social-rail-btn"
+                  aria-label="Open full-screen AI"
+                  title="Open full-screen AI"
+                  onClick={() => goPage("assistant")}
+                >
+                  <Maximize2 size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="social-rail-btn"
+                  aria-label="Open AI chat"
+                  title="Open AI chat"
+                  onClick={() => setAssistantOpen(true)}
+                >
+                  <ChevronLeft size={16} aria-hidden="true" />
+                </button>
+              </span>
+            </div>
+            <div style={{ flex: 1, overflowY: "auto", padding: "16px 16px 76px", display: "flex", flexDirection: "column", gap: 18 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 9, padding: "2px 2px" }}>
+                <div style={{ fontFamily: FONT_BODY, fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: C.slate }}>
+                  How a post is made
+                </div>
+                {[
+                  ["1", "AI Chat", "Plan, write, and edit your post", true],
+                  ["2", "Approve", "Review drafts before they go out", false],
+                  ["3", "Publish", "Scheduled to your accounts", false],
+                ].map(([num, title, desc, active]) => (
+                  <div key={num} style={{ display: "flex", alignItems: "flex-start", gap: 9 }}>
+                    <span style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 999,
+                      flex: "none",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      background: active ? C.teal : C.paper,
+                      color: active ? C.onAccent : C.slate,
+                      border: active ? "none" : `1px solid ${C.border}`,
+                      marginTop: 1,
+                    }}>{num}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontFamily: FONT_BODY, fontSize: 12.5, fontWeight: 600, color: active ? C.ink : C.slate }}>{title}</div>
+                      <div style={{ fontFamily: FONT_BODY, fontSize: 11.5, lineHeight: 1.4, color: C.slate }}>{desc}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ fontFamily: FONT_BODY, fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: C.slate, padding: "0 2px" }}>
+                  Quick start
+                </div>
+                {[
+                  "Plan posts for this week",
+                  "Write a post from my brand voice",
+                  "What is scheduled to go out?",
+                  "Suggest post ideas for my audience",
+                ].map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="social-rail-prompt"
+                    onClick={() => openAiWithPrompt(prompt)}
+                  >
+                    <Sparkles size={12} color={C.teal} aria-hidden="true" style={{ flexShrink: 0 }} />
+                    <span>{prompt}</span>
+                  </button>
+                ))}
+              </div>
+              <div style={{ padding: "14px", borderRadius: 12, border: `1px solid ${C.border}`, background: C.paper, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 6, alignSelf: "flex-start", padding: "3px 9px", borderRadius: 999, background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)", fontSize: 11, fontWeight: 600 }}>
+                  <Sparkles size={12} aria-hidden="true" /> Stage 1 · Start here
+                </div>
+                <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15, lineHeight: 1.3, color: C.ink }}>
+                  Want to make a post?
+                </div>
+                <div style={{ fontFamily: FONT_BODY, fontSize: 12.5, lineHeight: 1.5, color: C.slate }}>
+                  Use the AI chat to get started. Every post begins here before it is reviewed and scheduled.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAssistantOpen(true)}
+                  style={{ ...priBtn, background: C.teal, borderColor: C.teal, color: C.onAccent, width: "100%", justifyContent: "center", marginTop: 2 }}
+                >
+                  <Sparkles size={14} aria-hidden="true" /> Open AI chat
+                </button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
+                <button
+                  type="button"
+                  className="social-rail-prompt"
+                  onClick={() => (drafts.length ? openApprovals() : setAssistantOpen(true))}
+                  style={{ flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "10px 12px" }}
+                >
+                  <strong style={{ fontFamily: FONT_DISPLAY, fontSize: 16, fontWeight: 700, color: drafts.length ? C.teal : C.ink }}>{drafts.length}</strong>
+                  <span style={{ fontSize: 11.5, color: C.slate }}>Draft{drafts.length === 1 ? "" : "s"} waiting</span>
+                </button>
+                <button
+                  type="button"
+                  className="social-rail-prompt"
+                  onClick={() => goPage("accounts")}
+                  style={{ flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "10px 12px" }}
+                >
+                  <strong style={{ fontFamily: FONT_DISPLAY, fontSize: 16, fontWeight: 700, color: C.ink }}>{accounts.length}</strong>
+                  <span style={{ fontSize: 11.5, color: C.slate }}>Account{accounts.length === 1 ? "" : "s"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      ) : null}
       <ScheduleWindow
         open={schedulesOpen}
         onClose={() => setSchedulesOpen(false)}
@@ -4521,7 +4694,7 @@ export function SocialWorkspace({
           loadScheduleNames();
         }}
       />
-      <style>{`.aiv-hide-scrollbar::-webkit-scrollbar{display:none;height:0;width:0}`}</style>
+      <style>{`.aiv-hide-scrollbar::-webkit-scrollbar{display:none;height:0;width:0}.cal-day:hover{border-color:var(--ui-accent) !important}.social-ai-rail{flex:0 0 248px;width:248px;height:100vh;overflow:hidden;animation:social-rail-in .22s var(--mo-ease,cubic-bezier(.2,.8,.2,1)) both}@keyframes social-rail-in{from{flex-basis:0;width:0;opacity:0}to{flex-basis:248px;width:248px;opacity:1}}.social-rail-btn{all:unset;cursor:pointer;width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--ui-muted);transition:background-color .12s,color .12s}.social-rail-btn:hover,.social-rail-btn:focus-visible{background:var(--ui-hover);color:var(--ui-ink)}.social-rail-prompt{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;border:1px solid var(--ui-line);background:var(--ui-surface);font-size:12px;line-height:1.35;color:var(--ui-ink);transition:border-color .15s,background-color .15s}.social-rail-prompt:hover,.social-rail-prompt:focus-visible{border-color:var(--ui-accent);background:var(--ui-accent-soft)}@media (min-width:821px){.social-hdr-ai-btn{display:none}}@media (max-width:820px){.social-ai-rail{display:none !important}}@media (prefers-reduced-motion:reduce){.social-ai-rail{animation:none}}`}</style>
 
       <Toast message={toast} tone={toneOf(toast)} onClose={() => setToast("")} />
     </div>

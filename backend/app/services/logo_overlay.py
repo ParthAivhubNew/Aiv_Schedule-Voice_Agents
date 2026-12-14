@@ -48,8 +48,10 @@ def place_logo(picture: bytes, logo: bytes, corner: str = "bottom_right", size_p
             x = margin if corner.endswith("left") else (w - target_w) // 2 if corner.endswith("center") else w - target_w - margin
             y = margin if corner.startswith("top") else h - target_h - margin
             base.alpha_composite(mark, (max(x, 0), max(y, 0)))
+            from app.services.post_writer import _flatten_rgb
+
             out = io.BytesIO()
-            base.convert("RGB").save(out, "JPEG", quality=92, optimize=True)
+            _flatten_rgb(base).save(out, "JPEG", quality=92, optimize=True)
             return out.getvalue()
     except Exception as err:
         logger.info(f"[logo_overlay] could not place the logo: {err}")

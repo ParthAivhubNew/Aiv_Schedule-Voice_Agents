@@ -2189,6 +2189,8 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
     if apply_policy:
         slow_key += "|" + (await TP.effective(db)).cache_key()
     rows, register_order = await _page(db, where, f, used, broadened, fit, limit, max(0, int(offset or 0)), slow_key)
+    if isinstance(total, _Uncounted) and not offset and len(rows) < limit:
+        total = len(rows)  # the first page held every match: that is the exact count, not "more than 10,000"
     t3 = time.monotonic()
     timing = {"ready": int((t1 - t0) * 1000), "count": int((t2 - t1) * 1000), "page": int((t3 - t2) * 1000)}
     if t3 - t0 > 3:

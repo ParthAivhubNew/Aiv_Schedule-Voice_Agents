@@ -213,7 +213,7 @@ const css = `
 @keyframes as-grow{from{flex-basis:0;width:0;opacity:.4}to{flex-basis:400px;width:400px;opacity:1}}
 @keyframes as-shrink{from{flex-basis:400px;width:400px;opacity:1}to{flex-basis:0;width:0;opacity:0}}
 .as-panel{width:400px;height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:${C.surface};border-left:1px solid var(--ui-line,#E3E6EF)}
-.as-head{display:flex;align-items:center;gap:6px;padding:0 10px 0 16px;height:56px;flex:none;border-bottom:1px solid var(--ui-line,#E3E6EF)}
+.as-head{box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:0 10px 0 16px;height:var(--social-head-h,56px);flex:none;border-bottom:1px solid var(--ui-line,#E3E6EF)}
 .as-body{flex:1;min-height:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth}
 .as-goal{all:unset;box-sizing:border-box;width:100%;display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--ui-line,#E3E6EF);border-radius:12px;cursor:pointer;background:${C.surface};animation:mo-rise .34s var(--mo-ease,ease) both;transition:border-color .15s,background-color .15s,transform .15s var(--mo-ease,ease),box-shadow .15s}
 .as-goal:nth-of-type(1){animation-delay:.05s}.as-goal:nth-of-type(2){animation-delay:.1s}.as-goal:nth-of-type(3){animation-delay:.15s}
@@ -238,6 +238,7 @@ const css = `
 .as-box{display:flex;align-items:flex-end;gap:8px;border:1px solid var(--ui-line,#E3E6EF);border-radius:12px;padding:8px 8px 8px 12px;background:${C.surface};transition:border-color .15s,box-shadow .15s}
 .as-box:focus-within{border-color:var(--ui-accent,#3457D5);box-shadow:0 0 0 3px var(--ui-accent-soft,#EEF2FE)}
 .as-box textarea{all:unset;box-sizing:border-box;flex:1;min-width:0;min-height:30px;padding:5px 0;font:13.5px/1.45 Inter,sans-serif;max-height:120px;overflow-y:hidden;scrollbar-width:none;color:var(--ui-ink,#111827);white-space:pre-wrap}
+.as-box textarea:focus,.as-box textarea:focus-visible{outline:none !important}
 .as-box textarea::-webkit-scrollbar{display:none}
 .as-send{all:unset;cursor:pointer;width:30px;height:30px;border-radius:8px;background:${C.ink};color:${C.onAccent};display:inline-flex;align-items:center;justify-content:center;flex:none;transition:transform .12s var(--mo-ease,ease),opacity .15s}
 .as-send:not([disabled]):hover{transform:translateY(-1px)}.as-send:not([disabled]):active{transform:scale(.94)}

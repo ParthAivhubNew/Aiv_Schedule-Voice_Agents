@@ -483,8 +483,12 @@ async def need_any_plan(request: Request, db: AsyncSession = Depends(get_db)) ->
         raise HTTPException(status_code=403, detail="Workflows need a plan. Choose a plan or buy a top-up to unlock them.")
 
 
-@router.get("/together/workflows", dependencies=[Depends(need_any_plan)])
-async def get_workflows(request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+class WorkflowsIn(BaseModel):
+    workflows: List[Dict[str, Any]] = []
+
+
+async def _run_stats(db: AsyncSession):
+    """workflow id -> {runs, failed, waiting, skipped, last}, as a function."""
     from sqlalchemy import func
 
     from app.models.models import WorkflowRun
@@ -504,16 +508,138 @@ async def get_workflows(request: Request, db: AsyncSession = Depends(get_db)) ->
         c = counts.get(wid) or {"runs": 0, "failed": 0, "waiting": 0, "skipped": 0, "last": None}
         return {**c, "last": (c["last"].isoformat() + "Z") if c["last"] else None}
 
+    return stats
+
+
+async def _owner_names(db: AsyncSession, ids: List[str]) -> Dict[str, str]:
+    from app.models.models import Operator
+
+    if not ids:
+        return {}
+    return {i: (n or u or "") for i, n, u in (await db.execute(select(Operator.id, Operator.name, Operator.username).where(Operator.id.in_(ids)))).all()}
+
+
+@router.get("/together/workflows", dependencies=[Depends(need_any_plan)])
+async def get_workflows(request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    stats = await _run_stats(db)
     flows = await W.get_workflows(db)
-    if not allowed(request, "company", "full"):  # a web address can carry a token: people who cannot edit see the host only
+    full = allowed(request, "company", "full")
+    if not full:  # a web address can carry a token: people who cannot edit see the host only
         flows = [W.mask_webhooks(w) for w in flows]
-    return {"workflows": [{**w, "stats": stats(w["id"])} for w in flows],
-            "events": W.EVENTS, "actions": W.ACTIONS, "stages": W.STAGES, "call_outcomes": W.CALL_OUTCOMES, "reply_kinds": W.REPLY_KINDS,
-            "event_info": W.EVENT_INFO, "action_info": W.ACTION_INFO, "condition_fields": W.CONDITION_FIELDS, "templates": W.TEMPLATES}
+    out = {"workflows": [{**w, "stats": stats(w["id"])} for w in flows],
+           "events": W.EVENTS, "actions": W.ACTIONS, "stages": W.STAGES, "call_outcomes": W.CALL_OUTCOMES, "reply_kinds": W.REPLY_KINDS,
+           "event_info": W.EVENT_INFO, "action_info": W.ACTION_INFO, "condition_fields": W.CONDITION_FIELDS, "templates": W.TEMPLATES,
+           "territory_outcomes": _territory_outcomes()}
+    if full:  # administrators see every advisor's own workflows, and can switch them off
+        held = [w for ws in (await W.advisor_workflows(db)).values() for w in ws]
+        names = await _owner_names(db, sorted({w["owner_id"] for w in held}))
+        out["advisor_workflows"] = [{**w, "owner_name": names.get(w["owner_id"], ""), "stats": stats(w["id"])} for w in held]
+    return out
 
 
-class WorkflowsIn(BaseModel):
-    workflows: List[Dict[str, Any]] = []
+def _territory_outcomes() -> Dict[str, str]:
+    from app.services import territory as T
+
+    return {code: words for code, (words, _kinds) in T.OUTCOMES.items()}
+
+
+async def _advisor(request: Request, db: AsyncSession) -> str:
+    """The caller, when they have a territory of their own: only they can have their own workflows."""
+    from app.models.models import OperatorDataScope
+
+    ctx = current(request)
+    me = str(ctx.get("operator_id") or "")
+    if ctx.get("type") == "api_key" or not me:
+        raise HTTPException(status_code=403, detail="Your own workflows are for signed-in people.")
+    scope = (await db.execute(select(OperatorDataScope).where(OperatorDataScope.operator_id == me))).scalars().first()
+    if not scope or not [d for d in (scope.districts or []) if str(d).strip()]:
+        raise HTTPException(status_code=403, detail="Your own workflows start from what you log in My territory, and you don't have a territory yet. Ask your administrator to set one up.")
+    return me
+
+
+def _own_meta() -> Dict[str, Any]:
+    """The editor's choices for an advisor: the one trigger and the steps they may use."""
+    return {"events": {k: W.EVENTS[k] for k in W.OWN_EVENTS}, "actions": {k: W.ACTIONS[k] for k in W.OWN_ACTIONS},
+            "event_info": {k: W.EVENT_INFO[k] for k in W.OWN_EVENTS}, "action_info": {k: W.ACTION_INFO[k] for k in W.OWN_ACTIONS},
+            "stages": W.STAGES, "call_outcomes": [], "reply_kinds": [], "condition_fields": {}, "templates": W.OWN_TEMPLATES,
+            "territory_outcomes": _territory_outcomes(), "own": True, "max": W.MAX_OWN}
+
+
+@router.get("/together/my-workflows", dependencies=[Depends(need_any_plan)])
+async def get_my_workflows(request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    me = await _advisor(request, db)
+    stats = await _run_stats(db)
+    return {"workflows": [{**w, "stats": stats(w["id"])} for w in await W.own_workflows(db, me)], **_own_meta()}
+
+
+@router.put("/together/my-workflows", dependencies=[Depends(need_any_plan)])
+async def put_my_workflows(body: WorkflowsIn, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    me = await _advisor(request, db)
+    try:
+        return {"workflows": await W.save_own(db, me, body.workflows)}
+    except ValueError as err:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.get("/together/my-workflows/runs", dependencies=[Depends(need_any_plan)])
+async def my_workflow_runs(request: Request, workflow_id: str = "", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    from app.models.models import WorkflowRun
+
+    me = await _advisor(request, db)
+    ids = [w["id"] for w in await W.own_workflows(db, me)]
+    if workflow_id:
+        ids = [i for i in ids if i == workflow_id]
+    if not ids:
+        return {"runs": []}
+    q = select(WorkflowRun).where(WorkflowRun.workflow_id.in_(ids)).order_by(WorkflowRun.created_at.desc()).limit(60)
+    return {"runs": [_run_out(r) for r in (await db.execute(q)).scalars().all()]}
+
+
+@router.post("/together/my-workflows/runs/{run_id}/cancel", dependencies=[Depends(need_any_plan)])
+async def cancel_my_workflow_run(run_id: str, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    me = await _advisor(request, db)
+    run = await _run_or_404(db, run_id)
+    if run.workflow_id not in {w["id"] for w in await W.own_workflows(db, me)}:
+        raise HTTPException(status_code=404, detail="That run was not found.")
+    if run.status not in ("waiting", "failed", "approval"):
+        raise HTTPException(status_code=409, detail="That run is not waiting.")
+    run.status, run.queue, run.resume_at = "stopped", [], None
+    run.log = list(run.log or []) + [W._line("Stopped", "You stopped it.")]
+    await db.commit()
+    return {"run": _run_out(run)}
+
+
+class MyWorkflowTestIn(BaseModel):
+    workflow: Dict[str, Any]
+    force: List[bool] = []
+
+
+@router.post("/together/my-workflows/test", dependencies=[Depends(need_any_plan)])
+async def test_my_workflow(body: MyWorkflowTestIn, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """Try one of your own workflows on a made-up business: says what each step would do. Nothing is changed."""
+    await _advisor(request, db)
+    if W.clean_workflow(body.workflow, own=True) is None:
+        raise HTTPException(status_code=400, detail="This workflow is not complete yet, or uses a step you can't use.")
+    lead = W.sample_company("sample_1")
+    try:
+        log, decisions = await W.test_paths(db, current_org(), body.workflow, lead, body.force[:8])
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    return {"lead": {"id": lead.id, "name": lead.name, "stage": lead.stage or "new"}, "sample": True, "log": log, "decisions": decisions}
+
+
+class EnabledIn(BaseModel):
+    enabled: bool
+
+
+@router.put("/together/advisor-workflows/{workflow_id}/enabled", dependencies=[Depends(need_any_plan)])
+async def set_advisor_workflow(workflow_id: str, body: EnabledIn, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """An administrator switches an advisor's own workflow on or off."""
+    w = await W.set_own_enabled(db, workflow_id, body.enabled)
+    if w is None:
+        raise HTTPException(status_code=404, detail="That workflow isn't there any more.")
+    return {"workflow": w}
 
 
 @router.put("/together/workflows", dependencies=[Depends(need_any_plan)])
@@ -537,11 +663,13 @@ def _run_out(r: Any) -> Dict[str, Any]:
 
 
 @router.get("/together/workflow-runs", dependencies=[Depends(need_any_plan)])
-async def workflow_runs(workflow_id: str = "", status: str = "", limit: int = 50, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+async def workflow_runs(request: Request, workflow_id: str = "", status: str = "", limit: int = 50, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """The newest runs, optionally of one workflow or one status: what ran, what each block said, and why something was skipped."""
     from app.models.models import WorkflowRun
 
     q = select(WorkflowRun).order_by(WorkflowRun.created_at.desc()).limit(min(max(limit, 1), 200))
+    if not allowed(request, "company", "full"):  # advisors' own runs name businesses in their territories: only administrators see those here
+        q = q.where(WorkflowRun.workflow_id.in_([w["id"] for w in await W.get_workflows(db)] or [""]))
     if workflow_id:
         q = q.where(WorkflowRun.workflow_id == workflow_id)
     if status:

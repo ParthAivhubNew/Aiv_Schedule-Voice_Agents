@@ -526,6 +526,7 @@ async def store_check(db, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     fresh = bool(when and when >= datetime.utcnow() - timedelta(days=FRESH_DAYS))
     return {"id": rec.id, "name": rec.name, "status": rec.status or "", "tier": rec.confidence_tier or "",
             "strong": strong, "fresh": fresh, "ago": _ago(when), "registration_number": rec.registration_number or "", "phone": rec.phone or "",
+            "website": rec.website or rec.domain or "", "on": when.date().isoformat() if when else "",
             "postcode": rec.postcode or "", "sources": record_sources(rec.sources)}
 
 
@@ -640,7 +641,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     link_id = None
     forced_register = settled_by_store and "register" in force
     if ctx.registry_sources and settled_by_store and not forced_register:
-        trail["register"] = {"state": "skipped", "why": "records_recent"}
+        trail["register"] = {"state": "skipped", "why": "records_recent", "on": store.get("on") or ""}
     if ctx.registry_sources and (not settled_by_store or forced_register):
         say(row, "Asking the company register", "register")
         reg = await live_registry(ctx.registry_sources, ctx.paces, row["name"], row.get("registration_number") or "")
@@ -666,7 +667,8 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
     reg_ev = ev.get("registry")
     known = bool(store) or bool(reg_ev and reg_ev.get("found"))
     pending = bool(reg_ev and reg_ev.get("state") == "pending")
-    ask_deep = (not known or "deep" in force) and not pending
+    gap = contact_gap(row, store)
+    ask_deep = (not known or "deep" in force or (known and bool(gap) and getattr(ctx, "find_contacts", False))) and not pending
     if ask_deep and ctx.deep_ready:
         say(row, "Searching the web for this company", "web")
         async with ctx.deep_sem:
@@ -680,16 +682,27 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
         ev["deep"] = ({"found": True, "business_status": place.get("business_status", ""), "phone": place.get("phone", ""),
                        "website": place.get("website", "")} if place else {"found": False})
         if place:
+            confirmed = {}
+            if known and gap:
+                from app.services.web_harness import confirm_place
+
+                async with ctx.web_sem:
+                    confirmed = await confirm_place(row["name"], str(row.get("postcode") or ""), place, row.get("registration_number") or "")
+                ev["confirmed"] = {f: v for f, v in confirmed.items() if f in gap}
             for fld in ("phone", "website"):
-                if place.get(fld):  # Google's terms: only the place ID is kept. The run records that Google had it, never the value.
-                    findings.append({"field": fld, "value": "", "source": "Google Places", "live": True})
+                if (ev.get("confirmed") or {}).get(fld):  # the company's own site printed it: that site is the source, not Google
+                    findings.append({"field": fld, "value": ev["confirmed"][fld], "source": "Company website"})
+                elif place.get(fld):  # Google's terms: only the place ID is kept. The run records that Google had it, never the value.
+                    findings.append({"field": fld, "value": "", "source": "Google Places API", "live": True})
     elif not known and not pending and not ctx.deep_ready:
         ev["deep"] = {"state": "off"}
     if ctx.deep_ready:
         trail["web"] = ({"state": "asked", "found": bool((ev.get("deep") or {}).get("found"))} if ask_deep
-                        else {"state": "skipped", "why": "register_pending" if pending else "already_known"})
-        if ask_deep and known:
+                        else {"state": "skipped", "why": "register_pending" if pending else ("contacts_known" if not gap else "already_known")})
+        if ask_deep and known and "deep" in force:
             trail["web"]["forced"] = True
+        elif ask_deep and known:
+            trail["web"]["via"] = "missing_" + "_".join(sorted(gap))
     # No website of its own anywhere: the company's exact page on a directory or social site, shown beside the row, never put in its website field.
     listing: Dict[str, Any] = {}
     if ctx.deep_ready and not (row.get("website") or row.get("domain")) and not (ev.get("deep") or {}).get("website"):
@@ -754,6 +767,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
             email = {"state": "verified" if found.lower() == (row.get("email") or "").lower() else "found", "found": found, "found_by": row.get("_finder", "Email finder"),
                      "note": "Confirmed" if found.lower() == (row.get("email") or "").lower() else f"A verified address was found: {found}"}
 
+    confirmed_site = ev.pop("confirmed", None) or {}
     decision = decide(ev)
     live_info = live_evidence(free, ev)  # before the deep result is trimmed to found / not found
     if ev.get("deep"):
@@ -771,7 +785,7 @@ async def check_row(row: Dict[str, Any], ctx: "Context") -> Dict[str, Any]:
         out["findings"] = findings
     if listing:
         out["listing"] = {k: listing[k] for k in ("url", "site", "kind", "confirmed", "why") if k in listing}
-    fixes = build_fixes(row, ev.get("deep"), free, found_email, director=contact if via == "director" else "")
+    fixes = build_fixes(row, ev.get("deep"), free, found_email, director=contact if via == "director" else "", confirmed=confirmed_site)
     if fixes:
         out["fixes"] = fixes
     return out
@@ -877,7 +891,8 @@ def _host(url: str) -> str:
     return re.sub(r"^https?://(www\.)?", "", (url or "").strip().lower()).split("/")[0]
 
 
-def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[str, Any], found_email: str, director: str = "") -> List[Dict[str, Any]]:
+def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[str, Any], found_email: str, director: str = "",
+                confirmed: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     """What the check learned that differs from what the user saved. A blank field it can fill is filled
     (kind "fill"). A value the user gave that looks wrong is never overwritten: it is offered as a fix
     (kind "fix") that stays open until accepted. Each entry keeps the original value beside the new one."""
@@ -891,6 +906,10 @@ def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[
     suggest = ((free.get("phone") or {}).get("suggest") or "").strip()
     if suggest and cur_phone and _digits(suggest) == _digits(cur_phone) and suggest != cur_phone:
         add("phone", cur_phone, suggest, (free["phone"].get("note") or "The phone network confirms this number with its leading 0"))
+    for fld in ("website", "phone"):  # only what the company's own site printed (web_harness.confirm_place), and only into a blank field
+        val = ((confirmed or {}).get(fld) or "").strip()
+        if val and not (row.get(fld) or (row.get("domain") if fld == "website" else "") or "").strip():
+            add(fld, "", val, "Found by a web search and confirmed on the company's own website")
     cur_email = (row.get("email") or "").strip()
     if found_email and found_email.lower() != cur_email.lower():
         add("email", cur_email, found_email.lower(), "A verified address was found for this contact")
@@ -899,6 +918,16 @@ def build_fixes(row: Dict[str, Any], deep: Optional[Dict[str, Any]], free: Dict[
         # offered beside it, so a company never shows a director's name next to someone else's address without being asked.
         out.append({"field": "contact_name", "from": "", "to": director, "kind": "fill" if not cur_email or found_email.lower() == cur_email.lower() else "fix",
                     "applied": False, "why": "A director on the company register, whose own email was found"})
+    return out
+
+
+def contact_gap(row: Dict[str, Any], store: Optional[Dict[str, Any]]) -> List[str]:
+    """Which of phone and website neither the company's own row nor our records hold."""
+    out = []
+    if not ((row.get("phone") or "").strip() or ((store or {}).get("phone") or "").strip()):
+        out.append("phone")
+    if not ((row.get("website") or row.get("domain") or "").strip() or ((store or {}).get("website") or "").strip()):
+        out.append("website")
     return out
 
 

@@ -392,7 +392,7 @@ def test_a_number_is_matched_to_what_the_company_publishes():
 
 
 # ── forcing a source to be asked again (plan 17, A2) ────────────────────────────────────────────────
-STORE_ACTIVE = {"status": "Active", "strong": True, "fresh": True, "ago": "", "sources": [], "id": "rec1", "postcode": "", "phone": ""}
+STORE_ACTIVE = {"status": "Active", "strong": True, "fresh": True, "ago": "", "sources": [], "id": "rec1", "postcode": "", "phone": "", "on": "2026-12-01"}
 
 
 @pytest.fixture
@@ -444,7 +444,7 @@ ROW = {"id": "a1", "name": "Acme Ltd", "website": "acme.co.uk", "domain": "acme.
 
 async def test_google_is_asked_about_a_known_company_only_when_forced(one_company):
     plain = await cc.check_row(dict(ROW), _ctx())
-    assert one_company["places"] == 0 and plain["trail"]["web"] == {"state": "skipped", "why": "already_known"}
+    assert one_company["places"] == 0 and plain["trail"]["web"] == {"state": "skipped", "why": "contacts_known"}
 
     forced = await cc.check_row(dict(ROW), _ctx({"deep"}))
     assert one_company["places"] == 1
@@ -473,9 +473,55 @@ async def test_the_finder_runs_despite_a_matching_email_on_file_only_when_forced
 
 async def test_the_register_is_asked_despite_recent_records_only_when_forced(one_company):
     plain = await cc.check_row(dict(ROW), _ctx(registry=True))
-    assert one_company["register"] == 0 and plain["trail"]["register"] == {"state": "skipped", "why": "records_recent"}
+    assert one_company["register"] == 0 and plain["trail"]["register"] == {"state": "skipped", "why": "records_recent", "on": "2026-12-01"}
     forced = await cc.check_row(dict(ROW), _ctx({"register"}, registry=True))
     assert one_company["register"] == 1 and forced["trail"]["register"] == {"state": "asked", "found": True, "forced": True}
+
+
+async def test_web_search_runs_for_a_known_company_missing_a_phone_and_keeps_only_what_its_site_confirms(one_company, monkeypatch):
+    seen = []
+
+    async def confirm(name, postcode, place, number=""):
+        seen.append(place["phone"])
+        return {"website": "https://acme.example", "phone": "01632 960000"}
+
+    monkeypatch.setattr("app.services.web_harness.confirm_place", confirm)
+    row = {**ROW, "phone": ""}
+    ctx = _ctx()
+    ctx.find_contacts = True
+    out = await cc.check_row(row, ctx)
+    assert one_company["places"] == 1 and seen == ["01632 960000"]
+    assert out["trail"]["web"] == {"state": "asked", "found": True, "via": "missing_phone"}
+    fills = {f["field"]: f for f in out.get("fixes") or []}
+    assert fills["phone"]["to"] == "01632 960000" and fills["phone"]["kind"] == "fill"
+    assert "website" not in fills  # the row had a website: the confirmed one is not offered over it
+    assert {"field": "phone", "value": "01632 960000", "source": "Company website"} in out["findings"]
+
+
+async def test_a_phone_only_google_had_is_never_kept(one_company, monkeypatch):
+    async def confirm(name, postcode, place, number=""):
+        return {}
+
+    monkeypatch.setattr("app.services.web_harness.confirm_place", confirm)
+    ctx = _ctx()
+    ctx.find_contacts = True
+    out = await cc.check_row({**ROW, "phone": ""}, ctx)
+    assert one_company["places"] == 1
+    assert not any(f["field"] == "phone" for f in out.get("fixes") or [])
+    assert {"field": "phone", "value": "", "source": "Google Places API", "live": True} in out["findings"]
+
+
+async def test_no_web_search_without_a_gap_even_when_finding_contacts(one_company):
+    ctx = _ctx()
+    ctx.find_contacts = True
+    out = await cc.check_row(dict(ROW), ctx)
+    assert one_company["places"] == 0 and out["trail"]["web"] == {"state": "skipped", "why": "contacts_known"}
+
+
+def test_the_oldest_register_copy_date_is_kept():
+    total = job.tally_trail({}, {"register": {"state": "skipped", "why": "records_recent", "on": "2026-12-05"}})
+    total = job.tally_trail(total, {"register": {"state": "skipped", "why": "records_recent", "on": "2026-11-20"}})
+    assert total["register"]["on"] == "2026-11-20" and total["register"]["skipped"]["records_recent"] == 2
 
 
 def test_forced_asks_are_counted_and_only_ticked_sources_can_be_forced():

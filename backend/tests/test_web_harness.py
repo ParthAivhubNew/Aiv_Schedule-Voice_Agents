@@ -206,3 +206,13 @@ def test_a_dead_site_and_a_listing_page_confirm_nothing(monkeypatch):
     assert run(H.confirm_place(NAME, "SG4 0QY", PLACE)) == {}
     assert run(H.confirm_place(NAME, "SG4 0QY", {**PLACE, "website": "https://www.yell.com/biz/teddy-bears"})) == {}
     assert run(H.confirm_place(NAME, "SG4 0QY", None)) == {}
+
+
+def test_a_listing_host_is_matched_by_domain_not_by_letters_inside_another_name():
+    from app.services import site_check as S
+
+    for own in ("https://insightaccountax.com", "https://sandwich.co.uk", "https://myoffice.com", "https://olive.com"):
+        assert not S.is_listing_host(own), own
+    for listing in ("https://x.com/a", "https://mobile.twitter.com/a", "https://www.yell.com/biz/a", "https://maps.google.com", "https://google.co.uk",
+                    "https://uk.cylex.com/a", "https://find.icaew.com/firms/a"):
+        assert S.is_listing_host(listing), listing

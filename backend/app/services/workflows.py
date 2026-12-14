@@ -45,7 +45,11 @@ EVENT_INFO: Dict[str, Dict[str, Any]] = {
     "list.imported": {"label": "A list received new companies", "plugin": "leads", "lead": False, "outcomes": [], "hint": "When a list is saved or imported"},
     "check.completed": {"label": "A company check finished", "plugin": "leads", "lead": False, "outcomes": [], "hint": "When a check finishes"},
     "enrich.completed": {"label": "An enrich finished", "plugin": "leads", "lead": False, "outcomes": [], "hint": "When an enrich finishes"},
+    "territory.logged": {"label": "A visit, call, letter or note was logged in My territory", "plugin": "leads", "lead": False,
+                         "outcomes": ["no_answer", "voicemail", "interested", "not_now", "wrong_number", "ceased_trading", "joined", "do_not_contact"],
+                         "kinds": ["visit", "call", "letter", "note"], "hint": "When you log a visit, call, letter or note"},
 }
+TERRITORY_EVENT = "territory.logged"
 LIST_EVENTS = ("list.imported", "check.completed", "enrich.completed")  # events that carry a list name: an action with no list typed uses that one
 MAX_CHAIN = 3  # automated checks that each start the next one: after three in a row the workflows stop answering, so two rules can never loop
 EVENTS: Dict[str, str] = {k: v["label"] for k, v in EVENT_INFO.items()}
@@ -65,7 +69,18 @@ ACTION_INFO: Dict[str, Dict[str, Any]] = {
     "check_list": {"label": "Check the list (asks me to approve the price)", "needs_lead": False, "paid": True},
     "enrich_list": {"label": "Enrich the list (asks me to approve the price)", "needs_lead": False, "paid": True},
     "ask_campaign": {"label": "Tell me the list is ready for an email campaign", "needs_lead": False},
+    # My territory: they work on the business the visit, call, letter or note was logged on, for the person who logged it.
+    "territory_follow_up": {"label": "Plan a follow-up on the business", "needs_lead": False, "territory": True},
+    "territory_note": {"label": "Add a note to the business", "needs_lead": False, "territory": True},
 }
+TERRITORY_ACTIONS = {"territory_follow_up", "territory_note"}
+# An advisor's own workflows (Improvement 2.3): one trigger, and only steps that cost nothing and contact nobody. No webhook (it could send
+# the organisation's data out), no email (it would skip the territory's contact rules), no paid step (shared credits), no do-not-contact
+# (it closes the business for the whole organisation), no ifs (their conditions read saved companies).
+OWN_EVENTS = {TERRITORY_EVENT}
+OWN_ACTIONS = {"notify", "territory_follow_up", "territory_note"}
+OWN_BLOCKS = {"action", "wait", "stop"}
+MAX_OWN = 10
 PAID_ACTIONS = {"check_list": "run_check", "enrich_list": "run_enrich"}
 ADMIN_ACTOR = {"operator_id": "", "is_admin": True}  # a workflow belongs to the organisation, so it may use any of its lists
 ACTIONS: Dict[str, str] = {k: v["label"] for k, v in ACTION_INFO.items()}
@@ -154,10 +169,10 @@ def _clean_blocks(raw: Any, depth: int, count: List[int], trusted: frozenset = f
                 return None
             if action == "set_stage" and value not in STAGES:
                 return None
-            if action in ("add_to_list", "notify", "send_email", "add_note", "follow_up", "webhook") and not value:
+            if action in ("add_to_list", "notify", "send_email", "add_note", "follow_up", "webhook", "territory_note") and not value:
                 return None
             step: Dict[str, Any] = {"type": "action", "action": action, "value": value, "subject": str(b.get("subject") or "")[:200]}
-            if action == "follow_up":
+            if action in ("follow_up", "territory_follow_up"):
                 try:
                     step["days"] = min(max(int(b.get("days") if b.get("days") is not None else 1), 0), 365)
                 except (TypeError, ValueError):
@@ -184,6 +199,16 @@ def _has_action(blocks: List[Dict[str, Any]], action: str) -> bool:
                for b in blocks)
 
 
+def _kinds_used(blocks: List[Dict[str, Any]]) -> set:
+    """Every block type and action in the flow, ifs included: {("action", "notify"), ("wait", ""), ...}."""
+    out: set = set()
+    for b in blocks:
+        out.add((b.get("type", "action"), b.get("action", "") if b.get("type", "action") == "action" else ""))
+        if b.get("type") == "if":
+            out |= _kinds_used(b.get("then") or []) | _kinds_used(b.get("else") or [])
+    return out
+
+
 def _webhook_urls(blocks: Any) -> set:
     out: set = set()
     for b in blocks if isinstance(blocks, list) else []:
@@ -201,19 +226,28 @@ def _clean_id(raw: Any) -> str:
     return given or f"wf_{uuid.uuid4().hex[:8]}"
 
 
-def clean_workflow(raw: Dict[str, Any], trusted: frozenset = frozenset()) -> Optional[Dict[str, Any]]:
+def clean_workflow(raw: Dict[str, Any], trusted: frozenset = frozenset(), own: bool = False) -> Optional[Dict[str, Any]]:
     """A workflow in the shape the engine runs, or None when it is not valid. Looks up web addresses (DNS), so call it off the event loop
-    (see clean_all). trusted holds addresses already saved, which are not looked up again."""
+    (see clean_all). trusted holds addresses already saved, which are not looked up again. own: an advisor's own workflow, held to
+    OWN_EVENTS, OWN_ACTIONS and OWN_BLOCKS."""
     event = str(raw.get("event") or "")
     info = EVENT_INFO.get(event)
-    if info is None:
+    if info is None or (own and event not in OWN_EVENTS):
         return None
     when = raw.get("when") or {}
     outcome = str(when.get("outcome") or "")
     if outcome and outcome not in info["outcomes"]:
         return None
+    kind = str(when.get("kind") or "")
+    if kind and kind not in info.get("kinds", []):
+        return None
     flow = _clean_blocks(raw.get("do"), 0, [0], trusted)
     if not flow:
+        return None
+    used = _kinds_used(flow)
+    if event != TERRITORY_EVENT and any(a in TERRITORY_ACTIONS for _, a in used):
+        return None  # these work on the business behind a territory entry, which no other event has
+    if own and (any(t not in OWN_BLOCKS for t, _ in used) or any(a and a not in OWN_ACTIONS for _, a in used) or raw.get("conditions")):
         return None
     if (event == "check.completed" and _has_action(flow, "check_list")) or (event == "enrich.completed" and _has_action(flow, "enrich_list")):
         return None  # a check that starts a check when it ends never stops
@@ -235,7 +269,8 @@ def clean_workflow(raw: Dict[str, Any], trusted: frozenset = frozenset()) -> Opt
     except (TypeError, ValueError):
         return None
     cleaned = {"id": _clean_id(raw.get("id")), "name": str(raw.get("name") or "").strip()[:80] or "Untitled workflow",
-               "enabled": bool(raw.get("enabled", True)), "event": event, "when": {"outcome": outcome} if outcome else {}, "conditions": conditions,
+               "enabled": bool(raw.get("enabled", True)), "event": event,
+               "when": {**({"outcome": outcome} if outcome else {}), **({"kind": kind} if kind else {})}, "conditions": conditions,
                "do": flow, "limits": {"reenroll": reenroll, "days": days, "per_day": per_day}}
     trigger_pos = _clean_pos(raw.get("trigger_pos"))
     if trigger_pos:
@@ -271,10 +306,92 @@ def mask_webhooks(w: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def get_workflows(db: AsyncSession) -> List[Dict[str, Any]]:
+    """The organisation's workflows (advisors' own ones are kept apart: see own_workflows)."""
     from app.models.models import ConnectionRules
 
     row = await db.get(ConnectionRules, "default")
     return [w for w in ((row.rules or {}).get("workflows") or []) if isinstance(w, dict)] if row else []
+
+
+async def advisor_workflows(db: AsyncSession) -> Dict[str, List[Dict[str, Any]]]:
+    """{owner id: their own workflows}, each carrying owner_id."""
+    from app.models.models import ConnectionRules
+
+    row = await db.get(ConnectionRules, "default")
+    held = ((row.rules or {}).get("advisor_workflows") or {}) if row else {}
+    return {o: [{**w, "owner_id": o} for w in (ws or []) if isinstance(w, dict)] for o, ws in held.items() if isinstance(ws, list)}
+
+
+async def own_workflows(db: AsyncSession, owner: str) -> List[Dict[str, Any]]:
+    return (await advisor_workflows(db)).get(owner, [])
+
+
+async def all_workflows(db: AsyncSession) -> List[Dict[str, Any]]:
+    """What the engine runs: the organisation's workflows and every advisor's own."""
+    return await get_workflows(db) + [w for ws in (await advisor_workflows(db)).values() for w in ws]
+
+
+async def _locked_rules(db: AsyncSession):
+    """The rules row, locked until commit, so two saves at once (an admin and an advisor, or two advisors) can't undo each other."""
+    from app.models.models import ConnectionRules
+
+    return (await db.execute(select(ConnectionRules).where(ConnectionRules.id == "default").with_for_update())).scalars().first()
+
+
+async def save_own(db: AsyncSession, owner: str, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Replace one advisor's own workflows. Raises ValueError naming the first one that isn't allowed. Ids stay unique across everyone's."""
+    from app.models.models import ConnectionRules
+
+    if len(items) > MAX_OWN:
+        raise ValueError(f"You can have up to {MAX_OWN} workflows of your own. Delete one first.")
+    loop = asyncio.get_running_loop()
+    clean: List[Dict[str, Any]] = []
+    for item in items:
+        w = await loop.run_in_executor(None, lambda i=item: clean_workflow(i, own=True))
+        if w is None:
+            name = str((item or {}).get("name") or "A workflow")
+            raise ValueError(f"“{name}” isn't complete or uses a step you can't use. Your workflows start when you log something in My territory, "
+                             "and can plan a follow-up, add a note, wait, or send you a reminder.")
+        clean.append(w)
+    row = await _locked_rules(db)
+    rules = dict(row.rules or {}) if row else {}
+    held = dict(rules.get("advisor_workflows") or {})
+    taken = {w.get("id") for w in rules.get("workflows") or [] if isinstance(w, dict)}
+    taken |= {w.get("id") for o, ws in held.items() if o != owner for w in (ws or []) if isinstance(w, dict)}
+    locked = {w.get("id") for w in held.get(owner) or [] if isinstance(w, dict) and w.get("off_by_admin")}
+    seen: set = set()
+    for w in clean:
+        if w["id"] in taken or w["id"] in seen:
+            w["id"] = f"wf_{uuid.uuid4().hex[:8]}"
+        seen.add(w["id"])
+        if w["id"] in locked:  # only the administrator's switch turns it back on
+            w["enabled"], w["off_by_admin"] = False, True
+    held[owner] = clean
+    rules["advisor_workflows"] = held
+    if row is None:
+        db.add(ConnectionRules(id="default", rules=rules))
+    else:
+        row.rules = rules
+    await db.commit()
+    return [{**w, "owner_id": owner} for w in clean]
+
+
+async def set_own_enabled(db: AsyncSession, workflow_id: str, enabled: bool) -> Optional[Dict[str, Any]]:
+    """Switch one advisor's workflow on or off (an administrator's switch); the workflow, or None when there is no such one."""
+    row = await _locked_rules(db)
+    rules = dict(row.rules or {}) if row else {}
+    held = dict(rules.get("advisor_workflows") or {})
+    for owner, ws in held.items():
+        for i, w in enumerate(ws or []):
+            if isinstance(w, dict) and w.get("id") == workflow_id:
+                ws = list(ws)
+                ws[i] = {**w, "enabled": bool(enabled), "off_by_admin": not enabled}
+                held[owner] = ws
+                rules["advisor_workflows"] = held
+                row.rules = rules
+                await db.commit()
+                return {**ws[i], "owner_id": owner}
+    return None
 
 
 async def clean_all(db: AsyncSession, items: List[Dict[str, Any]]) -> List[Optional[Dict[str, Any]]]:
@@ -299,7 +416,7 @@ async def save_workflows(db: AsyncSession, items: List[Dict[str, Any]], cleaned:
     from app.models.models import ConnectionRules
 
     clean = [w for w in (cleaned if cleaned is not None else await clean_all(db, items)) if w]
-    row = await db.get(ConnectionRules, "default")
+    row = await _locked_rules(db)
     rules = dict(row.rules or {}) if row else {}
     rules["workflows"] = clean
     if row is None:
@@ -314,6 +431,11 @@ async def save_workflows(db: AsyncSession, items: List[Dict[str, Any]], cleaned:
 def matches(rule: Dict[str, Any], event: str, data: Dict[str, Any]) -> bool:
     if not rule.get("enabled") or rule.get("event") != event:
         return False
+    if rule.get("owner_id") and str(data.get("by_id") or "") != rule["owner_id"]:
+        return False  # an advisor's workflow answers only to what that advisor logs
+    if event == TERRITORY_EVENT:
+        when = rule.get("when") or {}
+        return (not when.get("kind") or str(data.get("kind") or "") == when["kind"]) and (not when.get("outcome") or str(data.get("outcome") or "") == when["outcome"])
     want = (rule.get("when") or {}).get("outcome")
     if not want:
         return True
@@ -373,14 +495,47 @@ def describe_condition(cond: Dict[str, str]) -> str:
 
 
 # ── Doing the blocks ────────────────────────────────────────────────────────
-def _fill(text: str, lead: Optional[LeadAccount]) -> str:
-    return H.fill(text, lead) if lead is not None else (text or "")
+def _fill(text: str, lead: Optional[LeadAccount], data: Optional[Dict[str, Any]] = None) -> str:
+    if lead is not None:
+        return H.fill(text, lead)
+    name = str((data or {}).get("business_name") or "")
+    return re.sub(r"\{\{\s*(business|company)\s*\}\}", name or "the business", text or "") if name or "{{" in (text or "") else (text or "")
+
+
+async def _territory_action(db: AsyncSession, step: Dict[str, Any], rule: Dict[str, Any], data: Dict[str, Any], dry: bool) -> str:
+    """Plan a follow-up on, or add a note to, the business a territory entry was logged on, as the person who logged it."""
+    from app.models.models import BusinessActivity
+
+    act_id, biz_id, who = str(data.get("activity_id") or ""), str(data.get("business_id") or ""), str(data.get("by_id") or "")
+    if not act_id or not biz_id:
+        return "skipped: no territory entry behind this event"
+    name = str(data.get("business_name") or "the business")
+    if step["action"] == "territory_follow_up":
+        days = int(step.get("days") or 0)
+        due = (datetime.utcnow() + timedelta(days=days)).date()
+        if dry:
+            return f"would plan a follow-up on {name} for {due.strftime('%d %b')}"
+        row = await db.get(BusinessActivity, act_id)
+        if row is None or row.deleted_at is not None:
+            return "skipped: the entry was deleted"
+        if row.follow_up_due is not None and row.follow_up_done_at is None:
+            return f"kept the follow-up already set for {row.follow_up_due.strftime('%d %b')}"
+        row.follow_up_due, row.follow_up_done_at = due, None
+        return f"planned a follow-up on {name} for {due.strftime('%d %b')}"
+    text = _fill(step["value"], None, data)[:1000]
+    if dry:
+        return f"would add a note to {name}: “{text[:200]}”"
+    db.add(BusinessActivity(id=f"act_{uuid.uuid4().hex[:16]}", business_id=biz_id, kind="note", note=text, by_id=who,
+                            by_name=f"{data.get('by_name') or 'You'} (workflow: {rule.get('name') or 'workflow'})"[:200]))
+    return f"added a note to {name}"
 
 
 async def run_action(db: AsyncSession, org_id: str, lead: Optional[LeadAccount], step: Dict[str, Any], rule: Dict[str, Any], dry: bool = False,
                      event: str = "", data: Optional[Dict[str, Any]] = None) -> str:
     """One action. Returns a short result for the run. With dry set, nothing is changed: it says what it would do."""
     action, value = step["action"], step["value"]
+    if action in TERRITORY_ACTIONS:
+        return await _territory_action(db, step, rule, data or {}, dry)
     if ACTION_INFO[action]["needs_lead"] and lead is None:
         return "skipped: this event has no lead behind it"
     would = "would " if dry else ""
@@ -394,9 +549,11 @@ async def run_action(db: AsyncSession, org_id: str, lead: Optional[LeadAccount],
         return f"would add a note to the timeline: “{_fill(value, lead)[:200]}”" if dry else "add a note"
     if action == "notify":
         if not dry:
-            db.add(Notification(id=f"n_{uuid.uuid4().hex[:8]}", text=_fill(value, lead)[:300], type="info", time="Just now",
-                                link={"app": "leads", "id": lead.id} if lead is not None else None))  # Open goes to this company in Leads
-        return f"would send you: “{_fill(value, lead)[:200]}”" if dry else "send you a notification"
+            # An advisor's own workflow tells only them; the organisation's tells everyone, as before.
+            db.add(Notification(id=f"n_{uuid.uuid4().hex[:8]}", text=_fill(value, lead, data)[:300], type="info", time="Just now",
+                                link={"app": "leads", "id": lead.id} if lead is not None else {"app": "leads", "view": "territory"} if (data or {}).get("business_id") else None,
+                                operator_id=rule.get("owner_id") or None))
+        return f"would send you: “{_fill(value, lead, data)[:200]}”" if dry else "send you a notification"
     if action == "follow_up":
         days = int(step.get("days") or 0)
         if not dry:
@@ -653,10 +810,15 @@ def _bind(blocks: List[Dict[str, Any]], list_name: str, chain: int) -> List[Dict
     return out
 
 
+def territory_context(data: Dict[str, Any]) -> Dict[str, Any]:
+    """What a territory run keeps, so a step after a wait still knows its business and entry."""
+    return {k: str(data.get(k) or "") for k in ("activity_id", "business_id", "business_name", "by_id", "by_name", "kind", "outcome")}
+
+
 async def on_event(org_id: str, event: str, data: Dict[str, Any]) -> None:
     """The bus handler: start a run of every matching workflow, on the lead behind the event."""
     async with AsyncSessionLocal() as db:
-        rules = [r for r in await get_workflows(db) if matches(r, event, data)]
+        rules = [r for r in await all_workflows(db) if matches(r, event, data)]
         if not rules:
             return
         lead = None
@@ -686,7 +848,8 @@ async def on_event(org_id: str, event: str, data: Dict[str, Any]) -> None:
                         why = f"it did not match: {describe_condition(cond)}"
                         break
             run = WorkflowRun(workflow_id=rule["id"], workflow_name=rule["name"], event=event, event_key=key, lead_id=lead.id if lead else "",
-                              lead_name=(lead.name if lead else "")[:200], status="skipped" if why else "running",
+                              lead_name=(lead.name if lead else str(data.get("business_name") or ""))[:200], status="skipped" if why else "running",
+                              context=territory_context(data) if event == TERRITORY_EVENT else None,
                               queue=[] if why else (_bind(rule["do"], str(data.get("list_name") or ""), chain + 1) if event in LIST_EVENTS else list(rule["do"])),
                               log=[_line("Skipped", why, ok=True)] if why else [])
             db.add(run)
@@ -704,7 +867,26 @@ def register() -> None:
 
 # ── Waiting runs, retries, and trying a workflow without changing anything ─────
 async def _rule_of(db: AsyncSession, run: WorkflowRun) -> Optional[Dict[str, Any]]:
-    return next((r for r in await get_workflows(db) if r["id"] == run.workflow_id), None)
+    return next((r for r in await all_workflows(db) if r["id"] == run.workflow_id), None)
+
+
+async def _owner_left_why(db: AsyncSession, rule: Dict[str, Any], ctx: Dict[str, Any]) -> str:
+    """Why an advisor's run must not go on after a wait: the advisor left, lost their territory, or the business is no longer in it. '' to go on."""
+    from app.models.models import Operator, OperatorDataScope
+    from app.services import territory as T
+
+    op = await db.get(Operator, rule["owner_id"])
+    if op is None or op.is_active is False:
+        return "The person whose workflow this is no longer has an account."
+    scope = (await db.execute(select(OperatorDataScope).where(OperatorDataScope.operator_id == rule["owner_id"]))).scalars().first()
+    districts = [str(d).upper() for d in ((scope.districts if scope else None) or []) if str(d).strip()]
+    if not districts:
+        return "The person whose workflow this is no longer has a territory."
+    try:
+        await T.guard_business(db, str(op.org_id or ""), districts, ctx.get("business_id") or "")
+    except T.TerritoryProblem:
+        return "The business is no longer in their territory."
+    return ""
 
 
 async def continue_run(db: AsyncSession, run: WorkflowRun) -> bool:
@@ -727,8 +909,15 @@ async def continue_run(db: AsyncSession, run: WorkflowRun) -> bool:
         run.status, run.queue, run.resume_at = "stopped", [], None
         run.log = list(run.log or []) + [_line("Stopped", "The company was deleted.")]
         return True
+    ctx = dict(run.context or {})
+    if rule.get("owner_id"):
+        why = await _owner_left_why(db, rule, ctx)
+        if why:
+            run.status, run.queue, run.resume_at = "stopped", [], None
+            run.log = list(run.log or []) + [_line("Stopped", why)]
+            return True
     run.status = "running"
-    await advance(db, run.org_id or "", run, rule, lead, event=run.event or "")
+    await advance(db, run.org_id or "", run, rule, lead, event=run.event or "", data=ctx or None)
     return True
 
 
@@ -826,13 +1015,14 @@ async def test_paths(db: AsyncSession, org_id: str, rule: Dict[str, Any], lead: 
     # Events with no company behind them (a post, a list) run with none, exactly as they would for real: steps that need a company say so.
     who = lead if EVENT_INFO[cleaned["event"]]["lead"] else None
     probe = WorkflowRun(workflow_id=cleaned["id"], workflow_name=cleaned["name"], event=cleaned["event"], lead_id=who.id if who else "", lead_name=who.name if who else "", queue=list(cleaned["do"]), log=[])
+    sample = {"activity_id": "sample", "business_id": "sample", "business_name": lead.name} if cleaned["event"] == TERRITORY_EVENT else None
     for cond in cleaned["conditions"]:
         ok = await check(db, cond, who)
         probe.log = list(probe.log) + [_line(f"Only if {describe_condition(cond)}", "yes" if ok else "no, so it would not run")]
         if not ok:
             return probe.log, []
     plan = {"forced": list(forced), "decisions": []}
-    await advance(db, org_id, probe, cleaned, who, dry=True, plan=plan)
+    await advance(db, org_id, probe, cleaned, who, dry=True, plan=plan, data=sample)
     return probe.log, plan["decisions"]
 
 
@@ -879,6 +1069,17 @@ TEMPLATES: List[Dict[str, Any]] = [
      "event": "call.completed", "when": {"outcome": "no_answer"}, "do": [_a("follow_up", "Try {{company}} again", days=2)]},
     {"id": "t_dnc", "name": "Stop contacting them", "about": "Adds anyone who asked not to be called to the do-not-contact list.",
      "event": "call.completed", "when": {"outcome": "do_not_call"}, "do": [_a("add_dnc", "Asked not to be called")]},
+]
+# For an advisor's own workflows (My territory).
+OWN_TEMPLATES: List[Dict[str, Any]] = [
+    {"id": "t_terr_not_now", "name": "Not now: follow up in two weeks", "about": "When you log \"Spoke: not now\" on a visit or a call, plans a follow-up in 14 days, so it shows in Follow-ups due.",
+     "event": TERRITORY_EVENT, "when": {"outcome": "not_now"}, "do": [_a("territory_follow_up", "", days=14)]},
+    {"id": "t_terr_no_answer", "name": "Nobody in: try again in a week", "about": "When a visit or a call gets no answer, plans another try in 7 days.",
+     "event": TERRITORY_EVENT, "when": {"outcome": "no_answer"}, "do": [_a("territory_follow_up", "", days=7)]},
+    {"id": "t_terr_interested", "name": "Interested: remind me in three days", "about": "When someone is interested, waits three days and sends you a reminder to get back to them.",
+     "event": TERRITORY_EVENT, "when": {"outcome": "interested"}, "do": [{"type": "wait", "hours": 72}, _a("notify", "Get back to {{business}}: they were interested three days ago.")]},
+    {"id": "t_terr_letter", "name": "Letter sent: follow up in ten days", "about": "When you log a letter, plans a follow-up visit or call in 10 days.",
+     "event": TERRITORY_EVENT, "when": {"kind": "letter"}, "do": [_a("territory_follow_up", "", days=10)]},
 ]
 
 

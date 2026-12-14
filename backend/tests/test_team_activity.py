@@ -36,7 +36,7 @@ async def world(db):
     ann.last_login_at = datetime.utcnow() - timedelta(hours=2)
     bob, _ = await make_user(db, "bob", "Operator", org_id=ORG)
     cat, _ = await make_user(db, "cat", "Operator", org_id=ORG)  # someone else's advisor
-    _dan, _ = await make_user(db, "dan", "Operator", org_id=ORG)  # no territory
+    _dan, tdan = await make_user(db, "dan", "Operator", org_id=ORG)  # no territory
     with org_scope(ORG):
         db.add_all([OperatorDataScope(operator_id=ann.id, org_id=ORG, districts=["BN1"], manager_id=boss.id),
                     OperatorDataScope(operator_id=bob.id, org_id=ORG, districts=["BN2", "BN3"], manager_id=boss.id),
@@ -49,7 +49,7 @@ async def world(db):
                     ContactPermission(org_id=ORG, business_id="b2", channel="call", granted=True, by_id=ann.id, by_name="Ann"),
                     ContactPermission(org_id=ORG, business_id="b9", channel="email", granted=False, by_id=bob.id, by_name="Bob")])
         await db.commit()
-    return {"ta": ta, "tb": tb, "tl": tl, "tann": tann, "boss": boss, "ann": ann, "bob": bob, "cat": cat}
+    return {"ta": ta, "tb": tb, "tl": tl, "tann": tann, "tdan": tdan, "boss": boss, "ann": ann, "bob": bob, "cat": cat}
 
 
 def last30():
@@ -80,9 +80,16 @@ async def test_a_manager_sees_their_advisors_and_an_admin_sees_everyone_with_a_t
     async with client(w["tl"]) as c:
         out = await get(c)
         assert out["rows"] == [] and out["message"] == TA.NO_ADVISORS
-    async with client(w["tann"]) as c:  # an advisor has Leads "full" but isn't a manager
-        r = await c.get("/api/team/activity")
+    async with client(w["tann"]) as c:  # an advisor isn't a manager: My activity, their own row only, no badges, no org-wide stage changes
+        out = await get(c, **last30())
+        assert out["scope"] == "self" and [r["name"] for r in out["rows"]] == ["Ann"] and out["banner"] == ""
+        assert out["rows"][0]["badges"] == [] and out["badges"] == {}
+        assert out["totals"]["visits"] == 1 and out["totals"]["contacted"] == 2  # Bob's and Cat's visits aren't hers
+        r = await c.get("/api/team/stage-changes")
         assert r.status_code == 403 and r.json()["detail"] == TA.NOT_ALLOWED
+    async with client(w["tdan"]) as c:  # no territory: nothing to show
+        r = await c.get("/api/team/activity")
+        assert r.status_code == 403 and r.json()["detail"] == TA.NO_OWN_TERRITORY
 
 
 async def test_the_totals_are_the_sum_of_the_rows_and_match_the_activity_table(db):

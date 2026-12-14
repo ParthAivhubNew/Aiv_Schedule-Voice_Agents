@@ -93,7 +93,8 @@ export async function apiRequest(endpoint, options = {}) {
           msg = "Upload too large (413). Record 30–60 seconds; the app compresses audio before send.";
         }
         if ([502, 503, 504].includes(response.status) && !errData.detail) {
-          msg = "The server didn't answer. Nothing was saved. Try again in a minute.";
+          msg = isGet ? "The server didn't answer. Try again in a minute."
+            : "The server took too long to answer, so we can't tell whether it was saved. Look at the business before trying again.";
         }
         if (typeof errData.detail === 'string') {
           msg = errData.detail;
@@ -498,6 +499,8 @@ export const api = {
   getTerritoryNew: (page = 1, forQ = '', size = 10) => apiRequest(`/territory/new${forQ ? forQ + '&' : '?'}page=${page}&size=${size}`),
   getTerritoryBusiness: (id, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}${forQ}`, { cache: 'no-store' }),
   territoryGoogle: (id, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/google${forQ}`, { method: 'POST', timeoutMs: 30000 }),
+  territoryTpsAllEstimate: (forQ = '') => apiRequest(`/territory/check-tps-all/estimate${forQ}`, { method: 'POST', body: {} }),
+  territoryTpsAll: (after = '', forQ = '') => apiRequest(`/territory/check-tps-all${forQ}`, { method: 'POST', body: { after }, timeoutMs: 170000 }),
   territoryCheckTps: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/check-tps${forQ}`, { method: 'POST', body, timeoutMs: 60000 }),
   territoryPermission: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/permissions${forQ}`, { method: 'POST', body }),
   territoryActivity: (id, body, forQ = '') => apiRequest(`/territory/business/${encodeURIComponent(id)}/activities${forQ}`, { method: 'POST', body }),
@@ -579,6 +582,13 @@ export const api = {
   approveWorkflowRun: (id, action) => apiRequest(`/together/workflow-runs/${encodeURIComponent(id)}/approve`, { method: 'POST', body: { action } }),
   testWorkflow: (workflow, leadId = '', force = []) => apiRequest('/together/workflows/test', { method: 'POST', body: { workflow, lead_id: leadId, force } }),
   getWorkflowTestCompanies: () => apiRequest('/together/workflows/test-companies'),
+  getMyWorkflows: () => apiRequest(`/together/my-workflows?_=${Date.now()}`),
+  saveMyWorkflows: (workflows) => apiRequest('/together/my-workflows', { method: 'PUT', body: { workflows } }),
+  testMyWorkflow: (workflow, force = []) => apiRequest('/together/my-workflows/test', { method: 'POST', body: { workflow, force } }),
+  myWorkflowRuns: (workflowId = '', status = '') => apiRequest(`/together/my-workflows/runs?_=${Date.now()}${workflowId ? `&workflow_id=${encodeURIComponent(workflowId)}` : ''}`)
+    .then((r) => ({ runs: status ? r.runs.filter((x) => x.status === status) : r.runs })),
+  cancelMyWorkflowRun: (id) => apiRequest(`/together/my-workflows/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  setAdvisorWorkflowEnabled: (id, enabled) => apiRequest(`/together/advisor-workflows/${encodeURIComponent(id)}/enabled`, { method: 'PUT', body: { enabled } }),
   getDoNotContact: () => apiRequest('/compliance/do-not-contact'),
   addDoNotContact: (body) => apiRequest('/compliance/do-not-contact', { method: 'POST', body }),
   removeDoNotContact: (id) => apiRequest(`/compliance/do-not-contact/${encodeURIComponent(id)}`, { method: 'DELETE' }),

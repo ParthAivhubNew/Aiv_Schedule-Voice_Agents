@@ -1,7 +1,7 @@
 """Error codes for AI work: what users see, and what Outreach staff are told.
 
 Users see the code and a plain message (never the provider, its key or its raw error). Staff
-see the code with the full detail: an owner-portal banner and an email to STAFF_ADMIN_EMAIL,
+see the code with the full detail: an owner-portal banner and one digest email to staff admins (send_digest),
 for the codes only staff can fix (our key or provider account, a model that is gone, anything
 unknown). Failed AI work is never charged.
 
@@ -14,7 +14,9 @@ import os
 import re
 import uuid
 from datetime import datetime, timedelta
+from html import escape
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from sqlalchemy.future import select
 
@@ -48,11 +50,20 @@ CODES: Dict[str, str] = {
     "SIGN-01": "Many new companies signed up in the last hour. Check they are real people; past SIGNUP_MAX_PER_HOUR, sign-up pauses for the hour.",
     "CFG-01": "The server's settings have problems to fix before a public launch (Stripe test keys, a weak signing key...). See GET /admin-api/config-check.",
     "BL-01": "Stripe's messages are arriving late or not at all: a company kept needing its plan or credits put right after renewals, or the webhook has gone quiet. The daily check already fixed what it found.",
+    "CRED-01": "A company's credits failed the nightly check (added, used and expired do not add up).",
+    "REG-01": "The Companies House live feed has gone quiet. The monthly change reports depend on it.",
+    "BAL-01": "A provider account we pay for is running low. Top it up before it runs out.",
+    "BAL-02": "A provider account we pay for is almost empty: calls or lookups on it stop when it runs out.",
 }
-STAFF_CODES = {"AI-02": "urgent", "AI-03": "alert", "AI-99": "alert", "DS-01": "alert", "DS-02": "alert", "DS-03": "alert", "BL-01": "alert", "PRICE-01": "alert", "CAP-01": "alert", "CON-01": "alert", "CFG-01": "alert", "SIGN-01": "alert", "PRV-01": "alert", "BUD-01": "alert"}
+STAFF_CODES = {"AI-02": "urgent", "AI-03": "alert", "AI-99": "alert", "DS-01": "alert", "DS-02": "alert", "DS-03": "alert", "BL-01": "alert", "PRICE-01": "alert", "CAP-01": "alert", "CON-01": "alert", "CFG-01": "alert", "SIGN-01": "alert", "PRV-01": "alert", "BUD-01": "alert",
+               "CRED-01": "alert", "REG-01": "alert", "BAL-01": "alert", "BAL-02": "urgent"}
 ALERTS_KEY = "staff_alerts"
 MAX_ALERTS = 100
-EMAIL_EVERY = timedelta(minutes=30)  # one email per code and company in this time
+DIGEST_EVERY = timedelta(hours=1)  # one email with every new alert in this time; an urgent one goes at the next tick
+DIGEST_TICK_SECONDS = 300
+_PAGE_BY_PREFIX = {"PRICE": "balances", "BAL": "balances", "BUD": "providers", "PRV": "providers", "CON": "providers",
+                   "BL": "billing", "BILL": "billing", "SIGN": "clients"}
+_CLIENT_PREFIXES = ("CAP", "CRED", "BL")
 
 _RULES = [
     ("USR-03", r"safety|content[ _-]?policy|content_filter|moderation|flagged|refus|not allowed to generate|nsfw"),
@@ -112,22 +123,20 @@ async def provider_failed(kind: str, slot: str, detail: str) -> None:
 
 # ── Staff alerts ───────────────────────────────────────────────────────────
 async def alert_staff(code: str, detail: str, *, ref: str = "", org_id: Optional[str] = None) -> None:
-    """Record an alert for the owner portal banner and email STAFF_ADMIN_EMAIL (at most once per
-    code and company every EMAIL_EVERY). Own session; never raises."""
+    """Record an alert for the owner portal banner; staff get it in the next digest email (send_digest),
+    never one email per alert. Own session; never raises."""
     from app.core.tenancy import current_org, system_scope
     from app.database import AsyncSessionLocal
     from app.services.credits import _get_doc, _put_doc
 
     org = org_id or current_org()
     now = datetime.utcnow()
-    send = False
     try:
         with system_scope():
             async with AsyncSessionLocal() as db:
+                await _lock_alerts(db)
                 doc = await _get_doc(db, ALERTS_KEY)
                 items: List[Dict[str, Any]] = list(doc.get("items") or [])
-                last = (doc.get("emailed") or {}).get(f"{code}:{org}")
-                send = not last or datetime.fromisoformat(last) < now - EMAIL_EVERY
                 text = str(detail)[:1000]
                 # The same alert again while the last one is still unseen (a restart re-running the config check, say) updates
                 # that one: how many times, and when it was last seen. A new reference is a new incident, so it gets its own row.
@@ -142,16 +151,12 @@ async def alert_staff(code: str, detail: str, *, ref: str = "", org_id: Optional
                 else:
                     items.insert(0, {"id": uuid.uuid4().hex[:12], "code": code, "level": STAFF_CODES.get(code, "alert"),
                                      "org": org, "detail": text, "ref": ref, "at": now.isoformat(timespec="seconds"),
-                                     "seen": False})
+                                     "seen": False, "mailed": False})
                 doc["items"] = items[:MAX_ALERTS]
-                if send:
-                    doc.setdefault("emailed", {})[f"{code}:{org}"] = now.isoformat()
                 await _put_doc(db, ALERTS_KEY, doc)
                 await db.commit()
     except Exception as err:
         logger.warning(f"[ai-errors] could not record a staff alert: {err}")
-    if send:
-        await _email_staff(code, detail, ref, org)
 
 
 async def _staff_emails() -> List[str]:
@@ -187,26 +192,84 @@ def _webhook_url() -> str:
     return f"{base}/api/billing/webhook" if base else "https://YOUR-DOMAIN/api/billing/webhook (your site's address, then /api/billing/webhook)"
 
 
-async def _email_staff(code: str, detail: str, ref: str, org: str) -> None:
+def alert_page(code: str, org: str) -> str:
+    """The owner-portal page that deals with an alert: /admin/<this>."""
+    prefix = code.split("-")[0]
+    if prefix in _CLIENT_PREFIXES and org and org != "platform":
+        return f"clients/{quote(org, safe='')}"
+    return _PAGE_BY_PREFIX.get(prefix, "dashboard")
+
+
+def _digest_line(a: Dict[str, Any], base: str) -> str:
+    code, org = a.get("code", ""), a.get("org") or ""
+    urgent = a.get("level") == "urgent"
+    head = f'<b style="color:{"#C0262D" if urgent else "#12141C"}">{escape(code)}</b>'
+    who = f" &middot; {escape(org)}" if org else ""
+    times = f" &middot; {int(a['count'])} times" if int(a.get("count") or 1) > 1 else ""
+    ref = f" &middot; Reference {escape(a['ref'])}" if a.get("ref") else ""
+    link = (f' &middot; <a href="{escape(f"{base}/admin/{alert_page(code, org)}", quote=True)}" style="color:#3457D5;font-weight:600">Open issue page</a>'
+            if base else "")
+    out = f"{head}{who}{times}{ref}{link}<br>{escape(CODES.get(code, ''))}<br><span style=\"color:#5B6070\">{escape(str(a.get('detail') or '')[:500])}</span>"
+    if code.startswith("BL"):
+        out += f"<br><span style=\"color:#5B6070\">In Stripe open Developers &rarr; Webhooks: the endpoint must be {escape(_webhook_url())} and its signing secret must be STRIPE_WEBHOOK_SECRET on the server.</span>"
+    return out
+
+
+async def _lock_alerts(db) -> None:
+    """Holds the alerts row so alert_staff and send_digest never overwrite each other's write."""
+    from app.models.models import AppSetting
+
+    await db.execute(select(AppSetting.id).where(AppSetting.id == ALERTS_KEY).with_for_update())
+
+
+async def send_digest(force: bool = False) -> int:
+    """One email with every alert not yet mailed, at most every DIGEST_EVERY (an urgent one goes now); returns how many."""
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+    from app.services.credits import _get_doc, _put_doc
+
+    now = datetime.utcnow()
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            await _lock_alerts(db)
+            doc = await _get_doc(db, ALERTS_KEY)
+            pending = [a for a in doc.get("items") or [] if not a.get("seen") and a.get("mailed") is False]
+            if not pending:
+                return 0
+            last = doc.get("digest_at")
+            due = force or not last or datetime.fromisoformat(last) <= now - DIGEST_EVERY or any(a.get("level") == "urgent" for a in pending)
+            if not due:
+                return 0
+            for a in pending:
+                a["mailed"] = True
+            doc["digest_at"] = now.isoformat()
+            await _put_doc(db, ALERTS_KEY, doc)
+            await db.commit()
+    await _email_digest(pending)
+    return len(pending)
+
+
+async def _email_digest(items: List[Dict[str, Any]]) -> None:
     recipients = await _staff_emails()
     if not recipients:
         return
     try:
+        from app.config import settings
         from app.core.mailer import render_owner, send_system_email
 
-        level = "URGENT: " if STAFF_CODES.get(code) == "urgent" else ""
-        subject = f"{level}Outreach {'AI ' if code.startswith('AI') else ''}{code} for {org}"
-        lines = [f"<b>{code}</b>: {CODES.get(code, '')}", f"Company: {org}", f"Detail: {detail[:800]}"]
-        if ref:
-            lines.append(f"Reference: {ref}")
-        lines.append("See the owner portal (Platform AI) for the provider's health." if code.startswith("AI")
-                     else f"In Stripe open Developers → Webhooks: the endpoint must be {_webhook_url()} and its signing secret must be STRIPE_WEBHOOK_SECRET on the server."
-                     if code.startswith("BL") else "See the owner portal (Plans & pricing → Telnyx costs).")
-        msg = render_owner(subject, lines, page="billing" if code.startswith("BL") else "dashboard")
+        items = sorted(items, key=lambda a: (a.get("level") != "urgent", a.get("at") or ""))
+        urgent = sum(1 for a in items if a.get("level") == "urgent")
+        n = len(items)
+        subject = f"{'URGENT: ' if urgent else ''}Outreach: {n} new alert{'s' if n != 1 else ''} to look at"
+        base = (settings.PUBLIC_BASE_URL or "").rstrip("/")
+        intro = (f"{n} alert{'s' if n != 1 else ''} came in since the last email"
+                 + (f", {urgent} of them urgent" if urgent else "") + ". Each has a link to the page where it is fixed.")
+        lines = [intro, *(_digest_line(a, base) for a in items)]
+        msg = render_owner(subject, lines, page="dashboard", button_label="See every alert")
         for to in recipients:
             await send_system_email(to, subject, msg["html"], msg["text"])
     except Exception as err:
-        logger.warning(f"[ai-errors] staff email failed: {err}")
+        logger.warning(f"[ai-errors] staff digest email failed: {err}")
 
 
 async def alerts(db) -> List[Dict[str, Any]]:

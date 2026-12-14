@@ -3,7 +3,7 @@ import { C } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { Spinner } from "../../app/Loader";
 import { Pill, Note, btn as baseBtn, card } from "../../app/ui";
-import { CompanyAvatar, ProfileBadge } from "./FindLeadsParts";
+import { CompanyAvatar } from "./FindLeadsParts";
 import { asAccount } from "./FindLeadsView";
 import { ContactPoints } from "./ContactPoints";
 import { FieldMark } from "./SourceMark";
@@ -290,7 +290,6 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
             <div style={row}>
               <h2 style={{ margin: 0, fontSize: 21, lineHeight: 1.25, overflowWrap: "anywhere" }}>{name}</h2>
               {c.status ? <Pill tone={STATUS_PILL[c.status_tone]}>{c.status}</Pill> : null}
-              <ProfileBadge profile={c.profile} />
               <SearchedMark company={c} />
             </div>
             <div style={small}>{subLine(c)}</div>

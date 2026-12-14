@@ -66,6 +66,7 @@ export const queryString = (q) => new URLSearchParams(q || {}).toString();
 
 export function headline(data) {
   if (!data) return "";
+  if (data.scope === "self") return `You · ${data.period?.words || ""}`;
   const who = data.scope === "manager" ? "Your team" : "Everyone with a territory";
   const n = data.advisors || 0;
   return `${who} · ${n} ${n === 1 ? "advisor" : "advisors"} · ${data.period?.words || ""}`;

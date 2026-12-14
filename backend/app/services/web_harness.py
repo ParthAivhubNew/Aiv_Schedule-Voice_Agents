@@ -25,11 +25,14 @@ from app.services import enrichment_service as ES
 from app.services import guardrail as G
 from app.services import search_recipe as R
 from app.services import site_check
+from app.services.person_record import is_role_inbox
 from app.services.safe_fetch import FetchRefused, fetch_text
 
 logger = logging.getLogger("web_harness")
 
 CONTACT_PATHS = ("/contact", "/contact-us", "/about")
+GUESS_TLDS = (".co.uk", ".com", ".uk")
+PERSONAL_SKIP = (".png", ".jpg", ".gif", ".webp")
 READ_TIMEOUT = 6.0  # a company page that has not answered in this long is not worth waiting for
 BUDGET_S = 25.0  # past this, no new search is started: the lookup answers with what it has
 PAGE_CHARS = 6000
@@ -78,7 +81,7 @@ def mailto_addresses(links: List[str]) -> List[str]:
 _DEAD = ("could not be found", "error 404", "error 410")  # the site is gone; any other refusal (403, 429, a timeout) is a site that keeps bots out
 
 
-async def _read_page(url: str) -> Optional[Tuple[str, str]]:
+async def _read_page(url: str, second_reader: bool = True) -> Optional[Tuple[str, str]]:
     """(title, text) of a page on the company's own site, or None. Our own safe fetch goes first: it is quick, free, and says at once when a
     site does not exist. DeepSeek's page fetch (when it is switched on) is only asked when our reader was refused or failed for another
     reason, such as a site that needs a browser, so a dead address never waits on a slow second reader. Sets _read_page.dead when the failure
@@ -98,6 +101,8 @@ async def _read_page(url: str) -> Optional[Tuple[str, str]]:
             return None
     except Exception as err:
         logger.info("harness: could not read %s: %s", url, err)
+    if not second_reader:
+        return None
     page = await ES.fetch_deepseek(url)
     if page and (page.get("content") or "").strip():
         return page.get("title") or "", page["content"][:PAGE_CHARS * 5]
@@ -107,9 +112,9 @@ async def _read_page(url: str) -> Optional[Tuple[str, str]]:
 _read_page.dead = False
 
 
-async def _read(url: str) -> Tuple[Optional[Tuple[str, str]], bool]:
+async def _read(url: str, second_reader: bool = True) -> Tuple[Optional[Tuple[str, str]], bool]:
     """(page, site is dead). The dead flag is read the moment the page comes back, so pages read at the same time never mix it up."""
-    page = await _read_page(url)
+    page = await _read_page(url) if second_reader else await _read_page(url, second_reader=False)
     return page, bool(_read_page.dead)
 
 
@@ -340,6 +345,31 @@ async def find_company(db: Any, *, name: str, place: str = "", facts: Optional[D
                         raw.append({"url": home + path, "title": sub[0], "text": sub[1], "score": found_with, "read": True})
         return bool(todo)
 
+    async def guess_own_site() -> None:
+        """Search can rank a small firm's own site below look-alikes and registers, so the domain spelled from its name is read too (free).
+        It counts only when its pages name the company and show its postcode or company number: a parked or unrelated domain never does."""
+        label = "".join(G.words_of(name))
+        if len(label) < 6:
+            return
+        started = time.monotonic()
+        homes = [f"https://{label}{tld}" for tld in GUESS_TLDS]
+        for home, (page, _dead) in zip(homes, await asyncio.gather(*(_read(h, second_reader=False) for h in homes))):
+            if page is None:
+                continue
+            pages = [(home, page)]
+            if not complete(page[1]):
+                subs = await asyncio.gather(*(_read(home + path, second_reader=False) for path in CONTACT_PATHS))
+                pages += [(home + path, sub) for path, (sub, _d) in zip(CONTACT_PATHS, subs) if sub]
+            meter["extract_pages"] += len(pages)
+            text = " ".join(f"{t} {body}" for _u, (t, body) in pages)
+            place_shown = (F["postcode"] and G.squash(F["postcode"]) in G.squash(text)) or G.company_number_in(F["company_number"], text)
+            if G.mentions(name, text) and place_shown:
+                read_domains[G.registered_domain(home)] = True
+                raw.extend({"url": u, "title": t, "text": body, "score": 0.75, "read": True} for u, (t, body) in pages)
+                took(f"read {G.registered_domain(home)} (spelled from the name)", started)
+                return
+        took("tried the domains spelled from the name", started)
+
     # only what was asked for: Find website searches for the website, Find phone for the phone, and only "all" does both
     ask_site, ask_contact = want in ("all", "website"), want in ("all", "phone", "email")
     known = _homepage(F["website"]) if F["website"] else ""
@@ -370,6 +400,8 @@ async def find_company(db: Any, *, name: str, place: str = "", facts: Optional[D
         first = [run(steps[0]["query"])] if ask_site and not known else []
         if ask_contact and len(steps) > 1:
             first.append(run(steps[1]["query"]))
+        if ask_site and not known:
+            first.append(guess_own_site())
         await asyncio.gather(*first)
         state = evaluate()
         if await read_own_sites(state):
@@ -455,7 +487,12 @@ async def find_company(db: Any, *, name: str, place: str = "", facts: Optional[D
     out["options"] = {f: CH.options_from([c for c in state["cands"] if c["field"] == f], src, win)
                       for f, win, asked in (("website", w, ask_site), ("phone", p, ask_contact and want in ("all", "phone")),
                                             ("email", e, ask_contact and want in ("all", "email"))) if asked}
-    out["audit"] = G.audit_of(state["cands"], src)
+    # A named person's address is never shown, kept or logged: only that one was seen, so the person can be told why no email is shown.
+    out["named_email_hidden"] = bool(ask_contact) and want in ("all", "email") and not e and any(
+        c["field"] == "email" and not c["value"].endswith(PERSONAL_SKIP) and not is_role_inbox(c["value"]) and own_dom
+        and G.registered_domain(c["value"].rpartition("@")[2]) == own_dom for c in state["cands"])
+    out["audit"] = [a if a["field"] != "email" or is_role_inbox(a["value"]) else {**a, "value": "named address at " + a["value"].rpartition("@")[2]}
+                    for a in G.audit_of(state["cands"], src)]
     out["reason"] = "" if out["found"] else "; ".join(f"{k}: {v}" for k, v in state["why"].items() if v)
     meter["outcome"] = "found" if out["found"] else ("no_web_search" if not raw else "not_found")
     meter["seconds"] = round(time.monotonic() - t0, 2)

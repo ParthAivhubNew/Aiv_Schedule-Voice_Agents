@@ -295,7 +295,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
         </div>
       ) : null}
       {tpsOnly ? <TpsNote /> : null}
-      <CheckRun check={check} openSignal={runShown} title={lastCheck?.mode === "check" ? "Checking" : "Enriching"} pendingCount={pendingCount} onFilter={(k) => focusFilter(`v_${k}`)} onNothing={() => focusFilter("nothing")} onShowCompanies={(ids) => { clearFilters(); setTabPref(""); setRunOnly(ids); }}
+      <CheckRun check={check} openSignal={runShown} title={lastCheck?.mode === "check" ? "Checking" : "Enriching"} pendingCount={pendingCount} onFilter={(k) => focusFilter(`v_${k}`)} onNothing={() => focusFilter("nothing")} showWhere="lists" onShowCompanies={(ids) => { clearFilters(); setTabPref(""); setRunOnly(ids); }}
         onMore={(job) => lastCheck && setChecking({ ids: lastCheck.ids, mode: lastCheck.mode || "contacts", alreadyUsed: job.selected || null })}
         onRecheck={() => setChecking({ ids: base.filter((a) => a.verification?.pending_registry).map((a) => a.id), pendingOnly: true })} />
 

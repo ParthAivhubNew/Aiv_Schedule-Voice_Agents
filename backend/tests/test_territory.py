@@ -653,3 +653,20 @@ async def test_an_advisor_exports_only_their_own_activity_and_only_with_export_o
         await db.commit()
     async with client(w["t1"]) as c:
         assert (await c.get("/api/territory/activities.csv")).status_code == 403
+
+
+# -- Improvement 2.2: lit buttons and the filters for every advisor ----------------------------------------------------------
+async def test_notes_follow_ups_and_do_not_contact_are_filters_and_rows_say_what_was_logged(db):
+    w = await world(db)
+    async with client(w["t1"]) as c:
+        await log(c, "b2", kind="note", note="Owner is Sam", follow_up="1w")
+        await log(c, "b4", kind="letter")
+        await c.post("/api/territory/business/b1/do-not-contact", json={"reason": "Asked on the doorstep"})
+        out = await page(c)
+        assert out["counts"]["noted"] == 1 and out["counts"]["follow_up_set"] == 1 and out["counts"]["dnc"] == 1
+        rows = {r["id"]: r for r in out["rows"]}
+        assert rows["b2"]["logged"] == ["note"] and rows["b4"]["logged"] == ["letter"]
+        assert [r["id"] for r in (await page(c, tile="noted"))["rows"]] == ["b2"]
+        assert [r["id"] for r in (await page(c, tile="follow_up_set"))["rows"]] == ["b2"]
+        assert [r["id"] for r in (await page(c, tile="dnc"))["rows"]] == ["b1"]
+        assert (await c.get("/api/territory/business/b2")).json()["logged"] == ["note"]

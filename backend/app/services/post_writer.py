@@ -35,7 +35,7 @@ def linkedin_craft_brief(company_name: str = "", company_pitch: str = "", compan
 {mention}
 Write about the USER'S POST PLAN, grounded in this profile. Do not switch to a stock industry angle. Do not invent a different business.
 
-Goal: reach, comments, brand awareness, site visits, qualified leads. Do NOT write a sales ad.
+Goal: reach, comments, brand awareness, site visits, qualified leads — or clear offer & CTA copy when the user's plan asks for a promotion, sale, or launch.
 
 Mix: ~70% educational/insight, ~20% thought leadership, ~10% product.
 
@@ -65,7 +65,7 @@ IMAGE_STYLES = {
     "cinematic": "Style: cinematic film still, dramatic natural light, depth of field, rich colour grading.",
 }
 NO_TEXT = "No text, letters, numbers, captions, logos or watermarks anywhere in the image."
-_WANTS_TEXT = re.compile(r"(?i)(\btext\b|\bwords?\b|\bsays\b|\bwritten\b|\blettering\b|\btypograph|[\"“].{2,40}[\"”])")
+_WANTS_TEXT = re.compile(r"(?i)(\btext\b|\bwords?\b|\bsays\b|\bwritten\b|\blettering\b|\btypograph|\bheadline\b|\bcaption\b|\boverlay\b|\bfont\b|[\"“].{2,40}[\"”])")
 
 ASPECT_RATIOS = {
     "1:1": (1080, 1080),
@@ -288,25 +288,28 @@ _SIZE_WORDS = re.compile(
 
 
 def scene_from_payload(payload: Dict[str, Any], topic: str) -> str:
-    """What the picture shows: the writer's scene, with any request for text, logos or sizes taken out."""
+    """What the picture shows: respects the writer/user prompt; only strips size labels or unwanted text instructions when text was not requested."""
     raw = (payload.get("imagePrompt") or payload.get("image_prompt") or "").strip()
     concept = (payload.get("imageConcept") or payload.get("image_concept") or "").strip()
-    scene = raw if len(raw) > 80 else (concept or raw)
-    scene = _SIZE_WORDS.sub(" ", _TEXT_ASKS.sub(" ", scene))
+    scene = raw or concept
+    if not _WANTS_TEXT.search(scene):
+        scene = _TEXT_ASKS.sub(" ", scene)
+    scene = _SIZE_WORDS.sub(" ", scene)
     scene = re.sub(r"\s+", " ", scene).strip(" .,")
-    if len(scene) < 25:
+    if not scene:
         scene = f"{(topic or concept or 'the idea of the post').strip().rstrip('.')}, shown as {pick_image_scene(topic or concept)}"
     return scene[:1800]
 
 
 def linkedin_image_prompt(payload: Dict[str, Any], topic: str, company: str) -> str:
-    """The image prompt for a post: one concrete scene, composition that reads on a phone, and no text."""
+    """The image prompt for a post: one concrete scene, composition that reads on a phone."""
     scene = scene_from_payload(payload, topic)
     brand = (company or "").strip()
     fit = f" It should feel right for {brand} and its customers." if brand else ""
+    no_text = "" if _WANTS_TEXT.search(scene) else f" {NO_TEXT}"
     return (
         f"{scene}.{fit} One clear subject, uncluttered background, room around the subject so it reads at a glance "
-        f"on a phone. Realistic proportions and hands, natural details. {NO_TEXT}"
+        f"on a phone. Realistic proportions and hands, natural details.{no_text}"
     )
 
 
@@ -592,6 +595,37 @@ async def resolve_image_credentials(
     return {"provider": prov or "", "api_key": "", "model": mod, "base_url": burl, "missing_key_for": prov or "image"}
 
 
+def _flatten_rgb(im):
+    """Composite any alpha/transparency onto a white canvas before converting to RGB so transparent areas never turn black."""
+    from PIL import Image
+
+    if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info) or getattr(im, "has_transparency_data", False):
+        rgba = im.convert("RGBA")
+        canvas = Image.new("RGB", rgba.size, (255, 255, 255))
+        canvas.paste(rgba, mask=rgba.split()[3])
+        return canvas
+    return im.convert("RGB")
+
+
+def _is_blank_or_black_image(raw: bytes) -> bool:
+    """True when an image is solid black or near-uniform single-color (e.g. a safety-filtered or failed render)."""
+    import io
+    from PIL import Image, ImageStat
+
+    if not raw:
+        return True
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            thumb = _flatten_rgb(im)
+            thumb.thumbnail((32, 32))
+            stat = ImageStat.Stat(thumb)
+            max_chan = max(high for _, high in stat.extrema)
+            avg_std = sum(stat.stddev) / 3.0
+            return max_chan < 16 or avg_std < 3.5
+    except Exception:
+        return True
+
+
 async def fit_to_shape(image_url: str, aspect_ratio: str) -> Optional[str]:
     """Centre-crop a drawn picture to the post's exact shape (e.g. 4:5) when the engine returned another one.
     Returns a data URI, or None when the picture already fits or could not be read."""
@@ -609,7 +643,7 @@ async def fit_to_shape(image_url: str, aspect_ratio: str) -> Optional[str]:
     if not raw:
         return None
     with Image.open(io.BytesIO(raw)) as im:
-        im = im.convert("RGB")
+        im = _flatten_rgb(im)
         w, h = im.size
         if abs(w / h - want) < 0.02:
             return None
@@ -638,13 +672,35 @@ async def generate_image_with_provider(
     scope: str = "scheduler",
     quality: str = "standard",
 ) -> Dict[str, Any]:
-    """Thin wrapper over _generate_image_with_provider: logs real usage (provider/model, one
-    call) for every paid render so its real cost can be tracked, whatever provider answered."""
+    """Thin wrapper over _generate_image_with_provider: validates the rendered image is not blank/black
+    (retrying once with brighter studio framing if needed) and logs real usage for paid renders."""
+    from app.services.social_publisher import fetch_image_bytes
+
     result = await _generate_image_with_provider(
         prompt, provider=provider, api_key=api_key, model=model, base_url=base_url,
         style=style, aspect_ratio=aspect_ratio, width=width, height=height, db=db, quality=quality,
     )
     if result.get("status") == "ok" and result.get("imageUrl"):
+        try:
+            raw, _ = await fetch_image_bytes(result["imageUrl"])
+            if raw and _is_blank_or_black_image(raw):
+                logger.warning("[post_writer] Image render was solid black/blank; retrying with well-lit framing.")
+                retry_prompt = f"{(prompt or '').rstrip('.')}. Well-lit, vivid, clearly visible subject."
+                retry = await _generate_image_with_provider(
+                    retry_prompt, provider=provider, api_key=api_key, model=model, base_url=base_url,
+                    style=style, aspect_ratio=aspect_ratio, width=width, height=height, db=db, quality=quality,
+                )
+                if retry.get("status") == "ok" and retry.get("imageUrl"):
+                    raw2, _ = await fetch_image_bytes(retry["imageUrl"])
+                    if raw2 and not _is_blank_or_black_image(raw2):
+                        result = retry
+                    else:
+                        return {**retry, "status": "error", "imageUrl": None,
+                                "warning": "Image engine returned a blank/black frame. Please try again with a clearer visual description."}
+                else:
+                    return retry
+        except Exception as err:
+            logger.info(f"[post_writer] image blank check skipped: {err}")
         try:
             fitted = await fit_to_shape(result["imageUrl"], aspect_ratio)
             if fitted:
@@ -932,17 +988,26 @@ async def _generate_image_with_provider(
 
     # Pollinations, only when staff chose it as the image engine.
     fallback_url = generate_image_url(full_prompt, style="", width=w, height=h, aspect_ratio=aspect_ratio)
-    image_url = fallback_url
+    image_url = ""
     try:
         from app.services.social_publisher import fetch_image_bytes
         from app.services.media_store import store_image_bytes
         raw, mime = await fetch_image_bytes(fallback_url)
         if raw:
             rel = store_image_bytes(raw, mime)
-            if rel:
-                image_url = rel
+            image_url = rel or fallback_url
     except Exception as img_err:
         logger.warning(f"Could not cache generated image locally: {img_err}")
+    if not image_url:
+        return {
+            "status": "error",
+            "imageUrl": None,
+            "imagePrompt": clean_prompt,
+            "provider": "pollinations",
+            "model": "flux",
+            "warning": "Pollinations did not return an image.",
+            "fallback": False,
+        }
     resp = {
         "status": "ok",
         "imageUrl": image_url,

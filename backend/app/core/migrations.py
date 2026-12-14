@@ -1123,7 +1123,7 @@ async def _bcorp_register(conn: AsyncConnection) -> None:
         "bulk_field_map": {
             "name": ["company_name", "Company Name", "name"], "bcorp_id": ["company_id", "Company ID", "id"],
             "website": ["website", "Website"], "region": ["city", "City"], "industry": ["industry", "Industry", "sector", "Sector"],
-            "status": ["current_status", "Current Status", "status"], "incorporation_date": ["date_first_certified", "Date First Certified"],
+            "status": ["current_status", "Current Status", "status"],
             "description": ["description", "Description"], "country": ["country", "Country"],
         },
         "bulk_registration": [{"field": "bcorp_id", "prefix": "BCORP-"}, {"field": "name", "prefix": "BCORP-"}],
@@ -1137,6 +1137,17 @@ async def _bcorp_register(conn: AsyncConnection) -> None:
         "VALUES ('ds_bcorp', 'B Corp (B Lab public data)', 'api', 'https://www.bcorporation.net', 'none', '', CAST(:config AS JSON), "
         "CAST(:fields AS JSON), 1, 500, 'idle', 'active', now(), now(), 'migration')"
     ), {"config": json.dumps(config), "fields": json.dumps(["name", "website", "industry"])})
+
+
+async def _bcorp_drop_certified_date(conn: AsyncConnection) -> None:
+    import json
+
+    row = (await conn.execute(text("SELECT config FROM data_sources WHERE id = 'ds_bcorp'"))).first()
+    if not row:
+        return
+    config = row[0] if isinstance(row[0], dict) else json.loads(row[0] or "{}")
+    config.get("bulk_field_map", {}).pop("incorporation_date", None)
+    await conn.execute(text("UPDATE data_sources SET config = CAST(:c AS JSON) WHERE id = 'ds_bcorp'"), {"c": json.dumps(config)})
 
 
 async def _social_account_expiry(conn: AsyncConnection) -> None:
@@ -1709,6 +1720,7 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_22_business_record_newest_director_index", _business_record_newest_director_index),
     ("2026_12_23_size_band_rule", _size_band_rule),
     ("2026_12_24_bcorp_register", _bcorp_register),
+    ("2026_12_25_bcorp_drop_certified_date", _bcorp_drop_certified_date),
 ]
 
 
@@ -1921,3 +1933,28 @@ STEPS += [
     ("2027_01_04_business_record_site_signals_index", _business_record_site_signals_index),
     ("2027_01_05_business_record_site_signals_stats", _business_record_site_signals_stats),
 ]
+
+
+async def _contact_status_has_note(conn: AsyncConnection) -> None:
+    """My territory's "Has notes" filter: a stored flag per business, filled from the notes already logged."""
+    if conn.dialect.name != "postgresql":
+        return
+    await conn.execute(text("ALTER TABLE contact_status ADD COLUMN IF NOT EXISTS has_note BOOLEAN DEFAULT FALSE"))
+    await conn.execute(text(
+        "UPDATE contact_status cs SET has_note = TRUE WHERE NOT cs.has_note AND EXISTS (SELECT 1 FROM business_activities a "
+        "WHERE a.org_id = cs.org_id AND a.business_id = cs.business_id AND a.kind = 'note' AND a.deleted_at IS NULL)"))
+
+
+STEPS += [("2027_01_06_contact_status_has_note", _contact_status_has_note)]
+
+
+async def _advisor_workflows(conn: AsyncConnection) -> None:
+    """Advisors' own workflows (Improvement 2.3): a reminder only its owner sees, and the territory entry a run works on."""
+    if conn.dialect.name != "postgresql":
+        return
+    await conn.execute(text("ALTER TABLE notifications ADD COLUMN IF NOT EXISTS operator_id VARCHAR"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_notifications_operator_id ON notifications (operator_id)"))
+    await conn.execute(text("ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS context JSON"))
+
+
+STEPS += [("2027_01_07_advisor_workflows", _advisor_workflows)]

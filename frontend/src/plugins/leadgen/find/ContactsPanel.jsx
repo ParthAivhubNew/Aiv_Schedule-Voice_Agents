@@ -11,6 +11,12 @@ import { LookupCost, announceCreditsChanged, useLookupPrice } from "../CreditsCh
 import { TierBadge, WebRow, muted, text } from "./findParts";
 import { contactSourceLabel, personLine } from "./findLogic";
 
+function NamedEmailNote() {
+  return <span title="An address like jane@company.co.uk belongs to one person. Data protection law treats it as personal data, so we only show shared inboxes such as info@ or hello@.">
+    The company's website lists a named person's email address. We don't show personal addresses found on websites. Use Find email on the people above, or call the company.
+  </span>;
+}
+
 export function ContactsPanel({ company }) {
   const lookupPrice = useLookupPrice();
   const [data, setData] = useState(null);
@@ -151,12 +157,13 @@ export function ContactsPanel({ company }) {
               </div>
             ))}
             {data.web ? (
-              data.web.found === false ? <div style={{ ...muted, fontSize: 12.5, marginTop: 4 }}>The web search found no website, phone or email we could tie to this company, so nothing is shown and nothing was charged.</div> : (
+              data.web.found === false ? <div style={{ ...muted, fontSize: 12.5, marginTop: 4 }}>{data.web.named_email_hidden ? <>The web search found no website or phone we could tie to this company, so nothing was charged. <NamedEmailNote /></> : "The web search found no website, phone or email we could tie to this company, so nothing is shown and nothing was charged."}</div> : (
                 <div style={{ marginTop: 8, padding: "8px 10px", border: `1px solid ${C.borderLight}`, borderRadius: 8, background: C.surface, display: "flex", flexDirection: "column", gap: 4 }}>
                   <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, display: "flex", alignItems: "center", gap: 5 }}><Globe size={12} /> Found on the web</div>
                   {data.web.website ? <WebRow label="Website"><a href={/^https?:/.test(data.web.website) ? data.web.website : `https://${data.web.website}`} target="_blank" rel="noreferrer" style={{ color: C.cobalt }}>{domainOf(data.web.website) || data.web.website}</a></WebRow> : null}
                   {(data.web.phones || []).map((ph) => <WebRow key={ph} label="Phone"><a href={`tel:${ph.replace(/\s+/g, "")}`} style={{ color: C.textInk }}>{ph}</a></WebRow>)}
                   {(data.web.emails || []).map((em) => <WebRow key={em} label="Email"><a href={`mailto:${em}`} style={{ color: C.textInk }}>{em}</a></WebRow>)}
+                  {data.web.named_email_hidden && !(data.web.emails || []).length ? <div style={{ ...muted, fontSize: 12, marginTop: 2 }}><NamedEmailNote /></div> : null}
                   {(data.web.team || []).map((t) => <WebRow key={t.name} label="Team">{t.name}{t.title ? `, ${t.title}` : ""}{t.email ? <> · <a href={`mailto:${t.email}`} style={{ color: C.textInk }}>{t.email}</a></> : null}</WebRow>)}
                 </div>
               )

@@ -121,7 +121,6 @@ export const gettingStartedDoc = {
           rows: [
             ["Register", "The company register Find leads searches. It holds registered companies, plus sole traders and premises matched from other registers."],
             ["SIC code", "A standard code for what a company does, for example 47110 for retail sale in non-specialised stores. The industry filter can use SIC codes."],
-            ["Tier", "Search results in “Best match” order come in three groups: “Full profiles” (website, phone, email and more on file), “Partial profiles” (some contact details) and “Basic records” (registry facts only)."],
             ["Fit", "A score out of 100 for how well a company matches your ideal customer. “Strong fit” is 70 or more, “Some fit” 40 to 69, “Weak fit” below 40. It appears after you set your ideal customer."],
             ["List", "A saved group of companies. You search, save to a list, then email or call from it."],
             ["Stage", "Where a company is with you: new, contacted, interested, meeting, won, lost or do not contact."],

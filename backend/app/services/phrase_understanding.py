@@ -156,6 +156,9 @@ async def apply(db: AsyncSession, filters: Dict[str, Any], drop_terms: Optional[
     return business_records.normalize_filters(wide), reading
 
 
+CONTACT_ONLY = ("has_email", "has_phone", "has_email_or_phone", "has_website")
+
+
 async def widen_if_empty(db: AsyncSession, filters: Dict[str, Any], drop_terms: Optional[List[str]], run, *,
                          scope: str = "leadgen") -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Runs the search on the words exactly as typed. Only if that finds nothing is the AI asked for
@@ -164,6 +167,13 @@ async def widen_if_empty(db: AsyncSession, filters: Dict[str, Any], drop_terms: 
     were enough, which is the usual case and costs no AI call at all."""
     typed = business_records.normalize_filters(filters or {})
     out = await run(typed)
+    contact = [k for k in CONTACT_ONLY if typed.get(k)]
+    if not out.get("total") and contact:
+        # Nothing has the contact details asked for. If the trade and place alone find companies, the words were right: that is the
+        # answer (none of them has those details), never a search on other words that only looks like one.
+        bare = await run({k: v for k, v in typed.items() if k not in contact})
+        if bare.get("total"):
+            return {**out, "without_contact": int(bare["total"]), "without_contact_capped": bool(bare.get("total_capped") or bare.get("total_pending"))}, []
     if not out.get("total") and typed.get("sector") and not typed.get("keyword"):
         # The trade words were put in "sector" and matched nothing (a typo, or a word the register spells another way):
         # read them as the keyword, which can be widened, instead of giving up with only the other filters.

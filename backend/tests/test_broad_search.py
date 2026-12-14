@@ -72,9 +72,12 @@ async def test_a_count_that_runs_out_of_time_still_shows_the_page_as_more_than_t
     monkeypatch.setattr(BR, "_capped_count", slow_count)
     _, token = await make_user(db, "bs2", "Admin", org_id="org_acme")
     async with _client(token) as c:
-        out = await _page(c, limit=25, sort="best")
-    assert len(out["companies"]) == 5 and out["total_capped"] is True and not out["slow_note"]
+        out = await _page(c, limit=3, sort="best")
+        whole = await _page(c, limit=25, sort="best")
+    assert len(out["companies"]) == 3 and out["total_capped"] is True and not out["slow_note"]
     assert out["total_pending"] is True  # "10,000+" is a stand-in: the screen takes the summary's real count when it comes
+    # a first page that held every match is the exact count, never the stand-in (issue 1.7: "10,000+" shown for nothing)
+    assert len(whole["companies"]) == 5 and whole["total"] == 5 and whole["total_capped"] is False and whole["total_pending"] is False
 
 
 @pytest.mark.db

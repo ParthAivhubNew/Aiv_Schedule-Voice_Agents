@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, Form, HTTPException, BackgroundTasks, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, BackgroundTasks, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import delete
@@ -352,8 +352,14 @@ async def save_faqs(payload: Dict[str, Any], db: AsyncSession = Depends(get_db))
 
 # Notifications
 @router.get("/notifications", response_model=list[dict])
-async def list_notifications(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Notification).order_by(Notification.created_at.desc()).limit(100))
+async def list_notifications(request: Request, db: AsyncSession = Depends(get_db)):
+    from sqlalchemy import or_
+
+    from app.core.auth_middleware import current
+
+    me = str(current(request).get("operator_id") or "")
+    mine = or_(Notification.operator_id.is_(None), Notification.operator_id == me) if me else Notification.operator_id.is_(None)
+    result = await db.execute(select(Notification).where(mine).order_by(Notification.created_at.desc()).limit(100))
     notifs = result.scalars().all()
     return [{
         "id": n.id,

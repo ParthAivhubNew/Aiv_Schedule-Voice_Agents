@@ -17,7 +17,6 @@ export function useNarrow(query = "(max-width: 820px)") {
 
 export const CARDS_CSS = `
 .fl-cards{display:grid;gap:8px;padding:10px 12px 14px;transition:opacity .15s}
-.fl-cards-group{margin:6px -12px 0;padding:8px 12px;font:600 12.5px Inter,sans-serif}
 .fl-co{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:start;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;cursor:pointer}
 .fl-co[data-on="true"]{background:#F6F8FE;border-color:var(--ui-accent,#3457D5)}
 .fl-co[data-active="true"]{background:var(--ui-accent-soft,#EEF2FE)}

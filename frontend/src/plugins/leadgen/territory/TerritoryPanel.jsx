@@ -5,8 +5,9 @@ import { api } from "../../../api/apiClient";
 import { Drawer } from "../FindLeadsParts";
 import { GoogleG } from "../SourceMark";
 import { announceCreditsChanged } from "../CreditsChip";
-import { CHANNELS, PERMISSION_WORDS, SOFT_BASES, methodsFor, errorText, forParam, historyLine, permissionLine, pillOf, recentLine } from "./territoryLogic";
+import { CHANNELS, DNC_STATUS, PERMISSION_WORDS, SOFT_BASES, methodsFor, errorText, forParam, historyLine, permissionLine, pillOf, recentLine } from "./territoryLogic";
 import { ActionButtons, StatusChip } from "./OutcomeSheet";
+import { CopyName } from "./CopyName";
 
 // The side panel of one business: the four channels with their reasons, the phone or email only when that channel is allowed (the server
 // leaves them out otherwise), Google's number read live, and the actions an advisor takes at the door.
@@ -138,7 +139,8 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
   const liveNumber = google && google.number && google.call?.state === "yes" ? google.number : "";
 
   return (
-    <Drawer open={Boolean(businessId)} title={d?.name || "Business"} sub={d ? [d.type, d.postcode, d.area].filter(Boolean).join(" · ") : ""} onClose={onClose}>
+    <Drawer open={Boolean(businessId)} title={d?.name || "Business"} sub={d ? [d.type, d.postcode, d.area].filter(Boolean).join(" · ") : ""} onClose={onClose}
+      actions={d?.name ? <CopyName name={d.name} toast={toast} label /> : null}>
       {err ? <div role="alert" style={{ ...muted, color: C.dangerInk, marginTop: 10 }}>{err}</div> : null}
       {!d && !err ? <div style={{ ...muted, marginTop: 14 }} role="status">Opening…</div> : null}
       {d ? (
@@ -150,13 +152,26 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
             </div>
           ) : null}
 
-          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12 }}><span style={muted}>Status</span><StatusChip status={d.status} /></div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12 }}><span style={muted}>Status</span><StatusChip status={d.dnc ? DNC_STATUS : d.status} /></div>
           {d.recent_other ? <div role="note" style={{ ...muted, color: C.amber, fontWeight: 600 }}>{recentLine(d.recent_other)}</div> : null}
           {canEdit && onAction ? (
             <div style={{ marginTop: 10 }}>
-              <ActionButtons row={d} canEdit={canEdit} liveNumber={liveNumber} busy={busy || acting}
+              <ActionButtons row={d} canEdit={canEdit} liveNumber={liveNumber} busy={busy || acting} onDnc={() => { setReason(""); setForm({ type: "dnc" }); }}
                 onAction={(k) => onAction(k, { id: d.id, name: d.name, kind: d.kind, channels: d.channels, dnc: d.dnc }, k === "call" ? (d.phone && ch.call?.state === "yes" ? d.phone : liveNumber) : "")} />
             </div>
+          ) : null}
+
+          {canEdit && !d.dnc && form?.type === "dnc" ? (
+            <form style={{ ...box, background: C.surfaceCool, marginTop: 10, borderColor: C.dangerInk }} onSubmit={(e) => { e.preventDefault(); act(() => api.territoryDoNotContact(businessId, { reason }, forQ), "Marked do not contact."); }}>
+              <div style={{ ...text, fontWeight: 700, fontSize: 13.5 }}>Mark {d.name} do not contact?</div>
+              <div style={muted}>Every channel is blocked for everyone in your organisation, and its phone and email go on the do-not-contact list. The business stays in the list, greyed out. Only an administrator can undo it.</div>
+              <label style={muted} htmlFor="dnc-reason">Reason (optional)</label>
+              <input id="dnc-reason" className="ui-input" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="Asked on the doorstep" autoFocus />
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="submit" className="ui-btn ui-btn--primary ui-btn--sm" style={{ background: C.dangerInk, borderColor: C.dangerInk }} disabled={busy}>Mark do not contact</button>
+                <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setForm(null)} disabled={busy}>Cancel</button>
+              </div>
+            </form>
           ) : null}
 
           <h3 style={h}>Who can I contact?</h3>
@@ -193,7 +208,7 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
             ))}
           </div>
 
-          {canEdit && !d.dnc ? (
+          {canEdit && !d.dnc && (ch.email?.action === "record_permission" || (personRules && ch.call?.reason === "Number is on TPS") || ["email", "call"].some((c) => latest(c)?.granted)) ? (
             <>
               <h3 style={h}>At the door</h3>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -206,25 +221,12 @@ export function TerritoryPanel({ businessId, forId, canEdit, onClose, onChanged,
                 {["email", "call"].map((c) => (latest(c)?.granted ? (
                   <button key={c} type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setForm({ type: "permission", channel: c, granted: false })}>They withdrew {PERMISSION_WORDS[c]}</button>
                 ) : null))}
-                <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ color: C.dangerInk }} onClick={() => { setReason(""); setForm({ type: "dnc" }); }}><Ban size={14} /> Mark do not contact</button>
               </div>
               {ch.email?.state === "ask" ? <div style={{ ...muted, marginTop: 6 }}>Ask in person or on a call. Don't email to ask: that email is itself marketing.</div> : null}
               <div style={{ marginTop: 10 }}>
                 {form?.type === "permission" ? (
                   <PermissionForm key={`${form.channel}-${form.granted}`} channel={form.channel} granted={form.granted} wording={d.wording?.[form.channel]} busy={busy}
                     onCancel={() => setForm(null)} onSave={(body) => act(() => api.territoryPermission(businessId, body, forQ), body.granted ? "Permission recorded." : "Withdrawal recorded.")} />
-                ) : null}
-                {form?.type === "dnc" ? (
-                  <form style={{ ...box, background: C.surfaceCool }} onSubmit={(e) => { e.preventDefault(); act(() => api.territoryDoNotContact(businessId, { reason }, forQ), "Marked do not contact."); }}>
-                    <div style={{ ...text, fontWeight: 700, fontSize: 13.5 }}>Mark {d.name} do not contact?</div>
-                    <div style={muted}>Every channel is blocked for everyone in your organisation, and its phone and email go on the do-not-contact list. The business stays in the list, greyed out. Only an administrator can undo it.</div>
-                    <label style={muted} htmlFor="dnc-reason">Reason (optional)</label>
-                    <input id="dnc-reason" className="ui-input" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="Asked on the doorstep" />
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <button type="submit" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy}>Mark do not contact</button>
-                      <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setForm(null)} disabled={busy}>Cancel</button>
-                    </div>
-                  </form>
                 ) : null}
               </div>
             </>

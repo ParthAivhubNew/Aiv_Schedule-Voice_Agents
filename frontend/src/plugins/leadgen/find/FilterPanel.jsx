@@ -194,7 +194,7 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
           {check("includeClosed", "Include closed / dissolved")}
         </FilterGroup>
         <FilterGroup title="Details we hold" active={activeIn("contact")} open={groups.contact} onToggle={() => setGroup("contact")} onClear={() => clearGroup("contact")} chips={chipsFor("contact")}>
-          {check("hasWebsite", "Has a website")}{check("hasPhone", "Has a phone")}{check("hasEmail", "Has an email")}
+          {check("hasWebsite", "Has a website")}{check("hasPhone", "Has a phone")}{check("hasEmail", "Has an email")}{check("hasEmailOrPhone", "Has an email or a phone")}
           <label title={CHECK_TIPS.tpsChecked} style={{ ...text, fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
             <input type="checkbox" checked={form.tpsChecked} onChange={(e) => setForm((f) => ({ ...f, tpsChecked: e.target.checked, tpsStatus: e.target.checked ? f.tpsStatus : "" }))} /> Phone checked against TPS/CTPS
           </label>

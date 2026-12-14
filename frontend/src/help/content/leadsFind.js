@@ -246,17 +246,8 @@ export const leadsFindDoc = {
       id: "ranking",
       heading: "How results are ranked",
       blocks: [
-        p("The default order is “Best match”. It puts the fullest profiles first, and within each group the biggest and best-known companies first. Results are grouped under three headings."),
-        {
-          type: "table",
-          headers: ["Heading", "Meaning"],
-          rows: [
-            ["Full profiles", "Four or more of: website, phone, email, a description, people on the register, and a researched record. “Website, phone, email and more on file”."],
-            ["Partial profiles", "Two or three of those six. “Some contact details on file”."],
-            ["Basic records", "Registry facts only: name, address, sector, status."],
-          ],
-        },
-        p("Within a group, size comes first. A company that files medium or large accounts and a public limited company rank higher, as do companies confirmed by more than one source and companies with a known website."),
+        p("The default order is “Best match”. Companies with the most contact details on file (website, phone, email, a description, people on the register, a researched record) come first."),
+        p("Among companies with about as much on file, size comes first. A company that files medium or large accounts and a public limited company rank higher, as do companies confirmed by more than one source and companies with a known website."),
         p("The “View” menu above the table has two sections, “Sort” and “Per page”. Sort offers “Best match”, “Newest first” and “Name A to Z”. Once you have set your ideal customer in “About your business”, “Best match” is replaced by “Best fit”, which orders by the fit score. Per page offers 25, 50, 100 or 250 and the browser remembers your choice."),
         p("If you see “Newest first · ranking not run yet”, the register has not been ranked on our side yet. Newest companies come first until it is. The “Details we hold” filters still work."),
       ],

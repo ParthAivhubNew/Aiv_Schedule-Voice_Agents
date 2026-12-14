@@ -378,8 +378,10 @@ def compose(picture: bytes, logo: Optional[bytes], kit: Dict[str, Any]) -> Optio
             bbox = d.textbbox((0, 0), t, font=font)
             ty = y0 + (bar_h - (bbox[3] - bbox[1])) / 2 - bbox[1]
             d.text((tx, ty), t, font=font, fill=ink + (255,))
+    from app.services.post_writer import _flatten_rgb
+
     out = io.BytesIO()
-    im.convert("RGB").save(out, "JPEG", quality=92, optimize=True)
+    _flatten_rgb(im).save(out, "JPEG", quality=92, optimize=True)
     return out.getvalue()
 
 

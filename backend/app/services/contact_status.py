@@ -34,7 +34,7 @@ BATCH = 500
 DRAIN_EVERY_S = 5.0
 SWEEP_EVERY_S = 6 * 3600.0
 _COLS = ("district", "corporate", "can_visit", "can_post", "can_call", "can_email", "visit_reason", "post_reason", "call_reason", "email_reason",
-         "dnc", "status", "contacted", "was_interested", "has_visit", "has_call", "has_letter", "has_permission", "last_activity_at", "tps_checked_at", "phone_norm", "email_norm",
+         "dnc", "status", "contacted", "was_interested", "has_visit", "has_call", "has_letter", "has_permission", "has_note", "last_activity_at", "tps_checked_at", "phone_norm", "email_norm",
          "calc_at", "calc_version")
 
 
@@ -66,7 +66,7 @@ def row_from(org: str, f: Dict[str, Any], o: Dict[str, Any], channels: Dict[str,
             "post_reason": CR.reason_code(channels["post"]["reason"]), "call_reason": CR.reason_code(channels["call"]["reason"]),
             "email_reason": CR.reason_code(channels["email"]["reason"]), "dnc": CR.is_dnc(channels), "status": status,
             "contacted": bool(kinds), "was_interested": bool(o.get("interested")), "has_visit": "visit" in kinds, "has_call": "call" in kinds, "has_letter": "letter" in kinds,
-            "has_permission": bool(((o.get("permissions") or {}).get("email") or {}).get("granted")),
+            "has_permission": bool(((o.get("permissions") or {}).get("email") or {}).get("granted")), "has_note": bool(o.get("noted")),
             "last_activity_at": _naive(last.get("at")), "tps_checked_at": _naive((o.get("tps") or {}).get("checked_at")),
             "phone_norm": normalize_phone(f["phone"]) if f.get("phone") else "", "email_norm": email,
             "calc_at": now or datetime.utcnow(), "calc_version": VERSION}
@@ -325,7 +325,10 @@ def count_columns() -> list:
             func.count().filter(C.contacted).label("contacted"), func.count().filter(~C.contacted).label("not_contacted"),
             func.count().filter(C.has_visit).label("visited"), func.count().filter(C.has_call).label("called"),
             func.count().filter(C.has_letter).label("wrote"), func.count().filter(C.has_permission).label("permission"),
-            func.count().filter(C.was_interested).label("interested")]
+            func.count().filter(C.was_interested).label("interested"), func.count().filter(C.has_note).label("noted"),
+            func.count().filter(C.dnc).label("dnc"),
+            func.count().filter(C.call_reason == "check_tps").label("tps_due"),
+            func.count().filter((C.call_reason == "check_tps") & C.tps_checked_at.isnot(None)).label("tps_aged")]
 
 
 def tile_condition(tile: str):
@@ -334,7 +337,7 @@ def tile_condition(tile: str):
     call, email = C.can_call == "yes", C.can_email == "yes"
     return {"all": None, "call": call, "email": email, "visit": (~call) & (~email) & ((C.can_visit == "yes") | (C.can_post == "yes")),
             "contacted": C.contacted, "not_contacted": ~C.contacted, "visited": C.has_visit, "called": C.has_call, "wrote": C.has_letter,
-            "permission": C.has_permission, "interested": C.was_interested}.get(tile, False)
+            "permission": C.has_permission, "interested": C.was_interested, "noted": C.has_note, "dnc": C.dnc, "tps_due": C.call_reason == "check_tps"}.get(tile, False)
 
 
 async def counts(db, org: str, where_extra: Optional[list] = None) -> Dict[str, int]:

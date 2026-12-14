@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { Footprints, Mail, Phone, StickyNote } from "lucide-react";
+import { Ban, Check, Footprints, Mail, Phone, StickyNote } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { BACKDATE_DAYS, FOLLOW_UPS, KIND_WORDS_LOG, NEEDS_OUTCOME, NOTE_MAX, actionsFor, activityBody, canTakeEmailYes, editBody, errorText, localInput,
-  newClientId, outcomeChoices, sheetProblem, sheetStart, statusChip } from "./territoryLogic";
+  newClientId, outcomeChoices, sheetProblem, sheetStart, statusChip, wasLogged } from "./territoryLogic";
 
 // Plan 17, C2: the four buttons on every row and in the side panel (Call, Visit, Letter, Note), and the one-screen outcome sheet. Built for a
 // phone: every button is at least 44px high, and the sheet rises from the bottom.
@@ -14,22 +14,44 @@ const tap = { minHeight: 44, minWidth: 44 };
 
 const ICONS = { call: Phone, visit: Footprints, letter: Mail, note: StickyNote };
 const WORDS = { call: "Call", visit: "Visit", letter: "Letter", note: "Note" };
+const DONE = { call: "a call", visit: "a visit", letter: "a letter", note: "a note" };
+const LIT_CSS = `
+.tr-lit.ui-btn { background: var(--ui-accent-soft); border-color: var(--ui-accent); color: var(--ui-accent-ink); font-weight: 700; }
+.tr-lit.ui-btn--primary { background: var(--ui-accent); color: #fff; }
+.tr-dnc.ui-btn { color: ${C.dangerInk}; border-color: ${C.dangerInk}; }
+.tr-dnc.ui-btn:hover:not(:disabled) { background: ${C.dangerBg}; }
+.tr-dnc-on { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 10px; font-family: ${FONT_BODY}; font-size: 13px;
+  font-weight: 700; color: #fff; background: ${C.dangerInk}; border: 1px solid ${C.dangerInk}; white-space: nowrap; }
+`;
 
-export function ActionButtons({ row, canEdit = true, liveNumber = "", busy = false, onAction }) {
+// onDnc: the panel's "Do not contact" button, red, after Note. A business already marked gets a lit red label instead (rows and panel).
+export function ActionButtons({ row, canEdit = true, liveNumber = "", busy = false, onAction, extra = null, onDnc = null }) {
   const kinds = actionsFor(row, { canEdit, liveNumber });
-  if (!kinds.length) return null;
+  const dnc = row && row.dnc;
+  if (!kinds.length && !extra && !dnc) return null;
   return (
     <span className="tr-actions" role="group" aria-label={`Log for ${row.name || "this business"}`} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+      <style>{LIT_CSS}</style>
+      {extra}
       {kinds.map((k) => {
         const Icon = ICONS[k];
+        const lit = wasLogged(row, k);
+        const base = k === "call" ? "ui-btn ui-btn--primary ui-btn--sm" : "ui-btn ui-btn--secondary ui-btn--sm";
+        const tip = k === "letter" ? "One tap logs a letter sent" : k === "call" ? "Opens your phone's dialler; log what happened when you come back" : `Log a ${KIND_WORDS_LOG[k]}`;
         return (
-          <button key={k} type="button" data-action={k} className={k === "call" ? "ui-btn ui-btn--primary ui-btn--sm" : "ui-btn ui-btn--secondary ui-btn--sm"}
+          <button key={k} type="button" data-action={k} data-lit={lit ? "true" : undefined} className={lit ? `${base} tr-lit` : base}
             style={tap} disabled={busy} onClick={(e) => { e.stopPropagation(); onAction(k); }}
-            title={k === "letter" ? "One tap logs a letter sent" : k === "call" ? "Opens your phone's dialler; log what happened when you come back" : `Log a ${KIND_WORDS_LOG[k]}`}>
-            <Icon size={15} aria-hidden="true" /> {WORDS[k]}
+            title={lit ? `${tip}. ${DONE[k][0].toUpperCase()}${DONE[k].slice(1)} is already logged here.` : tip}
+            aria-label={lit ? `${WORDS[k]}, ${DONE[k]} is already logged` : undefined}>
+            {lit ? <Check size={15} aria-hidden="true" /> : <Icon size={15} aria-hidden="true" />} {WORDS[k]}
           </button>
         );
       })}
+      {dnc ? <span className="tr-dnc-on" title="Marked do not contact: every channel is closed"><Ban size={15} aria-hidden="true" /> Do not contact</span>
+        : onDnc && canEdit ? (
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm tr-dnc" style={tap} disabled={busy} onClick={(e) => { e.stopPropagation(); onDnc(); }}
+            title="Mark this business do not contact"><Ban size={15} aria-hidden="true" /> Do not contact</button>
+        ) : null}
     </span>
   );
 }
@@ -188,6 +210,17 @@ export function OutcomeSheet({ target, kind, startedAt, choices, forQ = "", edit
 }
 
 // The Letter button: one tap logs "Letter sent", no sheet.
+// A retry after a slow answer reuses the same id, so the server returns the letter already saved instead of logging a second one.
+const LETTER_ID_MS = 10 * 60 * 1000;
+const letterIds = new Map();
+export function letterClientId(businessId, now = Date.now()) {
+  const kept = letterIds.get(businessId);
+  if (kept && now - kept.at < LETTER_ID_MS) return kept.id;
+  const id = newClientId();
+  letterIds.set(businessId, { id, at: now });
+  return id;
+}
+
 export async function logLetter(businessId, forQ = "") {
-  return api.territoryActivity(businessId, { kind: "letter", client_id: newClientId() }, forQ);
+  return api.territoryActivity(businessId, { kind: "letter", client_id: letterClientId(businessId) }, forQ);
 }

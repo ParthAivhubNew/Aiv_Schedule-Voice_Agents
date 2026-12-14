@@ -16,196 +16,13 @@ import { FindContactButton, SummaryTab, useCompanyProfile } from "../SummaryPart
 import { Completeness, FoundSummary, SiteLink, TipsCard, muted, text } from "./accountParts";
 import { completenessOf } from "../listLogic";
 import { contactFor, emailFor, hasFindings, phoneFor, sourceWords, tipsFor } from "./accountsLogic";
+import { ResearchFindings } from "./ResearchFindings";
 import { chosenList, listChoices } from "./addTarget";
 
-// A past research run, shown collapsed to its date -- expand to see what that run found, so
-// re-researching never quietly throws away an earlier result the user might still want.
-function HistorySnapshot({ entry }) {
-  const [open, setOpen] = useState(false);
-  const r = entry.research || {};
-  const when = new Date(entry.researched_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-  return (
-    <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 8 }}>
-      <button title="Show or hide what the last lookup found" type="button" onClick={() => setOpen((v) => !v)}
-        style={{ ...text, fontSize: 12.5, color: C.slate, background: "none", border: "none", padding: 0, cursor: "pointer", textDecoration: "underline" }}>
-        {open ? "Hide" : "Show"} research from {when}
-      </button>
-      {open ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
-          {r.overview ? <div style={{ ...text, fontSize: 13, color: C.textInk, lineHeight: 1.5 }}>{r.overview}</div> : null}
-          {r.team?.length ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              {r.team.map((p, i) => (
-                <div key={i} style={{ ...text, fontSize: 13, color: C.textInk }}>
-                  <span style={{ fontWeight: 600 }}>{p.name}</span>{p.title ? <span style={{ color: C.slate }}> · {p.title}</span> : null}
-                  {(p.phone || p.email) ? <span style={{ color: C.slate }}> — {[p.phone, p.email].filter(Boolean).join(" · ")}</span> : null}{p.phone ? <TpsChip screening={p.phone_screening} /> : null}
-                </div>
-              ))}
-            </div>
-          ) : null}
-          {r.phones?.length ? <div style={{ ...text, fontSize: 13, color: C.textInk }}>Phones: {r.phones.join(", ")}</div> : null}
-          {(r.email_contacts?.length ? r.email_contacts.map((c) => c.email) : r.emails || []).length ? (
-            <div style={{ ...text, fontSize: 13, color: C.textInk }}>Emails: {(r.email_contacts?.length ? r.email_contacts.map((c) => c.email) : r.emails).join(", ")}</div>
-          ) : null}
-          {!r.overview && !r.team?.length && !r.phones?.length && !r.emails?.length && !r.email_contacts?.length ? (
-            <div style={{ ...muted }}>Nothing public was found in this run.</div>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- Account Dossiers
-function Dossier({ account, store }) {
-  const r = account.research;
-  const reg = account.registry;
-  if (!account.researched_at) {
-    return (
-      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <span style={{ ...muted, flex: "1 1 220px" }}>Nothing researched yet. Use Find contact above and what is found appears here: people, phones, emails and sources.</span>
-      </div>
-    );
-  }
-  if (!hasFindings(account) && !reg) {
-    return (
-      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <span style={{ ...muted, flex: "1 1 220px" }}>The last research found nothing public about this company.</span>
-      </div>
-    );
-  }
-  const label = { ...text, fontSize: 12, fontWeight: 500, color: C.slate, marginBottom: 4 };
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      {reg ? (
-        <div>
-          <div style={label}>
-            Company registry{reg.confidence_tier === "verified_registry" ? " · verified" : ""}
-          </div>
-          <div style={{ ...text, fontSize: 13.5, color: C.textInk, display: "flex", gap: 14, flexWrap: "wrap" }}>
-            {reg.registration_number ? <span><span style={{ color: C.slate }}>Reg #</span> {reg.registration_number}</span> : null}
-            {reg.status ? <span><span style={{ color: C.slate }}>Status</span> {reg.status}</span> : null}
-            {reg.company_category ? <span><span style={{ color: C.slate }}>Type</span> {reg.company_category}</span> : null}
-            {reg.incorporation_date ? <span><span style={{ color: C.slate }}>Incorporated</span> {reg.incorporation_date}</span> : null}
-          </div>
-          {reg.officers?.length ? (
-            <div style={{ marginTop: 8 }}>
-              <div style={{ ...text, fontSize: 12, color: C.slate, marginBottom: 2 }}>Officers</div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                {reg.officers.map((o, i) => (
-                  <div key={i} style={{ ...text, fontSize: 13.5, color: C.textInk }}>
-                    {o.name}{o.role ? <span style={{ color: C.slate }}> · {o.role}</span> : null}
-                    {o.resigned_on ? <span style={{ color: C.slate }}> (resigned {o.resigned_on})</span> : null}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          {reg.significant_control?.length ? (
-            <div style={{ marginTop: 8 }}>
-              <div style={{ ...text, fontSize: 12, color: C.slate, marginBottom: 2 }}>Significant control</div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                {reg.significant_control.map((p, i) => (
-                  <div key={i} style={{ ...text, fontSize: 13.5, color: C.textInk }}>
-                    {p.name}{p.kind ? <span style={{ color: C.slate }}> · {p.kind}</span> : null}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {r?.overview ? <div><div style={label}>Overview</div><div style={{ ...text, fontSize: 13.5, color: C.textInk, lineHeight: 1.55 }}>{r.overview}</div></div> : null}
-      {r?.team?.length ? (
-        <div>
-          <div style={label}>People, with their own details</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            {r.team.map((p, i) => (
-              <div key={i} style={{ ...text, fontSize: 13.5, color: C.textInk }}>
-                <span style={{ fontWeight: 600 }}>{p.name}</span>
-                {p.title ? <span style={{ color: C.slate }}> · {p.title}</span> : null}
-                {(p.phone || p.email) ? (
-                  <span style={{ color: C.slate, fontVariantNumeric: "tabular-nums" }}>
-                    {" "}— {[p.phone, p.email].filter(Boolean).join(" · ")}
-                    {p.phone ? <TpsChip screening={p.phone_screening} /> : null}
-                  </span>
-                ) : (
-                  <span style={{ color: C.slateLight }}> — No direct number or email found</span>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-      {r?.people?.length ? (
-        <div>
-          <div style={label}>People found</div>
-          {r.people.map((p, i) => (
-            <div key={i} style={{ ...text, fontSize: 13.5, color: C.textInk }}>
-              {p.name}{p.role ? <span style={{ color: C.slate }}> · {p.role}</span> : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {r?.phones?.length ? (
-        <div>
-          <div style={label}>Phone numbers found</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {r.phones.map((v, i) => <span key={v} style={{ ...text, fontSize: 13.5, color: C.textInk, fontVariantNumeric: "tabular-nums" }}>{v}<TpsChip screening={(r.phones_screening || [])[i]} /></span>)}
-          </div>
-        </div>
-      ) : null}
-      {r?.email_contacts?.some((c) => c.name) ? (
-        <div>
-          <div style={label}>Named contacts found</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {r.email_contacts.filter((c) => c.name).map((c) => (
-              <div key={c.email} style={{ ...text, fontSize: 13.5, color: C.textInk }}>
-                {c.name}<span style={{ color: C.slate }}> · {c.email}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-      {(r?.email_contacts?.length ? r.email_contacts.filter((c) => !c.name).map((c) => c.email) : r?.emails || []).length ? (
-        <div>
-          <div style={label}>General email found</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {(r.email_contacts?.length ? r.email_contacts.filter((c) => !c.name).map((c) => c.email) : r.emails).map((v) => (
-              <span key={v} style={{ ...text, fontSize: 13.5, color: C.textInk }}>{v}</span>
-            ))}
-          </div>
-        </div>
-      ) : null}
-      {r?.other_offices?.length ? (
-        <div>
-          <div style={label}>Other offices</div>
-          <div style={{ ...text, fontSize: 13.5, color: C.textInk, display: "flex", flexDirection: "column", gap: 2, fontVariantNumeric: "tabular-nums" }}>
-            {r.other_offices.map((o) => <span key={o.phone || o.email}><span style={{ color: C.slate }}>{o.town}:</span> {o.phone || o.email}{o.phone ? <TpsChip screening={o.phone_screening} /> : null}</span>)}
-          </div>
-        </div>
-      ) : null}
-      {r?.sources?.length ? (
-        <div>
-          <div style={label}>Sources</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {r.sources.slice(0, 5).map((s, i) => {
-              const url = typeof s === "string" ? s : s.url;
-              if (!url) return null;
-              return <a key={i} href={url} target="_blank" rel="noreferrer" style={{ ...text, fontSize: 12.5, color: C.slate, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{(typeof s === "object" && s.title) || url}</a>;
-            })}
-          </div>
-        </div>
-      ) : null}
-      <div style={{ ...muted, fontSize: 12 }}>Researched {new Date(account.researched_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</div>
-      {account.research_history?.length ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={label}>Previous research ({account.research_history.length})</div>
-          {account.research_history.map((entry, i) => <HistorySnapshot key={entry.researched_at || i} entry={entry} />)}
-        </div>
-      ) : null}
-    </div>
-  );
+function Dossier({ account, onGoOverview }) {
+  if (!account.researched_at) return <div style={muted}>Nothing researched yet. Use Find contact above and what is found appears here.</div>;
+  if (!hasFindings(account)) return <div style={muted}>The last research found nothing public about this company.</div>;
+  return <ResearchFindings research={account.research} researchedAt={account.researched_at} history={account.research_history || []} onGoOverview={onGoOverview} />;
 }
 
 // ---------------------------------------------------------------- the account panel
@@ -340,7 +157,7 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
             </Collapsible>
             <Collapsible id="account:dossier" title="Research"
               summary={live.researched_at ? `Researched ${new Date(live.researched_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "Not researched yet"}>
-              <Dossier account={live} store={store} />
+              <Dossier account={live} onGoOverview={() => setTab("overview")} />
             </Collapsible>
           </TabPanel>
           <TabPanel idBase={tabBase} id="details" value={tab}>

@@ -84,8 +84,9 @@ STATUS_OF = {"interested": "Interested", "not_now": "Not now", "joined": "Joined
 STATUS_CODE = {"interested": "interested", "not_now": "not_now", "joined": "joined", "do_not_contact": "do_not_contact", "ceased_trading": "ended"}
 NEW_STATUS = {"code": "new", "label": "New"}
 CONTACTED = {"code": "contacted", "label": "Contacted"}
-TILES = CR.TILES + ("follow_up", "flagged")
-ACTIVITY_TILES = ("contacted", "visited", "called", "wrote", "permission", "interested", "not_contacted")  # D4's filters on an advisor's list  # plan 17: "Follow-ups due" (C3); "Calls to check" (C6, administrators only)
+TILES = CR.TILES + ("follow_up", "flagged", "tps_due")  # tps_due: a number we hold whose TPS/CTPS check is missing or older than 14 days
+TPS_BATCH = 200  # numbers rechecked per request by "Recheck all", so each request ends well inside the proxy's time limit
+ACTIVITY_TILES = ("contacted", "visited", "called", "wrote", "noted", "follow_up_set", "dnc", "permission", "interested", "not_contacted")  # D4's filters on an advisor's list  # plan 17: "Follow-ups due" (C3); "Calls to check" (C6, administrators only)
 RECENT_DAYS = 30  # plan 17, C4: "Another advisor called 3 days ago" shows for this long
 FOLLOW_UPS = {"3d": 3, "1w": 7, "2w": 14}
 BACKDATE_DAYS = 30
@@ -724,7 +725,7 @@ def lead_status(acts: Sequence[BusinessActivity]) -> Dict[str, str]:
 
 
 def no_activity() -> Dict[str, Any]:
-    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}, "recent": {}, "flagged_by": set(), "kinds": set(), "interested": False}
+    return {"last": None, "status": dict(NEW_STATUS), "follow_ups": {}, "recent": {}, "flagged_by": set(), "kinds": set(), "noted": False, "interested": False}
 
 
 def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any]]:
@@ -748,7 +749,7 @@ def fold_activities(rows: Sequence[BusinessActivity]) -> Dict[str, Dict[str, Any
                 recent[a.by_id or ""] = {"by_name": a.by_name or "", "kind": a.kind, "at": _iso(when_of(a))}
         flagged_by = {a.by_id or "" for a in acts if a.kind == "call" and a.flag}
         out[biz_id] = {"last": activity_dict(last) if last else None, "status": lead_status(acts), "follow_ups": follow_ups, "recent": recent,
-                       "flagged_by": flagged_by, "kinds": {a.kind for a in acts if a.kind != "note"},
+                       "flagged_by": flagged_by, "kinds": {a.kind for a in acts if a.kind != "note"}, "noted": any(a.kind == "note" for a in acts),
                        "interested": any((a.outcome or "") == "interested" for a in acts)}
     return out
 
@@ -902,12 +903,13 @@ def reason_rank(f: Dict[str, Any], today: date) -> int:
 
 
 async def _open_follow_ups(db, owner: str, today: date) -> Dict[str, date]:
-    """{business id: day due} for the owner's open follow-ups that are due today or earlier: per business the newest open follow-up the owner left."""
+    """{business id: day due} for the owner's open follow-ups that are due today or earlier (any day when today is None): per business the newest
+    open follow-up the owner left."""
     A = BusinessActivity
     rows = (await db.execute(
         select(A.business_id, A.follow_up_due).where(A.by_id == owner, A.deleted_at.is_(None), A.follow_up_due.isnot(None), A.follow_up_done_at.is_(None))
         .distinct(A.business_id).order_by(A.business_id, func.coalesce(A.occurred_at, A.at).desc()))).all()
-    return {b: d for b, d in rows if d <= today}
+    return {b: d for b, d in rows if today is None or d <= today}
 
 
 async def _flagged_calls(db, owner: str) -> set:
@@ -958,25 +960,31 @@ async def _table_list(db, org: str, snap, q: str, tile: str, owner: str, today: 
     if not q and counts["all"] < (snap.row_count or 0):  # a snapshot whose rows were not stored yet (built before the table, or a failed fill)
         CS.fill_in_background(org, snap.id)  # never in the request: it takes minutes on a big territory
         return None
-    due = await _open_follow_ups(db, owner, today) if owner else {}
+    open_all = await _open_follow_ups(db, owner, None) if owner else {}
+    due = {b: d for b, d in open_all.items() if d <= today}
     flagged = await _flagged_calls(db, owner) if owner and checks else set()
     due_ids: List[str] = []
     if due:
         have = set((await db.execute(_joined(F.business_id).where(*where, F.business_id.in_(list(due))))).scalars().all())
         due_ids = [i for i in due if i in have]
     counts["follow_up"] = len(due_ids)
+    set_ids: List[str] = []
+    if open_all:
+        have = set((await db.execute(_joined(F.business_id).where(*where, F.business_id.in_(list(open_all))))).scalars().all())
+        set_ids = [i for i in open_all if i in have]
+    counts["follow_up_set"] = len(set_ids)
     flag_ids: List[str] = []
     if flagged:
         flag_ids = list((await db.execute(_joined(F.business_id).where(*where, F.business_id.in_(list(flagged))))).scalars().all())
     if checks:
         counts["flagged"] = len(flag_ids)
     order = _order_by(today)
-    if tile == "follow_up" or tile == "flagged":
-        ids = due_ids if tile == "follow_up" else flag_ids
+    if tile in ("follow_up", "follow_up_set", "flagged"):
+        ids = {"follow_up": due_ids, "follow_up_set": set_ids, "flagged": flag_ids}[tile]
         rows = (await db.execute(_joined(F.business_id).where(*where, F.business_id.in_(ids or [""])).order_by(*order))).scalars().all() if ids else []
-        if tile == "follow_up":  # oldest due first, then the usual order
+        if tile != "flagged":  # soonest due first, then the usual order
             place = {i: n for n, i in enumerate(rows)}
-            rows = sorted(rows, key=lambda i: (due[i], place[i]))
+            rows = sorted(rows, key=lambda i: (open_all[i], place[i]))
         total, page_ids = len(rows), list(rows)[(page - 1) * size: page * size]
     else:
         cond = CS.tile_condition(tile)
@@ -1010,7 +1018,14 @@ def activity_tiles(o: Dict[str, Any]) -> set:
         out.add("permission")
     if o.get("interested"):
         out.add("interested")
+    if o.get("noted"):
+        out.add("noted")
     return out
+
+
+def logged_kinds(o: Dict[str, Any]) -> List[str]:
+    """What was ever logged on the business in the organisation (visit, call, letter, note), so the page lights those buttons."""
+    return sorted(set(o.get("kinds") or ()) | ({"note"} if o.get("noted") else set()))
 
 
 def _day(d: Any) -> str:
@@ -1109,7 +1124,23 @@ def row_view(f: Dict[str, Any], ch: Dict[str, Dict[str, Any]], o: Dict[str, Any]
     """One row of the list. No phone or email here: the side panel shows them, and only for a channel that is allowed."""
     return {"id": f["id"], "name": f["name"], "kind": f["kind"], "type": f["label"], "postcode": f["postcode"], "district": f["district"],
             "area": f["region"], "fit": fit, "channels": ch, "reason": CR.blocked_line(ch), "dnc": CR.is_dnc(ch), "last": o.get("last"),
-            "status": o.get("status") or NEW_STATUS, "follow_up_due": _due_of(o, owner), "recent_other": recent_other(o, viewer)}
+            "status": o.get("status") or NEW_STATUS, "follow_up_due": _due_of(o, owner), "recent_other": recent_other(o, viewer), "logged": logged_kinds(o),
+            "tps": {"checked_at": (o.get("tps") or {}).get("checked_at"), "due": (ch.get("call") or {}).get("action") == "check_tps"} if f.get("phone") else None}
+
+
+async def tps_due_batch(db, org: str, districts: Sequence[str], after: str = "", limit: int = TPS_BATCH) -> Tuple[List[Tuple[str, str]], int]:
+    """([(business id, phone)], how many are left from `after` on): the territory's numbers waiting for a TPS/CTPS check, in id order so a
+    number that could not be checked is passed over rather than picked again."""
+    snap = (await snapshot_for(db, org, districts))["snapshot"]
+    if snap is None:
+        return [], 0
+    F, C = TerritoryFact, ContactStatus
+    where = _snapshot_filter(snap.id, org, "") + [C.call_reason == "check_tps", F.phone != "", F.business_id > (after or "")]
+    left = int((await db.execute(_joined(func.count()).where(*where))).scalar() or 0)
+    if not limit or not left:
+        return [], left
+    rows = (await db.execute(_joined(F.business_id, F.phone).where(*where).order_by(F.business_id).limit(limit))).all()
+    return [(r[0], r[1]) for r in rows], left
 
 
 def recent_other(o: Dict[str, Any], viewer: str) -> Optional[Dict[str, Any]]:
@@ -1141,13 +1172,14 @@ def _label(source: str) -> str:
     return SC.provenance_label(source) or ""
 
 
-async def detail(db, org: str, districts: Sequence[str], business_id: str, viewer: str = "") -> Dict[str, Any]:
+async def detail(db, org: str, districts: Sequence[str], business_id: str, viewer: str = "", biz: Optional[BusinessRecord] = None) -> Dict[str, Any]:
     """The side panel: the four channels with their reasons, the phone or email only when that channel is allowed, the permissions and
     activities on record, and where each value came from."""
     from app.services import icp as ICP
     from app.services import source_catalog as SC
 
-    biz = await guard_business(db, org, districts, business_id)
+    if biz is None or biz.id != business_id:
+        biz = await guard_business(db, org, districts, business_id)
     f = facts_of(biz)
     if f["google_phone"] and not await google_offered(db, org, person=True):
         f["google_phone"] = False  # Google is off for this organisation or person: no "Google lists a number", no button that would be refused
@@ -1184,7 +1216,7 @@ async def detail(db, org: str, districts: Sequence[str], business_id: str, viewe
         "google": {"available": bool(f["google_phone"]) and ch["call"]["state"] == CR.GOOGLE},
         "tps": {k: o["tps"].get(k) for k in ("status", "ctps", "fresh", "checked_at")} if f["phone"] else None,
         "permissions": sorted(o["history"], key=lambda p: p["at"], reverse=True),
-        "activities": [{**activity_dict(a), "can_edit": can_edit(a, viewer)} for a in acts],
+        "activities": [{**activity_dict(a), "can_edit": can_edit(a, viewer)} for a in acts], "logged": logged_kinds(o),
         "where_from": where_from,
         "wording": {c: CR.default_wording(c) for c in ("email", "call")}, "wording_version": CR.WORDING_VERSION,
         **choices(),

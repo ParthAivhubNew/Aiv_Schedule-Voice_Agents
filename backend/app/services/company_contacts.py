@@ -333,9 +333,14 @@ async def web_contacts(db: AsyncSession, biz: BusinessRecord, *, refresh: bool =
     if got.get("ledger", {}).get("outcome") == "closed":
         return {"website": "", "phones": [], "emails": [], "team": [], "sources": [], "source": "web", "verified": False, "found": False, "cached": False,
                 "closed": True, "reason": got.get("reason", ""), "fetched_at": stamp}
-    found = {"website": got["website"], "phones": got["phones"][:1], "emails": got["emails"][:1], "team": [], "sources": got["sources"][:8],
+    from app.services import optouts
+
+    # someone who opted out of our data is never shown again, whichever lookup finds them
+    no_email, no_phone = await optouts.blocked(db, got["emails"][:1], got["phones"][:1])
+    found = {"website": got["website"], "phones": [p for p in got["phones"][:1] if optouts.phone_key(p) not in no_phone],
+             "emails": [e for e in got["emails"][:1] if optouts.clean_email(e) not in no_email], "team": [], "sources": got["sources"][:8],
              "source": "web", "verified": False, "guardrail": True, "confidence": got["confidence"], "audit": got["audit"], "ledger": got["ledger"],
-             "fetched_at": stamp}
+             "named_email_hidden": bool(got.get("named_email_hidden")), "fetched_at": stamp}
     if not hint:  # what the search found for all three is kept hidden; each button shows its own field when it is pressed (and paid for)
         raw0 = dict(biz.raw_data or {})
         raw0["contacts_web_all"] = dict(found)
@@ -349,6 +354,7 @@ async def web_contacts(db: AsyncSession, biz: BusinessRecord, *, refresh: bool =
             found["phones"] = []
         if want != "email":
             found["emails"] = []
+            found["named_email_hidden"] = False
     if cached and cached.get("guardrail"):  # a refresh adds to what an earlier checked lookup found; it never throws that away
         found["website"] = found["website"] or cached.get("website") or ""
         found["phones"] = found["phones"] or list(cached.get("phones") or [])[:1]
@@ -391,7 +397,8 @@ async def _reveal_saved(db: AsyncSession, biz: BusinessRecord, saved: Dict[str, 
     stamp = datetime.utcnow().isoformat() + "Z"
     none = {"website": "", "phones": [], "emails": [], "team": [], "sources": [], "source": "web", "verified": False, "guardrail": True, "fetched_at": stamp}
     if not _has(saved, want):
-        return {**none, "found": False, "cached": True, "combined": True, "reason": saved.get("reason", ""), "options": {}, "listing": (biz.raw_data or {}).get("listing_page") or {}}
+        return {**none, "found": False, "cached": True, "combined": True, "reason": saved.get("reason", ""), "options": {}, "listing": (biz.raw_data or {}).get("listing_page") or {},
+                "named_email_hidden": want == "email" and bool(saved.get("named_email_hidden"))}
     shown = {**(cached if cached and cached.get("guardrail") else none)}
     for k in ("website", "phones", "emails"):
         shown.setdefault(k, none[k])

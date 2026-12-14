@@ -278,6 +278,34 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
     bodyBox.current.focus();
     bodyBox.current.setSelectionRange(at.from, at.to);
   }, [step.body]);
+  // The fill-in words go where the person last had the cursor: subject or email, either version.
+  const lastField = useRef({ key: "body", el: null });
+  const [lastKey, setLastKey] = useState("body");
+  const caretNext = useRef(null);
+  const remember = (key) => (e) => {
+    lastField.current = { key, el: e.target };
+    setLastKey(key);
+  };
+  useEffect(() => {
+    const at = caretNext.current;
+    if (!at) return;
+    caretNext.current = null;
+    at.el.focus();
+    at.el.setSelectionRange(at.pos, at.pos);
+  }, [step.subject, step.body, step.subject_b, step.body_b]);
+  const insertTag = (tag) => {
+    const live = lastField.current.el?.isConnected;
+    const key = live ? lastField.current.key : "body";
+    const el = live ? lastField.current.el : bodyBox.current;
+    const value = String(step[key] || "");
+    const from = el && el.selectionStart != null ? el.selectionStart : value.length;
+    const to = el && el.selectionEnd != null ? el.selectionEnd : from;
+    const text = "{{" + tag + "}}";
+    if (el) caretNext.current = { el, pos: from + text.length };
+    onChange({ ...step, [key]: value.slice(0, from) + text + value.slice(to) });
+  };
+  const FIELD_NAMES = { subject: "Subject", body: "Email", subject_b: "Second version subject", body_b: "Second version email" };
+  const shownKey = lastKey.endsWith("_b") && !second ? "body" : lastKey;
   const putAfterGreeting = (text, pick = "") => {
     const r = placeAfterGreeting(step.body, text, pick);
     cursorNext.current = { from: r.from, to: r.to };
@@ -343,14 +371,19 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
           {isEmail ? (
             <>
               <label style={label}>Subject{index > 0 && step.channel === "email" ? " (leave empty to reply in the same thread)" : ""}
-                <input style={input} value={step.subject} onChange={set("subject")} maxLength={300} placeholder="Quick idea for {{company}}" />
+                <input style={input} value={step.subject} onChange={set("subject")} onFocus={remember("subject")} maxLength={300} placeholder="Quick idea for {{company}}" />
               </label>
               <label style={label}>{step.channel === "manual_email" ? "The email you will send" : "Email"}
-                <textarea ref={bodyBox} onFocus={() => setExamplesOpen(false)} style={{ ...input, minHeight: 110, resize: "vertical" }} value={step.body} onChange={set("body")} placeholder={"Hi {{first_name}},\n\n"} />
+                <textarea ref={bodyBox} onFocus={(e) => { setExamplesOpen(false); remember("body")(e); }} style={{ ...input, minHeight: 110, resize: "vertical" }} value={step.body} onChange={set("body")} placeholder={"Hi {{first_name}},\n\n"} />
               </label>
               <div style={{ ...small, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                <span>Fills in for each person:</span>
-                {["first_name", "last_name", "company", "personal_line"].map((t) => <code key={t} style={{ background: C.paperSoft, borderRadius: 6, padding: "1px 6px", fontSize: 11.5 }}>{"{{" + t + "}}"}</code>)}
+                <span>Fills in for each person, click to add it to <b>{FIELD_NAMES[shownKey]}</b> where your cursor is:</span>
+                {["first_name", "last_name", "company", "personal_line"].map((t) => (
+                  <button key={t} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insertTag(t)} title={`Add {{${t}}} to ${FIELD_NAMES[shownKey]}`}
+                    style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", background: C.paperSoft, border: `1px solid ${C.borderLight}`, borderRadius: 6, padding: "1px 6px", fontSize: 11.5, cursor: "pointer", color: "inherit" }}>
+                    {"{{" + t + "}}"}
+                  </button>
+                ))}
               </div>
               <SourcePanel body={step.body} onAuto={addSourceLine} onExample={(f) => putAfterGreeting(f.text, f.pick)} open={examplesOpen} setOpen={setExamplesOpen} boxRef={bodyBox} />
               <FormPicker onPick={(id) => onChange({ ...step, body: [(step.body || "").trimEnd(), "{{form_link:" + id + "}}"].filter(Boolean).join(String.fromCharCode(10, 10)) })} />
@@ -358,8 +391,8 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
                 second ? (
                   <div style={{ display: "grid", gap: 8, padding: 10, background: C.paperSoft, borderRadius: 10 }}>
                     <strong style={{ fontSize: 12.5 }}>Second version (half the people get this one)</strong>
-                    <input aria-label="Second version subject" style={input} value={step.subject_b} onChange={set("subject_b")} placeholder="Another subject" />
-                    <textarea aria-label="Second version email" style={{ ...input, minHeight: 90, resize: "vertical" }} value={step.body_b} onChange={set("body_b")} />
+                    <input aria-label="Second version subject" style={input} value={step.subject_b} onChange={set("subject_b")} onFocus={remember("subject_b")} placeholder="Another subject" />
+                    <textarea aria-label="Second version email" style={{ ...input, minHeight: 90, resize: "vertical" }} value={step.body_b} onChange={set("body_b")} onFocus={remember("body_b")} />
                     <button type="button" style={{ ...btn(false), justifySelf: "start" }} onClick={() => onChange({ ...step, subject_b: "", body_b: "" })}>Remove the second version</button>
                   </div>
                 ) : <button type="button" style={{ ...btn(false), justifySelf: "start" }} onClick={() => onChange({ ...step, subject_b: step.subject, body_b: step.body || " " })}>Test a second version</button>

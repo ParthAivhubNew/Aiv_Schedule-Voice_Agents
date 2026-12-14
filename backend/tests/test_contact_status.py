@@ -91,6 +91,40 @@ async def test_counts_come_from_the_table_and_match_the_page_counts(db):
         assert got[tile] == page["counts"][tile], tile
 
 
+async def test_numbers_waiting_for_a_tps_check_are_counted_and_aged_ones_told_apart(db):
+    await world(db)
+    db.add(rec(6, "Fresh Need Ltd", "BN1 6AA", phone="01273 100006"))
+    await db.commit()
+    with system_scope():
+        await db.execute(text("UPDATE phone_screenings SET screened_at = :t WHERE number = '+441273100001'"), {"t": datetime.utcnow() - timedelta(days=20)})
+        await db.commit()
+    TP.invalidate()
+    await build(db)
+    with org_scope(ORG):
+        got = await CS.counts(db, ORG)
+    assert got["tps_due"] == 2 and got["tps_aged"] == 1  # Alpha's check is 20 days old; Fresh Need was never checked
+
+
+async def test_the_needs_tps_check_card_lists_those_numbers_and_recheck_all_reads_them_in_batches(db):
+    await world(db)
+    db.add(rec(6, "Fresh Need Ltd", "BN1 6AA", phone="01273 100006"))
+    await db.commit()
+    with system_scope():
+        await db.execute(text("UPDATE phone_screenings SET screened_at = :t WHERE number = '+441273100001'"), {"t": datetime.utcnow() - timedelta(days=20)})
+        await db.commit()
+    TP.invalidate()
+    await build(db)
+    with org_scope(ORG):
+        page = await T.listing(db, ORG, ["BN1"], tile="tps_due")
+        first, left = await T.tps_due_batch(db, ORG, ["BN1"], limit=1)
+        second, left2 = await T.tps_due_batch(db, ORG, ["BN1"], after=first[0][0], limit=1)
+        rest, left3 = await T.tps_due_batch(db, ORG, ["BN1"], after=second[0][0], limit=1)
+    assert {r["name"] for r in page["rows"]} == {"Alpha Ltd", "Fresh Need Ltd"} and page["total"] == 2
+    alpha = next(r for r in page["rows"] if r["name"] == "Alpha Ltd")
+    assert alpha["tps"]["due"] is True and alpha["tps"]["checked_at"]
+    assert left == 2 and left2 == 1 and rest == [] and left3 == 0 and first[0][0] != second[0][0]
+
+
 async def test_a_change_redoes_just_that_business_at_once(db):
     await world(db)
     await build(db)

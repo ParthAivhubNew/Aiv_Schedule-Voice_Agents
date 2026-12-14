@@ -517,6 +517,7 @@ class Notification(Base):
     unread = Column(Boolean, default=True)
     type = Column(String, default="info")  # success, alert, info
     link = Column(JSON, nullable=True)  # where Open goes: {"app": "leads", "id": <saved company id>}; none = the screen guesses from the words (Voice notices)
+    operator_id = Column(String, nullable=True, index=True)  # only this person sees it (an advisor's own workflow); none = everyone in the organisation
     created_at = Column(DateTime, default=datetime.utcnow)
 
 # Post Scheduler Models
@@ -1960,6 +1961,7 @@ class ContactStatus(Base):
     has_call = Column(Boolean, default=False)
     has_letter = Column(Boolean, default=False)
     has_permission = Column(Boolean, default=False)  # an email permission is on record and granted
+    has_note = Column(Boolean, default=False)  # a note was ever logged (not deleted)
     last_activity_at = Column(DateTime, nullable=True)
     tps_checked_at = Column(DateTime, nullable=True)  # when the phone's TPS/CTPS result was taken; a "yes" call is rechecked 14 days after
     phone_norm = Column(String, default="", index=True)  # so a shared TPS result or opt-out finds the rows it changes
@@ -2619,6 +2621,7 @@ class WorkflowRun(Base):
     queue = Column(JSON, default=list)  # the blocks still to do (after a wait, or the one that failed)
     log = Column(JSON, default=list)  # [{at, label, result, ok}]
     resume_at = Column(DateTime, nullable=True, index=True)
+    context = Column(JSON, nullable=True)  # a My territory run: the entry and business it works on (workflows.territory_context)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow)
 

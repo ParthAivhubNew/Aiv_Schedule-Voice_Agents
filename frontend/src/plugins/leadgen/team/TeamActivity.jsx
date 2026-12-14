@@ -111,14 +111,21 @@ export function TeamActivityBody({ data, error, loading, period, from, to, onPer
       {error ? <div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>{error}</div> : null}
       {loading ? (
         <div style={{ minHeight: "52vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <Loader label="Loading team activity" />
+          <Loader label={data?.scope === "self" ? "Loading your activity" : "Loading team activity"} />
         </div>
       ) : null}
       {data && !loading ? (
         <>
           <div style={{ ...text, fontSize: 15, fontWeight: 700, color: C.textInk }}>{headline(data)}</div>
           {data.message ? <EmptyState icon={Users} title="No advisors to show" body={data.message} /> : null}
-          {everyone.length ? (
+          {everyone.length && data.scope === "self" ? (
+            <>
+              <section aria-label="Your totals" style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
+                {COLUMNS.map((c) => <StatTile key={c.id} label={c.label} value={data.totals?.[c.id] ?? 0} tone={c.id === "flagged_calls" && data.totals?.[c.id] ? "alert" : undefined} />)}
+              </section>
+              <div style={muted}>These count what you logged yourself in this period. Your territory list also shows what anyone else logged on those businesses at any time, so its numbers can be higher.</div>
+            </>
+          ) : everyone.length ? (
             <>
               <section aria-label="Team totals" style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
                 {COLUMNS.map((c) => <StatTile key={c.id} label={c.label} value={data.totals?.[c.id] ?? 0} tone={c.id === "flagged_calls" && data.totals?.[c.id] ? "alert" : undefined} />)}
@@ -225,7 +232,8 @@ function StageChanges({ queryKey }) {
   );
 }
 
-export function TeamActivity({ toast }) {
+// own: an advisor's My activity (only their own figures, no team, no stage changes).
+export function TeamActivity({ toast, own = false }) {
   const [period, setPeriod] = useState("this_week");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -248,7 +256,7 @@ export function TeamActivity({ toast }) {
   const download = async () => {
     if (!query) return;
     setDownloading(true);
-    try { saveBlob(await teamApi.activityCsv(query), csvName(data)); toast?.("Team activity downloaded."); } catch (e) { toast?.(e.message || "Couldn't download the file."); } finally { setDownloading(false); }
+    try { saveBlob(await teamApi.activityCsv(query), csvName(data)); toast?.(own ? "Your activity is downloaded." : "Team activity downloaded."); } catch (e) { toast?.(e.message || "Couldn't download the file."); } finally { setDownloading(false); }
   };
 
   if (advisor) {
@@ -267,8 +275,8 @@ export function TeamActivity({ toast }) {
   return (
     <div style={{ display: "grid", gap: 20 }}>
       <TeamActivityBody data={data} error={error} loading={loading} period={period} from={from} to={to} onPeriod={setPeriod} onFrom={setFrom} onTo={setTo}
-        onDownload={download} downloading={downloading} onOpen={setAdvisor} />
-      {query && !error ? <StageChanges queryKey={key} /> : null}
+        onDownload={download} downloading={downloading} onOpen={own ? null : setAdvisor} />
+      {query && !error && !own && data?.scope !== "self" ? <StageChanges queryKey={key} /> : null}
     </div>
   );
 }

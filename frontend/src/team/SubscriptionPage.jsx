@@ -30,6 +30,7 @@ export function SubscriptionPage({ wallet, back }) {
   const [ask, setAsk] = useState(null); // { text, yes, run } waiting for a yes
   const [leaving, setLeaving] = useState(null); // { reason, note } while the cancel questions are open
   const [qty, setQty] = useState({}); // top-up id -> how many to buy
+  const [pickedPlanId, setPickedPlanId] = useState("");
   // A branded account (FSB) does not sell its members monthly plans: the section is hidden, one-off top-ups stay. The Card & invoices button is
   // hidden the same way for now (the code is kept; the one switch below brings both back).
   const hidePlans = Boolean(useBrand()?.active);
@@ -92,6 +93,8 @@ export function SubscriptionPage({ wallet, back }) {
   const cheapest = cheapestCredit(plans);
   const dearest = Math.max(0, ...plans.map(perCredit));
   const bestId = plans.length > 1 && cheapest ? cheapest.plan.id : "";
+  const selectedPlan = plans.find((p) => p.id === pickedPlanId) || current || plans.find((p) => p.id === bestId) || plans[0] || null;
+  const selectedRate = selectedPlan && selectedPlan.credits > 0 ? { cents: selectedPlan.priceUsdCents / selectedPlan.credits, plan: selectedPlan } : cheapest;
   // What the balance buys, in the plugin's main action (a lead researched, a post written, minutes of calls).
   const main = perMinute ? null : data.rates.lead_lookup?.wallet === wallet ? data.rates.lead_lookup : rates[0];
   const buys = !w ? "" : perMinute ? callTime(w.balance) : main ? usageCount(Math.floor(w.balance / main.credits), main.unit).text : "";
@@ -184,9 +187,13 @@ export function SubscriptionPage({ wallet, back }) {
             {!hidePlans && data.stripeReady && plans.map((p) => {
               const isMine = current?.id === p.id;
               const best = bestId === p.id;
+              const selected = selectedPlan?.id === p.id;
               return (
-                <div key={p.id} style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "4px 12px", alignItems: "center", padding: "16px 18px", borderRadius: 14, background: "#fff",
-                  border: `1px solid ${best ? WALLET_COLOUR[wallet] : C.border}`, boxShadow: best ? `0 0 0 3px ${C.paperSoft}` : "none" }}>
+                <div key={p.id} role="button" tabIndex={0} aria-pressed={selected}
+                  onClick={() => setPickedPlanId(p.id)}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPickedPlanId(p.id); } }}
+                  style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "4px 12px", alignItems: "center", padding: "16px 18px", borderRadius: 14, background: "#fff", cursor: "pointer",
+                    border: `${selected ? "1.5px" : "1px"} solid ${selected ? WALLET_COLOUR[wallet] : C.border}`, boxShadow: selected ? `0 0 0 3px ${C.paperSoft}` : "none" }}>
                   <div>
                     <b style={{ fontSize: 16 }}>{p.name}</b>
                     {best && <span style={{ fontSize: 11, fontWeight: 700, background: C.paperSoft, color: WALLET_COLOUR[wallet], borderRadius: 99, padding: "2px 9px", marginLeft: 6 }}>Best value</span>}
@@ -198,11 +205,11 @@ export function SubscriptionPage({ wallet, back }) {
                     {isMine ? (
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: WALLET_COLOUR[wallet] }}><Check size={14} /> Your plan</span>
                     ) : current ? (
-                      <button type="button" style={btn(false, busy === p.id)} disabled={Boolean(busy)} onClick={() => change(p)}>
+                      <button type="button" style={btn(false, busy === p.id)} disabled={Boolean(busy)} onClick={(e) => { e.stopPropagation(); change(p); }}>
                         {busy === p.id ? "Working…" : p.priceUsdCents > current.priceUsdCents ? "Upgrade" : "Downgrade"}
                       </button>
                     ) : (
-                      <button type="button" style={btn(true, busy === p.id)} disabled={Boolean(busy)} onClick={() => toStripe(p.id, () => api.startCheckout([p.id], [], back))}>
+                      <button type="button" style={btn(true, busy === p.id)} disabled={Boolean(busy)} onClick={(e) => { e.stopPropagation(); toStripe(p.id, () => api.startCheckout([p.id], [], back)); }}>
                         <CreditCard size={13} /> {busy === p.id ? "Opening checkout…" : "Subscribe"}
                       </button>
                     )}
@@ -298,7 +305,7 @@ export function SubscriptionPage({ wallet, back }) {
         </section>
       ) : null}
 
-      <CostGrid rates={data.rates ? Object.fromEntries(Object.entries(data.rates).filter(([, r]) => r.wallet === wallet)) : {}} wallet={wallet} plans={plans} currentPlanId={current?.id || ""} cheapest={cheapest} currency={cheapest?.plan.currency} />
+      <CostGrid rates={data.rates ? Object.fromEntries(Object.entries(data.rates).filter(([, r]) => r.wallet === wallet)) : {}} wallet={wallet} cheapest={selectedRate} currency={selectedRate?.plan.currency} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start" }}>
         <Estimator rates={Object.fromEntries(Object.entries(data.rates || {}).filter(([, r]) => r.wallet === wallet))} balance={w?.balance || 0} wallet={wallet} />
       </div>

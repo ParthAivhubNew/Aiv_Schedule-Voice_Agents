@@ -57,6 +57,8 @@ def tally_trail(total: Dict[str, Any], trail: Dict[str, Any]) -> Dict[str, Any]:
         elif t.get("state") == "skipped":
             why = t.get("why") or "other"
             row["skipped"][why] = row["skipped"].get(why, 0) + 1
+            if t.get("on"):  # the oldest date our copy of the register was updated, among the companies it was skipped for
+                row["on"] = min(row.get("on") or t["on"], t["on"])
     return total
 
 
@@ -223,7 +225,7 @@ def run_sources(ready: Dict[str, Any], options: Dict[str, Any], names: Optional[
     if ready.get("sources"):
         out.append({"key": "register", "label": "Company register"})
     if ready.get("deep"):
-        out.append({"key": "web", "label": names.get("key_google_places") or "Web search (Google)"})  # the deep search is a Google Places lookup
+        out.append({"key": "web", "label": names.get("key_google_places") or "Web search"})  # the deep search is a Google Places lookup
     if options.get("web"):
         out.append({"key": "research", "label": "Web research"})
     out += [{"key": "website", "label": "Company website"}, {"key": "email", "label": "Email address"}, {"key": "phone", "label": "Phone number"}]
@@ -374,7 +376,7 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
     doc = {"job_id": job_id, "org_id": org, "status": "running", "total": len(accounts), "done": 0, "cancel": False,
            "options": {"email": bool(include_email and ready["email"]), "web": bool(include_web), "web_all": bool(include_web and web_all), "phone": bool(include_phone and ready.get("phone")), "social": bool(include_social), "tps": bool(ready.get("tps")),
                        "force": forced, "force_steps": sorted(steps)}, "max_credits": est["max_credits"],
-           "counts": {v: 0 for v in cc.VERDICTS}, "used": {s: 0 for s, _, _ in _STEPS}, "charged": None,
+           "counts": {v: 0 for v in cc.VERDICTS}, "used": {s: 0 for s, _, _ in _STEPS}, "charged": None, "rates": est.get("rates") or {},
            "ready": est["ready"], "started_at": datetime.utcnow().isoformat(), "updated_at": datetime.utcnow().isoformat()}
     from app.services.reveals import actor_name
 
@@ -474,7 +476,7 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
             ctx = cc.Context(
                 org_id=org, job_id=job_id, report=report, registry_sources=ready["sources"], paces={s.id: cc.Pace() for s in ready["sources"]},
                 deep_ready=ready["deep"], finders=ready.get("only_finders"), find_emails=doc["options"]["email"], check_phones=doc["options"].get("phone", False),
-                phone_sem=asyncio.Semaphore(6), phone_client=_phone_client() if doc["options"].get("phone") else None,
+                find_contacts=True, phone_sem=asyncio.Semaphore(6), phone_client=_phone_client() if doc["options"].get("phone") else None,
                 web_sem=asyncio.Semaphore(10), dns_sem=asyncio.Semaphore(20), deep_sem=asyncio.Semaphore(4), email_sem=asyncio.Semaphore(3),
                 force=set(doc["options"].get("force_steps") or []), by=doc.get("by", ""))
             queue: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue()
@@ -690,7 +692,7 @@ _WATCHED = ("name", "website", "phone", "email", "contact_name")
 
 
 _NEW_FIELDS = ("website", "phone", "email", "contact_name", "linkedin_url")
-_SOURCE_WORDS = {"check": "Company website", "web": "Web research", "deep": "Google Places", "research": "Web research"}
+_SOURCE_WORDS = {"check": "Company website", "web": "Web research", "deep": "Google Places API", "research": "Web research"}
 
 
 def company_outcome(acc: Any, was: Dict[str, Any], result: Dict[str, Any]) -> Dict[str, Any]:

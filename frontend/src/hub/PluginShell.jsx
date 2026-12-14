@@ -149,7 +149,7 @@ export function PluginSidebar({ appId, name, icon: Icon, accent, groups, setting
   const tabItems = tabs ? tabs.map((id) => all.find((it) => it.id === id)).filter(Boolean) : [];
   return (
     <>
-    <div className="app-sidebar ui-scroll" style={{ width: 236, minWidth: 236, background: "var(--ui-side-bg)", height: "100vh", display: "flex", flexDirection: "column", padding: "16px 12px 12px", boxSizing: "border-box", overflowY: "auto" }}>
+    <div className="app-sidebar ui-scroll" style={{ width: 236, minWidth: 236, background: "var(--ui-side-bg)", height: "100vh", display: "flex", flexDirection: "column", padding: "16px 12px 12px", boxSizing: "border-box", overflowX: "hidden", overflowY: "auto" }}>
       <a className="skip-link" href="#main-content" onClick={skipToContent}>Skip to content</a>
       <SidebarHead icon={Icon} accent={accent} name={name} collapsed={collapsed} onToggle={toggleCollapsed} onHome={onHome} />
       <SidebarMenu groups={groups} settings={settings} name={name} />
@@ -215,8 +215,8 @@ export function PluginHeader({ nav, title, sub, children, accountBar, assistant 
       {onBack && !workflows ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" data-testid="page-back" title="Go back to the page you were on" onClick={onBack}><ArrowLeft size={14} /> Back</button> : null}
       <h1 style={{ margin: 0, fontWeight: 600, fontSize: 16, letterSpacing: "-0.01em", color: C.textInk, whiteSpace: "nowrap" }}>{title}</h1>
       {/* The slot stays in the page even when this view does not use it (hidden then), so a view that was drawing into it never loses its container. */}
-      <div ref={setHeadSlot} className="app-head-slot" style={{ flex: 1, minWidth: 0, display: slot && !workflows ? "flex" : "none", alignItems: "center" }} />
-      {slot && !workflows ? null : <div className="hide-mobile" style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.slate, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</div>}
+      <div ref={setHeadSlot} className="app-head-slot" style={{ flex: 1, minWidth: 0, display: slot || workflows ? "flex" : "none", alignItems: "center" }} />
+      {slot || workflows ? null : <div className="hide-mobile" style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.slate, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</div>}
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
         {workflows ? null : children}
         {/* The page's own assistant button is one of its children, which Workflows hides: the shared one stands in, so the button never disappears. */}

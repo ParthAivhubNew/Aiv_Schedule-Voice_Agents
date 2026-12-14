@@ -90,13 +90,14 @@ function nodeSummary(b, meta) {
   if (b.action === "set_stage") return v ? `to ${v.replace(/_/g, " ")}` : "Choose a stage";
   if (b.action === "add_dnc") return "Stops every app from contacting them again.";
   if (LIST_ACTIONS.includes(b.action)) return v || "The list behind the event";
+  if (b.action === "territory_follow_up") return `due in ${b.days ?? 7} ${(b.days ?? 7) === 1 ? "day" : "days"}`;
   if (b.action === "follow_up") return `in ${b.days ?? 1} ${(b.days ?? 1) === 1 ? "day" : "days"}${v ? `: ${v}` : ""}`;
   if (b.action === "send_email") return b.subject || v || "Not filled in yet";
   return v || "Not filled in yet";
 }
 
 // The + on a line: opens the list of things that can go there.
-function AddPoint({ slot, last, depth, near, onPick }) {
+function AddPoint({ slot, last, depth, near, onPick, noIf }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   useEffect(() => {
@@ -111,9 +112,9 @@ function AddPoint({ slot, last, depth, near, onPick }) {
       <button type="button" aria-label="Add a step here" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)}><Plus size={14} /></button>
       {open ? (
         <div className="wb-menu" role="menu">
-          {ADD.filter(([k]) => (k !== "if" || depth < 2) && (k !== "stop" || last)).map(([k, label, hint, Ico]) => (
+          {ADD.filter(([k]) => (k !== "if" || (depth < 2 && !noIf)) && (k !== "stop" || last)).map(([k, label, hint, Ico]) => (
             <button key={k} type="button" role="menuitem" className="wb-opt" onClick={() => { setOpen(false); onPick(slot.container, k, slot.index); }}>
-              <Ico size={15} aria-hidden="true" /><span>{label}<small>{hint}</small></span>
+              <Ico size={15} aria-hidden="true" /><span>{label}<small>{noIf && k === "action" ? "Plan a follow-up, add a note to the business, or remind you" : noIf && k === "stop" ? "Ends the workflow here" : hint}</small></span>
             </button>
           ))}
         </div>
@@ -250,7 +251,7 @@ export function Canvas({ w, meta, sel, selected, issues, sim, trigger, banner, r
         })}
         {here ? (() => { const p = at(here.id); return <div className="wb-trav" aria-hidden="true" style={{ left: p.x + NODE.w / 2, top: p.y - 6 }}><i />{run.name} · Day {here.day}</div>; })() : null}
         {g.slots.map((s) => (
-          <AddPoint key={`${s.container}#${s.index}`} slot={s} depth={depthOf(s.container)} last={s.index === lengthOf(s.container)} near={near && near.container === s.container && near.index === s.index} onPick={onInsert} />
+          <AddPoint key={`${s.container}#${s.index}`} slot={s} depth={depthOf(s.container)} last={s.index === lengthOf(s.container)} near={near && near.container === s.container && near.index === s.index} onPick={onInsert} noIf={!!meta.own} />
         ))}
       </div>
     </div>

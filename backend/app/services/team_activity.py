@@ -59,6 +59,7 @@ BADGES = {
     "on_track": {"label": "On track", "help": "Logging activity, with follow-ups under control."},
 }
 NOT_ALLOWED = "Team activity is for administrators and regional managers."
+NO_OWN_TERRITORY = "My activity shows what you logged in your territory. You don't have a territory yet: ask your administrator to set one up."
 NO_ADVISORS = ("No advisors are assigned to you yet. Ask your administrator to make you their regional manager in "
                "Administration → Data access.")
 NO_TERRITORIES = "Nobody has a territory yet. Add postcode districts for your advisors in Administration → Data access."
@@ -120,9 +121,10 @@ async def _holds_manager_role(db, operator_id: str) -> bool:
     return any(is_regional_manager(n) for n in names)
 
 
-async def audience(db, ctx: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]]]:
-    """("admin" | "manager", the advisors on the page). An administrator gets everyone with a territory; someone holding the Regional manager
-    role gets the advisors they manage. Anyone else is refused."""
+async def audience(db, ctx: Dict[str, Any], allow_self: bool = False) -> Tuple[str, List[Dict[str, Any]]]:
+    """("admin" | "manager" | "self", the advisors on the page). An administrator gets everyone with a territory; someone holding the Regional
+    manager role gets the advisors they manage; with allow_self, an advisor with a territory gets only themselves (My activity). Anyone else is
+    refused."""
     from app.models.models import Operator, OperatorDataScope
 
     me, org = str(ctx.get("operator_id") or ""), str(ctx.get("org_id") or "")
@@ -136,14 +138,19 @@ async def audience(db, ctx: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]]]:
     elif await _holds_manager_role(db, me):
         scope = "manager"
         q = q.where(OperatorDataScope.manager_id == me, Operator.id != me)
+    elif allow_self:
+        scope = "self"
+        q = q.where(Operator.id == me)
     else:
         raise TeamProblem(403, NOT_ALLOWED)
     people = []
     for op_id, name, username, last_login, districts, created in (await db.execute(q)).all():
         ds = sorted({str(d).upper() for d in (districts or []) if str(d).strip()})
-        if scope == "admin" and not ds:
+        if scope in ("admin", "self") and not ds:
             continue
         people.append({"id": op_id, "name": name or username or "", "districts": ds, "last_login_at": last_login, "created_at": created})
+    if scope == "self" and not people:
+        raise TeamProblem(403, NO_OWN_TERRITORY)
     return scope, sorted(people, key=lambda p: p["name"].lower())
 
 
@@ -244,7 +251,7 @@ def _iso(dt: Optional[datetime]) -> Optional[str]:
 async def report(db, ctx: Dict[str, Any], period: str = "this_week", start: str = "", end: str = "", now: Optional[datetime] = None) -> Dict[str, Any]:
     """The Team activity page: the period, team totals (the sum of the rows) and one row per advisor."""
     p = period_bounds(period, start, end, now)
-    scope, people = await audience(db, ctx)
+    scope, people = await audience(db, ctx, allow_self=True)
     org = str(ctx.get("org_id") or "")
     got = await counts(db, org, [x["id"] for x in people], p["start"], p["end"], now)
     rows = []
@@ -253,13 +260,17 @@ async def report(db, ctx: Dict[str, Any], period: str = "this_week", start: str 
         # "Last signed in" is the person's last sign-in and nothing else; what they logged is counted in the columns, and drives the badges.
         rows.append({"id": person["id"], "name": person["name"], "districts": person["districts"], "last_signed_in": person["last_login_at"],
                      "last_activity": c["last_activity"], "created_at": person.get("created_at"), **{k: c[k] for k in COUNTS}})
-    badges(rows, now)
+    if scope == "self":  # one row: a badge against nobody else means nothing
+        for r in rows:
+            r["badges"] = []
+    else:
+        badges(rows, now)
     totals = {k: sum(r[k] for r in rows) for k in COUNTS}
     for r in rows:
         r["last_signed_in"], r["last_activity"] = _iso(r["last_signed_in"]), _iso(r["last_activity"])
         r.pop("created_at", None)
     message = "" if rows else (NO_ADVISORS if scope == "manager" else NO_TERRITORIES)
-    labels = {k: {"label": v["label"].format(period=p["words"]), "help": v["help"]} for k, v in BADGES.items()}
+    labels = {} if scope == "self" else {k: {"label": v["label"].format(period=p["words"]), "help": v["help"]} for k, v in BADGES.items()}
     return {"scope": scope, "banner": BANNER if scope == "manager" else "", "period": {k: p[k] for k in ("key", "words", "from", "to")},
             "advisors": len(rows), "totals": totals, "rows": rows, "badges": labels, "message": message}
 

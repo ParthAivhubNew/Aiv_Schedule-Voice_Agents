@@ -111,11 +111,11 @@ NOT_CONNECTED: List[Dict[str, Any]] = [
 KEYS: List[Dict[str, Any]] = [
     {"id": "key_openai", "word": "openai", "name": "ChatGPT (OpenAI key)", "logo": "openai", "desc": "The AI that writes, scores and researches.", "provides": []},
     {"id": "key_deepseek", "word": "deepseek", "name": "DeepSeek (API key)", "logo": "deepseek", "desc": "A second AI model, used for some research steps.", "provides": []},
-    {"id": "key_tavily", "word": "tavily", "provider": "tavily", "rule": "search_engines", "name": "Tavily (search key)", "logo": "tavily",
+    {"id": "key_tavily", "word": "tavily", "provider": "tavily", "rule": "search_engines", "name": "Tavily search API", "logo": "tavily",
      "desc": "Searches the web for a company's site, phone and e-mail.", "provides": ["website", "phone", "email"]},
     {"id": "key_apollo", "word": "apollo", "provider": "apollo", "rule": "apollo", "name": "Apollo (key)", "logo": "apollo",
      "desc": "Enrichment data: people and company details. You can use it in Outreach, but it can't be downloaded.", "provides": ["people", "company", "email"]},
-    {"id": "key_google_places", "word": "google_places", "provider": "google_places", "rule": "google", "name": "Google Places (key)",
+    {"id": "key_google_places", "word": "google_places", "provider": "google_places", "rule": "google", "name": "Google Places API",
      "logo": "google", "desc": "Google's business listings: phone, website and opening status. You can use them in Outreach, but they can't be downloaded.",
      "provides": ["phone", "website", "address"]},
 ]

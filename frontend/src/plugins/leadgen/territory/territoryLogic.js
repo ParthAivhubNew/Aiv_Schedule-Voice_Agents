@@ -15,11 +15,12 @@ export const TILES = [
   { id: "call", label: "Can call now", tip: "A number that passed TPS/CTPS and nothing blocks a call" },
   { id: "email", label: "Can email now", tip: "A company, or a sole trader or partnership who gave permission" },
   { id: "visit", label: "Visit or post first", tip: "No call or email allowed yet, but a visit or a letter is" },
+  { id: "tps_due", label: "Needs TPS check", tip: "A phone number we hold whose TPS/CTPS check is missing or more than 14 days old. Recheck to call." },
   { id: "follow_up", label: "Follow-ups due", tip: "Your follow-ups due today or earlier, oldest first. Logging anything on the business closes it." },
   { id: "flagged", label: "Calls to check", tip: "Calls logged when the rules said not to call (TPS, CTPS, do not contact, or no recent check). Kept, never refused.", only: true },
 ];
 
-const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber, follow_up: C.amber, flagged: C.dangerInk };
+const TILE_TONES = { all: "var(--ui-accent)", call: C.success, email: C.info, visit: C.filterAmber, tps_due: C.filterOrange, follow_up: C.amber, flagged: C.dangerInk };
 
 // Plan 17, D4: the filters on an advisor's list opened by their regional manager, from what was logged against each business. Counted over
 // the whole territory by the server, like the tiles above.
@@ -28,12 +29,15 @@ export const ACTIVITY_FILTERS = [
   { id: "visited", label: "Visited", tip: "A visit was logged on the business, by anyone, at any time" },
   { id: "called", label: "Called", tip: "A call was logged on the business, by anyone, at any time" },
   { id: "wrote", label: "Wrote", tip: "A letter was logged on the business, by anyone, at any time" },
+  { id: "noted", label: "Has notes", tip: "A note was logged on the business, by anyone, at any time" },
+  { id: "follow_up_set", label: "Follow-up set", tip: "Your open follow-ups, on any date, soonest first" },
+  { id: "dnc", label: "Do not contact", tip: "Marked do not contact: every channel is closed" },
   { id: "permission", label: "Email permission", tip: "They said yes to email, and haven't withdrawn it" },
   { id: "interested", label: "Interested", tip: "Someone logged \"Spoke: interested\"" },
   { id: "not_contacted", label: "Not contacted", tip: "Nothing logged yet" },
 ];
-const ACTIVITY_TONES = { contacted: "var(--ui-accent)", visited: C.filterAmber, called: C.success, wrote: C.slate, permission: C.info, interested: C.success,
-  not_contacted: C.slate };
+const ACTIVITY_TONES = { contacted: "var(--ui-accent)", visited: C.filterAmber, called: C.success, wrote: C.slate, noted: C.info, follow_up_set: C.amber,
+  dnc: C.dangerInk, permission: C.info, interested: C.success, not_contacted: C.slate };
 export function activityCards(counts) {
   const c = counts || {};
   return ACTIVITY_FILTERS.filter((t) => t.id in c).map((t) => ({ ...t, tone: ACTIVITY_TONES[t.id], count: Number(c[t.id] || 0) }));
@@ -230,6 +234,9 @@ export function actionsFor(row, { canEdit = true, liveNumber = "" } = {}) {
   return out;
 }
 
+// Whether this kind was ever logged on the business (by anyone), so its button is lit.
+export const wasLogged = (row, kind) => Boolean(row && Array.isArray(row.logged) && row.logged.includes(kind));
+
 // A datetime-local value ("2026-12-02T14:05") for a time, in this browser's own time zone.
 export function localInput(ms) {
   const d = new Date(ms);
@@ -344,6 +351,7 @@ export function canTakeEmailYes(business) {
 
 // The status chip on a row and in the panel.
 const STATUS_TONES = { new: "slate", contacted: "info", interested: "success", not_now: "amber", joined: "success", do_not_contact: "slate", ended: "slate" };
+export const DNC_STATUS = { code: "do_not_contact", label: "Do not contact" };
 export function statusChip(status) {
   const s = status || { code: "new", label: "New" };
   return { label: s.label || "New", tone: STATUS_TONES[s.code] || "slate" };
@@ -380,4 +388,54 @@ export const doneLine = (row) => (row?.contacted ? `${KIND_DONE[row.contacted_ki
 export function reportLine(rep) {
   if (!rep || !rep.listed) return "";
   return `Last 7 days: ${rep.contacted} of ${rep.listed} listed businesses contacted (${Math.round((rep.rate || 0) * 100)}%).`;
+}
+
+// A search typed while a tile is picked looks only inside that tile: say so when the tile hides what the search found elsewhere.
+export function tileMissLine(tile, counts) {
+  const all = Number(counts?.all || 0);
+  if (!tile || tile === "all" || !all) return "";
+  const label = ([...TILES, ...ACTIVITY_FILTERS].find((t) => t.id === tile) || {}).label || "this filter";
+  return `No match under "${label}". ${all.toLocaleString("en-GB")} ${all === 1 ? "business matches" : "businesses match"} in All businesses.`;
+}
+
+// Why "Can call now" is small: numbers we hold whose TPS/CTPS check is missing or more than 14 days old can't be called until rechecked.
+export function tpsLine(counts) {
+  const due = Number(counts?.tps_due || 0);
+  if (!due) return "";
+  const aged = Number(counts?.tps_aged || 0);
+  const head = `${due.toLocaleString("en-GB")} ${due === 1 ? "business has" : "businesses have"} a phone number that needs a TPS/CTPS check before calling`;
+  return aged ? `${head}: ${aged.toLocaleString("en-GB")} of them were checked more than 14 days ago, the rest never.` : `${head}.`;
+}
+
+export async function copyText(value) {
+  try { await navigator.clipboard.writeText(value); return true; } catch (_) { /* older browsers and plain http fall back below */ }
+  try {
+    const box = document.createElement("textarea");
+    box.value = value;
+    box.setAttribute("readonly", "");
+    box.style.position = "fixed";
+    box.style.opacity = "0";
+    document.body.appendChild(box);
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    return ok;
+  } catch (_) { return false; }
+}
+
+export const TPS_DAYS = 14;
+const shortDay = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+// The TPS cell on a row: when the number was last checked and when it needs checking again.
+export function tpsRowLine(tps, now = Date.now()) {
+  if (!tps) return "";
+  const t = tps.checked_at ? Date.parse(tps.checked_at) : NaN;
+  if (Number.isNaN(t)) return "TPS/CTPS never checked: check before calling";
+  const due = t + TPS_DAYS * 86400000;
+  if (tps.due || due <= now) return `TPS/CTPS checked ${shortDay(t)}: recheck due since ${shortDay(due)}`;
+  return `TPS/CTPS checked ${shortDay(t)}: next check by ${shortDay(due)}`;
+}
+
+export function tpsRunLine(done, total) {
+  return `Checked ${done.toLocaleString("en-GB")} of ${total.toLocaleString("en-GB")} numbers…`;
 }
