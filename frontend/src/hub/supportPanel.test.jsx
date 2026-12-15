@@ -40,3 +40,11 @@ describe("Support panel", () => {
     expect(notificationActionLabel({ text: "Support replied on AIV-46", link: { app: "support", ticket: "AIV-46" } })).toBe("Open ticket →");
   });
 });
+
+describe("support launcher", () => {
+  it("stays on screen wherever it is dragged", async () => {
+    const { clampPos } = await import("./SupportWidgetBridge");
+    expect(clampPos(-50, 9999, 1200, 800)).toEqual({ x: 8, y: 800 - 54 - 8 });
+    expect(clampPos(300, 200, 1200, 800)).toEqual({ x: 300, y: 200 });
+  });
+});

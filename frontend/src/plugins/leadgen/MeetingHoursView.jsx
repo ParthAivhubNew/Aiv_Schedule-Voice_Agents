@@ -212,7 +212,7 @@ export default function MeetingHoursView({ operator }) {
     <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={"ui-btn ui-btn--sm " + (tab === id ? "ui-btn--primary" : "ui-btn--ghost")}>{label}</button>
   );
   return (
-    <div style={{ fontFamily: FONT_BODY, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16, maxWidth: 1200 }}>
+    <div style={{ fontFamily: FONT_BODY, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16, width: "100%" }}>
       <div role="tablist" aria-label="Meeting Scheduler" style={{ display: "flex", gap: 8 }}>
         {tabBtn("calendar", "Calendar")}
         {tabBtn("availability", "Your Availability")}
@@ -220,7 +220,7 @@ export default function MeetingHoursView({ operator }) {
       {tab === "availability" ? (
         <>
           {!canEdit && <div style={muted}>You can view these hours. Only admins or people with Company profile: Full access can change them.</div>}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start", maxWidth: 1000 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start", width: "100%" }}>
             <Availability meet={meet} setMeet={setMeet} lunch={lunch} setLunch={setLunch} duration={duration} setDuration={setDuration} canEdit={canEdit} saving={saving} onSave={save} zone={zone} />
             <WorkHours meet={meet} />
           </div>
