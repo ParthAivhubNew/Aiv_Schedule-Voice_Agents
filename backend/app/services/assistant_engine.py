@@ -6,6 +6,7 @@ person confirms on screen; nothing here spends credits or changes data on its ow
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -269,7 +270,8 @@ class Rounds:
 async def run_rounds(*, db: AsyncSession, system: str, tools: List[Dict[str, Any]], messages: List[Dict[str, Any]], notes: List[str],
                      run_tool: Callable[[str, Dict[str, Any]], Awaitable[None]], steps: List[Dict[str, Any]], scope: str, label: str,
                      count_message: Callable[[], Awaitable[None]], doing: Dict[str, str], once: frozenset = frozenset(),
-                     after_tool: Optional[Callable[[], List[Dict[str, Any]]]] = None, out: Optional[Rounds] = None) -> AsyncIterator[Dict[str, Any]]:
+                     after_tool: Optional[Callable[[], List[Dict[str, Any]]]] = None, out: Optional[Rounds] = None,
+                     progress: Optional[Callable[[], str]] = None) -> AsyncIterator[Dict[str, Any]]:
     """Up to MAX_ROUNDS planning rounds. Each round the model sees the same system prompt and tools and the chat so far, with every
     earlier round's tool results added as messages at the end. Yields status, tool, step and error events (and whatever after_tool
     returns after each tool); `out` receives the model's own answer. `messages` grows in place, so the final answer sees the results."""
@@ -307,14 +309,30 @@ async def run_rounds(*, db: AsyncSession, system: str, tools: List[Dict[str, Any
             out.answered = bool(out.reply)
             break
         for name, args in fresh[:MAX_ROUNDS]:
-            yield {"type": "tool", "name": name, "text": doing.get(name, "Working")}
+            said = doing.get(name, "Working")
+            yield {"type": "tool", "name": name, "text": said}
             seen = len(steps)
+            task = asyncio.ensure_future(run_tool(name, args))
             try:
-                await run_tool(name, args)
+                while not task.done():  # steps and stages reach the person while the tool is still working, not all at the end
+                    await asyncio.wait({task}, timeout=0.25)
+                    for s in steps[seen:]:
+                        yield {"type": "step", "step": s}
+                    seen = len(steps)
+                    for ev in (after_tool() if after_tool else []):  # e.g. the Find Leads list moves as soon as the search is back
+                        yield ev
+                    now = progress() if progress else ""
+                    if now and now != said:
+                        said = now
+                        yield {"type": "status", "text": now}
+                task.result()
             except Exception as err:  # one tool failing must not lose the rest of the turn
                 logger.warning("%s assistant tool %s failed: %s", label, name, err)
                 notes.append(f"The {name} tool failed ({type(err).__name__}), so there is nothing from it. Say so plainly and offer to try again.")
                 steps.append({"label": f"Could not finish: {name.replace('_', ' ')}", "detail": "Something went wrong. Try again.", "ms": 0, "failed": True})
+            finally:
+                if not task.done():
+                    task.cancel()  # the turn was stopped (time limit or the person left): the tool stops too
             for s in steps[seen:]:
                 yield {"type": "step", "step": s}
             for ev in (after_tool() if after_tool else []):

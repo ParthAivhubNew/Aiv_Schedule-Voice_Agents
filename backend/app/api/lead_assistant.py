@@ -460,6 +460,7 @@ class _Turn:
         self.widen_offers: List[Dict[str, Any]] = []
         self.gap: Optional[Dict[str, Any]] = None  # a search for a phone/email that found nobody: what is held, and the one free change (contact_gap)
         self.deadline = time.monotonic() + TURN_TIMEOUT_S
+        self.doing = ""  # the stage a tool is in now, shown live in the chat
 
     def left(self) -> float:
         return self.deadline - time.monotonic()
@@ -568,6 +569,8 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     if not res.get("total") and t.left() > SPARE_S:
         from app.services import contact_gap
 
+        t.doing = "Checking who has contact details"
+
         gap = await contact_gap.contact_gap(db, shown_f)
         if gap and gap["text"]:
             # Code says the numbers and offers the one free change, the same as the Find Leads page ("Show the 120 without “Has phone or email”"):
@@ -579,6 +582,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees") and time.monotonic() - t0 < 6.0 and t.left() > SPARE_S:
         from app.services import accounts_employees
 
+        t.doing = "Counting companies with no staff figure"
         try:
             nf = await accounts_employees.no_figure_full(db, shown_f, seconds=3.0)
             if nf["count"] or not nf["exact"]:
@@ -589,6 +593,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         except Exception:
             pass
     if checked.widen_offers and time.monotonic() - t0 < 6.0 and t.left() > SPARE_S:
+        t.doing = "Looking at related trades"
         tok = business_records.SEARCH_TIMEOUT.set("8s")
         try:
             for w in checked.widen_offers[:2]:
@@ -877,6 +882,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     shown = {"found": None}
 
     async def run_tool(name: str, args: Dict[str, Any]) -> None:
+        turn.doing = ""
         await _run_tool(db, turn, name, args)
 
     def after_tool() -> List[Dict[str, Any]]:
@@ -893,7 +899,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     short = lambda: bool(turn.found) and deadline - time.monotonic() < SPARE_S  # a result in hand and little time: answer from it now
     timed_out = False
     ait = AE.run_rounds(db=db, system=system, tools=tools, messages=messages, notes=turn.notes, run_tool=run_tool, steps=turn.steps,
-                        scope="leadgen", label="leads", count_message=count, doing=_DOING, after_tool=after_tool, out=got).__aiter__()
+                        scope="leadgen", label="leads", count_message=count, doing=_DOING, after_tool=after_tool, out=got,
+                        progress=lambda: turn.doing).__aiter__()
     try:
         while True:
             rem = deadline - time.monotonic()
