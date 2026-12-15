@@ -435,3 +435,38 @@ def test_steps_reply_uses_the_last_finished_step():
     assert AE.steps_reply([{"label": "Read your calls", "detail": "3 calls today."}]) == "Read your calls: 3 calls today. Tell me what you'd like to do next."
     assert "nothing was spent" in AE.steps_reply([{"label": "Could not finish: x", "detail": "", "failed": True}])
     assert AE.steps_reply([]) == ""
+
+
+async def test_a_slow_extra_count_never_loses_the_search(db, fakes, monkeypatch):
+    import asyncio
+
+    from app.services import accounts_employees
+
+    async def slow_no_figure(db, filters, seconds=0):
+        await asyncio.sleep(3)
+        return {"count": 5, "exact": True}
+
+    monkeypatch.setattr(accounts_employees, "no_figure_full", slow_no_figure)
+    monkeypatch.setattr(LA, "TURN_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(LA, "SPARE_S", 0.0)
+    fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call("search_companies", sector=["software"], towns=["Leeds"], employees_min=20)]}
+    r = await _ask(db, "fb5", "find software companies with 20+ employees in Leeds")
+    assert "2 companies" in r["reply"] and r["found"]["total"] == 2 and "could not be written" not in r["reply"]
+
+
+async def test_little_time_left_after_a_search_answers_without_more_ai_calls(db, fakes, monkeypatch):
+    calls = []
+
+    async def plan(**_):
+        calls.append(1)
+        return {"success": True, "reply": "", "tool_calls": [_call("search_companies", sector=["restaurant"], towns=["Leeds"])]}
+
+    async def never(**_):
+        raise AssertionError("no time for the final write-up")
+
+    monkeypatch.setattr(llm_gateway, "call_open_chat_llm_with_tools", plan)
+    monkeypatch.setattr(llm_gateway, "call_open_chat_llm", never)
+    monkeypatch.setattr(LA, "TURN_TIMEOUT_S", 5.0)
+    monkeypatch.setattr(LA, "SPARE_S", 6.0)
+    r = await _ask(db, "fb6", "cafes in Leeds")
+    assert len(calls) == 1 and "2 companies" in r["reply"] and r["found"]["total"] == 2

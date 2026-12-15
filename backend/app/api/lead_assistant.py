@@ -15,7 +15,7 @@ import logging
 import time
 from collections import Counter
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -43,6 +43,7 @@ router = APIRouter(prefix="/leads/assistant", tags=["Leads"])
 
 MAX_ROUNDS = 4  # planning rounds per message: each round sees what the tools returned in the one before
 TURN_TIMEOUT_S = 15.0  # D-6: every search/reply stops cleanly at 15s with a clear message
+SPARE_S = 6.0  # with less than this left, extra counts and further AI rounds are skipped: the search answers from what it has
 TIMEOUT_MESSAGE = "That search took longer than 15 seconds and was stopped. Try narrowing it by town, postcode or trade."
 TOP = 8
 MAX_LISTED = 200  # the most companies one answer can list: the chat shows a card, the Find Leads table shows the rows
@@ -195,7 +196,8 @@ async def _exact_total(db: AsyncSession, filters: Dict[str, Any], total: int, ca
     return total, True, pending
 
 
-async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
+async def _run_search(db: AsyncSession, args: Dict[str, Any], left: Callable[[], float] = lambda: 60.0) -> Dict[str, Any]:
+    """`left`: seconds the turn has left; the extra counts are skipped when it is short, so the main result is never lost to them."""
     from app.services import reveals as RV
 
     t_start = time.monotonic()
@@ -215,18 +217,18 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
             from app.services import search_resolve
 
             found, _, relaxed = await search_resolve.resolve(
-                db, filters, None, lambda f: business_records.search_filtered(db, f, limit=shown, exclude_ids=[], stats=False))
+                db, filters, None, lambda f: business_records.search_filtered(db, f, limit=shown, exclude_ids=[], stats=False), relax=left() > SPARE_S + 4)
         except ValueError as err:
             return {"needs": str(err), "filters": filters, "total": 0, "top": []}
         pending = bool(found.get("total_pending"))
-        if found["total_capped"] and time.monotonic() - t_start < 6.0:
+        if found["total_capped"] and time.monotonic() - t_start < 6.0 and left() > SPARE_S:
             found["total"], found["total_capped"], pending = await _exact_total(db, filters, found["total"], bool(found["total_capped"]), pending)
         out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "pending": pending, "asked": asked,
                "broadened": bool(found.get("broadened")), "top": await RV.mask(db, [lead_filters.card(r) for r in found["rows"]])}
         for c in out["top"]:
             c["why"] = search_guard.why_matched(c, out["filters"])
         with_phone = None
-        if found["total"] and not out["filters"].get("has_phone") and time.monotonic() - t_start < 6.0:
+        if found["total"] and not out["filters"].get("has_phone") and time.monotonic() - t_start < 6.0 and left() > SPARE_S:
             try:
                 with_phone = (await business_records.search_filtered(db, {**out["filters"], "has_phone": True}, limit=1, exclude_ids=[], stats=False, broaden=False))["total"]
             except Exception:
@@ -457,6 +459,10 @@ class _Turn:
         self.access_notice = ""  # set when the place asked for is outside the person's own areas (services/data_access.py)
         self.widen_offers: List[Dict[str, Any]] = []
         self.gap: Optional[Dict[str, Any]] = None  # a search for a phone/email that found nobody: what is held, and the one free change (contact_gap)
+        self.deadline = time.monotonic() + TURN_TIMEOUT_S
+
+    def left(self) -> float:
+        return self.deadline - time.monotonic()
 
 
 _BROADENED_TELL = "Broadened: {note}. Tell the person this in your answer."
@@ -541,14 +547,25 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
                    "broadened": bool(m.get("broadened")), "top": [], "sized": True,
                    "summary": search_guard.summary_line(m["filters"], m["total"], bool(m["capped"]), m["has_phone"], pending=bool(m.get("pending")))}
         return
-    res = await _run_search(db, args)
+    res = await _run_search(db, args, t.left)
     if res.get("needs"):
         t.notes.append(f"The search needs more detail: {res['needs']}")
         t.steps.append({"label": "Tried the company register", "detail": res["needs"], "ms": _ms(t0)})
         return
+    before = (t.found or {}).get("filters") or {}
+    trade = lambda f: f.get("keyword") or f.get("sector") or f.get("sic_codes")
+    if trade(before) and not trade(res["filters"]):
+        # A later search lost the trade the person asked for (it would show every company in the area): keep the earlier answer.
+        t.steps.append({"label": "Skipped a search that lost the trade", "detail": "It would have listed every company in the area", "ms": _ms(t0)})
+        t.notes.append("That search left out the trade the person asked for, so it was not used. Say plainly that nothing matched their trade, and offer to try other words. Never drop the trade to get results.")
+        return
+    t.found = res
+    t.filters = res["filters"]  # kept before the extra counts below, so a turn that runs out of time during them still answers
+    words = " · ".join(lead_filters.describe(res["filters"])) or "your filters"
+    t.steps.append({"label": "Searched the company register", "detail": f"{words}: {search_guard.count_words(res['total'], res.get('capped'), res.get('pending'))} found", "ms": _ms(t0)})
     shown_f = res["filters"]
     t.gap = None
-    if not res.get("total"):
+    if not res.get("total") and t.left() > SPARE_S:
         from app.services import contact_gap
 
         gap = await contact_gap.contact_gap(db, shown_f)
@@ -559,25 +576,19 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
             t.gap = gap
             t.notes.append("Nobody matched the contact details asked for, and nothing was spent. The answer already says how many match without that "
                            "filter and offers to show them: don't repeat any number and don't quote a price.")
-    if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
+    if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees") and time.monotonic() - t0 < 6.0 and t.left() > SPARE_S:
         from app.services import accounts_employees
 
-        nf = await accounts_employees.no_figure_full(db, shown_f)
-        if nf["count"] or not nf["exact"]:
-            many = f"{nf['count']:,}" + ("" if nf["exact"] else " or more")
-            cover = await accounts_employees.coverage_line()
-            t.notes.append(f"{many} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
-                           + (f"{cover} " if cover else "") + "Tell the person that and ask: include them?")
-    before = (t.found or {}).get("filters") or {}
-    trade = lambda f: f.get("keyword") or f.get("sector") or f.get("sic_codes")
-    if trade(before) and not trade(res["filters"]):
-        # A later search lost the trade the person asked for (it would show every company in the area): keep the earlier answer.
-        t.steps.append({"label": "Skipped a search that lost the trade", "detail": "It would have listed every company in the area", "ms": _ms(t0)})
-        t.notes.append("That search left out the trade the person asked for, so it was not used. Say plainly that nothing matched their trade, and offer to try other words. Never drop the trade to get results.")
-        return
-    t.found = res
-    t.filters = res["filters"]
-    if checked.widen_offers and time.monotonic() - t0 < 6.0:
+        try:
+            nf = await accounts_employees.no_figure_full(db, shown_f, seconds=3.0)
+            if nf["count"] or not nf["exact"]:
+                many = f"{nf['count']:,}" + ("" if nf["exact"] else " or more")
+                cover = await accounts_employees.coverage_line()
+                t.notes.append(f"{many} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
+                               + (f"{cover} " if cover else "") + "Tell the person that and ask: include them?")
+        except Exception:
+            pass
+    if checked.widen_offers and time.monotonic() - t0 < 6.0 and t.left() > SPARE_S:
         tok = business_records.SEARCH_TIMEOUT.set("8s")
         try:
             for w in checked.widen_offers[:2]:
@@ -590,8 +601,6 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
                     pass
         finally:
             business_records.SEARCH_TIMEOUT.reset(tok)
-    words = " · ".join(lead_filters.describe(res["filters"])) or "your filters"
-    t.steps.append({"label": "Searched the company register", "detail": f"{words}: {search_guard.count_words(res['total'], res.get('capped'), res.get('pending'))} found", "ms": _ms(t0)})
     await _area_note(db, t, res["filters"], res["total"])
     t.notes.append(f"Search ({words}) matched {search_guard.count_words(res['total'], res.get('capped'), res.get('pending'))} companies"
                    + (" (the count ran out of time: give no number, say the full list in Find Leads shows it)" if res.get("pending") else "")
@@ -824,6 +833,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     """One message, as it happens: status, tool, step and ui events, then one final event holding the whole reply.
     A failure the person must see arrives as an error event with its status code."""
     started = time.time()
+    deadline = time.monotonic() + TURN_TIMEOUT_S  # from the moment the message arrives, so the browser's wait is the same 15 seconds
     lists = [{"id": str(x.get("id", "")), "name": str(x.get("name", ""))[:80], "count": x.get("count")} for x in body.lists[:60]]
     last = body.state if isinstance(body.state, dict) else {}
     refused = AE.screen_message(body.message)
@@ -879,7 +889,9 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         await _count_message(db)
 
     got = AE.Rounds()
-    deadline = time.monotonic() + TURN_TIMEOUT_S
+    turn.deadline = deadline
+    short = lambda: bool(turn.found) and deadline - time.monotonic() < SPARE_S  # a result in hand and little time: answer from it now
+    timed_out = False
     ait = AE.run_rounds(db=db, system=system, tools=tools, messages=messages, notes=turn.notes, run_tool=run_tool, steps=turn.steps,
                         scope="leadgen", label="leads", count_message=count, doing=_DOING, after_tool=after_tool, out=got).__aiter__()
     try:
@@ -894,8 +906,15 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
             yield ev
             if ev["type"] == "error":
                 return
+            if ev["type"] in ("step", "ui") and short():
+                await ait.aclose()
+                for ui in after_tool():
+                    yield ui
+                break
         reply = got.reply
-        if turn.notes and not got.answered:
+        if turn.notes and not got.answered and short():
+            reply = AE.FAILED_REPLY  # the search line is written by code below; no time for the model's extra sentence
+        elif turn.notes and not got.answered:
             rem = deadline - time.monotonic()
             if rem <= 0:
                 raise asyncio.TimeoutError
@@ -917,11 +936,15 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
                 logger.warning("leads assistant: no answer written after tools for message=%r", body.message[:80])
                 reply = AE.FAILED_REPLY
     except asyncio.TimeoutError:
-        logger.warning("leads assistant timed out after %.1fs for message=%r", TURN_TIMEOUT_S, body.message[:80])
+        timed_out = True
+        logger.warning("leads assistant timed out after %.1fs for message=%r; steps so far: %s", TURN_TIMEOUT_S, body.message[:80],
+                       "; ".join(f"{s.get('label')} {s.get('ms', '?')}ms" for s in turn.steps) or "none")
         if not (turn.found or turn.said or turn.proposals):
             yield {"type": "error", "status": 504, "message": TIMEOUT_MESSAGE}
             return
         reply = AE.FAILED_REPLY  # the search itself finished: it is answered from what it found, below
+        for ev in after_tool():  # the Find Leads list still follows a search whose extra counts were cut off
+            yield ev
     if not reply:
         reply = "I'm not sure what to do with that. Tell me who you want to find, for example “cafes in Leeds”."
     reply = AE.check_reply(reply, system)
@@ -946,6 +969,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         reply = proposal_reply(turn.proposals) or AE.steps_reply(turn.steps) or AE.FAILED_REPLY
     if found or turn.said:
         try:
+            if timed_out:
+                await db.rollback()  # a query cut off by the time limit can leave the transaction unusable
             await audit.record(db, "search.ai", target=body.message[:200], actor_id=str(ctx_auth.get("operator_id") or ""),
                                detail={"filters": json.loads(json.dumps((found or {}).get("filters") or turn.filters or {}, default=str)), "total": (found or {}).get("total"),
                                        "refused": bool(turn.said), "changes": turn.changes[:6]})

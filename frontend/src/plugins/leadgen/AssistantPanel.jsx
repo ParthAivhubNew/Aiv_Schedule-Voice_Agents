@@ -560,7 +560,8 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     setLive({ status: "Thinking", steps: [], draft: "" });
     sh.aborter = new AbortController();
     let timedOut = false;
-    const timeoutId = cfg.leads ? setTimeout(() => { timedOut = true; sh.aborter?.abort(); }, 15000) : null;
+    // A safety net only: the server stops itself at 15 seconds and still answers with what it found, so this must wait longer than that.
+    const timeoutId = cfg.leads ? setTimeout(() => { timedOut = true; sh.aborter?.abort(); }, 40000) : null;
     try {
       const body = cfg.leads
         ? { message: text, history: prior, filters: filters.current, lists: (lists || []).map((l) => ({ id: l.id, name: l.name, count: l.count })), memory: memory.map((m) => m.text), web_search: web, state: turn.current, listed: listed.current || null, ...(workspace ? { workspace: workspace() } : {}) }
@@ -579,7 +580,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     } catch (err) {
       if (err?.name === "AbortError") {
         if (!timedOut) return;
-        failure = new Error("That search took longer than 15 seconds and was stopped. Try narrowing it by town, postcode or trade.");
+        failure = new Error("That took too long and was stopped. Try again, or narrow it by town, postcode or trade.");
       } else {
         failure = err;
       }

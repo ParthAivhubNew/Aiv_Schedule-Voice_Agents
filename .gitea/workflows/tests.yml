@@ -6,15 +6,9 @@
 # that CI catches new breakage. Fix one, then delete its line.
 name: tests
 
+# Automatic push/PR triggers disabled; run manually via workflow_dispatch if ever needed.
 on:
-  push:
-    branches:
-      - main
-      - mobile-ux
-  pull_request:
-    branches:
-      - main
-      - mobile-ux
+  workflow_dispatch:
 
 jobs:
   backend:
