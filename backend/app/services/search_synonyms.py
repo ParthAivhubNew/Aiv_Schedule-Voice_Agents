@@ -55,6 +55,8 @@ GROUPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "funeral directors": (("funeral director", "funeral directors", "undertaker", "undertakers"), ("96030",)),
     "software": (("software company", "software companies", "software developer", "software developers"), ("62011", "62012")),
     "it consultancy": (("it consultant", "it consultants", "it support", "it consultancy"), ("62020",)),
+    "it": (("it company", "it companies", "it firm", "it firms", "it business", "it businesses", "it services", "it service", "it provider", "it providers",
+            "information technology", "tech company", "tech companies"), ("62011", "62012", "62020", "62030", "62090")),
 }
 # How a trade is named on the chip: "Plumbers (SIC 43220)".
 LABELS: Dict[str, str] = {
@@ -66,7 +68,7 @@ LABELS: Dict[str, str] = {
     "pharmacy": "Pharmacies", "fitness": "Gyms and trainers", "driving schools": "Driving schools", "taxis": "Taxis", "removals": "Removals",
     "garages": "Garages", "insurance brokers": "Insurance brokers", "marketing": "Marketing agencies", "photography": "Photographers", "catering": "Caterers",
     "pubs": "Pubs", "hotels": "Hotels", "care homes": "Care homes", "childcare": "Nurseries and childminders", "florists": "Florists", "butchers": "Butchers",
-    "funeral directors": "Funeral directors", "software": "Software companies", "it consultancy": "IT consultants",
+    "funeral directors": "Funeral directors", "software": "Software companies", "it consultancy": "IT consultants", "it": "IT companies",
 }
 _BY_WORD: Dict[str, str] = {w: g for g, (words, _) in GROUPS.items() for w in words}
 
@@ -96,12 +98,24 @@ def expand(term: str) -> Tuple[List[str], List[str]]:
     return [t] + [w for w in words if w != t], list(sics)
 
 
+def groups_in(text: str) -> List[str]:
+    """The trades a sentence names in the person's own words, longest wording first so "it consultancy" is not also read as a shorter one."""
+    low = " " + re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()) + " "
+    found: List[str] = []
+    for word in sorted(_BY_WORD, key=len, reverse=True):
+        if f" {word} " in low:
+            low = low.replace(f" {word} ", " | ")
+            if _BY_WORD[word] not in found:
+                found.append(_BY_WORD[word])
+    return found
+
+
 def sic_label(codes: List[str]) -> str:
     """The chip for a set of SIC codes: "Plumbers (SIC 43220)" when they are a trade's codes, else "SIC: 43220, 43210"."""
     have = [str(c) for c in codes or []]
     named = []
     covered: set = set()
-    for group, (_words, sics) in GROUPS.items():
+    for group, (_words, sics) in sorted(GROUPS.items(), key=lambda g: -len(g[1][1])):  # the widest trade first: "IT companies", not its parts
         if sics and set(sics) <= set(have) and not (set(sics) <= covered):
             named.append(f"{LABELS.get(group, group.title())} (SIC {', '.join(sics)})")
             covered |= set(sics)

@@ -896,6 +896,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         await _count_message(db)
 
     got = AE.Rounds()
+    setup_s = time.time() - started
+    write_s = 0.0
     turn.deadline = deadline
     short = lambda: bool(turn.found) and deadline - time.monotonic() < SPARE_S  # a result in hand and little time: answer from it now
     timed_out = False
@@ -927,6 +929,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
             if rem <= 0:
                 raise asyncio.TimeoutError
             yield {"type": "status", "text": "Writing the answer"}
+            write_at = time.monotonic()
             s_it = AE.stream_final_answer(db=db, system=system, messages=messages, scope="leadgen").__aiter__()
             while True:
                 rem = deadline - time.monotonic()
@@ -940,6 +943,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
                     yield ev
                 elif ev["type"] == "_done":
                     reply = ev["reply"]
+            write_s = time.monotonic() - write_at
             if not reply:
                 logger.warning("leads assistant: no answer written after tools for message=%r", body.message[:80])
                 reply = AE.FAILED_REPLY
@@ -987,6 +991,10 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
             logger.warning(f"[assistant] search not logged: {err}")
     has_profile = not context.startswith("The business profile is not filled in")
     thin = bool(found is not None and found["total"] <= THIN)
+    # one line per message, so the average time and the slow part can be read from the server log (grep "leads assistant took")
+    logger.info("leads assistant took %.1fs: setup %.1fs, AI planning %.1fs in %d round(s), answer writing %.1fs, steps: %s%s | %r",
+                time.time() - started, setup_s, got.ai_s, got.rounds, write_s,
+                "; ".join(f"{s.get('label')} {s.get('ms', '?')}ms" for s in turn.steps) or "none", " | TIMED OUT" if timed_out else "", body.message[:80])
     yield {"type": "final", "result": {
         "reply": reply, "sig": AE.sign_reply(reply), "steps": turn.steps, "proposals": turn.proposals, "took_ms": int((time.time() - started) * 1000),
         "suggestions": suggestions(found=bool(found and found["total"]), proposals=bool(turn.proposals), lists=lists, has_profile=has_profile,

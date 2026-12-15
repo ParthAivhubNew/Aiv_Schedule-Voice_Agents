@@ -265,6 +265,8 @@ class Rounds:
     """What the rounds left: the model's own answer (if it gave one) and whether it did."""
     reply: str = ""
     answered: bool = False
+    ai_s: float = 0.0  # time spent waiting on the model's planning calls, for the timing log
+    rounds: int = 0
 
 
 async def run_rounds(*, db: AsyncSession, system: str, tools: List[Dict[str, Any]], messages: List[Dict[str, Any]], notes: List[str],
@@ -280,8 +282,11 @@ async def run_rounds(*, db: AsyncSession, system: str, tools: List[Dict[str, Any
     given = 0  # how many notes the model has already been shown
     for rnd in range(MAX_ROUNDS):
         yield {"type": "status", "text": "Thinking" if rnd == 0 else "Reading what came back"}
+        asked_at = time.monotonic()
         plan = await llm_gateway.call_open_chat_llm_with_tools(messages=messages, tools=tools, system_prompt=system, temperature=0.2,
                                                                max_tokens=500, db=db, scope=scope)
+        out.ai_s += time.monotonic() - asked_at
+        out.rounds += 1
         if not plan.get("success"):
             logger.warning("%s assistant plan failed: %s", label, plan.get("error"))
             if rnd == 0:

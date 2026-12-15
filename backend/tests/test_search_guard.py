@@ -356,3 +356,60 @@ def test_b_corp_is_never_searched_as_a_trade_word():
 def test_the_website_claim_is_described_once():
     chips = lead_filters.describe({"site": ["bcorp"], "postcode_prefixes": ["OX"]})
     assert "Own website: says it is a B Corp" in chips and not any(c.strip() == "Website" or c.startswith("Website ") for c in chips)
+
+
+def test_a_staff_range_is_read_as_a_range():
+    cases = {
+        "accountants with 10 to 49 employees in Manchester": (10, 49),
+        "accountants with 10-49 staff in Manchester": (10, 49),
+        "accountants with 10 – 49 employees": (10, 49),
+        "firms from 50 to 249 employees in Leeds": (50, 249),
+        "between 10 and 49 employees": (10, 49),
+        "companies with employees between 20 and 99": (20, 99),
+        "companies with staff of 5 to 9": (5, 9),
+        "IT companies with 20+ employees": (20, None),
+        "companies with under 10 staff": (None, 9),
+        "companies with 1,000 to 4,999 employees": (1000, 4999),
+    }
+    for message, (lo, hi) in cases.items():
+        f = guard(message, {"employees_min": 49}).filters
+        assert (f.get("employees_min"), f.get("employees_max")) == (lo, hi), message
+
+
+def test_the_trade_the_person_named_decides_the_codes_whatever_the_model_sent():
+    asked = "find IT companies with 20+ employee in oxfordshire"
+    model_tries = [{"sector": ["software development"]}, {"sector": ["it consultancy"]}, {"sector": ["it", "information technology", "computer"]},
+                   {"sic_codes": ["62020"]}, {"sector": ["software development", "it consultancy"]}]
+    got = {tuple(guard(asked, {**m, "postcode_prefixes": ["OX"]}).filters["sic_codes"]) for m in model_tries}
+    assert got == {("62011", "62012", "62020", "62030", "62090")}
+    g = guard("how many IT companies with 20+ employees in oxfordshire", {"sector": ["it consultancy"], "postcode_prefixes": ["OX"]})
+    assert tuple(g.filters["sic_codes"]) == ("62011", "62012", "62020", "62030", "62090") and "sector" not in g.filters
+
+
+def test_a_trade_the_person_excludes_is_not_added():
+    g = guard("plumbers in Leeds but not electricians", {"sector": ["plumbers"], "towns": ["Leeds"]})
+    assert g.filters["sic_codes"] == ["43220"]
+
+
+def test_the_it_codes_show_as_one_chip():
+    assert lead_filters.describe({"sic_codes": ["62011", "62012", "62020", "62030", "62090"]})[0].startswith("IT companies (SIC")
+
+
+def test_a_new_place_keeps_the_trade_on_screen_exactly():
+    cur = {"sic_codes": ["62011", "62012", "62020", "62090"], "postcode_prefixes": ["OX"]}
+    for said, model in [("now show me in Berkshire", {"sector": ["software development"], "postcode_prefixes": ["RG", "SL"]}),
+                        ("show me all over Leeds and Bradford", {"sic_codes": ["62012"], "towns": ["Leeds", "Bradford"]}),
+                        ("same in Reading please", {"sector": ["it consultancy"], "towns": ["Reading"]})]:
+        f = guard(said, model, current=cur).filters
+        assert f["sic_codes"] == cur["sic_codes"] and "sector" not in f, said
+    moved = guard("now show me in Berkshire", {"sector": ["software development"], "postcode_prefixes": ["RG", "SL"]}, current=cur)
+    assert moved.filters["postcode_prefixes"] == ["RG", "SL"] and any("Kept the trade" in c for c in moved.changes)
+
+
+def test_a_new_trade_the_person_typed_replaces_the_old_one():
+    cur = {"sic_codes": ["62011", "62012"], "postcode_prefixes": ["OX"]}
+    assert guard("now accountants in Berkshire", {"sector": ["accountants"], "postcode_prefixes": ["RG", "SL"]}, current=cur).filters["sic_codes"] == ["69201", "69202", "69203"]
+    it = guard("show me IT companies in Berkshire", {"sector": ["it consultancy"], "postcode_prefixes": ["RG", "SL"]}, current=cur).filters
+    assert it["sic_codes"] == ["62011", "62012", "62020", "62030", "62090"]
+    word = guard("florists there", {"sector": ["florists"], "postcode_prefixes": ["OX"]}, current=cur).filters
+    assert word["sic_codes"] == ["47760"]

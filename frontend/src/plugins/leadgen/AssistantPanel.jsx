@@ -920,9 +920,13 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                 <div key={m.id} className="as-bot" style={{ ...text, color: m.error ? C.red : C.ink }}>
                   {m.from ? <div style={{ ...muted, fontSize: 11.5, fontWeight: 600, marginBottom: 2 }}>From the {m.from} assistant</div> : null}
                   <Steps steps={m.steps} tookMs={m.tookMs} />
-                  {m.error ? m.text : <RichText text={m.text} />}
+                  {(() => {
+                    const sum = m.view && m.found?.summary ? String(m.found.summary).trim() : "";
+                    const bodyText = sum && m.text?.startsWith(sum) ? m.text.slice(sum.length).replace(/^\s*\.?\s*/, "") : m.text;
+                    return m.error ? m.text : (bodyText ? <RichText text={bodyText} /> : null);
+                  })()}
                   {m.error && m.retry ? <div><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ marginTop: 8 }} disabled={busy} onClick={() => { setMessages((l) => l.filter((x) => x.id !== m.id)); send(m.retry); }}><RotateCcw size={13} aria-hidden="true" /> Try again</button></div> : null}
-                  {m.view ? <ViewCard view={m.view} hideSummary={Boolean(m.found?.summary)} onOpen={() => openView(m)} /> : null}
+                  {m.view ? <ViewCard view={m.view} onOpen={() => openView(m)} /> : null}
                   {(m.proposals || []).map((p) => {
                     if (p.kind === "plan_run") return <PlanCard key={p.id} plan={p.params.run} />;
                     if (p.kind === "workflow") return <WorkflowCard key={p.id} rule={p.params.rule} />;

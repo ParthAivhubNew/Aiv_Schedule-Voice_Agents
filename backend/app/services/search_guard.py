@@ -60,7 +60,7 @@ _BAND_WORDS = re.compile(r"\b(micro|small|medium|large|big|dormant)\b", re.I)
 _STAFF_COUNT = re.compile(
     rf"(?:\b\d[\d,]*\s*(?:\+|plus|and over|and above|or more|or fewer|or less|and under)?\s*{_STAFF}\b"
     rf"|\b(?:more than|over|under|fewer than|less than|at least|up to|around|about)\s+\d[\d,]*\s*{_STAFF}\b"
-    rf"|\b{_STAFF}\s*(?:of|:)?\s*(?:more than|over|under|at least)?\s*\d[\d,]*\+?)", re.I)
+    rf"|\b{_STAFF}\s*(?:of|:)?\s*(?:more than|over|under|at least|between|from)?\s*\d[\d,]*\+?)", re.I)
 
 
 @dataclass
@@ -209,8 +209,9 @@ def _staff_numbers(message: str, filters: Dict[str, Any], out: Guarded) -> None:
         return
     num = r"(\d+)"
     lo = hi = None
-    if m := re.search(rf"between {num} and {num}\s*{_STAFF}", low):
-        lo, hi = sorted((int(m.group(1)), int(m.group(2))))
+    if m := re.search(rf"(?:between\s+)?{num}\s*(?:{_STAFF}\s*)?(?:to|-|–|—)\s*{num}\s*{_STAFF}|between {num} and {num}\s*{_STAFF}"
+                      rf"|{_STAFF}\s*(?:of\s+)?(?:between\s+|from\s+)?{num}\s*(?:to|-|–|—|and)\s*{num}\b", low):
+        lo, hi = sorted(int(g) for g in m.groups() if g)  # "10 to 49 employees" once read "49 employees" alone, as 49 or more
     elif m := re.search(rf"(?:fewer than|less than|under|below)\s+{num}\s*{_STAFF}", low):
         hi = int(m.group(1)) - 1
     elif m := re.search(rf"{num}\s*(?:{_STAFF}\s*)?(?:or fewer|or less|and under|and below|or under)", low):
@@ -304,8 +305,30 @@ def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
 def _trades_to_sic(filters: Dict[str, Any], out: Guarded, message: str = "") -> None:
     """AI-3: a trade word we have SIC codes for is searched by those codes (the company's main activity), not as a word in names and trade
     text: that is how "electricians" used to bring in manufacturers of electrical equipment."""
+    if filters.get("include_secondary_activity"):
+        return
+    named = search_synonyms.groups_in(message) if message else []
+    low_msg = str(message or "").lower()
+    named = [g for g in named if not any(re.search(rf"\b(?:not|no|excluding|exclude|except|without|other than)\s+(?:\w+\s+){{0,2}}{re.escape(w)}\b", low_msg)
+                                          for w in search_synonyms.GROUPS[g][0])]
+    searched_trade = any(filters.get(k) for k in ("sector", "sic_codes"))
+    if named and searched_trade and not re.match(r"^\s*also\s+include\b", low_msg):
+        # The trade the person named decides the codes, not the synonyms the model picked: "IT companies" was searched as software one
+        # time, IT consultancy the next, so the same question gave different counts.
+        codes = list(dict.fromkeys(c for g in named for c in search_synonyms.GROUPS[g][1]))
+        codes += [c for c in filters.get("sic_codes") or [] if c not in codes and re.search(rf"\b{re.escape(str(c))}\b", message)]
+        dropped = [str(s) for s in filters.get("sector") or [] if not re.search(rf"\b{re.escape(str(s).lower())}\b", message.lower())]
+        kept = [str(s) for s in filters.get("sector") or [] if str(s) not in dropped and not search_synonyms.expand(str(s))[1]]
+        filters["sic_codes"] = codes
+        label = ", ".join(f'"{search_synonyms.LABELS.get(g, g)}"' for g in named)
+        out.changes.append(f"Searched {label} by {'its' if len(named) == 1 else 'their'} SIC codes ({', '.join(codes)}), the company's main activity")
+        if kept:
+            filters["sector"] = kept
+        else:
+            filters.pop("sector", None)
+        return
     sectors = [str(s) for s in filters.get("sector") or []]
-    if not sectors or filters.get("include_secondary_activity"):
+    if not sectors:
         return
     rest: List[str] = []
     codes: List[str] = list(filters.get("sic_codes") or [])
@@ -454,6 +477,32 @@ def _follow_up(filters: Dict[str, Any], current: Optional[Dict[str, Any]], out: 
         out.changes.append("Kept the search already on screen and added what you asked for")
 
 
+_TRADE_KEYS = ("keyword", "sector", "sic_codes", "industry_types")
+
+
+def _carry_trade(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any]], out: Guarded) -> None:
+    """A follow-up that names a new place but no trade ("now show me in Berkshire") keeps the trade on screen exactly. The model re-guessed
+    it from the chat and narrowed it: software companies across several codes came back as two (boss's test, 15 Dec)."""
+    cur = current or {}
+    if not any(cur.get(k) for k in _TRADE_KEYS) or not any(filters.get(k) for k in _TRADE_KEYS):
+        return
+    low = str(message or "").lower()
+    if re.match(r"^\s*also\s+include\b", low) or search_synonyms.groups_in(message):
+        return
+    words = [str(w) for k in ("sector", "keyword") for w in (filters.get(k) or []) if str(w).strip()]
+    if any(re.search(rf"\b{re.escape(w.lower())}\b", low) for w in words):
+        return  # the person typed this trade themselves
+    if any(re.search(rf"\b{re.escape(str(c))}\b", low) for c in filters.get("sic_codes") or []):
+        return
+    before = {k: filters.get(k) for k in _TRADE_KEYS}
+    for k in _TRADE_KEYS:
+        filters.pop(k, None)
+        if cur.get(k):
+            filters[k] = list(cur[k]) if isinstance(cur[k], list) else cur[k]
+    if before != {k: filters.get(k) for k in _TRADE_KEYS}:
+        out.changes.append("Kept the trade from the search on screen")
+
+
 def _blab_trade_and_place(filters: Dict[str, Any], out: Guarded) -> None:
     """B Lab's rows carry no SIC code or postcode: the trade is matched on its industry text, and a postcode search is said to miss them."""
     if filters.get("sic_codes") and (filters.get("sector") or filters.get("keyword")):
@@ -480,6 +529,7 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     if out.refuse:
         return out
     _follow_up(f, current, out, message)
+    _carry_trade(message, f, current, out)
     if f.get("legal_form") == "sole" and not any(f.get(k) for k in _WHO):
         out.clarify = {"question": "Where should I look for sole traders? Name a town or a postcode, for example Brighton or BN1.", "options": []}
         return out
