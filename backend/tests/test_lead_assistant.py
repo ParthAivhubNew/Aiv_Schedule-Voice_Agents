@@ -444,9 +444,9 @@ async def test_a_slow_extra_count_never_loses_the_search(db, fakes, monkeypatch)
 
     async def slow_no_figure(db, filters, seconds=0):
         await asyncio.sleep(3)
-        return {"count": 5, "exact": True}
+        return {"count": 5, "more": False, "known": True}
 
-    monkeypatch.setattr(accounts_employees, "no_figure_full", slow_no_figure)
+    monkeypatch.setattr(accounts_employees, "no_figure", slow_no_figure)
     monkeypatch.setattr(LA, "TURN_TIMEOUT_S", 1.0)
     monkeypatch.setattr(LA, "SPARE_S", 0.0)
     fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call("search_companies", sector=["software"], towns=["Leeds"], employees_min=20)]}

@@ -307,7 +307,7 @@ async def coverage_line() -> str:
 NO_FIGURE_SECONDS = 4
 
 
-async def no_figure(db: Any, filters: Dict[str, Any]) -> Dict[str, Any]:
+async def no_figure(db: Any, filters: Dict[str, Any], seconds: int = NO_FIGURE_SECONDS) -> Dict[str, Any]:
     """The companies a staff-number search left out for having no employee figure ("N companies have no employee figure: include them?").
     Counted through the same matching as the search (brand policy, contacted, towns), up to COUNT_CAP and within NO_FIGURE_SECONDS:
     an uncapped count over a whole county took longer than the search's time limit and failed the search (D-2).
@@ -322,7 +322,7 @@ async def no_figure(db: Any, filters: Dict[str, Any]) -> Dict[str, Any]:
         return BR.BROADEN_BELOW
 
     where, _n, _b = await BR.matching(db, f, [BR.BusinessRecord.employees.is_(None)], count=no_count, broaden=False)
-    n, done = await BR._within(db, NO_FIGURE_SECONDS, lambda: BR._capped_count(db, where))
+    n, done = await BR._within(db, seconds, lambda: BR._capped_count(db, where))
     if not done:
         return {"count": 0, "more": True, "known": False}
     return {"count": min(int(n), BR.COUNT_CAP), "more": n > BR.COUNT_CAP, "known": True}

@@ -584,9 +584,10 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
 
         t.doing = "Counting companies with no staff figure"
         try:
-            nf = await accounts_employees.no_figure_full(db, shown_f, seconds=3.0)
-            if nf["count"] or not nf["exact"]:
-                many = f"{nf['count']:,}" + ("" if nf["exact"] else " or more")
+            # the quick capped count only, within what the turn can spare: the answer is ready and must not wait on this side note
+            nf = await accounts_employees.no_figure(db, shown_f, seconds=max(1, min(3, int(t.left() - SPARE_S))))
+            if nf["known"] and nf["count"]:
+                many = f"{nf['count']:,}" + (" or more" if nf["more"] else "")
                 cover = await accounts_employees.coverage_line()
                 t.notes.append(f"{many} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
                                + (f"{cover} " if cover else "") + "Tell the person that and ask: include them?")
@@ -599,8 +600,8 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
             for w in checked.widen_offers[:2]:
                 try:
                     w_f = {**{k: v for k, v in shown_f.items() if k not in ("sector", "keyword")}, "sic_codes": list(w["sic_codes"])}
-                    got_w = await business_records.search_filtered(db, w_f, limit=1, exclude_ids=[], stats=False, broaden=False)
-                    if int(got_w.get("total") or 0) > 0:
+                    got_w, ok = await business_records._within(db, 2, lambda: business_records.search_filtered(db, w_f, limit=1, exclude_ids=[], stats=False, broaden=False))
+                    if ok and int(got_w.get("total") or 0) > 0:
                         t.widen_offers.append({**w, "count": int(got_w["total"]), "capped": bool(got_w.get("total_capped"))})
                 except Exception:
                     pass
