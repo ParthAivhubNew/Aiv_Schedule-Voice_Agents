@@ -2820,6 +2820,24 @@ class InboundSubmission(Base):
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
+class SupportTicket(Base):
+    """A help-desk ticket raised from Outreach on the AIV Support server; who raised it decides who may read it."""
+    __tablename__ = "support_tickets"
+
+    id = Column(String, primary_key=True)
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    operator_id = Column(String, index=True, nullable=False)
+    ticket_number = Column(String, unique=True, index=True, nullable=False)
+    remote_id = Column(String, default="")
+    subject = Column(String, default="")
+    priority = Column(String, default="MEDIUM")
+    status = Column(String, default="OPEN")
+    agent_name = Column(String, default="")
+    unread = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
 class HumanCall(Base):
     """A call a person makes themselves from the browser (no AI on the line). id = call_ref.
     Who made it, the short-lived login made for it, and what became of its recording and transcript."""

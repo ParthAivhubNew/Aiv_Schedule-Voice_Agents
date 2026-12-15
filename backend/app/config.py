@@ -72,6 +72,11 @@ class Settings(BaseSettings):
     CALCOM_BASE_URL: str = os.getenv("CALCOM_BASE_URL", "https://api.cal.com/v2")
     CALCOM_API_KEY: Optional[str] = os.getenv("CALCOM_API_KEY", None)
     CALCOM_EVENT_TYPE_ID: Optional[str] = os.getenv("CALCOM_EVENT_TYPE_ID", None)
+
+    # AIV Support (help desk): tickets go through our server, so the key never reaches the browser
+    SUPPORT_API_URL: str = os.getenv("SUPPORT_API_URL", "https://support.aivhub.com")
+    SUPPORT_API_KEY: Optional[str] = os.getenv("SUPPORT_API_KEY", None)
+    SUPPORT_WEBHOOK_SECRET: Optional[str] = os.getenv("SUPPORT_WEBHOOK_SECRET", None)
     
     # xAI Realtime Voice Agent Configuration
     XAI_API_KEY: Optional[str] = os.getenv("XAI_API_KEY", None)

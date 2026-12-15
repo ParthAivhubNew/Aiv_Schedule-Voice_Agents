@@ -333,6 +333,7 @@ export function notificationLinkHash(n) {
 
 export function notificationActionLabel(n) {
   if (n && n.targetAction) return n.targetAction;
+  if (n?.link?.app === "support") return "Open ticket →";
   if (n?.link?.view === "territory") return "Open My territory →";
   if (notificationLinkHash(n)) return "Open company →";
   const { targetView } = resolveNotificationTarget(n);

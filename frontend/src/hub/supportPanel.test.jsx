@@ -1,0 +1,42 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { SupportPanel, checkFiles, statusInfo } from "./SupportPanel";
+import { SUPPORT_OPEN_EVENT, openSupport } from "./openSupport";
+import { notificationActionLabel } from "../tokens";
+
+vi.mock("../api/apiClient", () => ({ api: { supportTickets: () => new Promise(() => {}) } }));
+
+describe("Support panel", () => {
+  it("opens through an event that carries the ticket", () => {
+    vi.stubGlobal("window", new EventTarget());
+    const seen = [];
+    window.addEventListener(SUPPORT_OPEN_EVENT, (e) => seen.push(e.detail));
+    openSupport({ ticket: "AIV-46", plugin: "voice" });
+    vi.unstubAllGlobals();
+    expect(seen).toEqual([{ ticket: "AIV-46", plugin: "voice" }]);
+  });
+
+  it("shows nothing when closed and the ticket list with a report button when open", () => {
+    expect(renderToStaticMarkup(<SupportPanel open={false} onClose={() => {}} />)).toBe("");
+    const html = renderToStaticMarkup(<SupportPanel open onClose={() => {}} />);
+    expect(html).toContain("Report an issue");
+    expect(html).toContain('aria-label="Close support"');
+  });
+
+  it("names statuses in plain words", () => {
+    expect(statusInfo("IN_PROGRESS")[1]).toBe("Being worked on");
+    expect(statusInfo("RESOLVED")[1]).toBe("Resolved");
+    expect(statusInfo("OPEN")[1]).toBe("Open");
+  });
+
+  it("checks file count and size before sending", () => {
+    expect(checkFiles([{ name: "a.log", size: 10 }])).toBe("");
+    expect(checkFiles([{ name: "big.zip", size: 11 * 1024 * 1024 }])).toContain("big.zip");
+    expect(checkFiles(Array.from({ length: 6 }, (_, i) => ({ name: `${i}.log`, size: 1 })))).toContain("at most 5");
+  });
+
+  it("labels a support notice as opening the ticket", () => {
+    expect(notificationActionLabel({ text: "Support replied on AIV-46", link: { app: "support", ticket: "AIV-46" } })).toBe("Open ticket →");
+  });
+});

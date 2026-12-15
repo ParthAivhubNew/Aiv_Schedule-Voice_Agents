@@ -379,3 +379,59 @@ async def test_a_slow_count_that_finds_nobody_is_not_called_10000(monkeypatch):
     # a quick count that ran out of time (a stand-in, maybe small) is still being counted: no figure, the list finishes it (13 Dec)
     assert await LA._exact_total(None, {}, 10_000, True, True) == (10_000, True, True)
     assert await LA._exact_total(None, {}, 19, False) == (19, False, False)
+
+
+async def _ask(db, name, message):
+    _, token = await make_user(db, name, "Admin", org_id=f"org_{name}")
+    async with _client(token) as c:
+        r = await c.post("/api/leads/assistant/ask", json={"message": message})
+    assert r.status_code == 200
+    return r.json()
+
+
+async def test_a_sized_search_still_answers_when_the_ai_writes_nothing(db, fakes, monkeypatch):
+    async def market(db, args):
+        return {"filters": {"sector": ["IT"], "employees_min": 20}, "total": 37, "capped": False, "pending": False, "tiers": {}, "saved": 0,
+                "has_website": 30, "has_email": 20, "has_phone": 25, "broadened": False}
+
+    monkeypatch.setattr(LA, "_market", market)
+    fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call("search_companies", sector=["IT"], employees_min=20, count_only=True)]}
+    fakes["answer"] = {"success": False, "error": "provider down"}
+    r = await _ask(db, "fb1", "find IT companies with 20+ employee in oxfordshire")
+    assert "could not be written" not in r["reply"] and "37 companies" in r["reply"]
+
+
+async def test_a_search_answer_never_carries_the_failure_text(db, fakes):
+    fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call("search_companies", sector=["restaurant"], towns=["Leeds"])]}
+    fakes["answer"] = {"success": True, "reply": ""}
+    r = await _ask(db, "fb2", "cafes in Leeds")
+    assert "could not be written" not in r["reply"] and "2 companies" in r["reply"]
+
+
+async def test_an_answer_held_back_is_replaced_by_what_was_done(db, fakes, monkeypatch):
+    monkeypatch.setattr(LA.AE, "check_reply", lambda reply, system: LA.AE.FAILED_REPLY)
+    fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call("show_credits")]}
+    r = await _ask(db, "fb3", "how many credits do I have")
+    assert "could not be written" not in r["reply"] and r["reply"].startswith("Read your credits")
+
+
+async def test_a_turn_that_runs_out_of_time_after_the_search_still_answers(db, fakes, monkeypatch):
+    import asyncio
+
+    async def slow(**_):
+        await asyncio.sleep(2)
+        return {"success": True, "reply": "late"}
+
+    monkeypatch.setattr(LA, "TURN_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(llm_gateway, "call_open_chat_llm", slow)
+    fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call("search_companies", sector=["restaurant"], towns=["Leeds"])]}
+    r = await _ask(db, "fb4", "cafes in Leeds")
+    assert "2 companies" in r["reply"] and r["found"]["total"] == 2
+
+
+def test_steps_reply_uses_the_last_finished_step():
+    from app.services import assistant_engine as AE
+
+    assert AE.steps_reply([{"label": "Read your calls", "detail": "3 calls today."}]) == "Read your calls: 3 calls today. Tell me what you'd like to do next."
+    assert "nothing was spent" in AE.steps_reply([{"label": "Could not finish: x", "detail": "", "failed": True}])
+    assert AE.steps_reply([]) == ""

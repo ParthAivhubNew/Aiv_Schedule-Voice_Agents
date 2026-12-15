@@ -76,6 +76,8 @@ import { ThemePage } from "./SocialTheme";
 import { approvalBatch, approvalQuestion } from "./approveAll";
 import { NOTICE_EVENT, notice } from "../../utils/notice";
 import { creditWord, priceWord, useRate } from "../../app/usePrice";
+import { savedNotice } from "./savedNotice";
+import { DeckSuggestions, SocialCarousel, deckSuggestions } from "./SocialCarousel";
 
 const LS_POSTS = "aivhub_social_v2_posts";
 const LS_PLAN = "aivhub_social_v2_plan";
@@ -105,7 +107,7 @@ function useElementWidth() {
 }
 
 // Progress shown for posts the server-side AI queue is working on.
-function queueProgress(p) {
+export function queueProgress(p) {
   if (!p) return null;
   if (p.genState === "queued") return { pct: 8, label: "Queued: waiting for a free writer" };
   if (p.genState === "writing") return { pct: 45, label: "Writing the caption…" };
@@ -184,7 +186,7 @@ function GenFailed({ post, onRetry }) {
   );
 }
 
-function GenProgressBar({ pct, label, compact }) {
+export function GenProgressBar({ pct, label, compact }) {
   const n = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
   if (!n && !label) return null;
   return (
@@ -414,7 +416,7 @@ function MiniChat({ messages, busyLabel, value, onChange, onSubmit, disabled, pl
 
 // Text the user can change in place. Saves by itself a moment after typing stops and when
 // the field loses focus; Esc puts back the saved text.
-function EditableText({ value, onSave, disabled, placeholder, multiline, textStyle, label }) {
+export function EditableText({ value, onSave, disabled, placeholder, multiline, textStyle, label }) {
   const [draft, setDraftState] = useState(value || "");
   // Blur can fire inside the same event as a change (Esc), before React re-renders.
   const draftRef = useRef(value || "");
@@ -1484,7 +1486,11 @@ function ApprovalsBoard({
                       <div
                         key={p.id}
                         id={"appr_" + p.id}
+                        className="sw-post-row"
+                        data-open={wide && open ? "true" : undefined}
+                        onClick={() => { if (!dimmed) openPost(p.id); }}
                         style={{
+                          cursor: dimmed ? "default" : "pointer",
                           width: "calc(100% - 8px)",
                           border: `1px solid ${busy || (wide && open) ? C.teal : C.border}`,
                           borderRadius: 10,
@@ -1503,13 +1509,15 @@ function ApprovalsBoard({
                         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                           <button
                             type="button"
-                            onClick={() => openPost(p.id)}
+                            className="sw-post-main"
+                            onClick={(e) => { e.stopPropagation(); openPost(p.id); }}
                             disabled={dimmed}
                             style={{
                               flex: 1,
                               minWidth: 0,
                               textAlign: "left",
                               border: "none",
+                              boxShadow: "none",
                               background: "transparent",
                               cursor: dimmed ? "default" : "pointer",
                               display: "flex",
@@ -1551,14 +1559,17 @@ function ApprovalsBoard({
                                 }
                               }}
                               title="Delete post"
-                              style={{ ...secBtn, height: 30, width: 30, padding: 0, justifyContent: "center", flexShrink: 0, color: "#B42318", borderColor: "#F3D1CD" }}
+                              className="sw-post-del"
+                              style={{ height: 30, width: 30, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, color: "#B42318", border: "none", background: "transparent", borderRadius: 8, cursor: "pointer" }}
                             >
                               <Trash2 size={13} />
                             </button>
                           ) : null}
                         </div>
-                        {prog ? <GenProgressBar pct={prog.pct} label={prog.label} compact /> : null}
-                        <GenFailed post={p} onRetry={retryGeneration} />
+                        <div onClick={(e) => e.stopPropagation()}>
+                          {prog ? <GenProgressBar pct={prog.pct} label={prog.label} compact /> : null}
+                          <GenFailed post={p} onRetry={retryGeneration} />
+                        </div>
                       </div>
                     );
                   })}
@@ -2259,13 +2270,13 @@ function todayIso() {
   return orgToday(orgTz);
 }
 
-function postDueMs(p) {
+export function postDueMs(p) {
   if (!p) return 0;
   const ms = orgInstant(p.date || todayIso(), p.time || "09:00", orgTz);
   return Number.isFinite(ms) ? ms : 0;
 }
 
-function isPastSlot(date, time, graceMs = 15000) {
+export function isPastSlot(date, time, graceMs = 15000) {
   return postDueMs({ date, time }) <= Date.now() + graceMs;
 }
 
@@ -2409,7 +2420,7 @@ function newPostId() {
 }
 
 
-function dayLabel(iso) {
+export function dayLabel(iso) {
   try {
     return new Date(parseIsoDate(iso)).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
   } catch (_) {
@@ -3610,7 +3621,7 @@ export function SocialWorkspace({
       if (res && res.post && (row.status === "scheduled" || row.status === "approved") && res.post.status === "awaiting_approval") {
         showToast("Changed after approval, so it needs approving again.");
       } else {
-        showToast("Saved.");
+        showToast(savedNotice(changes, { accounts, post: { ...row, ...(res?.post || {}) }, testMode: Boolean(extras?.testMode?.on) }));
       }
       if (res && res.post) {
         setPosts((ps) => ps.map((p) => (p.id === id
@@ -3793,8 +3804,9 @@ export function SocialWorkspace({
     };
   }, [refreshPosts]);
 
-  const approveAllDrafts = async () => {
-    const batch = approvalBatch(posts, { isBlocked: blocked, dueMs: postDueMs });
+  const approveAllDrafts = async (onlyChannel) => {
+    const pool = typeof onlyChannel === "string" ? posts.filter((p) => p.channel === onlyChannel) : posts;
+    const batch = approvalBatch(pool, { isBlocked: blocked, dueMs: postDueMs });
     const list = batch.ready;
     if (!list.length) {
       showToast(batch.skipped ? "No draft can be approved yet. Fix the text on each one first." : "No drafts to approve.");
@@ -3999,6 +4011,50 @@ export function SocialWorkspace({
   const openAiWithPrompt = (text) => {
     setAssistantSeed({ id: Date.now(), text });
     setAssistantOpen(true);
+  };
+  const [planView, setPlanView] = useState("carousel");
+  const [deckCtx, setDeckCtx] = useState(null);
+  const [deckOpenId, setDeckOpenId] = useState("");
+  useEffect(() => {
+    if (assistantOpen) setPlanView("carousel");
+  }, [assistantOpen]);
+  const showDeck = !pluginLocked && !approvalOpen && assistantOpen && !phone && planView === "carousel" && (page === "plan" || page === "overview");
+  useEffect(() => {
+    if (showDeck) return;
+    setDeckCtx(null);
+    setDeckOpenId("");
+    setFocusPostId("");
+  }, [showDeck]);
+  const pickDeck = useCallback((ctx) => {
+    setDeckCtx(ctx);
+    setFocusPostId(ctx && ctx.type === "post" ? ctx.postId : "");
+  }, []);
+  const deckHandles = useMemo(() => {
+    const m = {};
+    connected.forEach((a) => { const ch = String(a.platform || "").toLowerCase(); if (!m[ch] && a.handle) m[ch] = a.handle; });
+    return m;
+  }, [connected]);
+  const postNowFromDeck = (p) => {
+    if (!window.confirm("Post this now? It goes out straight away instead of at " + dayLabel(p.date) + " " + (p.time || "09:00") + ".")) return;
+    updateSchedule(p.id, { date: p.date, time: p.time, postNow: true });
+  };
+  const deleteFromDeck = (id) => {
+    if (!window.confirm("Delete this post? It will leave the schedule.")) return;
+    setDeckOpenId("");
+    setDeckCtx(null);
+    deletePost(id);
+  };
+  const runDeckAction = (a, send) => {
+    if (a.ask && a.fresh) {
+      pickDeck(deckCtx ? { type: "channel", channel: deckCtx.channel } : null);
+      openAiWithPrompt(a.ask);
+      return;
+    }
+    if (a.ask) { send(a.ask); return; }
+    const p = deckCtx && deckCtx.postId ? posts.find((x) => x.id === deckCtx.postId) : null;
+    if (a.run === "approve" && p) approveOne(p);
+    else if (a.run === "redraw" && p) regenImage(p);
+    else if (a.run === "approveChannel" && deckCtx) approveAllDrafts(deckCtx.channel);
   };
   // Leaving the full-screen assistant for another page docks it in the right corner, so the chat carries on beside the page.
   const lastPage = useRef(page);
@@ -4225,6 +4281,19 @@ export function SocialWorkspace({
           <div style={{ flex: 1, overflowY: "auto", padding: "20px 24px 24px", background: HUB_PAPER }}>
             <SubscriptionPage wallet="scheduler" back="/scheduler" />
           </div>
+        ) : showDeck ? (
+          <>
+            {serverDown || posts.some((p) => p.syncError) ? (
+              <div style={{ padding: "8px 20px", background: C.amberSoft, borderBottom: `1px solid ${C.border}`, fontSize: 12.5, color: C.ink }}>
+                {serverDown ? "Can't reach the server. Changes stay in this browser and are saved once it is back." : "Some changes are not saved to the server yet. Retrying automatically."}
+              </div>
+            ) : null}
+            <SocialCarousel posts={posts} brandName={companyName(profile)} handles={deckHandles} genProgress={genProgress}
+              busyId={publishing} imageBusy={imageBusy} selection={deckCtx} onSelect={pickDeck}
+              openId={deckOpenId} onOpenChange={setDeckOpenId} onCalendar={() => setPlanView("calendar")} onAskAi={openAiWithPrompt}
+              onApproveAll={() => approveAllDrafts()} onApproveChannel={(ch) => approveAllDrafts(ch)} onApprove={(p) => approveOne(p)}
+              onPostNow={postNowFromDeck} onEdit={editPostFields} onReschedule={updateSchedule} onRedraw={(p) => regenImage(p)} onDelete={deleteFromDeck} />
+          </>
         ) : (
         <>
         <div style={{ padding: "14px 20px", borderBottom: `1px solid ${C.border}`, background: C.surface, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -4286,6 +4355,11 @@ export function SocialWorkspace({
             ) : null}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                {assistantOpen && !phone ? (
+                  <button type="button" onClick={() => setPlanView("carousel")} style={{ ...secBtn, height: 32, padding: "0 10px", fontSize: 12 }} title="Back to the post carousel beside the AI chat">
+                    <LayoutGrid size={13} aria-hidden="true" /> Carousel
+                  </button>
+                ) : null}
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                   <button type="button" onClick={() => setCal((c) => (c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 }))} style={navBtn} className="cal-nav" aria-label="Previous month">
                     <ChevronLeft size={16} />
@@ -4547,7 +4621,8 @@ export function SocialWorkspace({
           </div>
         </div>
       ) : null}
-      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} open={assistantOpen} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
+      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} open={assistantOpen}
+        footerTop={showDeck ? ({ busy, send }) => <DeckSuggestions rec={deckSuggestions(deckCtx, posts)} busy={busy} onPick={(a) => runDeckAction(a, send)} onReset={deckCtx ? () => pickDeck(null) : null} /> : null} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
       {!pluginLocked && page !== "assistant" && !assistantOpen ? (
         <aside
           className="social-ai-rail"
@@ -4694,7 +4769,7 @@ export function SocialWorkspace({
           loadScheduleNames();
         }}
       />
-      <style>{`.aiv-hide-scrollbar::-webkit-scrollbar{display:none;height:0;width:0}.cal-day:hover{border-color:var(--ui-accent) !important}.social-ai-rail{flex:0 0 248px;width:248px;height:100vh;overflow:hidden;animation:social-rail-in .22s var(--mo-ease,cubic-bezier(.2,.8,.2,1)) both}@keyframes social-rail-in{from{flex-basis:0;width:0;opacity:0}to{flex-basis:248px;width:248px;opacity:1}}.social-rail-btn{all:unset;cursor:pointer;width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--ui-muted);transition:background-color .12s,color .12s}.social-rail-btn:hover,.social-rail-btn:focus-visible{background:var(--ui-hover);color:var(--ui-ink)}.social-rail-prompt{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;border:1px solid var(--ui-line);background:var(--ui-surface);font-size:12px;line-height:1.35;color:var(--ui-ink);transition:border-color .15s,background-color .15s}.social-rail-prompt:hover,.social-rail-prompt:focus-visible{border-color:var(--ui-accent);background:var(--ui-accent-soft)}@media (min-width:821px){.social-hdr-ai-btn{display:none}}@media (max-width:820px){.social-ai-rail{display:none !important}}@media (prefers-reduced-motion:reduce){.social-ai-rail{animation:none}}`}</style>
+      <style>{`.aiv-hide-scrollbar::-webkit-scrollbar{display:none;height:0;width:0}.cal-day:hover{border-color:var(--ui-accent) !important}.sw-post-row{transition:border-color .12s,background-color .12s}.sw-post-row:hover:not([data-open]){border-color:var(--ui-accent) !important;background:var(--ui-hover,#F5F7FB) !important}.sw-post-row button,.sw-post-row button:hover{box-shadow:none !important;transform:none !important}.sw-post-main,.sw-post-main:hover,.sw-post-main:focus{background:transparent !important}.sw-post-del:hover{background:#FDECEA !important}.social-ai-rail{flex:0 0 248px;width:248px;height:100vh;overflow:hidden;animation:social-rail-in .22s var(--mo-ease,cubic-bezier(.2,.8,.2,1)) both}@keyframes social-rail-in{from{flex-basis:0;width:0;opacity:0}to{flex-basis:248px;width:248px;opacity:1}}.social-rail-btn{all:unset;cursor:pointer;width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--ui-muted);transition:background-color .12s,color .12s}.social-rail-btn:hover,.social-rail-btn:focus-visible{background:var(--ui-hover);color:var(--ui-ink)}.social-rail-prompt{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;border:1px solid var(--ui-line);background:var(--ui-surface);font-size:12px;line-height:1.35;color:var(--ui-ink);transition:border-color .15s,background-color .15s}.social-rail-prompt:hover,.social-rail-prompt:focus-visible{border-color:var(--ui-accent);background:var(--ui-accent-soft)}@media (min-width:821px){.social-hdr-ai-btn{display:none}}@media (max-width:820px){.social-ai-rail{display:none !important}}@media (prefers-reduced-motion:reduce){.social-ai-rail{animation:none}}`}</style>
 
       <Toast message={toast} tone={toneOf(toast)} onClose={() => setToast("")} />
     </div>

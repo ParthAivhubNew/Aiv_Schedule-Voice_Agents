@@ -96,7 +96,7 @@ const CLIENT_FILES = [
   "settings/DeveloperDocs.jsx",
   "hub/openSupport.js",
   "hub/SupportWidgetBridge.jsx",
-  "hub/supportWidget.js",
+  "hub/SupportPanel.jsx",
   "hub/SidebarAccountBadge.jsx",
   "help/HelpPage.jsx",
   "help/DocRenderer.jsx",

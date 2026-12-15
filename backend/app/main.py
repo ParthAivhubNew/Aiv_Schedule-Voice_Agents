@@ -102,6 +102,7 @@ from app.api.jobs import router as jobs_router
 from app.api.human_calls import router as human_calls_router
 from app.api.call_permissions import router as call_permissions_router  # Phase 7a
 from app.api.inbound_forms import public_router as inbound_public_router, router as inbound_router
+from app.api.support import router as support_router, webhook_router as support_webhook_router
 from app.public_api.preview import router as preview_router
 from app.websockets.media_stream import router as media_stream_router
 
@@ -1291,6 +1292,8 @@ app.include_router(lead_lists_router, prefix=settings.API_PREFIX)
 app.include_router(lia_router, prefix=settings.API_PREFIX)  # Phase 7c: legitimate interests assessment
 app.include_router(saved_searches_router, prefix=settings.API_PREFIX)  # Phase 4: saved searches
 app.include_router(inbound_router, prefix=settings.API_PREFIX)
+app.include_router(support_router, prefix=settings.API_PREFIX)  # help desk tickets (AIV Support)
+app.include_router(support_webhook_router, prefix=settings.API_PREFIX)  # /api/webhooks/ticketing, signed by AIV Support
 app.include_router(jobs_router, prefix=settings.API_PREFIX)
 app.include_router(human_calls_router, prefix=settings.API_PREFIX)
 app.include_router(call_permissions_router, prefix=settings.API_PREFIX)  # Phase 7a

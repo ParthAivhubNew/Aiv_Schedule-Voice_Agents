@@ -1,43 +1,20 @@
-import { Toast } from "../app/ui";
-import React, { useEffect, useState } from "react";
-import { authStorage, hasSession } from "../api/authStore";
-import { initSupportWidget, loadSupportWidget, resetSupportWidget } from "./supportWidget";
-import { SUPPORT_UNAVAILABLE_EVENT, SUPPORT_UNAVAILABLE_LINE } from "./openSupport";
-import { C } from "../tokens";
+import React, { useCallback, useEffect, useState } from "react";
+import { SUPPORT_OPEN_EVENT } from "./openSupport";
+import { SupportPanel } from "./SupportPanel";
 
-// Support is the AIV Support widget only. This starts it for whoever is signed in, clears it on sign-out, and says so when it cannot open.
-// `operator` is passed by the app; a page outside the app (the help pages) reads the saved sign-in instead.
-function storedOperator() {
-  try {
-    const saved = authStorage().getItem("aivhub_operator");
-    return saved && hasSession() ? JSON.parse(saved) : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-export function SupportWidgetBridge({ operator }) {
-  const who = operator === undefined ? storedOperator() : operator;
-  const email = who?.email || "";
-  const name = who?.name || who?.username || "";
-  const company = who?.org_name || "";
-  const [notice, setNotice] = useState("");
+// Hosts the Support panel; openSupport() anywhere in the app opens it.
+export function SupportWidgetBridge() {
+  const [state, setState] = useState({ open: false, ticket: "", where: "" });
 
   useEffect(() => {
-    if (!email) { resetSupportWidget(); return undefined; }
-    let live = true;
-    loadSupportWidget().then((ok) => { if (live && ok) initSupportWidget({ email, name, company }); });
-    return () => { live = false; };
-  }, [email, name, company]);
-
-  useEffect(() => {
-    let timer = 0;
-    const show = () => { setNotice(SUPPORT_UNAVAILABLE_LINE); clearTimeout(timer); timer = setTimeout(() => setNotice(""), 8000); };
-    window.addEventListener(SUPPORT_UNAVAILABLE_EVENT, show);
-    return () => { clearTimeout(timer); window.removeEventListener(SUPPORT_UNAVAILABLE_EVENT, show); };
+    const show = (e) => {
+      const d = (e && e.detail) || {};
+      setState({ open: true, ticket: d.ticket || "", where: [d.plugin, window.location.hash].filter(Boolean).join(" ") });
+    };
+    window.addEventListener(SUPPORT_OPEN_EVENT, show);
+    return () => window.removeEventListener(SUPPORT_OPEN_EVENT, show);
   }, []);
 
-  return (
-    <Toast message={notice} tone="info" onClose={() => setNotice("")} />
-  );
+  const close = useCallback(() => setState((s) => ({ ...s, open: false })), []);
+  return <SupportPanel open={state.open} ticket={state.ticket} where={state.where} onClose={close} />;
 }

@@ -43,6 +43,18 @@ def proposal_reply(proposals: List[Dict[str, Any]]) -> str:
     return ""
 
 
+def steps_reply(steps: List[Dict[str, Any]]) -> str:
+    """What to say when the model's answer is missing or held back: the last finished step, in our own words, so the person still gets
+    what was done instead of an error."""
+    done = [s for s in steps or [] if not s.get("failed") and str(s.get("detail") or "").strip()]
+    if done:
+        s = done[-1]
+        return f"{str(s.get('label') or 'Done').rstrip('.')}: {str(s['detail']).strip().rstrip('.')}. Tell me what you'd like to do next."
+    if any(s.get("failed") for s in steps or []):
+        return "That could not finish just now, and nothing was spent. Ask again and I will try once more."
+    return ""
+
+
 PER_MINUTE = 300  # per company: a runaway loop or abuse stops here; normal use never gets near it (per person: assistant_limits)
 _hits: Dict[str, List[float]] = {}  # per process; assistant_limits uses Redis first, so every worker shares one count
 
@@ -347,6 +359,7 @@ async def stream_final_answer(*, db: AsyncSession, system: str, messages: List[D
         logger.warning("assistant stream_final_answer failed: %s", err)
     reply = clean_reply("".join(buf))
     if not reply:
+        logger.warning("assistant stream_final_answer empty (%d chars before cleaning); retrying once", len("".join(buf)))
         reply = await final_answer(db=db, system=system, messages=messages, scope=scope)
         if reply:
             yield {"type": "delta", "text": reply}
@@ -389,10 +402,13 @@ async def events(spec: Spec, db: AsyncSession, message: str, history: List[Dict[
             elif ev["type"] == "_done":
                 reply = ev["reply"]
         if not reply:
-            reply = proposal_reply(turn.proposals) or FAILED_REPLY  # internal notes are never shown as the answer
+            logger.warning("%s assistant: no answer written after tools; answered from the steps", spec.plugin)
+            reply = proposal_reply(turn.proposals) or steps_reply(turn.steps) or FAILED_REPLY  # internal notes are never shown as the answer
     if not reply:
         reply = spec.fallback
     reply = check_reply(reply, system)
+    if reply == FAILED_REPLY:
+        reply = proposal_reply(turn.proposals) or steps_reply(turn.steps) or FAILED_REPLY
     if turn.verbatim:
         reply = reply.rstrip() + "\n\n" + "\n\n".join(turn.verbatim)
     yield {"type": "final", "result": {"reply": reply, "sig": sign_reply(reply), "steps": turn.steps, "proposals": turn.proposals, "found": None,

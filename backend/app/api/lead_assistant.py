@@ -914,19 +914,25 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
                 elif ev["type"] == "_done":
                     reply = ev["reply"]
             if not reply:
-                reply = proposal_reply(turn.proposals) or AE.FAILED_REPLY  # internal notes are never shown as the answer
+                logger.warning("leads assistant: no answer written after tools for message=%r", body.message[:80])
+                reply = AE.FAILED_REPLY
     except asyncio.TimeoutError:
         logger.warning("leads assistant timed out after %.1fs for message=%r", TURN_TIMEOUT_S, body.message[:80])
-        yield {"type": "error", "status": 504, "message": TIMEOUT_MESSAGE}
-        return
+        if not (turn.found or turn.said or turn.proposals):
+            yield {"type": "error", "status": 504, "message": TIMEOUT_MESSAGE}
+            return
+        reply = AE.FAILED_REPLY  # the search itself finished: it is answered from what it found, below
     if not reply:
         reply = "I'm not sure what to do with that. Tell me who you want to find, for example “cafes in Leeds”."
     reply = AE.check_reply(reply, system)
+    failed = reply == AE.FAILED_REPLY  # never shown when something was done: the answer is built from it instead
+    if failed:
+        reply = ""
 
     found = turn.found
     if turn.said and not found:
         reply = turn.said
-    elif found and found.get("summary") and not found.get("sized"):
+    elif found and found.get("summary") and (not found.get("sized") or failed):
         extras = [f"{str(found['closest_match']).rstrip('.')}."] if found.get("closest_match") else []
         if found.get("broadened"):
             extras.append(f"{lead_filters.broadened_note(found['filters'])}.")
@@ -936,6 +942,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
             extras.insert(0, turn.gap["text"])  # nobody found: why, and the free change that helps, is the advice
         reply = search_guard.reply_text(found["summary"], turn.changes, extras, reply)
         turn.steps = search_guard.work_steps(turn.steps, turn.changes, extras, reply)
+    elif failed:
+        reply = proposal_reply(turn.proposals) or AE.steps_reply(turn.steps) or AE.FAILED_REPLY
     if found or turn.said:
         try:
             await audit.record(db, "search.ai", target=body.message[:200], actor_id=str(ctx_auth.get("operator_id") or ""),

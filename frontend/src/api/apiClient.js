@@ -236,6 +236,23 @@ export const api = {
     return apiRequest('/auth/me/avatar', { method: 'POST', body: form, timeoutMs: 60000 });
   },
   deleteMyAvatar: () => apiRequest('/auth/me/avatar', { method: 'DELETE' }),
+  supportTickets: () => apiRequest('/support/tickets', { timeoutMs: 30000 }),
+  supportTicket: (number) => apiRequest(`/support/tickets/${encodeURIComponent(number)}`, { timeoutMs: 40000 }),
+  createSupportTicket: ({ subject, description, priority, where, files = [] }) => {
+    const form = new FormData();
+    form.append('subject', subject);
+    form.append('description', description);
+    form.append('priority', priority || 'MEDIUM');
+    form.append('where', where || '');
+    files.forEach((f) => form.append('files', f, f.name));
+    return apiRequest('/support/tickets', { method: 'POST', body: form, timeoutMs: 90000 });
+  },
+  replySupportTicket: (number, { message, files = [] }) => {
+    const form = new FormData();
+    form.append('message', message || '');
+    files.forEach((f) => form.append('files', f, f.name));
+    return apiRequest(`/support/tickets/${encodeURIComponent(number)}/messages`, { method: 'POST', body: form, timeoutMs: 90000 });
+  },
   getMySessions: () => apiRequest('/auth/me/sessions'),
   endMySession: (id) => apiRequest(`/auth/me/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   signOutOtherSessions: () => apiRequest('/auth/me/sessions/sign-out-others', { method: 'POST' }),

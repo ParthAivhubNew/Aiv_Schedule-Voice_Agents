@@ -412,7 +412,7 @@ function ProfileSetup({ onSaved, editable = false }) {
   );
 }
 
-export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline }) {
+export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, footerTop }) {
   const cfg = PLUGINS[plugin] || PLUGINS.leads;
   const sh = storeFor(cfg.id);
   const [render, setRender] = useState(open);
@@ -997,6 +997,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
               </div>
             ) : null}
             {nudge ? <CustomizeBanner line={customizeText(gaps)} onOpen={() => setView("context")} onDismiss={hideNudge} /> : null}
+            {footerTop && !slash.length ? (typeof footerTop === "function" ? footerTop({ busy, send }) : footerTop) : null}
             {slash.length ? (
               <div className="as-menu" role="listbox" aria-label="Commands">
                 {slash.map((c, i) => (
@@ -1005,7 +1006,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                   </button>
                 ))}
               </div>
-            ) : chips.length ? (
+            ) : chips.length && !footerTop ? (
               <div className="as-chips" role="group" aria-label="Suggestions" onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY; }}>
                 {chips.map((c) => <button key={c} type="button" className="as-chip" title={c} disabled={busy} onClick={() => send(c)}>{c}</button>)}
               </div>

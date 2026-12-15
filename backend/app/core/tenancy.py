@@ -56,6 +56,7 @@ TENANT_TABLES: List[str] = [
     "contact_permissions", "business_activities", "territory_snapshots", "territory_facts", "territory_today",  # My territory: recorded permissions and logged visits, calls and letters
     "business_activity_versions",  # plan 17, C7: an entry as it was before its maker edited it
     "contact_status", "contact_status_dirty", "consent_ledger",  # the one contact-status engine (services/contact_status.py)
+    "support_tickets",  # help-desk tickets raised from Outreach (services/support_desk.py)
     "assistant_flags",  # plan 18: assistant messages held back as attempts to change its rules, or over a limit
 ]
 # Tables that keep one row per organisation under a fixed id (e.g. id "default").

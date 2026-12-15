@@ -1,6 +1,7 @@
 import JobDock from "./hub/JobDock";
 import HumanCallHost from "./hub/HumanCallHost";
 import { SupportWidgetBridge } from "./hub/SupportWidgetBridge";
+import { openSupport } from "./hub/openSupport";
 import { HelpPage } from "./help/HelpPage";
 import { PricingPage } from "./pricing/PricingPage";
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
@@ -893,6 +894,7 @@ function MainApp({ onSignedOut }) {
     return () => window.clearInterval(t);
   }, [operator && operator.id]);
   const openNotification = (note, meta) => {
+    if (note?.link?.app === "support") { openSupport({ ticket: note.link.ticket }); return; }
     const own = notificationLinkHash(note); // a notification that says where it goes (a company in Leads) goes there, not to a Voice page
     if (own) { navigateHash(own); return; }
     const page = (meta && meta.page) || callingPageFromTarget(resolveNotificationTarget(note).targetView);
