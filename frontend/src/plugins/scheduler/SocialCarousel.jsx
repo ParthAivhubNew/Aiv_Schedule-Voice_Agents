@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, RefreshCw, Send, Sparkles, Trash2 } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, RefreshCw, Send, Sparkles, Trash2, X } from "lucide-react";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { EditableText, GenProgressBar, dayLabel, isPastSlot, postDueMs, queueProgress } from "./SocialWorkspace";
 
@@ -15,11 +15,24 @@ const ORDER = Object.keys(NETWORKS);
 
 const net = (ch) => NETWORKS[ch] || { label: ch, color: C.ink, mark: String(ch || "?").slice(0, 2) };
 export const isWaiting = (p) => !p.status || p.status === "draft";
-const inDeck = (p) => isWaiting(p) || p.status === "approved" || p.status === "scheduled";
+const isDone = (p) => p.status === "posted" || p.status === "publishing";
+const needsFix = (p) => p.status === "failed" || p.status === "missed" || p.status === "rejected";
+const STATUS = {
+  draft: { label: "NEEDS APPROVAL", bg: C.amberSoft, fg: "#92400E", edge: C.amber },
+  approved: { label: "SCHEDULED", bg: C.tealSoft, fg: C.teal, edge: C.teal },
+  scheduled: { label: "SCHEDULED", bg: C.tealSoft, fg: C.teal, edge: C.teal },
+  publishing: { label: "POSTING", bg: C.tealSoft, fg: C.teal, edge: C.teal },
+  posted: { label: "POSTED", bg: "#E2E8F0", fg: "#334155", edge: "#94A3B8" },
+  failed: { label: "FAILED", bg: "#FEE2E2", fg: "#B91C1C", edge: C.red },
+  missed: { label: "MISSED APPROVAL", bg: "#FEE2E2", fg: "#B91C1C", edge: C.red },
+  rejected: { label: "REJECTED", bg: "#FEE2E2", fg: "#B91C1C", edge: C.red },
+};
+const statusOf = (p) => STATUS[p.status] || STATUS.draft;
 
-export function deckGroups(posts) {
+export function deckGroups(posts, hidden) {
   const by = {};
-  (posts || []).filter(inDeck).forEach((p) => {
+  const skip = new Set(hidden || []);
+  (posts || []).filter((p) => !skip.has(p.id)).forEach((p) => {
     const ch = String(p.channel || "linkedin").toLowerCase();
     (by[ch] = by[ch] || []).push(p);
   });
@@ -43,11 +56,11 @@ export function deckSuggestions(ctx, posts) {
   }
   const name = net(ctx.channel).label;
   if (ctx.type === "channel") {
-    const list = (posts || []).filter((p) => inDeck(p) && p.channel === ctx.channel);
+    const list = (posts || []).filter((p) => p.channel === ctx.channel);
     const waiting = list.filter(isWaiting).length;
     return {
       title: name,
-      tip: `${list.length} upcoming ${list.length === 1 ? "post" : "posts"} on ${name}. Use the arrows or scroll sideways to move through them.`,
+      tip: `${list.length} ${list.length === 1 ? "post" : "posts"} on ${name}. Use the arrows or scroll sideways to move through them.`,
       actions: [
         { label: `Add 2 more ${name} posts`, ask: `Add 2 more ${name} posts` },
         { label: `Polish all ${name} drafts`, ask: `Polish the tone of all my upcoming ${name} drafts` },
@@ -96,7 +109,7 @@ export function deckSuggestions(ctx, posts) {
   }
   return {
     title: `${name} · "${head.length > 28 ? head.slice(0, 28) + "…" : head}"`,
-    tip: isWaiting(p) ? "This draft is waiting for you. Polish it or approve it." : "This post is scheduled. You can still change it or write a follow-up.",
+    tip: isWaiting(p) ? "This draft is waiting for you. Polish it or approve it." : isDone(p) ? "This post has gone out. Write a follow-up or reuse the idea." : needsFix(p) ? "This post did not go out. Fix it in Posts to approve, or polish it here first." : "This post is scheduled. You can still change it or write a follow-up.",
     actions: [
       { label: "Make it punchier", ask: `Rewrite this ${name} post to be punchier` },
       { label: "Make a stronger picture", ask: "Make a stronger picture for this post" },
@@ -123,6 +136,25 @@ export function DeckSuggestions({ rec, busy, onPick, onReset }) {
             <Sparkles size={11} color={C.teal} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} /> <span>{a.label}</span>
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+export function DeckChatIntro({ post }) {
+  const n = net(String(post.channel || "").toLowerCase());
+  const head = String(post.headline || "this post");
+  return (
+    <div style={{ fontFamily: FONT_BODY, padding: "8px 2px", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span aria-hidden="true" style={{ width: 30, height: 30, borderRadius: 8, background: n.color, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 12, flex: "none" }}>{n.mark}</span>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Working on "{head}"</div>
+          <div style={{ fontSize: 12, color: C.slate }}>{n.label} · {statusOf(post).label.toLowerCase()} · {dayLabel(post.date)} {post.time || ""}</div>
+        </div>
+      </div>
+      <div style={{ fontSize: 13, color: C.slate, lineHeight: 1.5 }}>
+        Tell me what to change and I will update this post in place: the wording, the picture or the hashtags. You can also edit it directly on the left.
       </div>
     </div>
   );
@@ -248,15 +280,15 @@ function progressOf(p, genProgress) {
 }
 
 function StatusPill({ p }) {
-  const w = isWaiting(p);
+  const st = statusOf(p);
   return (
-    <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".03em", padding: "2px 7px", borderRadius: 99, background: w ? C.amberSoft : C.tealSoft, color: w ? "#92400E" : C.teal }}>
-      {w ? "NEEDS APPROVAL" : "SCHEDULED"}
+    <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".03em", padding: "2px 7px", borderRadius: 99, background: st.bg, color: st.fg, whiteSpace: "nowrap" }}>
+      {st.label}
     </span>
   );
 }
 
-function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveChannel }) {
+function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveChannel, onHide }) {
   const { channel, posts } = group;
   const total = posts.length;
   const vpRef = useRef(null);
@@ -270,17 +302,36 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, sel
   useEffect(() => {
     const el = vpRef.current;
     if (!el || total < 2) return undefined;
-    let last = 0;
-    // Sideways scroll (or Shift + wheel) turns the carousel; plain up/down keeps scrolling the page.
+    // One swipe = one turn: add up the deltas, turn once past the threshold, then ignore the
+    // trackpad's momentum tail until it goes quiet or a fresh, stronger swipe starts.
+    let acc = 0;
+    let lockedAt = 0;
+    let lastAt = 0;
+    let tailMin = Infinity;
     const onWheel = (e) => {
       const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
       if (!sideways && !e.shiftKey) return;
       e.preventDefault();
-      const now = Date.now();
-      if (now - last < 220) return;
-      last = now;
-      const d = sideways ? e.deltaX : e.deltaY;
-      if (d) moveRef.current(d > 0 ? 1 : -1);
+      const now = performance.now();
+      const raw = sideways ? e.deltaX : e.deltaY;
+      const d = e.deltaMode === 1 ? raw * 40 : raw;
+      const mag = Math.abs(d);
+      const quiet = now - lastAt > 200;
+      if (lockedAt) {
+        const settled = now - lockedAt > 550;
+        if (settled && (quiet || mag > tailMin * 3 + 10)) lockedAt = 0;
+        else tailMin = Math.min(tailMin, mag);
+      }
+      if (quiet) acc = 0;
+      lastAt = now;
+      if (lockedAt) return;
+      acc += d;
+      if (Math.abs(acc) >= 60) {
+        moveRef.current(acc > 0 ? 1 : -1);
+        acc = 0;
+        lockedAt = now;
+        tailMin = Infinity;
+      }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -336,7 +387,7 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, sel
                 if (cls === "center") onOpen(p, "post");
                 else setIx(i);
               }}>
-              <div className={"sd-card" + (isWaiting(p) ? " is-waiting" : " is-scheduled") + (sel ? " is-sel" : "")}>
+              <div className={"sd-card" + (sel ? " is-sel" : "")} style={{ borderLeftColor: statusOf(p).edge }}>
                 <div className="sd-strip" onClick={(e) => { if (cls === "center") { e.stopPropagation(); onOpen(p, "schedule"); } }}>
                   <StatusPill p={p} />
                   <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
@@ -345,6 +396,10 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, sel
                       <button type="button" className="sd-btn sd-btn--primary sd-btn--xs" disabled={busyId === p.id} onClick={(e) => { e.stopPropagation(); onApprove(p); }}>
                         <Check size={11} /> {busyId === p.id ? "Approving…" : "Approve"}
                       </button>
+                    ) : null}
+                    {cls === "center" ? (
+                      <button type="button" className="sd-btn sd-btn--icon sd-btn--xs sd-hide" title="Remove from the carousel (it stays in Posts to approve)" aria-label="Remove from the carousel"
+                        onClick={(e) => { e.stopPropagation(); onHide(p); }}><X size={12} /></button>
                     ) : null}
                   </span>
                 </div>
@@ -359,7 +414,7 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, sel
   );
 }
 
-function OpenPost({ p, brandName, handle, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onPostNow, onRedraw, onDelete }) {
+function OpenPost({ p, brandName, handle, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onPostNow, onFix, onRedraw, onDelete }) {
   const [zones, setZones] = useState(true);
   const [when, setWhen] = useState({ date: p.date || "", time: p.time || "09:00" });
   const [whenErr, setWhenErr] = useState("");
@@ -378,7 +433,8 @@ function OpenPost({ p, brandName, handle, genProgress, busyId, imageBusy, onBack
     onReschedule(p.id, { date: when.date, time: when.time });
   };
   const prog = progressOf(p, genProgress);
-  const frozen = !!prog || !!p.syncError;
+  const done = isDone(p);
+  const frozen = !!prog || !!p.syncError || done;
   const headRef = useRef(null);
   const copyRef = useRef(null);
   const focusPart = (part) => {
@@ -396,12 +452,14 @@ function OpenPost({ p, brandName, handle, genProgress, busyId, imageBusy, onBack
           <StatusPill p={p} />
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }} onClick={() => onPart("schedule")}>
-          <input type="date" className="sd-input" aria-label="Date" value={when.date} disabled={frozen}
+          <input type="date" className="sd-input" aria-label="Date" value={when.date} disabled={frozen || needsFix(p)}
             onChange={(e) => { setWhenErr(""); setWhen((w) => ({ ...w, date: e.target.value })); }} />
-          <input type="time" className="sd-input" aria-label="Time" value={when.time} disabled={frozen}
+          <input type="time" className="sd-input" aria-label="Time" value={when.time} disabled={frozen || needsFix(p)}
             onChange={(e) => { setWhenErr(""); setWhen((w) => ({ ...w, time: e.target.value })); }} />
-          {whenChanged ? <button type="button" className="sd-btn" disabled={frozen} onClick={(e) => { e.stopPropagation(); saveWhen(); }}>Save time</button> : null}
-          {isWaiting(p)
+          {whenChanged && !needsFix(p) ? <button type="button" className="sd-btn" disabled={frozen} onClick={(e) => { e.stopPropagation(); saveWhen(); }}>Save time</button> : null}
+          {done ? null : needsFix(p)
+            ? <button type="button" className="sd-btn sd-btn--primary" onClick={(e) => { e.stopPropagation(); onFix(p); }}>Fix in Posts to approve <ChevronRight size={13} /></button>
+            : isWaiting(p)
             ? <button type="button" className="sd-btn sd-btn--primary" disabled={frozen || busyId === p.id} onClick={(e) => { e.stopPropagation(); onApprove(p); }}><Check size={13} /> {busyId === p.id ? "Approving…" : "Approve & schedule"}</button>
             : <button type="button" className="sd-btn sd-btn--primary" disabled={frozen || busyId === p.id} onClick={(e) => { e.stopPropagation(); onPostNow(p); }}><Send size={13} /> {busyId === p.id ? "Posting…" : "Post now"}</button>}
         </div>
@@ -409,6 +467,7 @@ function OpenPost({ p, brandName, handle, genProgress, busyId, imageBusy, onBack
       <div className="sd-open-body">
         {whenErr ? <div role="alert" style={{ fontSize: 12.5, color: C.red, fontWeight: 600 }}>{whenErr}</div> : null}
         {prog ? <GenProgressBar pct={prog.pct} label={prog.label} /> : null}
+        {done ? <div style={{ fontSize: 12.5, color: C.slate }}>This post has gone out, so it can no longer be changed.</div> : null}
         <div className="sd-legend">
           <span style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><i className="sd-key sd-key--yours" /> <b style={{ color: C.teal }}>Your content</b> (click to edit)</span>
@@ -433,22 +492,47 @@ function OpenPost({ p, brandName, handle, genProgress, busyId, imageBusy, onBack
           <button type="button" className="sd-btn" disabled={frozen || !!imageBusy} onClick={() => { onPart("picture"); onRedraw(p); }}>
             <RefreshCw size={13} /> {imageBusy === p.id ? "Drawing…" : "Redraw picture"}
           </button>
-          <button type="button" className="sd-btn sd-btn--danger" disabled={busyId === p.id} onClick={() => onDelete(p.id)}><Trash2 size={13} /> Delete post</button>
+          {done ? null : <button type="button" className="sd-btn sd-btn--danger" disabled={busyId === p.id} onClick={() => onDelete(p.id)}><Trash2 size={13} /> Delete post</button>}
         </div>
       </div>
     </div>
   );
 }
 
-export function SocialCarousel({ posts, brandName, handles, genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveAll, onApproveChannel, onApprove, onPostNow, onEdit, onReschedule, onRedraw, onDelete }) {
-  const groups = deckGroups(posts);
+export function ViewSwitch({ value, onChange }) {
+  return (
+    <div className="sd-switch" role="group" aria-label="View">
+      <style>{SWITCH_CSS}</style>
+      <button type="button" aria-pressed={value === "calendar"} onClick={() => onChange("calendar")}><CalendarDays size={13} aria-hidden="true" /> Calendar</button>
+      <button type="button" aria-pressed={value === "carousel"} onClick={() => onChange("carousel")}><LayoutGrid size={13} aria-hidden="true" /> Carousel</button>
+    </div>
+  );
+}
+
+const SWITCH_CSS = `
+.sd-switch{display:inline-flex;padding:3px;gap:2px;border:1px solid ${C.border};border-radius:10px;background:var(--ui-sunken,#F1F5F9);flex-shrink:0}
+.sd-switch button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:7px;font:600 12px ${FONT_BODY};color:${C.slate}}
+.sd-switch button[aria-pressed="true"]{background:${C.surface};color:${C.ink};box-shadow:0 1px 2px rgba(15,23,42,.12)}
+.sd-switch button:focus-visible{outline:2px solid ${C.teal};outline-offset:1px}
+`;
+
+function startIndex(list) {
+  const now = Date.now();
+  const i = list.findIndex((p) => postDueMs(p) >= now);
+  return i < 0 ? Math.max(0, list.length - 1) : i;
+}
+
+export function SocialCarousel({ posts, hidden, viewSwitch, brandName, handles, genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveAll, onApproveChannel, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
+  const groups = deckGroups(posts, hidden);
   const [ixBy, setIxBy] = useState({});
-  const open = openId ? (posts || []).find((p) => p.id === openId && inDeck(p)) : null;
+  const open = openId ? (posts || []).find((p) => p.id === openId) : null;
   const waitingTotal = groups.reduce((n, g) => n + g.posts.filter(isWaiting).length, 0);
+  const hiddenCount = (hidden || []).filter((id) => (posts || []).some((p) => p.id === id)).length;
+  const loaded = (posts || []).length > 0;
 
   useEffect(() => {
-    if (openId && !open) onOpenChange("");
-  }, [openId, open, onOpenChange]);
+    if (openId && !open && loaded) onOpenChange("");
+  }, [openId, open, loaded, onOpenChange]);
 
   const openPost = (p, element) => {
     onSelect({ type: "post", element, channel: p.channel, postId: p.id });
@@ -462,32 +546,35 @@ export function SocialCarousel({ posts, brandName, handles, genProgress, busyId,
         <OpenPost p={open} brandName={brandName} handle={handles[open.channel]} genProgress={genProgress} busyId={busyId} imageBusy={imageBusy}
           onBack={() => { onOpenChange(""); onSelect({ type: "channel", channel: open.channel }); }}
           onPart={(element) => onSelect({ type: "post", element, channel: open.channel, postId: open.id })}
-          onEdit={onEdit} onReschedule={onReschedule} onApprove={onApprove} onPostNow={onPostNow} onRedraw={onRedraw}
+          onEdit={onEdit} onReschedule={onReschedule} onApprove={onApprove} onPostNow={onPostNow} onFix={onFix} onRedraw={onRedraw}
           onDelete={onDelete} />
       ) : (
         <>
           <div className="sd-head">
-            <div style={{ minWidth: 0 }}>
-              <strong style={{ fontSize: 14, color: C.ink }}>Upcoming posts ({groups.reduce((n, g) => n + g.posts.length, 0)} on {groups.length} {groups.length === 1 ? "network" : "networks"})</strong>
-              <div style={{ fontSize: 12, color: C.slate }}>Use the arrows or scroll sideways to move through a network. Click the front post to open it.</div>
+            <div style={{ minWidth: 0, flex: "1 1 280px" }}>
+              <strong style={{ fontSize: 14, color: C.ink }}>Your posts ({groups.reduce((n, g) => n + g.posts.length, 0)} on {groups.length} {groups.length === 1 ? "network" : "networks"})</strong>
+              <div style={{ fontSize: 12, color: C.slate }}>
+                Use the arrows or scroll sideways to move through a network. Click the front post to open it.
+                {hiddenCount ? <> · <button type="button" className="sd-link" onClick={onShowHidden}>Show {hiddenCount} removed</button></> : null}
+              </div>
             </div>
-            <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               {waitingTotal ? <button type="button" className="sd-btn sd-btn--primary" disabled={!!busyId} onClick={onApproveAll}><Check size={13} /> Approve all</button> : null}
-              <button type="button" className="sd-btn" onClick={onCalendar}><CalendarDays size={13} /> Calendar</button>
+              {viewSwitch}
             </div>
           </div>
           <div className="sd-scroll">
             {groups.length ? groups.map((g) => {
-              const ix = Math.min(ixBy[g.channel] || 0, g.posts.length - 1);
+              const ix = Math.min(ixBy[g.channel] ?? startIndex(g.posts), g.posts.length - 1);
               return (
                 <ChannelCarousel key={g.channel} group={g} ix={ix} setIx={(i) => setIxBy((m) => ({ ...m, [g.channel]: i }))}
                   brandName={brandName} handle={handles[g.channel]} genProgress={genProgress} selection={selection} busyId={busyId}
-                  onSelect={onSelect} onOpen={openPost} onApprove={onApprove} onApproveChannel={onApproveChannel} />
+                  onSelect={onSelect} onOpen={openPost} onApprove={onApprove} onApproveChannel={onApproveChannel} onHide={onHide} />
               );
             }) : (
               <div className="sd-empty">
                 <Sparkles size={22} color={C.teal} aria-hidden="true" />
-                <strong style={{ fontSize: 14, color: C.ink }}>No upcoming posts yet</strong>
+                <strong style={{ fontSize: 14, color: C.ink }}>{hiddenCount ? "All your posts are removed from here" : "No posts yet"}</strong>
                 <span style={{ fontSize: 12.5, color: C.slate, maxWidth: 360 }}>Ask the AI on the right to plan some. They appear here, one row per network, ready to edit and approve.</span>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button type="button" className="sd-btn sd-btn--primary" onClick={() => onAskAi("Plan a week of posts for my connected networks")}><Sparkles size={13} /> Plan a week of posts</button>
@@ -511,14 +598,17 @@ const DECK_CSS = `
 .sd-count{font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:99px;background:${C.tealSoft};color:${C.teal}}
 .sd-viewport{position:relative;width:100%;overflow:hidden;transition:height .2s ease;outline:none}
 .sd-viewport:focus-visible{box-shadow:inset 0 0 0 2px ${C.teal};border-radius:10px}
-.sd-slide{position:absolute;top:12px;left:50%;width:68%;transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .32s ease;will-change:transform,opacity}
+.sd-slide{position:absolute;top:12px;left:50%;width:68%;transition:transform .55s cubic-bezier(.25,.8,.25,1),opacity .45s ease;will-change:transform,opacity}
 .sd-slide.is-center{z-index:6;opacity:1;cursor:pointer}
 .sd-slide.is-side{z-index:4;opacity:.82;cursor:pointer}
 .sd-slide.is-side:hover{opacity:.96}
 .sd-slide.is-far{z-index:1;opacity:0;pointer-events:none}
 .sd-card{background:${C.surface};border:1px solid ${C.border};border-radius:14px;overflow:hidden;box-shadow:0 1px 3px rgba(15,23,42,.04)}
-.sd-card.is-waiting{border-left:4px solid ${C.amber}}
-.sd-card.is-scheduled{border-left:4px solid ${C.teal}}
+.sd-card{border-left-width:4px;border-left-style:solid}
+.sd-hide{width:24px;color:${C.slate}}
+.sd-hide:hover:not(:disabled){color:${C.red}}
+.sd-link{all:unset;cursor:pointer;color:${C.teal};font-weight:600}
+.sd-link:hover{text-decoration:underline}
 .sd-slide.is-center .sd-card{box-shadow:0 18px 40px rgba(15,23,42,.18),0 4px 14px rgba(13,148,136,.16)}
 .sd-card.is-sel{border-color:${C.teal}}
 .sd-strip{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 10px;background:var(--ui-sunken,#F8FAFC);border-bottom:1px solid ${C.border};font-size:11px}

@@ -60,7 +60,11 @@ export function CommandPalette({ operator }) {
       const { kind, item } = row.record;
       if (kind === "lead") openLead(item.id);
       else if (kind === "call" || kind === "meeting") (item.lead_id ? openLead(item.lead_id) : navigateHash(kind === "call" ? "#/voice/logs" : "#/voice/schedule"));
-      else navigateHash("#/scheduler/plan");
+      else {
+        window.__aivhubOpenPost = String(item.id || "");
+        navigateHash("#/scheduler/plan");
+        window.dispatchEvent(new CustomEvent("aivhub:social-open-post", { detail: { id: item.id } }));
+      }
       return;
     }
     if (row.go === "workflows") openWorkflows({});
@@ -83,7 +87,7 @@ export function CommandPalette({ operator }) {
       <div role="dialog" aria-modal="true" aria-label="Search" style={{ width: "100%", maxWidth: 640, background: C.surface, borderRadius: 14, border: `1px solid ${C.border}`, boxShadow: "0 24px 70px rgba(15,23,42,0.28)", overflow: "hidden", fontFamily: FONT_BODY }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 16px", height: 54, borderBottom: `1px solid ${C.border}` }}>
           <Search size={18} color={C.slate} aria-hidden="true" />
-          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder="Search pages, settings, companies and people"
+          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder="Search pages, settings, companies, people and posts"
             aria-label="Search" role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-activedescendant={rows[at] ? `cmdk-${at}` : undefined}
             style={{ flex: 1, minWidth: 0, border: 0, outline: "none", background: "transparent", fontFamily: FONT_BODY, fontSize: 15.5, color: C.ink }} />
           <kbd style={{ fontFamily: FONT_BODY, fontSize: 11.5, color: C.slate, border: `1px solid ${C.border}`, borderRadius: 6, padding: "2px 6px" }}>Esc</kbd>

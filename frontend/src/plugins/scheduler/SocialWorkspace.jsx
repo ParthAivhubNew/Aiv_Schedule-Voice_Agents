@@ -18,7 +18,6 @@ import {
   History,
   Clock,
   Image as ImageIcon,
-  LayoutGrid,
   Lock,
   LogOut,
   Maximize2,
@@ -77,7 +76,7 @@ import { approvalBatch, approvalQuestion } from "./approveAll";
 import { NOTICE_EVENT, notice } from "../../utils/notice";
 import { creditWord, priceWord, useRate } from "../../app/usePrice";
 import { savedNotice } from "./savedNotice";
-import { DeckSuggestions, SocialCarousel, deckSuggestions } from "./SocialCarousel";
+import { DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, deckSuggestions } from "./SocialCarousel";
 
 const LS_POSTS = "aivhub_social_v2_posts";
 const LS_PLAN = "aivhub_social_v2_plan";
@@ -4029,6 +4028,47 @@ export function SocialWorkspace({
     setDeckCtx(ctx);
     setFocusPostId(ctx && ctx.type === "post" ? ctx.postId : "");
   }, []);
+  const deckOpenPost = deckOpenId ? posts.find((x) => x.id === deckOpenId) || null : null;
+  const hiddenKey = "aivhub.social.deckHidden." + (operator?.org_id || "") + ":" + (operator?.id || operator?.username || "me");
+  const [deckHidden, setDeckHidden] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(hiddenKey) || "[]"); } catch (_) { return []; }
+  });
+  const saveHidden = (next) => {
+    setDeckHidden(next);
+    try { localStorage.setItem(hiddenKey, JSON.stringify(next)); } catch (_) { /* storage full or blocked */ }
+  };
+  const hideFromDeck = (p) => {
+    saveHidden([...deckHidden.filter((id) => id !== p.id), p.id]);
+    if (deckCtx && deckCtx.postId === p.id) pickDeck({ type: "channel", channel: p.channel });
+  };
+  const switchView = (v) => {
+    if (v === "calendar") { setPlanView("calendar"); return; }
+    setPlanView("carousel");
+    if (!assistantOpen) setAssistantOpen(true);
+    if (page !== "plan" && page !== "overview") goPage("plan");
+  };
+  const viewSwitch = phone ? null : <ViewSwitch value={showDeck ? "carousel" : "calendar"} onChange={switchView} />;
+  const [pendingOpen, setPendingOpen] = useState(() => {
+    const id = window.__aivhubOpenPost || "";
+    window.__aivhubOpenPost = "";
+    return id;
+  });
+  useEffect(() => {
+    const on = (e) => { window.__aivhubOpenPost = ""; setPendingOpen(String((e.detail && e.detail.id) || "")); };
+    window.addEventListener("aivhub:social-open-post", on);
+    return () => window.removeEventListener("aivhub:social-open-post", on);
+  }, []);
+  useEffect(() => {
+    if (!pendingOpen || phone) return;
+    const p = posts.find((x) => x.id === pendingOpen);
+    if (!p) return;
+    setPendingOpen("");
+    if (deckHidden.includes(p.id)) saveHidden(deckHidden.filter((id) => id !== p.id));
+    setApprovalOpen(false);
+    switchView("carousel");
+    pickDeck({ type: "post", element: "post", channel: p.channel, postId: p.id });
+    setDeckOpenId(p.id);
+  });
   const deckHandles = useMemo(() => {
     const m = {};
     connected.forEach((a) => { const ch = String(a.platform || "").toLowerCase(); if (!m[ch] && a.handle) m[ch] = a.handle; });
@@ -4288,7 +4328,8 @@ export function SocialWorkspace({
                 {serverDown ? "Can't reach the server. Changes stay in this browser and are saved once it is back." : "Some changes are not saved to the server yet. Retrying automatically."}
               </div>
             ) : null}
-            <SocialCarousel posts={posts} brandName={companyName(profile)} handles={deckHandles} genProgress={genProgress}
+            <SocialCarousel posts={posts} hidden={deckHidden} viewSwitch={viewSwitch} onHide={hideFromDeck} onShowHidden={() => saveHidden([])}
+              onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} handles={deckHandles} genProgress={genProgress}
               busyId={publishing} imageBusy={imageBusy} selection={deckCtx} onSelect={pickDeck}
               openId={deckOpenId} onOpenChange={setDeckOpenId} onCalendar={() => setPlanView("calendar")} onAskAi={openAiWithPrompt}
               onApproveAll={() => approveAllDrafts()} onApproveChannel={(ch) => approveAllDrafts(ch)} onApprove={(p) => approveOne(p)}
@@ -4308,6 +4349,7 @@ export function SocialWorkspace({
             />
           </section>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            {viewSwitch}
             {cta.tone === "go" ? <button
               type="button"
               disabled={cta.disabled}
@@ -4341,25 +4383,8 @@ export function SocialWorkspace({
         <div className="split-view pane-root" data-active="main" style={{ flex: 1, display: "flex", minHeight: 0, overflow: "hidden" }}>
           <div data-pane="main" className="split-main" style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 18, background: HUB_PAPER, display: "flex", flexDirection: "column", gap: 14 }}>
             <div id="cal-anchor" style={{ flexShrink: 0, scrollMarginTop: 12 }} />
-            {drafts.length ? (
-              <button type="button" onClick={() => openApprovals()} title="Review, edit and approve the drafts waiting for you"
-                style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: "10px 14px", textAlign: "left", border: `1px solid ${C.border}`, borderLeft: `3px solid ${C.teal}`, borderRadius: 10, background: C.surface, cursor: "pointer", fontFamily: FONT_BODY, flexShrink: 0 }}>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: "block", fontSize: 13.5, fontWeight: 600, color: C.ink }}>Posts to approve</span>
-                  <span style={{ display: "block", fontSize: 12, color: C.slate, marginTop: 1 }}>{drafts.length} draft{drafts.length === 1 ? "" : "s"} waiting for your approval</span>
-                </span>
-                <span style={{ fontSize: 12, fontWeight: 600, color: C.teal, flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  Review &amp; approve <ChevronRight size={14} aria-hidden="true" />
-                </span>
-              </button>
-            ) : null}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                {assistantOpen && !phone ? (
-                  <button type="button" onClick={() => setPlanView("carousel")} style={{ ...secBtn, height: 32, padding: "0 10px", fontSize: 12 }} title="Back to the post carousel beside the AI chat">
-                    <LayoutGrid size={13} aria-hidden="true" /> Carousel
-                  </button>
-                ) : null}
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                   <button type="button" onClick={() => setCal((c) => (c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 }))} style={navBtn} className="cal-nav" aria-label="Previous month">
                     <ChevronLeft size={16} />
@@ -4622,6 +4647,7 @@ export function SocialWorkspace({
         </div>
       ) : null}
       {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} open={assistantOpen}
+        wide={showDeck && !!deckOpenPost} intro={showDeck && deckOpenPost ? <DeckChatIntro post={deckOpenPost} /> : null}
         footerTop={showDeck ? ({ busy, send }) => <DeckSuggestions rec={deckSuggestions(deckCtx, posts)} busy={busy} onPick={(a) => runDeckAction(a, send)} onReset={deckCtx ? () => pickDeck(null) : null} /> : null} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
       {!pluginLocked && page !== "assistant" && !assistantOpen ? (
         <aside

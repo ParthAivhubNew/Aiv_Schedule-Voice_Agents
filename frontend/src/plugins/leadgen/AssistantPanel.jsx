@@ -212,6 +212,9 @@ const css = `
 :root:has(.wf) .as-wrap:not(.as-page){z-index:130}
 @keyframes as-grow{from{flex-basis:0;width:0;opacity:.4}to{flex-basis:400px;width:400px;opacity:1}}
 @keyframes as-shrink{from{flex-basis:400px;width:400px;opacity:1}to{flex-basis:0;width:0;opacity:0}}
+.as-wrap.as-wide{flex-basis:var(--as-wide-w);width:var(--as-wide-w);animation:none;transition:flex-basis .32s var(--mo-ease,ease),width .32s var(--mo-ease,ease)}
+.as-wrap:not(.as-page){--as-wide-w:clamp(400px,41vw,720px);transition:flex-basis .32s var(--mo-ease,ease),width .32s var(--mo-ease,ease)}
+.as-wide .as-panel{width:100%}
 .as-panel{width:400px;height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:${C.surface};border-left:1px solid var(--ui-line,#E3E6EF)}
 .as-head{box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:0 10px 0 16px;height:var(--social-head-h,56px);flex:none;border-bottom:1px solid var(--ui-line,#E3E6EF)}
 .as-body{flex:1;min-height:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth}
@@ -412,7 +415,7 @@ function ProfileSetup({ onSaved, editable = false }) {
   );
 }
 
-export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, footerTop }) {
+export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, footerTop, wide = false, intro = null }) {
   const cfg = PLUGINS[plugin] || PLUGINS.leads;
   const sh = storeFor(cfg.id);
   const [render, setRender] = useState(open);
@@ -798,7 +801,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   const muted = { fontFamily: FONT_BODY, fontSize: 12.5, color: C.slate };
 
   return (
-    <div className={page ? "as-wrap as-page" : "as-wrap"} data-leaving={leaving}>
+    <div className={page ? "as-wrap as-page" : wide ? "as-wrap as-wide" : "as-wrap"} data-leaving={leaving}>
       <aside className="as-panel" aria-label={cfg.name}>
         <style>{css + cardsCss}</style>
         {page ? (
@@ -897,7 +900,8 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                   {needsProfile ? <ProfileSetup onSaved={() => { setNeedsProfile(false); loadProfile(); }} /> : null}
                 </>
               ) : null}
-              {!messages.length && !page ? (
+              {!messages.length && !page && intro ? intro : null}
+              {!messages.length && !page && !intro ? (
                 <>
                   <div style={{ textAlign: "center", padding: "18px 0 4px" }}>
                     <span className="ld-orb as-orb" aria-hidden="true" style={{ width: 54, height: 54, margin: "0 auto 12px" }}><Sparkles size={24} color="var(--ui-accent, #3457D5)" /></span>
