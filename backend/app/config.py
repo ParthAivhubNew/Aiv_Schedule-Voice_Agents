@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     SUPPORT_API_URL: str = os.getenv("SUPPORT_API_URL", "https://support.aivhub.com")
     SUPPORT_API_KEY: Optional[str] = os.getenv("SUPPORT_API_KEY", None)
     SUPPORT_WEBHOOK_SECRET: Optional[str] = os.getenv("SUPPORT_WEBHOOK_SECRET", None)
+    SUPPORT_TENANT: str = os.getenv("SUPPORT_TENANT", "outreach")
     
     # xAI Realtime Voice Agent Configuration
     XAI_API_KEY: Optional[str] = os.getenv("XAI_API_KEY", None)

@@ -158,7 +158,7 @@ function Ticket({ number, notice, onBack }) {
           {(data.messages || []).length ? data.messages.map((m, i) => (
             <li key={i} style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: "9px 11px", background: "#fff" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11.5, color: C.slate, marginBottom: 4 }}>
-                <span style={{ fontWeight: 600, color: C.textInk }}>{m.author_name || "Support"}</span>
+                <span style={{ fontWeight: 600, color: C.textInk }}>{m.author_name || (m.from_support ? "Support" : "You")}</span>
                 <span>{m.created_at ? when(m.created_at) : ""}</span>
               </div>
               <div style={{ fontSize: 13, color: C.textInk, whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.45 }}>{m.body}</div>
@@ -217,8 +217,25 @@ function TicketList({ onOpen, onNew }) {
   );
 }
 
+// Their own help desk screen, signed for this person; our panel is used when it can't be opened or for a ticket from a notice.
+function useDesk(open, ticket) {
+  const [desk, setDesk] = useState({ mode: ticket ? "own" : "loading", url: "" });
+  useEffect(() => {
+    if (!open) return undefined;
+    if (ticket) { setDesk({ mode: "own", url: "" }); return undefined; }
+    let live = true;
+    setDesk({ mode: "loading", url: "" });
+    api.supportEmbed()
+      .then((r) => { if (live) setDesk(r && r.url ? { mode: "embed", url: r.url } : { mode: "own", url: "" }); })
+      .catch(() => { if (live) setDesk({ mode: "own", url: "" }); });
+    return () => { live = false; };
+  }, [open, ticket]);
+  return [desk, setDesk];
+}
+
 export function SupportPanel({ open, ticket, where, onClose }) {
-  const [view, setView] = useState({ name: "list" });
+  const [view, setView] = useState(() => (ticket ? { name: "ticket", number: ticket } : { name: "list" }));
+  const [desk, setDesk] = useDesk(open, ticket);
   useEffect(() => { if (open) setView(ticket ? { name: "ticket", number: ticket } : { name: "list" }); }, [open, ticket]);
   useEffect(() => {
     if (!open) return undefined;
@@ -227,17 +244,30 @@ export function SupportPanel({ open, ticket, where, onClose }) {
     return () => window.removeEventListener("keydown", esc);
   }, [open, onClose]);
   if (!open) return null;
-  const title = view.name === "new" ? "Report an issue" : view.name === "ticket" ? "Support ticket" : "Support";
+  const own = desk.mode === "own";
+  const title = !own ? "Support" : view.name === "new" ? "Report an issue" : view.name === "ticket" ? "Support ticket" : "Support";
   return (
     <div role="dialog" aria-modal="true" aria-label={title} style={{ position: "fixed", inset: 0, zIndex: 1200, display: "flex", justifyContent: "flex-end" }}>
       <style>{`.support-row:hover{border-color:var(--ui-accent) !important;background:var(--ui-hover,#F5F7FB) !important}`}</style>
       <div onClick={onClose} style={{ position: "absolute", inset: 0, background: "rgba(15,23,42,0.28)" }} />
-      <aside style={{ position: "relative", width: "min(440px, 100vw)", height: "100%", background: "#FAFBFC", boxShadow: "-8px 0 24px rgba(15,23,42,0.12)", display: "flex", flexDirection: "column", fontFamily: FONT_BODY }}>
+      <aside style={{ position: "relative", width: own ? "min(440px, 100vw)" : "min(560px, 100vw)", height: "100%", background: "#FAFBFC", boxShadow: "-8px 0 24px rgba(15,23,42,0.12)", display: "flex", flexDirection: "column", fontFamily: FONT_BODY }}>
         <header style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 16px", borderBottom: `1px solid ${C.border}`, background: "#fff" }}>
           <Headset size={18} color={C.textInk} />
           <div style={{ flex: 1, fontSize: 15, fontWeight: 700, color: C.textInk }}>{title}</div>
           <button type="button" aria-label="Close support" onClick={onClose} style={{ border: "none", background: "transparent", cursor: "pointer", color: C.slate, padding: 4 }}><X size={18} /></button>
         </header>
+        {desk.mode === "loading" ? (
+          <div style={{ flex: 1, padding: 16, fontSize: 12.5, color: C.slate }}>Opening support…</div>
+        ) : desk.mode === "embed" ? (
+          <>
+            <iframe title="Support desk" src={desk.url} allow="clipboard-write" referrerPolicy="no-referrer"
+              style={{ flex: 1, width: "100%", border: "none", background: "#fff" }} />
+            <button type="button" onClick={() => setDesk({ mode: "own", url: "" })}
+              style={{ border: "none", borderTop: `1px solid ${C.border}`, background: "#fff", padding: "8px 16px", fontSize: 11.5, color: C.slate, cursor: "pointer", textAlign: "left", fontFamily: FONT_BODY }}>
+              Screen not loading? Use the simple view
+            </button>
+          </>
+        ) : (
         <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
           {view.name === "new" ? (
             <NewTicket where={where} onCancel={() => setView({ name: "list" })}
@@ -248,6 +278,7 @@ export function SupportPanel({ open, ticket, where, onClose }) {
             <TicketList onOpen={(n) => setView({ name: "ticket", number: n })} onNew={() => setView({ name: "new" })} />
           )}
         </div>
+        )}
       </aside>
     </div>
   );

@@ -236,6 +236,7 @@ export const api = {
     return apiRequest('/auth/me/avatar', { method: 'POST', body: form, timeoutMs: 60000 });
   },
   deleteMyAvatar: () => apiRequest('/auth/me/avatar', { method: 'DELETE' }),
+  supportEmbed: () => apiRequest('/support/embed', { method: 'POST', timeoutMs: 30000 }),
   supportTickets: () => apiRequest('/support/tickets', { timeoutMs: 30000 }),
   supportTicket: (number) => apiRequest(`/support/tickets/${encodeURIComponent(number)}`, { timeoutMs: 40000 }),
   createSupportTicket: ({ subject, description, priority, where, files = [] }) => {

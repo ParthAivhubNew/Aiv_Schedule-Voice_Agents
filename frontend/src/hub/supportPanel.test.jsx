@@ -5,7 +5,7 @@ import { SupportPanel, checkFiles, statusInfo } from "./SupportPanel";
 import { SUPPORT_OPEN_EVENT, openSupport } from "./openSupport";
 import { notificationActionLabel } from "../tokens";
 
-vi.mock("../api/apiClient", () => ({ api: { supportTickets: () => new Promise(() => {}) } }));
+vi.mock("../api/apiClient", () => ({ api: { supportTickets: () => new Promise(() => {}), supportEmbed: () => new Promise(() => {}) } }));
 
 describe("Support panel", () => {
   it("opens through an event that carries the ticket", () => {
@@ -17,11 +17,17 @@ describe("Support panel", () => {
     expect(seen).toEqual([{ ticket: "AIV-46", plugin: "voice" }]);
   });
 
-  it("shows nothing when closed and the ticket list with a report button when open", () => {
+  it("shows nothing when closed and opens the support desk screen when open", () => {
     expect(renderToStaticMarkup(<SupportPanel open={false} onClose={() => {}} />)).toBe("");
     const html = renderToStaticMarkup(<SupportPanel open onClose={() => {}} />);
-    expect(html).toContain("Report an issue");
+    expect(html).toContain("Opening support");
     expect(html).toContain('aria-label="Close support"');
+  });
+
+  it("opens a ticket from a notice in our own panel", () => {
+    const html = renderToStaticMarkup(<SupportPanel open ticket="OUT-46" onClose={() => {}} />);
+    expect(html).toContain("All tickets");
+    expect(html).not.toContain("Opening support");
   });
 
   it("names statuses in plain words", () => {

@@ -10,6 +10,7 @@ import time
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 import httpx
 from sqlalchemy import select
@@ -149,12 +150,14 @@ async def get_ticket(db: AsyncSession, ctx: Dict[str, Any], number: str) -> Dict
     row = await _mine(db, ctx, number)
     body = await _send("GET", f"/api/external/tickets/{row.ticket_number}")
     t = body.get("ticket") or {}
-    agent = t.get("assigned_agent") or {}
+    agent = body.get("agent") or t.get("assigned_agent") or {}
     row.status = str(t.get("status") or row.status)
     row.agent_name = str(agent.get("name") or "") if isinstance(agent, dict) else ""
     row.unread = False
     await db.commit()
-    messages = [{"author_name": str(m.get("author_name") or ""), "body": str(m.get("body") or ""),
+    messages = [{"author_name": str(m.get("sender_name") or m.get("author_name") or ""),
+                 "body": str(m.get("content") or m.get("body") or ""),
+                 "from_support": str(m.get("sender_type") or "").lower() == "agent",
                  "created_at": m.get("created_at")}
                 for m in body.get("messages") or [] if isinstance(m, dict)]
     return {**_row_out(row), "messages": messages}
@@ -176,6 +179,42 @@ async def reply(db: AsyncSession, ctx: Dict[str, Any], number: str, message: str
     row.updated_at = datetime.utcnow()
     await db.commit()
     return _row_out(row)
+
+
+EMBED_SECONDS = 1800
+SYNC_AGAIN_S = 6 * 3600
+_synced: Dict[str, float] = {}
+
+
+def _tenant() -> str:
+    return (settings.SUPPORT_TENANT or "outreach").strip()
+
+
+async def _sync_user(name: str, email: str, ctx: Dict[str, Any]) -> None:
+    key = f"{_tenant()}:{email.lower()}"
+    if time.time() - _synced.get(key, 0) < SYNC_AGAIN_S:
+        return
+    first, _, last = name.partition(" ")
+    await _send("POST", "/api/external/users/sync", json={
+        "tenantSlug": _tenant(),
+        "users": [{"email": email, "firstName": first or name, "lastName": last, "user_type": "customer_user",
+                   "externalId": str(ctx.get("operator_id") or "")}]})
+    _synced[key] = time.time()
+
+
+async def embed_link(db: AsyncSession, ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """A short-lived link to the support desk's own screen, signed for the signed-in person only; the API key stays on our server."""
+    if not settings.SUPPORT_API_KEY:
+        raise SupportError("The support screen is not set up here.", 503)
+    name, email = _who(ctx)
+    await _sync_user(name, email, ctx)
+    body = await _send("POST", "/api/external/embed-token", json={
+        "email": email, "name": name, "company": await _company(db, ctx.get("org_id") or ""),
+        "tenantSlug": _tenant(), "expiresInSeconds": EMBED_SECONDS})
+    token = str(body.get("token") or "").strip()
+    if not token:
+        raise SupportError(UNREACHABLE, 502)
+    return {"url": f"{_base()}/embed?token={quote(token, safe='')}", "expires_in": int(body.get("expires_in") or EMBED_SECONDS)}
 
 
 MAX_AGE_S = 300
@@ -235,10 +274,10 @@ async def handle_event(db: AsyncSession, payload: Dict[str, Any]) -> str:
             if not (data.get("is_agent") or str(data.get("sender_type") or "").lower() == "agent"):
                 return "own message"
             row.unread = True
-            snippet = " ".join(str(data.get("body") or "").split())[:140]
+            snippet = " ".join(str(data.get("content") or data.get("body") or "").split())[:140]
             text = f"Support replied on {number}: {snippet}" if snippet else f"Support replied on {number}."
         elif event == "ticket.status_changed":
-            row.status = str(data.get("new_status") or row.status)
+            row.status = str(data.get("status") or data.get("new_status") or row.status)
             text = f"Your support ticket {number} {_STATUS_WORDS.get(row.status, 'changed to ' + row.status.lower())}."
         elif event == "analysis.completed":
             row.unread = True

@@ -30,8 +30,11 @@ def remote(monkeypatch):
             files = [{"name": f[1][0], "size": len(f[1][1])} for f in kw.get("files") or []]
             return {"success": True, "ticket_id": "uuid-x", "ticket_number": f"AIV-{counter['n']}", "status": "OPEN", "files": files}
         if method == "GET":
-            return {"success": True, "ticket": {"status": "IN_PROGRESS", "assigned_agent": {"name": "Agent Smith", "email": "a@example.com"}},
-                    "messages": [{"id": "1", "author_name": "Agent Smith", "body": "Looking now", "created_at": "2026-12-15T10:00:00Z"}]}
+            return {"success": True, "ticket": {"status": "IN_PROGRESS"}, "agent": {"name": "Agent Smith", "email": "a@example.com"},
+                    "messages": [{"id": "1", "sender_name": "Agent Smith", "sender_type": "agent", "content": "Looking now",
+                                  "created_at": "2026-12-15T10:00:00Z"}]}
+        if path == "/api/external/embed-token":
+            return {"success": True, "token": "aaa.bbb.ccc", "expires_in": 1800}
         return {"success": True}
 
     monkeypatch.setattr(SD, "_send", fake_send)
@@ -189,8 +192,8 @@ async def test_webhook_events_reach_the_raiser(db, funded_house_org, anon, remot
     assert r.json()["result"] == "own message"
     for payload in (
         {"event": "ticket.assigned", "data": {"ticket_number": number, "agent": {"name": "Agent Smith", "email": "a@example.com"}}},
-        {"event": "message.created", "data": {"ticket_number": number, "author_name": "Agent Smith", "body": "Raise the heap", "sender_type": "agent"}},
-        {"event": "ticket.status_changed", "data": {"ticket_number": number, "old_status": "IN_PROGRESS", "new_status": "RESOLVED"}},
+        {"event": "message.created", "data": {"ticket_number": number, "sender_name": "Agent Smith", "content": "Raise the heap", "sender_type": "agent"}},
+        {"event": "ticket.status_changed", "data": {"ticket_number": number, "status": "RESOLVED"}},
     ):
         r = await _hook(anon, payload)
         assert r.status_code == 200 and r.json()["result"] == "ok", r.text
@@ -215,3 +218,30 @@ async def test_a_retried_event_is_recorded_once(db, funded_house_org, anon, remo
     db.expire_all()
     with org_scope("org_default"):
         assert len((await db.execute(select(Notification))).scalars().all()) == 1
+
+
+async def test_embed_link_is_signed_for_the_signed_in_person(db, funded_house_org, remote, monkeypatch):
+    monkeypatch.setattr(settings, "SUPPORT_API_KEY", "key_test_only")
+    SD._synced.clear()
+    async with await _person(db, "ann") as c:
+        r = await c.post("/api/support/embed", json={"email": "someone-else@example.com"})
+        again = await c.post("/api/support/embed")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"url": "https://support.aivhub.com/embed?token=aaa.bbb.ccc", "expires_in": 1800}
+    assert again.status_code == 200
+    sync, token = remote[0], remote[1]
+    assert sync["path"] == "/api/external/users/sync" and sync["json"]["tenantSlug"] == "outreach"
+    assert sync["json"]["users"][0]["email"] == "ann@example.com"
+    assert token["path"] == "/api/external/embed-token"
+    assert token["json"]["email"] == "ann@example.com" and token["json"]["company"] == "Default"
+    assert [c["path"] for c in remote].count("/api/external/users/sync") == 1
+
+
+async def test_embed_link_needs_a_key_and_an_email(db, funded_house_org, remote, monkeypatch):
+    monkeypatch.setattr(settings, "SUPPORT_API_KEY", None)
+    async with await _person(db, "ann") as c:
+        assert (await c.post("/api/support/embed")).status_code == 503
+    monkeypatch.setattr(settings, "SUPPORT_API_KEY", "key_test_only")
+    async with await _person(db, "bob", email=False) as c:
+        assert (await c.post("/api/support/embed")).status_code == 400
+    assert remote == []

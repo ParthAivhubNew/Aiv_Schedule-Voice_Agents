@@ -45,6 +45,14 @@ async def create_ticket(request: Request, subject: str = Form(...), description:
         raise _fail(err)
 
 
+@router.post("/embed")
+async def embed(request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    try:
+        return await SD.embed_link(db, current(request))
+    except SD.SupportError as err:
+        raise _fail(err)
+
+
 @router.get("/tickets/{number}")
 async def get_ticket(number: str, request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     try:
