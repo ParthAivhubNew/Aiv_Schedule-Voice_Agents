@@ -4349,7 +4349,6 @@ export function SocialWorkspace({
             />
           </section>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            {viewSwitch}
             {cta.tone === "go" ? <button
               type="button"
               disabled={cta.disabled}
@@ -4411,6 +4410,7 @@ export function SocialWorkspace({
                 <button type="button" onClick={() => setSchedulesOpen(true)} title="Post right now, once, or on a repeating schedule" style={{ ...secBtn, height: 32, fontSize: 12 }}>
                   <CalendarClock size={14} /> Schedule
                 </button>
+                {viewSwitch}
               </div>
             </div>
             {pinnedDates.length ? (

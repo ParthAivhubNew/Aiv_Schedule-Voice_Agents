@@ -1,6 +1,7 @@
 """AIV Support help desk: tickets go through our server and only their raiser (or an org admin) may read them."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -207,10 +208,10 @@ async def embed_link(db: AsyncSession, ctx: Dict[str, Any]) -> Dict[str, Any]:
     if not settings.SUPPORT_API_KEY:
         raise SupportError("The support screen is not set up here.", 503)
     name, email = _who(ctx)
-    await _sync_user(name, email, ctx)
-    body = await _send("POST", "/api/external/embed-token", json={
-        "email": email, "name": name, "company": await _company(db, ctx.get("org_id") or ""),
-        "tenantSlug": _tenant(), "expiresInSeconds": EMBED_SECONDS})
+    company = await _company(db, ctx.get("org_id") or "")
+    # The token does not need the person registered yet (only raising a ticket does), so both calls run together.
+    _, body = await asyncio.gather(_sync_user(name, email, ctx), _send("POST", "/api/external/embed-token", json={
+        "email": email, "name": name, "company": company, "tenantSlug": _tenant(), "expiresInSeconds": EMBED_SECONDS}))
     token = str(body.get("token") or "").strip()
     if not token:
         raise SupportError(UNREACHABLE, 502)

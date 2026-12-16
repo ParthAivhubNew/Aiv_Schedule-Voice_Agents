@@ -169,22 +169,29 @@ const REC_CSS = `
 .sd-rec-reset{all:unset;cursor:pointer;font:600 11px ${FONT_BODY};color:${C.slate};padding:2px 7px;border:1px solid var(--ui-line,#E3E6EF);border-radius:6px;background:${C.surface}}
 `;
 
+// Fixed frame per place, whole picture always shown (blurred fill behind), so nothing is cut or oversized.
 function Picture({ p, tall, compact }) {
   const media = (p.media && p.media.length ? p.media : p.imageUrl ? [{ url: p.imageUrl, kind: "image" }] : []);
   const first = media[0];
-  const h = compact ? (tall ? 220 : 170) : (tall ? 360 : 280);
+  const ratio = tall && !compact ? "1 / 1" : "16 / 9";
   if (!first) {
     return (
-      <div style={{ height: h, background: `linear-gradient(135deg, ${C.teal}, #0F172A)`, color: "#fff", padding: compact ? 16 : 22, boxSizing: "border-box", display: "flex", alignItems: "flex-end" }}>
+      <div style={{ aspectRatio: ratio, background: `linear-gradient(135deg, ${C.teal}, #0F172A)`, color: "#fff", padding: compact ? 16 : 22, boxSizing: "border-box", display: "flex", alignItems: "flex-end" }}>
         <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: compact ? 16 : 21, lineHeight: 1.25 }}>{p.headline || "No picture yet"}</div>
       </div>
     );
   }
+  const fit = { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", display: "block" };
   return (
-    <div style={{ position: "relative", height: h, background: "#0f1115" }}>
+    <div className="sd-pic" style={{ aspectRatio: ratio }}>
       {first.kind === "video"
-        ? <video src={first.url} muted playsInline preload="metadata" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-        : <img src={first.url} alt={p.altText || ""} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
+        ? <video src={first.url} muted playsInline preload="metadata" style={fit} />
+        : (
+          <>
+            <img src={first.url} alt="" aria-hidden="true" loading="lazy" className="sd-pic-fill" />
+            <img src={first.url} alt={p.altText || ""} loading="lazy" style={fit} />
+          </>
+        )}
       {media.length > 1 ? <span style={{ position: "absolute", top: 8, right: 8, fontSize: 11, fontWeight: 700, color: "#fff", background: "rgba(0,0,0,.55)", borderRadius: 99, padding: "2px 8px" }}>1/{media.length}</span> : null}
     </div>
   );
@@ -198,7 +205,12 @@ function bodyText(text, color) {
 function NativePost({ p, brandName, handle, compact, onPart }) {
   const n = net(p.channel);
   const when = `${dayLabel(p.date)} · ${p.time || "09:00"}`;
-  const clamp = (lines) => (compact ? { display: "-webkit-box", WebkitLineClamp: lines, WebkitBoxOrient: "vertical", overflow: "hidden" } : { whiteSpace: "pre-wrap" });
+  // Same text height on every card; the open view shows a few more lines, the full caption is edited below it.
+  const clamp = (lines) => {
+    const n = compact ? lines : lines + 3;
+    return { display: "-webkit-box", WebkitLineClamp: n, WebkitBoxOrient: "vertical", overflow: "hidden", whiteSpace: "pre-line",
+      lineHeight: "1.45em", ...(compact ? { height: `${n * 1.45}em` } : { maxHeight: `${n * 1.45}em` }) };
+  };
   const part = (name) => (compact || !onPart ? { "data-part": name } : {
     "data-part": name, role: "button", tabIndex: 0, title: "Your content — click to edit",
     onClick: (e) => { e.stopPropagation(); onPart(name); },
@@ -224,7 +236,7 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
     </div>
   );
   const caption = (lines, color) => (
-    <div {...part("copy")} style={{ padding: "4px 12px 9px", fontSize: 12.5, lineHeight: 1.45, color: "#1F2937", ...clamp(lines) }}>{bodyText(p.caption || "Caption is being written…", color)}</div>
+    <div style={{ padding: "4px 12px 9px" }}><div {...part("copy")} style={{ fontSize: 12.5, color: "#1F2937", ...clamp(lines) }}>{bodyText(p.caption || "Caption is being written…", color)}</div></div>
   );
   if (p.channel === "instagram") {
     return (
@@ -232,9 +244,9 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
         {headLine(true, "Scheduled · " + when)}
         <div {...part("picture")}><Picture p={p} tall compact={compact} /></div>
         {actions(["Like", "Comment", "Share", "Save"])}
-        <div {...part("copy")} style={{ padding: "4px 12px 10px", fontSize: 12, lineHeight: 1.45, color: "#111", ...clamp(2) }}>
+        <div style={{ padding: "4px 12px 10px" }}><div {...part("copy")} style={{ fontSize: 12, color: "#111", ...clamp(2) }}>
           <b {...fixed}>{at.replace(/^@/, "")}</b> {bodyText(p.caption, "#00376B")}
-        </div>
+        </div></div>
       </div>
     );
   }
@@ -267,12 +279,12 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
 function slot(i, ix, total) {
   if (total === 1 || i === ix) return { cls: "center", tr: "translateX(-50%) scale(1.02)" };
   let d = i - ix;
-  if (total === 2) return { cls: "side", tr: "translateX(-21%) scale(0.86)" };
+  if (total === 2) return { cls: "side", tr: "translateX(5%) scale(0.86)" };
   if (d > total / 2) d -= total;
   if (d < -total / 2) d += total;
-  if (d === -1) return { cls: "side", tr: "translateX(-79%) scale(0.86)" };
-  if (d === 1) return { cls: "side", tr: "translateX(-21%) scale(0.86)" };
-  return { cls: "far", tr: `translateX(${d < 0 ? "-95%" : "-5%"}) scale(0.75)` };
+  if (d === -1) return { cls: "side", tr: "translateX(-105%) scale(0.86)" };
+  if (d === 1) return { cls: "side", tr: "translateX(5%) scale(0.86)" };
+  return { cls: "far", tr: `translateX(${d < 0 ? "-140%" : "40%"}) scale(0.75)` };
 }
 
 function progressOf(p, genProgress) {
@@ -598,7 +610,7 @@ const DECK_CSS = `
 .sd-count{font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:99px;background:${C.tealSoft};color:${C.teal}}
 .sd-viewport{position:relative;width:100%;overflow:hidden;transition:height .2s ease;outline:none}
 .sd-viewport:focus-visible{box-shadow:inset 0 0 0 2px ${C.teal};border-radius:10px}
-.sd-slide{position:absolute;top:12px;left:50%;width:68%;transition:transform .55s cubic-bezier(.25,.8,.25,1),opacity .45s ease;will-change:transform,opacity}
+.sd-slide{position:absolute;top:12px;left:50%;width:min(62%,500px);transition:transform .55s cubic-bezier(.25,.8,.25,1),opacity .45s ease;will-change:transform,opacity}
 .sd-slide.is-center{z-index:6;opacity:1;cursor:pointer}
 .sd-slide.is-side{z-index:4;opacity:.82;cursor:pointer}
 .sd-slide.is-side:hover{opacity:.96}
@@ -613,6 +625,8 @@ const DECK_CSS = `
 .sd-card.is-sel{border-color:${C.teal}}
 .sd-strip{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 10px;background:var(--ui-sunken,#F8FAFC);border-bottom:1px solid ${C.border};font-size:11px}
 .sd-native{background:#fff}
+.sd-pic{position:relative;overflow:hidden;background:#0f1115}
+.sd-pic-fill{position:absolute;inset:-20px;width:calc(100% + 40px);height:calc(100% + 40px);object-fit:cover;filter:blur(18px) brightness(.75);display:block}
 .sd-dot{all:unset;width:7px;height:7px;border-radius:99px;background:#CBD5E1;cursor:pointer;transition:all .2s}
 .sd-dot.on{width:18px;background:${C.teal}}
 .sd-btn{height:30px;padding:0 10px;border-radius:9px;border:1px solid ${C.border};background:${C.surface};color:${C.ink};font:600 12px ${FONT_BODY};cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
@@ -630,7 +644,7 @@ const DECK_CSS = `
 .sd-key{width:12px;height:12px;border-radius:3px;display:inline-block}
 .sd-key--yours{border:1.5px dashed ${C.teal}}
 .sd-key--fixed{border:1px dotted #94A3B8;background:#E2E8F0}
-.sd-preview{max-width:560px;width:100%;align-self:center;border:1px solid ${C.border};border-radius:12px;overflow:hidden}
+.sd-preview{max-width:500px;width:100%;align-self:center;border:1px solid ${C.border};border-radius:12px;overflow:hidden}
 .sd-preview.show-zones [data-part]{outline:1.5px dashed rgba(13,148,136,.55);outline-offset:-2px;cursor:pointer}
 .sd-preview.show-zones [data-part]:hover,.sd-preview.show-zones [data-part]:focus-visible{outline:2px solid ${C.teal}}
 .sd-preview.show-zones [data-fixed]{opacity:.62;filter:saturate(.5);cursor:default}

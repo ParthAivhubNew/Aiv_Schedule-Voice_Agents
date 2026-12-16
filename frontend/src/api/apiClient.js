@@ -557,7 +557,7 @@ export const api = {
   removeExclusion: (id) => apiRequest(`/org/exclusions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   previewExclusions: (body) => apiRequest('/org/exclusions/preview', { method: 'POST', body, timeoutMs: 60000 }),
   getExclusionHistory: () => apiRequest('/org/exclusions/history'),
-  getSearchLog: () => apiRequest('/leads/assistant/search-log'),
+  getSearchLog: (page = 1, size = 10) => apiRequest(`/leads/assistant/search-log?page=${encodeURIComponent(page)}&size=${encodeURIComponent(size)}`),
   getAuditSummary: (days = 30) => apiRequest(`/leads/assistant/audit-summary?days=${encodeURIComponent(days)}`),
   getRecordImportRows: (id, { status = '', limit = 50, offset = 0 } = {}) =>
     apiRequest(`/records/imports/${encodeURIComponent(id)}/rows?status=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`),

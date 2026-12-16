@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.models.models import AuditLog
 
@@ -37,8 +37,16 @@ async def record(db, action: str, *, target: str = "", detail: Optional[Dict[str
         logger.warning(f"[audit] could not write {action}: {err}")
 
 
-async def recent(db, *, action: str = "", limit: int = 100) -> List[Dict[str, Any]]:
-    q = select(AuditLog).order_by(AuditLog.created_at.desc()).limit(max(1, min(int(limit), 500)))
+async def count(db, *, action: str = "") -> int:
+    q = select(func.count()).select_from(AuditLog)
+    if action:
+        q = q.where(AuditLog.action.like(f"{action}%"))
+    return int((await db.execute(q)).scalar() or 0)
+
+
+async def recent(db, *, action: str = "", limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+    q = (select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+         .offset(max(0, int(offset))).limit(max(1, min(int(limit), 500))))
     if action:
         q = q.where(AuditLog.action.like(f"{action}%"))
     rows = (await db.execute(q)).scalars().all()

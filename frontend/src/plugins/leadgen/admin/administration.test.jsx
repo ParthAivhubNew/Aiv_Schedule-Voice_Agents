@@ -31,8 +31,8 @@ const roles = [rAdmin, rOp, rCustom];
 const sections = [
   { key: "calling", label: "Calling", group: "Voice", description: "Dialling and live calls." },
   { key: "analytics", label: "Analytics", group: "Voice", description: "Results." },
-  { key: "leadgen", label: "Leads", group: "Growth", description: "Finding companies." },
-  { key: "email", label: "Email outreach", group: "Growth", description: "Campaigns." },
+  { key: "leadgen", label: "Leads", group: "Leads & email", description: "Finding companies." },
+  { key: "email", label: "Email outreach", group: "Leads & email", description: "Campaigns." },
   { key: "calcom", label: "Meetings", group: "Meetings", description: "Bookings." },
 ];
 const mk = (id, name, over = {}) => ({ id, name, username: id, email: `${id}@x.org`, is_active: true, is_admin: false, member_since: "2026-11-02T10:00:00", last_login_at: null, roles: [{ id: "r2", name: "Operator", is_admin: false }], ...over });
@@ -95,9 +95,9 @@ describe("permission helpers", () => {
   });
   it("groups by the section group, searches and finds Partial/On/Off", () => {
     const g = groupSections(sections);
-    expect(g.map((x) => x.name)).toEqual(["Voice", "Growth", "Meetings"]);
-    expect(searchGroups(g, "email").map((x) => x.name)).toEqual(["Growth"]);
-    expect(searchGroups(g, "email")[0].items).toHaveLength(1);
+    expect(g.map((x) => x.name)).toEqual(["Voice", "Leads & email", "Meetings"]);
+    expect(searchGroups(g, "email").map((x) => x.name)).toEqual(["Leads & email"]);
+    expect(searchGroups(g, "outreach")[0].items).toHaveLength(1);
     expect(searchGroups(g, "voice")[0].items).toHaveLength(2);
     expect(searchGroups(g, "zzz")).toEqual([]);
     expect(groupState(rOp.levels, g[1].items)).toMatchObject({ on: 1, total: 2, state: "partial", label: "Partial" });
@@ -374,7 +374,7 @@ describe("Role management", () => {
     expect(h).toContain(">View<");
     expect(h).toContain(">Full<");
     expect(h).toContain('title="Bookings."');
-    const open = html(<PermissionsPanel role={rOp} sections={sections} levels={rOp.levels} onChange={noop} initialOpen={["Growth"]} />);
+    const open = html(<PermissionsPanel role={rOp} sections={sections} levels={rOp.levels} onChange={noop} initialOpen={["Leads & email"]} />);
     expect(open).toContain("Email outreach");
     expect(open).toContain('aria-checked="true"');
   });

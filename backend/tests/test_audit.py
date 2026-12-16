@@ -16,3 +16,14 @@ async def test_a_row_is_written_without_secrets_and_stays_in_its_organisation(db
     from app.core.tenancy import TENANT_TABLES
 
     assert "audit_log" in TENANT_TABLES  # row-level security isolates it like every other tenant table
+
+
+async def test_the_log_pages_newest_first_with_a_total(db):
+    with org_scope("org_default"):
+        for i in range(5):
+            await audit.record(db, "search.find", target=f"q{i}", actor_id="op1", actor_name="Ann")
+            await db.commit()
+        first = await audit.recent(db, action="search.", limit=2)
+        third = await audit.recent(db, action="search.", limit=2, offset=4)
+        total = await audit.count(db, action="search.")
+    assert [r["target"] for r in first] == ["q4", "q3"] and [r["target"] for r in third] == ["q0"] and total == 5

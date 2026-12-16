@@ -24,6 +24,12 @@ describe("Support panel", () => {
     expect(html).toContain('aria-label="Close support"');
   });
 
+  it("is a floating popup, not a full-height sidebar", () => {
+    const html = renderToStaticMarkup(<SupportPanel open onClose={() => {}} />);
+    expect(html).toContain("bottom:24px");
+    expect(html).not.toContain("inset:0;z-index:1200");
+  });
+
   it("opens a ticket from a notice in our own panel", () => {
     const html = renderToStaticMarkup(<SupportPanel open ticket="OUT-46" onClose={() => {}} />);
     expect(html).toContain("All tickets");

@@ -217,20 +217,102 @@ function TicketList({ onOpen, onNew }) {
   );
 }
 
-// Their own help desk screen, signed for this person; our panel is used when it can't be opened or for a ticket from a notice.
+const LINK_REUSE_MS = 25 * 60 * 1000;
+const READY_WAIT_MS = 12000;
+let cachedLink = null;
+
+// The signed link is fetched once and reused until shortly before it expires, so reopening is instant.
+export function deskLink() {
+  if (cachedLink && cachedLink.until > Date.now()) return cachedLink.promise;
+  const promise = api.supportEmbed().then((r) => {
+    if (!r || !r.url) throw new Error("no link");
+    return r.url;
+  });
+  cachedLink = { promise, until: Date.now() + LINK_REUSE_MS };
+  promise.catch(() => { cachedLink = null; });
+  return promise;
+}
+
+export function warmSupport() {
+  deskLink().then((url) => {
+    try {
+      const origin = new URL(url).origin;
+      if (document.querySelector(`link[rel=preconnect][href="${origin}"]`)) return;
+      const link = document.createElement("link");
+      link.rel = "preconnect";
+      link.href = origin;
+      document.head.appendChild(link);
+    } catch (_) { /* a hint only */ }
+  }).catch(() => {});
+}
+
 function useDesk(open, ticket) {
   const [desk, setDesk] = useState({ mode: ticket ? "own" : "loading", url: "" });
   useEffect(() => {
     if (!open) return undefined;
-    if (ticket) { setDesk({ mode: "own", url: "" }); return undefined; }
+    if (ticket) { setDesk((d) => ({ ...d, mode: "own" })); return undefined; }
     let live = true;
-    setDesk({ mode: "loading", url: "" });
-    api.supportEmbed()
-      .then((r) => { if (live) setDesk(r && r.url ? { mode: "embed", url: r.url } : { mode: "own", url: "" }); })
+    setDesk((d) => (d.mode === "embed" && d.url ? d : { mode: "loading", url: d.url }));
+    deskLink()
+      .then((url) => { if (live) setDesk({ mode: "embed", url }); })
       .catch(() => { if (live) setDesk({ mode: "own", url: "" }); });
     return () => { live = false; };
   }, [open, ticket]);
   return [desk, setDesk];
+}
+
+const popup = {
+  position: "fixed", right: 24, bottom: 24, zIndex: 1200, width: "min(420px, calc(100vw - 32px))", height: "min(680px, calc(100vh - 48px))",
+  background: "#FAFBFC", borderRadius: 16, overflow: "hidden", boxShadow: "0 18px 48px rgba(15,23,42,0.24), 0 2px 8px rgba(15,23,42,0.08)",
+  border: `1px solid ${C.border}`, display: "flex", flexDirection: "column", fontFamily: FONT_BODY,
+};
+
+// Their screen has its own header and close button; it tells us when it is ready and when that button is pressed.
+function DeskFrame({ url, visible, onClose, onSimple }) {
+  const frame = useRef(null);
+  const [ready, setReady] = useState(false);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { setReady(false); setSlow(false); }, [url]);
+  useEffect(() => {
+    let origin = "";
+    try { origin = new URL(url).origin; } catch (_) { return undefined; }
+    const hear = (e) => {
+      if (e.origin !== origin || e.source !== frame.current?.contentWindow) return;
+      const type = e.data && e.data.type;
+      if (type === "AIV_EMBED_READY") setReady(true);
+      if (type === "AIV_SUPPORT_WIDGET_CLOSE") onClose();
+    };
+    window.addEventListener("message", hear);
+    return () => window.removeEventListener("message", hear);
+  }, [url, onClose]);
+  useEffect(() => {
+    if (!visible || ready) return undefined;
+    const t = setTimeout(() => setSlow(true), READY_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [visible, ready, url]);
+  return (
+    <div role="dialog" aria-label="Support" aria-hidden={visible ? undefined : true}
+      style={{ ...popup, visibility: visible ? "visible" : "hidden", pointerEvents: visible ? "auto" : "none" }}>
+      {!ready ? (
+        <header style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderBottom: `1px solid ${C.border}`, background: "#fff" }}>
+          <Headset size={18} color={C.textInk} />
+          <div style={{ flex: 1, fontSize: 14, fontWeight: 700, color: C.textInk }}>Support</div>
+          <button type="button" aria-label="Close support" onClick={onClose} style={{ border: "none", background: "transparent", cursor: "pointer", color: C.slate, padding: 4 }}><X size={18} /></button>
+        </header>
+      ) : null}
+      <div style={{ position: "relative", flex: 1, minHeight: 0 }}>
+        <iframe ref={frame} aria-label="Support desk" src={url} allow="clipboard-write" referrerPolicy="no-referrer"
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: "none", background: "#fff", opacity: ready ? 1 : 0, transition: "opacity .15s" }} />
+        {!ready ? (
+          <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", alignContent: "center", gap: 12, padding: 24, textAlign: "center", fontSize: 12.5, color: C.slate }}>
+            <span className="support-spin" aria-hidden="true" />
+            <span>{slow ? "Support is taking longer than usual to open." : "Opening support…"}</span>
+            {slow ? <button type="button" onClick={onSimple} style={btn(false)}>Use the simple view</button> : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 export function SupportPanel({ open, ticket, where, onClose }) {
@@ -243,43 +325,43 @@ export function SupportPanel({ open, ticket, where, onClose }) {
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [open, onClose]);
-  if (!open) return null;
-  const own = desk.mode === "own";
-  const title = !own ? "Support" : view.name === "new" ? "Report an issue" : view.name === "ticket" ? "Support ticket" : "Support";
+  const simple = useCallback(() => setDesk((d) => ({ ...d, mode: "own" })), [setDesk]);
+  const style = <style>{`.support-row:hover{border-color:var(--ui-accent) !important;background:var(--ui-hover,#F5F7FB) !important}
+.support-spin{width:22px;height:22px;border-radius:99px;border:2.5px solid ${C.border};border-top-color:${C.cobalt};animation:support-spin .8s linear infinite}
+@keyframes support-spin{to{transform:rotate(360deg)}}`}</style>;
+  // Once opened, their screen stays loaded while hidden so the next open is instant.
+  const frame = desk.url ? <DeskFrame url={desk.url} visible={open && desk.mode === "embed"} onClose={onClose} onSimple={simple} /> : null;
+  if (!open) return frame ? <>{style}{frame}</> : null;
+  if (desk.mode === "embed") return <>{style}{frame}</>;
+  const title = desk.mode === "loading" ? "Support" : view.name === "new" ? "Report an issue" : view.name === "ticket" ? "Support ticket" : "Support";
   return (
-    <div role="dialog" aria-modal="true" aria-label={title} style={{ position: "fixed", inset: 0, zIndex: 1200, display: "flex", justifyContent: "flex-end" }}>
-      <style>{`.support-row:hover{border-color:var(--ui-accent) !important;background:var(--ui-hover,#F5F7FB) !important}`}</style>
-      <div onClick={onClose} style={{ position: "absolute", inset: 0, background: "rgba(15,23,42,0.28)" }} />
-      <aside style={{ position: "relative", width: own ? "min(440px, 100vw)" : "min(560px, 100vw)", height: "100%", background: "#FAFBFC", boxShadow: "-8px 0 24px rgba(15,23,42,0.12)", display: "flex", flexDirection: "column", fontFamily: FONT_BODY }}>
-        <header style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 16px", borderBottom: `1px solid ${C.border}`, background: "#fff" }}>
+    <>
+      {style}
+      {frame}
+      <div role="dialog" aria-label={title} style={popup}>
+        <header style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderBottom: `1px solid ${C.border}`, background: "#fff" }}>
           <Headset size={18} color={C.textInk} />
-          <div style={{ flex: 1, fontSize: 15, fontWeight: 700, color: C.textInk }}>{title}</div>
+          <div style={{ flex: 1, fontSize: 14, fontWeight: 700, color: C.textInk }}>{title}</div>
           <button type="button" aria-label="Close support" onClick={onClose} style={{ border: "none", background: "transparent", cursor: "pointer", color: C.slate, padding: 4 }}><X size={18} /></button>
         </header>
         {desk.mode === "loading" ? (
-          <div style={{ flex: 1, padding: 16, fontSize: 12.5, color: C.slate }}>Opening support…</div>
-        ) : desk.mode === "embed" ? (
-          <>
-            <iframe title="Support desk" src={desk.url} allow="clipboard-write" referrerPolicy="no-referrer"
-              style={{ flex: 1, width: "100%", border: "none", background: "#fff" }} />
-            <button type="button" onClick={() => setDesk({ mode: "own", url: "" })}
-              style={{ border: "none", borderTop: `1px solid ${C.border}`, background: "#fff", padding: "8px 16px", fontSize: 11.5, color: C.slate, cursor: "pointer", textAlign: "left", fontFamily: FONT_BODY }}>
-              Screen not loading? Use the simple view
-            </button>
-          </>
+          <div style={{ flex: 1, display: "grid", placeItems: "center", alignContent: "center", gap: 12, fontSize: 12.5, color: C.slate }}>
+            <span className="support-spin" aria-hidden="true" />
+            <span>Opening support…</span>
+          </div>
         ) : (
-        <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
-          {view.name === "new" ? (
-            <NewTicket where={where} onCancel={() => setView({ name: "list" })}
-              onCreated={(t) => setView({ name: "ticket", number: t.ticket_number, notice: `Sent as ${t.ticket_number}. We've emailed you a copy, and replies will show here.` })} />
-          ) : view.name === "ticket" ? (
-            <Ticket number={view.number} notice={view.notice} onBack={() => setView({ name: "list" })} />
-          ) : (
-            <TicketList onOpen={(n) => setView({ name: "ticket", number: n })} onNew={() => setView({ name: "new" })} />
-          )}
-        </div>
+          <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+            {view.name === "new" ? (
+              <NewTicket where={where} onCancel={() => setView({ name: "list" })}
+                onCreated={(t) => setView({ name: "ticket", number: t.ticket_number, notice: `Sent as ${t.ticket_number}. We've emailed you a copy, and replies will show here.` })} />
+            ) : view.name === "ticket" ? (
+              <Ticket number={view.number} notice={view.notice} onBack={() => setView({ name: "list" })} />
+            ) : (
+              <TicketList onOpen={(n) => setView({ name: "ticket", number: n })} onNew={() => setView({ name: "new" })} />
+            )}
+          </div>
         )}
-      </aside>
-    </div>
+      </div>
+    </>
   );
 }

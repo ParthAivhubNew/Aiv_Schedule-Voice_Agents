@@ -57,6 +57,8 @@ export function Tooltips() {
     const touchOnly = () => typeof window.matchMedia === "function" && window.matchMedia("(hover: none)").matches;
     const enter = (e) => {
       if (touchOnly()) return; // a tap would leave the bubble stuck over the page: with no pointer to hover there is nothing to point at
+      // Inside a frame the page gets no mouseout, so a bubble shown for it would stay stuck.
+      if (e.target instanceof Element && e.target.tagName === "IFRAME") { hide(); return; }
       // Over a badge that opens its own card (the source icons), only that card shows: this dark bubble would sit on top of it and hide it.
       if (e.target instanceof Element && e.target.closest(OWN_CARD)) { hide(); return; }
       const el = source(e.target);
@@ -71,6 +73,7 @@ export function Tooltips() {
 
     adoptLabels(document);
     const mo = new MutationObserver((records) => {
+      if (current && !document.contains(current)) hide(); // its element went away under the pointer, so no mouseout will come
       records.forEach((r) => r.addedNodes.forEach((n) => { if (n.nodeType === 1) { if (n.matches?.(ICON_ONLY)) adoptLabels({ querySelectorAll: () => [n] }); adoptLabels(n); } }));
     });
     mo.observe(document.body, { childList: true, subtree: true });

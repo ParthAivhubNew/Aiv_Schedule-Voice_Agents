@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Headset } from "lucide-react";
 import { hasSession } from "../api/authStore";
 import { SUPPORT_OPEN_EVENT, openSupport } from "./openSupport";
-import { SupportPanel } from "./SupportPanel";
+import { SupportPanel, warmSupport } from "./SupportPanel";
 import { C } from "../tokens";
 
 const POS_KEY = "aivhub_support_pos"; // the same key the old widget's launcher used, so a spot people chose is kept
@@ -57,6 +57,7 @@ function SupportLauncher() {
   const place = pos ? { left: pos.x, top: pos.y } : { right: 24, bottom: 24 };
   return (
     <button type="button" aria-label="Support" title="Support: report an issue or ask a question"
+      onPointerEnter={warmSupport} onFocus={warmSupport}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openSupport(); } }}
       style={{ position: "fixed", ...place, zIndex: 900, width: SIZE, height: SIZE, borderRadius: 999, border: "none", padding: 0,

@@ -1010,12 +1010,14 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
 
 
 @router.get("/search-log")
-async def search_log(request: Request, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
-    """Who searched for what and how many it found, for an account admin. The audit log is already limited to this organisation by row-level security."""
+async def search_log(request: Request, page: int = 1, size: int = 10, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """Who searched for what and how many it found, a page at a time, for an account admin. The audit log is already limited to this organisation by row-level security."""
     ctx = current(request)
     if ctx.get("type") == "api_key" or not ctx.get("is_admin"):
         raise HTTPException(status_code=403, detail="Only an account admin can see the search log.")
-    return {"searches": await audit.recent(db, action="search.", limit=100)}
+    page, size = max(1, page), max(1, min(size, 100))
+    return {"searches": await audit.recent(db, action="search.", limit=size, offset=(page - 1) * size),
+            "total": await audit.count(db, action="search."), "page": page, "size": size}
 
 
 @router.get("/audit-summary")
