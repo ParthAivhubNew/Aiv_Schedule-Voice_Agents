@@ -900,7 +900,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                   {needsProfile ? <ProfileSetup onSaved={() => { setNeedsProfile(false); loadProfile(); }} /> : null}
                 </>
               ) : null}
-              {!messages.length && !page && intro ? intro : null}
+              {!messages.length && !page && intro ? (typeof intro === "function" ? intro({ busy, send }) : intro) : null}
               {!messages.length && !page && !intro ? (
                 <>
                   <div style={{ textAlign: "center", padding: "18px 0 4px" }}>

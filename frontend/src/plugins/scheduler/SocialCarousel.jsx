@@ -141,24 +141,146 @@ export function DeckSuggestions({ rec, busy, onPick, onReset }) {
   );
 }
 
-export function DeckChatIntro({ post }) {
+const RULES = {
+  linkedin: { limit: 3000, fold: 210, tags: [3, 5] },
+  x: { limit: 280, fold: 280, tags: [1, 2] },
+  facebook: { limit: 63206, fold: 125, tags: [0, 3] },
+  instagram: { limit: 2200, fold: 125, tags: [3, 10] },
+  threads: { limit: 500, fold: 500, tags: [0, 3] },
+  reddit: { limit: 40000, fold: 300, tags: [0, 0] },
+};
+
+const hasPicture = (p) => !!((p.media && p.media.length) || p.imageUrl);
+
+// Plain checks against each network's own limits, so the panel can point at what to fix before any AI call.
+export function postChecks(p) {
+  const ch = String(p.channel || "linkedin").toLowerCase();
+  const name = net(ch).label;
+  const r = RULES[ch] || RULES.linkedin;
+  const text = String(p.caption || "").trim();
+  const first = (text.split(/\n/).find((l) => l.trim()) || "").trim();
+  const tags = (text.match(/#\w+/g) || []).length;
+  const out = [];
+  if (!text) return [{ ok: false, text: "There is no caption yet.", ask: `Write a caption for this ${name} post` }];
+  out.push(text.length > r.limit
+    ? { ok: false, text: `${text.length.toLocaleString()} characters, over ${name}'s ${r.limit.toLocaleString()} limit.`, ask: `Shorten this post to fit ${name}'s ${r.limit} character limit` }
+    : { ok: true, text: `${text.length.toLocaleString()} characters, within ${name}'s limit.` });
+  if (r.fold < r.limit) {
+    out.push(first.length > r.fold
+      ? { ok: false, text: `The opening line is ${first.length} characters. ${name} shows about ${r.fold} before "see more".`, ask: `Rewrite the opening line of this post as a short hook under ${r.fold} characters` }
+      : { ok: true, text: `The opening line fits before ${name}'s "see more".` });
+  }
+  if (r.tags[1] > 0) {
+    if (tags > r.tags[1]) out.push({ ok: false, text: `${tags} hashtags. ${r.tags[0]} to ${r.tags[1]} works best on ${name}.`, ask: `Cut this post's hashtags to the best ${r.tags[1]} for ${name}` });
+    else if (tags < r.tags[0]) out.push({ ok: false, text: tags ? `Only ${tags} hashtag${tags === 1 ? "" : "s"}. ${r.tags[0]} to ${r.tags[1]} helps people find it.` : `No hashtags. ${r.tags[0]} to ${r.tags[1]} helps people find it on ${name}.`, ask: `Add ${r.tags[0]} relevant hashtags for ${name} to this post` });
+    else out.push({ ok: true, text: `${tags} hashtags, a good number for ${name}.` });
+  }
+  out.push(hasPicture(p)
+    ? { ok: true, text: "Has a picture." }
+    : { ok: false, text: "No picture. Posts with one get noticed more.", ask: "Make a picture for this post" });
+  const lines = text.split(/\n/).map((l) => l.trim()).filter((l) => l && !/^(#\w+\s*)+$/.test(l));
+  const asks = /\?/.test(lines[lines.length - 1] || "");
+  out.push(asks
+    ? { ok: true, text: "Ends with a question, which invites comments." }
+    : { ok: false, text: "No question or next step at the end.", ask: "End this post with one short question that invites comments" });
+  return out;
+}
+
+function statusLine(p) {
+  const when = `${dayLabel(p.date)} at ${p.time || "09:00"}`;
+  if (p.status === "missed") return { tone: "bad", text: `Nobody approved it before ${when}, so it did not go out. Open it in Posts to approve to pick a new time.`, fix: true };
+  if (p.status === "failed") return { tone: "bad", text: `${net(p.channel).label} did not accept it${p.lastError ? `: ${p.lastError}` : "."} Fix it in Posts to approve, then send it again.`, fix: true };
+  if (p.status === "rejected") return { tone: "bad", text: "It was rejected, so it will not go out. Change it here, then send it back from Posts to approve.", fix: true };
+  if (isDone(p)) return { tone: "done", text: p.status === "publishing" ? "It is going out now." : `It went out on ${dayLabel(p.date)}. It can no longer be changed, but you can reuse the idea.` };
+  if (isWaiting(p)) return { tone: "wait", text: isPastSlot(p.date, p.time) ? `Its time (${when}) has passed. Pick a new time at the top, then approve it.` : `Waiting for your approval. Once approved it goes out ${when}.` };
+  return { tone: "ok", text: `Scheduled to go out ${when}.` };
+}
+
+const TONES = {
+  bad: { bg: "#FEF2F2", line: "#FECACA", fg: "#991B1B" },
+  wait: { bg: C.amberSoft, line: "#FDE68A", fg: "#92400E" },
+  ok: { bg: C.tealSoft, line: "#99F6E4", fg: C.teal },
+  done: { bg: "#F1F5F9", line: "#E2E8F0", fg: "#334155" },
+};
+
+export function DeckChatIntro({ post, busy, onAsk, onFix }) {
   const n = net(String(post.channel || "").toLowerCase());
   const head = String(post.headline || "this post");
+  const st = statusLine(post);
+  const tone = TONES[st.tone];
+  const done = isDone(post);
+  const checks = done ? [] : postChecks(post);
+  const todo = checks.filter((c) => !c.ok);
+  const media = (post.media && post.media[0]) || (post.imageUrl ? { url: post.imageUrl, kind: "image" } : null);
+  const ask = (q) => { if (onAsk && !busy) onAsk(q); };
+  const examples = done
+    ? [`Write a follow-up to "${head}"`, `Turn this into a post for another network`]
+    : [`Make the opening line grab ${n.label} readers`, "Make it sound more like us", "Give me two other versions to compare"];
   return (
-    <div style={{ fontFamily: FONT_BODY, padding: "8px 2px", display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <span aria-hidden="true" style={{ width: 30, height: 30, borderRadius: 8, background: n.color, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 12, flex: "none" }}>{n.mark}</span>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Working on "{head}"</div>
-          <div style={{ fontSize: 12, color: C.slate }}>{n.label} · {statusOf(post).label.toLowerCase()} · {dayLabel(post.date)} {post.time || ""}</div>
+    <div className="sd-intro">
+      <style>{INTRO_CSS}</style>
+      <div style={{ display: "flex", gap: 11, alignItems: "center" }}>
+        {media && media.kind !== "video"
+          ? <img src={media.url} alt="" style={{ width: 52, height: 52, borderRadius: 10, objectFit: "cover", flex: "none", border: `1px solid ${C.border}` }} />
+          : <span aria-hidden="true" style={{ width: 52, height: 52, borderRadius: 10, background: n.color, color: "#fff", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 15, flex: "none" }}>{n.mark}</span>}
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color: C.ink, lineHeight: 1.3, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{head}</div>
+          <div style={{ fontSize: 12, color: C.slate, marginTop: 3, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span style={{ fontWeight: 600, color: n.color }}>{n.label}</span><span>·</span><StatusPill p={post} /><span>·</span><span>{dayLabel(post.date)} {post.time || ""}</span>
+          </div>
         </div>
       </div>
-      <div style={{ fontSize: 13, color: C.slate, lineHeight: 1.5 }}>
-        Tell me what to change and I will update this post in place: the wording, the picture or the hashtags. You can also edit it directly on the left.
+      <div className="sd-intro-status" style={{ background: tone.bg, borderColor: tone.line, color: tone.fg }}>
+        <span style={{ flex: 1 }}>{st.text}</span>
+        {st.fix && onFix ? <button type="button" className="sd-intro-fix" onClick={onFix}>Posts to approve <ChevronRight size={12} /></button> : null}
+      </div>
+      {checks.length ? (
+        <div className="sd-intro-card">
+          <div className="sd-intro-h">
+            <span>Quick check</span>
+            <span style={{ fontWeight: 600, color: todo.length ? "#92400E" : C.teal }}>{todo.length ? `${todo.length} to improve` : "All good"}</span>
+          </div>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 2 }}>
+            {checks.map((c) => (
+              <li key={c.text} className="sd-intro-row">
+                <span aria-hidden="true" className={"sd-intro-dot" + (c.ok ? " ok" : "")}>{c.ok ? <Check size={10} /> : "!"}</span>
+                <span style={{ flex: 1, color: c.ok ? C.slate : C.ink }}>{c.text}</span>
+                {!c.ok && c.ask ? <button type="button" className="sd-intro-fix" disabled={busy} onClick={() => ask(c.ask)}><Sparkles size={11} /> Fix</button> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <div className="sd-intro-card">
+        <div className="sd-intro-h"><span>{done ? "Reuse it" : "Or ask me in your own words"}</span></div>
+        <div style={{ fontSize: 12, color: C.slate, lineHeight: 1.45 }}>
+          {done ? "I can turn this post into new ones." : "I change this post in place: the wording, the picture, the hashtags or the time. You can also click any part of it on the left."}
+        </div>
+        <div style={{ display: "grid", gap: 5 }}>
+          {examples.map((q) => (
+            <button key={q} type="button" className="sd-intro-ex" disabled={busy} onClick={() => ask(q)}>"{q}"</button>
+          ))}
+        </div>
       </div>
     </div>
   );
 }
+
+const INTRO_CSS = `
+.sd-intro{font-family:${FONT_BODY};padding:6px 2px;display:flex;flex-direction:column;gap:10px}
+.sd-intro-status{display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:1.45;padding:9px 11px;border:1px solid;border-radius:10px}
+.sd-intro-card{border:1px solid ${C.border};border-radius:10px;background:${C.surface};padding:10px 12px;display:flex;flex-direction:column;gap:7px}
+.sd-intro-h{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:700;color:${C.ink};text-transform:none}
+.sd-intro-row{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;line-height:1.4;padding:4px 0}
+.sd-intro-dot{width:16px;height:16px;border-radius:99px;display:grid;place-items:center;flex:none;margin-top:1px;font-size:10px;font-weight:800;background:#FEF3C7;color:#92400E}
+.sd-intro-dot.ok{background:${C.tealSoft};color:${C.teal}}
+.sd-intro-fix{all:unset;cursor:pointer;flex:none;display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;color:${C.teal};padding:2px 8px;border:1px solid ${C.border};border-radius:7px;background:${C.surface};white-space:nowrap}
+.sd-intro-fix:hover:not(:disabled),.sd-intro-fix:focus-visible{border-color:${C.teal}}
+.sd-intro-fix:disabled{opacity:.5;cursor:default}
+.sd-intro-ex{all:unset;cursor:pointer;font-size:12.5px;color:${C.ink};padding:7px 10px;border-radius:8px;background:var(--ui-sunken,#F8FAFC);border:1px solid transparent}
+.sd-intro-ex:hover:not(:disabled),.sd-intro-ex:focus-visible{border-color:${C.teal};color:${C.teal}}
+.sd-intro-ex:disabled{opacity:.5;cursor:default}
+`;
 
 const REC_CSS = `
 .sd-rec{font-family:${FONT_BODY};margin:0 0 8px;padding:9px 11px;border-radius:10px;background:var(--ui-sunken,#F8FAFC);border:1px solid var(--ui-line,#E3E6EF);border-left:3px solid ${C.teal};display:flex;flex-direction:column;gap:7px}
@@ -217,6 +339,8 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
     onKeyDown: (e) => { if (e.key === "Enter") { e.preventDefault(); onPart(name); } },
   });
   const fixed = { "data-fixed": "" };
+  // Blank lines would spend the few preview lines on nothing.
+  const tidy = (t) => String(t || "").replace(/\n\s*\n+/g, "\n");
   const at = handle ? "@" + String(handle).replace(/^@/, "") : brandName;
   const avatar = (round) => (
     <span style={{ width: 34, height: 34, borderRadius: round ? 99 : 6, background: n.color, color: "#fff", fontWeight: 800, fontSize: 13, display: "grid", placeItems: "center", flexShrink: 0 }}>{n.mark}</span>
@@ -236,7 +360,7 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
     </div>
   );
   const caption = (lines, color) => (
-    <div style={{ padding: "4px 12px 9px" }}><div {...part("copy")} style={{ fontSize: 12.5, color: "#1F2937", ...clamp(lines) }}>{bodyText(p.caption || "Caption is being written…", color)}</div></div>
+    <div style={{ padding: "4px 12px 9px" }}><div {...part("copy")} style={{ fontSize: 12.5, color: "#1F2937", ...clamp(lines) }}>{bodyText(tidy(p.caption) || "Caption is being written…", color)}</div></div>
   );
   if (p.channel === "instagram") {
     return (
@@ -245,7 +369,7 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
         <div {...part("picture")}><Picture p={p} tall compact={compact} /></div>
         {actions(["Like", "Comment", "Share", "Save"])}
         <div style={{ padding: "4px 12px 10px" }}><div {...part("copy")} style={{ fontSize: 12, color: "#111", ...clamp(2) }}>
-          <b {...fixed}>{at.replace(/^@/, "")}</b> {bodyText(p.caption, "#00376B")}
+          <b {...fixed}>{at.replace(/^@/, "")}</b> {bodyText(tidy(p.caption), "#00376B")}
         </div></div>
       </div>
     );
@@ -257,7 +381,7 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
           <span {...fixed}>{avatar(true)}</span>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div {...fixed} style={{ fontSize: 12, color: "#536471" }}><strong style={{ fontSize: 13, color: "#0F1419" }}>{brandName}</strong> {at} · {when}</div>
-            <div {...part("copy")} style={{ marginTop: 4, fontSize: 12.5, lineHeight: 1.45, color: "#0F1419", ...clamp(3) }}>{bodyText(p.caption || "Caption is being written…", "#1D9BF0")}</div>
+            <div {...part("copy")} style={{ marginTop: 4, fontSize: 12.5, lineHeight: 1.45, color: "#0F1419", ...clamp(3) }}>{bodyText(tidy(p.caption) || "Caption is being written…", "#1D9BF0")}</div>
             <div {...part("picture")} style={{ marginTop: 8, borderRadius: 12, overflow: "hidden", border: "1px solid #EFF3F4" }}><Picture p={p} compact={compact} /></div>
             {actions(p.channel === "x" ? ["Reply", "Repost", "Like", "Share"] : ["Like", "Reply", "Repost", "Share"])}
           </div>
@@ -640,6 +764,7 @@ const DECK_CSS = `
 .sd-input{height:30px;border:1px solid ${C.border};border-radius:8px;padding:0 8px;font:12px ${FONT_BODY};color:${C.ink};background:var(--ui-sunken,#F8FAFC)}
 .sd-open{flex:1;min-height:0;display:flex;flex-direction:column;background:${C.surface}}
 .sd-open-body{flex:1;overflow-y:auto;padding:18px 24px;display:flex;flex-direction:column;gap:14px}
+.sd-open-body>*{flex-shrink:0}
 .sd-legend{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:11.5px;color:${C.slate};padding:6px 10px;border-radius:8px;background:var(--ui-sunken,#F8FAFC);border:1px solid ${C.border}}
 .sd-key{width:12px;height:12px;border-radius:3px;display:inline-block}
 .sd-key--yours{border:1.5px dashed ${C.teal}}
