@@ -1,4 +1,4 @@
-const NAMES = { sector: "Sector", keyword: "Words", sic_codes: "SIC", towns: "Town", postcode_prefixes: "Postcode", local_authorities: "Local authority", status: "Status" };
+const NAMES = { sector: "Sector", keyword: "Words", sic_codes: "SIC", towns: "Town", postcode_prefixes: "Postcode", local_authorities: "Local authority", status: "Status", area_kind: "Area", imd_deciles: "Deprivation decile" };
 
 export function resultWords(detail) {
   const d = detail || {};

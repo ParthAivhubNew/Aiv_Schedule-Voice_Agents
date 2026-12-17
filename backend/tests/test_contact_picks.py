@@ -145,3 +145,46 @@ def test_more_networks_accept_only_real_pages():
     assert SL.clean_url("instagram", "https://www.instagram.com/greggsofficial/?hl=en") == "https://www.instagram.com/greggsofficial"
     assert SL.clean_url("instagram", "https://www.instagram.com/p/Cabc123/") == ""
     assert set(SL.links_of({})) == {"linkedin", *SL.NETWORKS}
+
+
+def _stub_find(monkeypatch, apollo_url, web_rows):
+    import asyncio
+    from app.services import apollo_first as AF
+    from app.services import enrichment_service as ES
+
+    async def record(db, biz):
+        keep = dict(biz.raw_data or {})
+        keep["apollo"] = {"found": True, "linkedin": apollo_url}
+        biz.raw_data = keep
+        return keep["apollo"]
+
+    async def rows_for(db, business_id, kind):
+        return []
+
+    async def search_web(query, **kw):
+        return web_rows
+
+    monkeypatch.setattr(AF, "record", record)
+    monkeypatch.setattr(CH, "rows_for", rows_for)
+    monkeypatch.setattr(ES, "search_web", search_web)
+    return asyncio
+
+
+def test_a_provider_linkedin_page_named_like_the_company_is_used_and_its_record_kept(monkeypatch):
+    aio = _stub_find(monkeypatch, "https://linkedin.com/company/greggs-plc", [])
+    biz = SimpleNamespace(id="b1", name="GREGGS PLC", postcode="", region="", raw_data={})
+    got = aio.run(LI.find(None, biz))
+    assert got["url"] == "https://www.linkedin.com/company/greggs-plc"
+    assert biz.raw_data["apollo"]["found"] is True  # saving the LinkedIn answer no longer drops the provider's record
+    assert biz.raw_data["linkedin"]["company"]["by"] == "apollo"
+
+
+def test_a_provider_linkedin_page_that_does_not_fit_the_name_is_only_offered(monkeypatch):
+    aio = _stub_find(monkeypatch, "https://www.linkedin.com/company/bright-cafe-leeds-ltd", [])
+    biz = SimpleNamespace(id="b2", name="Bright Cafe Ltd", postcode="", region="", raw_data={})
+    assert LI.apollo_fit("https://www.linkedin.com/company/bright-cafe-leeds-ltd", biz.name) < 70
+    got = aio.run(LI.find(None, biz))
+    assert not got["url"]
+    assert [o["value"] for o in got["options"]] == ["https://www.linkedin.com/company/bright-cafe-leeds-ltd"]
+    assert "A business data record lists it" in got["options"][0]["reasons"]
+    assert biz.raw_data["apollo"]["found"] is True

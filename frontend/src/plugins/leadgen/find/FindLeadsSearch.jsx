@@ -88,6 +88,8 @@ const CHAT_CSS = `
 }
 `;
 
+const isLinkedInAddress = (v) => /linkedin\.com\/(in|company)\//i.test(String(v || ""));
+
 function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAskAssistant, onOpenCompany, onSetIcp, onImport, isAdmin = false, shown = true }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [applied, setApplied] = useState({});
@@ -217,6 +219,14 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   // Every search can be cancelled: a newer run id makes the older one's answer be ignored when it arrives.
   const runId = useRef(0);
   const runSig = useRef(""); // the search now running
+  const openLinkedIn = async (url) => {
+    try {
+      const r = await api.leadsByLinkedIn(url.trim());
+      if (r.business_id && onOpenCompany) { onOpenCompany(r.business_id); return; }
+      const who = r.person ? `${r.person.name}${r.person.company_name ? ` at ${r.person.company_name}` : ""}` : "";
+      notice(who ? `We know ${who}, but not their company yet. Open the profile with our extension to match it.` : "We don't hold anything for that LinkedIn address yet. Open it with our extension to add it.");
+    } catch (e) { notice(e.message || "That LinkedIn address couldn't be looked up."); }
+  };
   const lastSummary = useRef(""); // the search the figures on screen were counted for
   const fitTries = useRef(0); // quiet re-asks while Best fit is being worked out (see waitForFit)
   const [didYouMean, setDidYouMean] = useState({}); // a mistyped town and the town it probably meant
@@ -937,8 +947,8 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
         <button type="button" className="ui-btn ui-btn--secondary hide-mobile" style={{ height: 40 }} aria-expanded={filtersShown} title="Filter by trade, place, size and more" onClick={toggleFilters}>
           <SlidersHorizontal size={15} /> Filters{filterCount ? <span className="fl-count">{filterCount}</span> : null}
         </button>
-        <form onSubmit={(e) => { setExcluded([]); if (tab === "people") searchPeople(e); else search(e); }} style={{ flex: "999 1 320px", minWidth: 0, display: "flex" }}>
-          <SearchField label="Company or trade" title="Search by company name or trade" value={form.name} onChange={(v) => setField("name", v)} placeholder="Search by company name or trade" />
+        <form onSubmit={(e) => { setExcluded([]); if (isLinkedInAddress(form.name)) { e.preventDefault(); openLinkedIn(form.name); return; } if (tab === "people") searchPeople(e); else search(e); }} style={{ flex: "999 1 320px", minWidth: 0, display: "flex" }}>
+          <SearchField label="Company or trade" title="Search by company name or trade" value={form.name} onChange={(v) => setField("name", v)} placeholder="Company name, trade or a LinkedIn address" />
         </form>
         {tab === "companies" ? <SavedSearches filters={formToFilters(form)} hasFilters={Object.keys(formToFilters(form)).some((k) => ["keyword", "sector", "sic_codes", "industry_types", "towns", "postcode_prefixes", "name_contains", "near", "signals"].includes(k))} onApply={applySaved} icpFilters={icp.isSet ? icp.filters : null} /> : null}
         {showResults || firstLoad ? null : lookFor}

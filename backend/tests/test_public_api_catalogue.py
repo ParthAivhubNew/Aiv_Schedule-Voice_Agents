@@ -52,7 +52,8 @@ def test_the_surface_is_small():
     # WhatsApp and company knowledge themselves, so the surface grew on purpose: grow it again only with the same reason.
     # Again on purpose: an organisation's admins keep its exclusion list and each person's areas in the app, and a partner who runs the account
     # from its own software needs the same eight calls (see public_api/rules.py).
-    assert 25 <= len(_v1_routes()) <= 105
+    # And for our own browser extension: LinkedIn profiles, search pages and tasks, and the Gmail sender, through the same front door.
+    assert 25 <= len(_v1_routes()) <= 115
 
 
 def test_the_public_api_never_names_a_supplier_in_its_own_text():

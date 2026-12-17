@@ -1,8 +1,9 @@
 """Postcode -> map point, for the Find Leads map and its draw-an-area search.
 
 The company store holds a postcode for each company, not coordinates. A postcode's centre is public
-geography, so it is looked up once from postcodes.io (free, UK, no key) and cached for every
-organisation in PostcodeGeo. Nothing is guessed: a postcode that cannot be found is simply not on the map.
+geography: it is read from the ONS Postcode Directory we load (postcode_lookup), and only a postcode that
+file lacks is looked up from postcodes.io (free, UK, no key) and cached for every organisation in PostcodeGeo.
+Nothing is guessed: a postcode that cannot be found is simply not on the map.
 """
 from __future__ import annotations
 
@@ -143,18 +144,86 @@ async def _get(path: str, params: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _OUTCODE_CACHE: Dict[Tuple[Point, ...], List[str]] = {}
+FULL_UK_ROWS = 1_500_000  # the whole ONS Postcode Directory holds about 1.8 million live postcodes; a partial load (one area) stays far below
+LOCAL_BUFFER_KM = 1.0
+_FULL_UK: Dict[str, Any] = {"at": 0.0, "ok": False}
+
+
+async def local_postcodes_ready() -> bool:
+    """True once the national postcode file is loaded in full, so a drawn area can be read from our own table. Checked every 10 minutes."""
+    import time
+
+    if time.monotonic() - _FULL_UK["at"] < 600:
+        return _FULL_UK["ok"]
+    ok = False
+    try:
+        from sqlalchemy import text
+
+        from app.database import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as s:
+            if s.get_bind().dialect.name == "postgresql":
+                est = (await s.execute(text("SELECT reltuples FROM pg_class WHERE oid = to_regclass('public.postcode_lookup')"))).scalar()
+                if est is not None and est >= 0:  # the planner's row estimate: instant, and kept current by autovacuum after a load
+                    ok = float(est) >= FULL_UK_ROWS
+                else:
+                    n = (await s.execute(text("SELECT count(*) FROM (SELECT 1 FROM postcode_lookup WHERE lat IS NOT NULL LIMIT :n) t"),
+                                         {"n": FULL_UK_ROWS})).scalar()
+                    ok = int(n or 0) >= FULL_UK_ROWS
+    except Exception as err:
+        logger.info(f"[geocoding] postcode table not usable for areas: {err}")
+    _FULL_UK.update(at=time.monotonic(), ok=ok)
+    return ok
+
+
+def buffered(poly: List[Point], km: float = LOCAL_BUFFER_KM) -> List[Point]:
+    """The outline pushed about `km` outward from its centre, so districts that only just touch the edge are taken in too."""
+    c_lat = sum(p[0] for p in poly) / len(poly)
+    c_lng = sum(p[1] for p in poly) / len(poly)
+    k_lng = 111.0 * max(math.cos(math.radians(c_lat)), 0.1)
+    out: List[Point] = []
+    for lat, lng in poly:
+        dy, dx = (lat - c_lat) * 111.0, (lng - c_lng) * k_lng
+        d = math.hypot(dx, dy) or 1e-9
+        out.append((lat + dy / d * km / 111.0, lng + dx / d * km / k_lng))
+    return out
+
+
+async def _local_outcodes(poly: List[Point]) -> List[str]:
+    """Every postcode district with a live postcode inside the (slightly widened) area, read from the ONS file in postcode_lookup."""
+    from sqlalchemy import text
+
+    from app.database import AsyncSessionLocal
+
+    shape = "(" + ",".join(f"({lng:.6f},{lat:.6f})" for lat, lng in buffered(poly)) + ")"
+    async with AsyncSessionLocal() as s:
+        rows = (await s.execute(text(
+            "SELECT district, count(*) AS n FROM postcode_lookup WHERE lat IS NOT NULL AND lng IS NOT NULL "
+            "AND point(lng, lat) <@ CAST(CAST(:shape AS TEXT) AS polygon) GROUP BY district ORDER BY n DESC"), {"shape": shape})).all()
+    return [str(r[0]).upper() for r in rows if r[0]]
 
 
 async def outcodes_for_area(poly: List[Point]) -> List[str]:
-    """The postcode districts (e.g. 'RG1', 'RG30') the drawn area touches. The districts under the
-    shape come from postcodes.io's reverse lookup; districts that only just enter it are found with
-    its 'districts near this point' lookup along the outline. The answer is kept for the next search
-    over the same shape (a big area is searched in several steps)."""
+    """The postcode districts (e.g. 'RG1', 'RG30') the drawn area touches. Once the national postcode file is loaded they are read from it
+    (every district with a postcode inside the shape). Otherwise, or if that finds none, the districts under the shape come from
+    postcodes.io's reverse lookup; districts that only just enter it are found with its 'districts near this point' lookup along the
+    outline. The answer is kept for the next search over the same shape (a big area is searched in several steps)."""
     key = tuple((round(a, 5), round(b, 5)) for a, b in poly)
     if key in _OUTCODE_CACHE:
         return _OUTCODE_CACHE[key]
-    points = sample_points(poly)
     step = _grid_step_km(poly)
+    if await local_postcodes_ready():
+        try:
+            local = await _local_outcodes(poly)
+        except Exception as err:
+            logger.warning(f"[geocoding] local area lookup failed, using postcodes.io: {err}")
+            local = []
+        if local:
+            if len(_OUTCODE_CACHE) > 64:
+                _OUTCODE_CACHE.clear()
+            _OUTCODE_CACHE[key] = local
+            return local
+    points = sample_points(poly)
     found: List[str] = []
 
     def add(code: Any) -> None:
@@ -201,16 +270,35 @@ async def outcodes_for_area(poly: List[Point]) -> List[str]:
     return found
 
 
+async def _from_onspd(db: AsyncSession, wanted: List[str]) -> Dict[str, Point]:
+    """Points of the live postcodes the ONS file holds (postcode_lookup). Postcodes it lacks are left for the cache and postcodes.io."""
+    from app.models.models import PostcodeLookup as PL
+
+    found: Dict[str, Point] = {}
+    try:
+        async with db.begin_nested():
+            for i in range(0, len(wanted), 5000):
+                rows = (await db.execute(select(PL.postcode, PL.lat, PL.lng).where(
+                    PL.postcode.in_(wanted[i:i + 5000]), PL.lat.isnot(None), PL.lng.isnot(None), PL.lat.between(-90, 90)))).all()
+                found.update({pc: (float(lat), float(lng)) for pc, lat, lng in rows if lat and lng})
+    except Exception as err:
+        logger.info(f"[geocoding] postcode table not read: {err}")
+        return {}
+    return found
+
+
 async def geocode(db: AsyncSession, postcodes: Iterable[Any], *, max_lookups: int = 1500) -> Dict[str, Optional[Point]]:
-    """{normalised postcode: (lat, lng) or None}. Cached ones come from the database; the rest are
+    """{normalised postcode: (lat, lng) or None}. The ONS postcode table answers first, then the cache; the rest are
     fetched from postcodes.io in bulk (at most `max_lookups` new ones per call) and cached.
     A postcodes.io outage just leaves the uncached ones out -- never an error for the search."""
     wanted = list(dict.fromkeys(pc for pc in (norm_postcode(p) for p in postcodes) if pc))
     out: Dict[str, Optional[Point]] = {}
     if not wanted:
         return out
-    for i in range(0, len(wanted), 5000):
-        rows = (await db.execute(select(PostcodeGeo).where(PostcodeGeo.postcode.in_(wanted[i:i + 5000])))).scalars().all()
+    out.update(await _from_onspd(db, wanted))
+    rest = [pc for pc in wanted if pc not in out]
+    for i in range(0, len(rest), 5000):
+        rows = (await db.execute(select(PostcodeGeo).where(PostcodeGeo.postcode.in_(rest[i:i + 5000])))).scalars().all()
         for r in rows:
             out[r.postcode] = (r.lat, r.lng) if r.lat is not None and r.lng is not None else None
     missing = [pc for pc in wanted if pc not in out][:max_lookups]

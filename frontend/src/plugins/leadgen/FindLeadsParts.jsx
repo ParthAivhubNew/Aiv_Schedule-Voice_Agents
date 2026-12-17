@@ -530,6 +530,7 @@ function CompanyCards({ rows, picked, onPick, onOpen, isSaved, onSave, tiers, gr
                   <span data-reach={`${c.id}:email`}><Reach source={(c.field_sources || {}).email} note={(c.contact_notes || {}).email} value={c.email} kind="email" picks={(c.picks || {}).email} onChoose={() => onOpen(c)} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>
                   {c.website ? <span>{link(c.website)}<FieldMark flags={c.restricted} field="website" /></span> : null}
                 </div>
+                <div className="fl-co-links" onClick={(e) => e.stopPropagation()} style={{ marginTop: 6 }}><LinksCell c={c} onFind={onFindSite} onReveal={onReveal} lookups={lookups} /></div>
               </div>
             </article>
           </React.Fragment>

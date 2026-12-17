@@ -22,7 +22,7 @@ from sqlalchemy.future import select
 
 from app.core.tenancy import org_scope
 from app.database import AsyncSessionLocal, get_db
-from app.models.models import BusinessRecord, LeadAccount, Prospect, PublicObject
+from app.models.models import BusinessRecord, CompanyContactPoint, LeadAccount, Prospect, PublicObject
 from app.public_api import links
 from app.public_api.core import V1Route, authorize, fail, is_test, page_args, page_of
 
@@ -690,6 +690,47 @@ async def company_lookup(request: Request, domain: str = "", name: str = "", db:
     return {"matches": [_company_card(b, mine.get(b.id)) for b in rows], "matched_by": matched_by}
 
 
+class SenderIn(BaseModel):
+    email: str = Field(..., max_length=200, description="The sender's email address")
+    name: str = Field("", max_length=120)
+
+
+@router.post("/email/sender")
+async def email_sender(body: SenderIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Who sent the email open in Gmail, from what you and the platform already hold: their company (by the address's domain; not for
+    free mail like gmail.com), your saved lead, the journeys they are in, and whether they opted out. Free."""
+    from app.models.models import EmailCampaign, EmailEnrollment
+    from app.services import optouts as OO
+    from app.services import org_rules
+    from app.services.inbound_forms import FREE_EMAIL
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    addr = body.email.strip().lower()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", addr):
+        fail(422, "invalid_request", "Send `email`: the sender's email address.")
+    if is_test(ctx):
+        return {"email": addr, "company": None, "saved": None, "journeys": [], "opted_out": False, "simulated": True}
+    domain = addr.split("@", 1)[1]
+    biz = None
+    if domain not in FREE_EMAIL:
+        biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.domain.in_([domain, "www." + domain]))
+                                .order_by(BusinessRecord.rank_score.desc().nullslast()).limit(1))).scalars().first()
+        if biz is not None and await org_rules.excluded_record_ids(db, [biz.id]):
+            biz = None
+    saved = (await db.execute(select(LeadAccount).where(LeadAccount.email == addr).limit(1))).scalars().first()
+    if saved is None and biz is not None:
+        saved = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id).limit(1))).scalars().first()
+    if saved is None and domain not in FREE_EMAIL:
+        saved = (await db.execute(select(LeadAccount).where(LeadAccount.domain == domain).limit(1))).scalars().first()
+    rows = (await db.execute(select(EmailEnrollment, EmailCampaign.name).join(EmailCampaign, EmailCampaign.id == EmailEnrollment.campaign_id)
+                             .where(EmailEnrollment.email == addr).order_by(EmailEnrollment.created_at.desc()).limit(5))).all()
+    same = saved if saved is not None and biz is not None and saved.business_record_id == biz.id else None
+    return {"email": addr, "company": _company_card(biz, same) if biz is not None else None,
+            "saved": {"id": saved.id, "name": saved.name, "stage": getattr(saved, "stage", "") or ""} if saved is not None else None,
+            "journeys": [{"id": e.campaign_id, "name": n or "", "status": e.status} for e, n in rows],
+            "opted_out": bool((await OO.blocked(db, [addr], []))[0])}
+
+
 class JourneyPeopleIn(BaseModel):
     people: List[Dict[str, Any]] = Field(..., min_length=1, max_length=200, description="Who to add: {email, company, lead_id}. lead_id is a saved lead's id.")
     dry_run: bool = Field(False, description="Show who would be added or kept out, without adding anyone")
@@ -744,3 +785,305 @@ async def email_find(body: EmailFindIn, request: Request, db: AsyncSession = Dep
     if result.get("error") in ("bad_input", "not_configured"):
         fail(422 if result["error"] == "bad_input" else 503, result["error"], result["detail"])
     return result
+
+
+class LinkedInPersonIn(BaseModel):
+    url: str = Field(..., max_length=400, description="The LinkedIn profile's address (linkedin.com/in/...)")
+    name: str = Field("", max_length=300)
+    headline: str = Field("", max_length=600)
+    title: str = Field("", max_length=400)
+    company_name: str = Field("", max_length=400)
+    company_linkedin: str = Field("", max_length=400)
+    location: str = Field("", max_length=300)
+
+
+class LinkedInCompanyIn(BaseModel):
+    url: str = Field(..., max_length=400, description="The LinkedIn company page's address (linkedin.com/company/...)")
+    name: str = Field("", max_length=300)
+    website: str = Field("", max_length=400)
+
+
+def _simulated_person(body: LinkedInPersonIn) -> Dict[str, Any]:
+    return {"id": "lp_test", "url": body.url, "name": body.name, "title": body.title, "headline": body.headline, "company_name": body.company_name,
+            "location": body.location, "company": None, "email": "", "email_missed": False, "seen_count": 1, "can_find_email": True, "simulated": True}
+
+
+@router.post("/linkedin/people")
+async def linkedin_person(body: LinkedInPersonIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """The person on the LinkedIn profile open in the extension: what the page shows is kept in the shared people store, then the person
+    is returned as this organisation sees them (company, saved lead, any email it found). Free."""
+    from app.services import linkedin_people as LP
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"person": _simulated_person(body)}
+    try:
+        person = await LP.record_read(db, body.model_dump(), ctx["org_id"])
+    except LP.LinkedInError as err:
+        fail(422, "invalid_request", str(err))
+    out = await LP.card(db, person)
+    await db.commit()
+    if out.get("suppressed"):
+        fail(404, "not_found", "This person can't be shown.")
+    return {"person": out}
+
+
+@router.post("/linkedin/people/{person_id}/email")
+async def linkedin_person_email(person_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """The work email of a person from the LinkedIn people store. Free when this organisation already found it; otherwise 1 Leads credit
+    when one is found, nothing when not."""
+    from app.models.models import LinkedInPerson
+    from app.services import linkedin_people as LP
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"found": True, "email": "test.person@example.com", "status": "verified", "charged": False, "simulated": True}
+    person = (await db.execute(select(LinkedInPerson).where(LinkedInPerson.id == person_id))).scalars().first()
+    if person is None or person.suppressed:
+        fail(404, "not_found", "That person isn't known any more. Open their profile again.")
+    try:
+        out = await LP.find_email(db, person, ctx["org_id"])
+    except LP.LinkedInError as err:
+        fail(422, "invalid_request", str(err))
+    if out.get("error") == "insufficient_credits":
+        fail(402, "insufficient_credits", out.get("detail") or "Not enough credits.", top_up_url=links.fix_url("billing"))
+    if out.get("error") in ("not_configured", "not_in_plan"):
+        fail(503 if out["error"] == "not_configured" else 422, out["error"], out.get("detail", ""))
+    if out.get("error"):
+        fail(422, "invalid_request", out.get("detail") or "The email couldn't be looked for.")
+    return out
+
+
+async def _person_account(db: AsyncSession, person):
+    """The lead to save for a person from the LinkedIn store: their company with them as its contact, or None when the company isn't known."""
+    from app.api.lead_accounts import AccountIn
+    from app.services import linkedin_people as LP
+
+    seen = await LP.card(db, person)
+    company = seen.get("company") or {}
+    name = company.get("name") or person.company_name
+    if not name:
+        return None
+    return AccountIn(name=name, website=company.get("website") or "", phone=company.get("phone") or "", email=seen.get("email") or "",
+                     contact_name=person.name, contact_title=person.title, industry=company.get("industry") or "", source="linkedin",
+                     source_url=person.url, business_record_id=company.get("id") or "", linkedin_url=person.url)
+
+
+@router.post("/linkedin/people/{person_id}/save")
+async def linkedin_person_save(person_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Save the person's company as one of your leads, with the person as its contact and their profile address. A company already saved
+    keeps what it has; only its blanks are filled."""
+    from app.api.lead_accounts import AccountsIn, save_accounts
+    from app.models.models import LinkedInPerson
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"saved": {"id": "lead_test", "stage": "new"}, "simulated": True}
+    person = (await db.execute(select(LinkedInPerson).where(LinkedInPerson.id == person_id))).scalars().first()
+    if person is None or person.suppressed:
+        fail(404, "not_found", "That person isn't known any more. Open their profile again.")
+    item = await _person_account(db, person)
+    if item is None:
+        fail(422, "invalid_request", "The person's company isn't known, so there is nothing to save it under.")
+    out = await save_accounts(db, AccountsIn(accounts=[item]), "")
+    row = (out.get("accounts") or [{}])[0]
+    return {"saved": {"id": row.get("id", ""), "stage": row.get("stage", "new")}, "added": out.get("added", 0)}
+
+
+class LinkedInSearchIn(BaseModel):
+    url: str = Field("", max_length=1000, description="The LinkedIn search page's address")
+    people: List[LinkedInPersonIn] = Field(..., min_length=1, max_length=25, description="The people listed on the page, as shown")
+
+
+class LinkedInSaveManyIn(BaseModel):
+    ids: List[str] = Field(..., min_length=1, max_length=25, description="People from linkedin.search to save")
+    list_name: str = Field("", max_length=120, description="Put the saved companies in this list (made if it doesn't exist yet)")
+
+
+@router.post("/linkedin/search")
+async def linkedin_search(body: LinkedInSearchIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """The people on a LinkedIn search results page open in the extension: each is kept, and returned with their company when known. Free."""
+    from app.services import linkedin_people as LP
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"people": [], "simulated": True}
+    try:
+        people = await LP.record_search(db, [p.model_dump() for p in body.people], ctx["org_id"])
+    except LP.LinkedInError as err:
+        fail(422, "invalid_request", str(err))
+    await db.commit()
+    return {"people": people}
+
+
+@router.post("/linkedin/people/save-many")
+async def linkedin_people_save_many(body: LinkedInSaveManyIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Save several people from a LinkedIn search page as leads in one go (their companies, with them as contacts), optionally into a list.
+    People whose company isn't known are counted in `no_company` and not saved."""
+    from app.api.lead_accounts import AccountsIn, save_accounts
+    from app.models.models import LinkedInPerson
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"added": 0, "matched": 0, "no_company": 0, "simulated": True}
+    people = (await db.execute(select(LinkedInPerson).where(LinkedInPerson.id.in_(body.ids), LinkedInPerson.suppressed.is_(False)))).scalars().all()
+    items = [a for a in [await _person_account(db, p) for p in people] if a is not None]
+    if not items:
+        return {"added": 0, "matched": 0, "no_company": len(people)}
+    out = await save_accounts(db, AccountsIn(accounts=items, list_name=" ".join(body.list_name.split())), "")
+    return {"added": out.get("added", 0), "matched": out.get("matched", 0), "no_company": len(people) - len(items)}
+
+
+@router.post("/linkedin/company")
+async def linkedin_company(body: LinkedInCompanyIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """The company on the LinkedIn company page open in the extension: by its website, then its LinkedIn page, then its name. A match
+    that has no LinkedIn page yet keeps this one for everyone. Free. The answer has the same shape as company.lookup."""
+    from app.services import contact_points as CP
+    from app.services import linkedin_lookup as LI
+    from app.services import linkedin_people as LP
+    from app.services import org_rules
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    page = LP.company_page(body.url)
+    if not page:
+        fail(422, "invalid_request", "That isn't a LinkedIn company page address.")
+    if is_test(ctx):
+        return {"matches": [], "matched_by": "", "simulated": True}
+    biz, matched_by = None, ""
+    d = site_domain(body.website)
+    if d and "linkedin.com" not in d:
+        biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.domain.in_([d, "www." + d]))
+                                .order_by(BusinessRecord.rank_score.desc().nullslast()).limit(1))).scalars().first()
+        matched_by = "domain" if biz else ""
+    if biz is None:
+        norm = CP.norm("linkedin", page)
+        row = (await db.execute(select(CompanyContactPoint.business_record_id).where(CompanyContactPoint.kind == "linkedin",
+                                                                                     CompanyContactPoint.norm == norm).limit(1))).first() if norm else None
+        if row:
+            biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == row[0]))).scalars().first()
+            matched_by = "linkedin" if biz else ""
+    if biz is None and len(LP.clip(body.name, 160)) >= 2:
+        biz = await LP._by_name(db, LP.clip(body.name, 160))
+        matched_by = "name" if biz else ""
+    if biz is None or biz.id in await org_rules.excluded_record_ids(db, [biz.id]):
+        return {"matches": [], "matched_by": ""}
+    held = ((biz.raw_data or {}).get("linkedin") or {}).get("company") or {}
+    if not held.get("url") and page not in (held.get("rejected") or []) and matched_by != "name":
+        LI.pasted(biz, "", page)  # a page read by a website or page-address match: kept on the shared record
+        await db.commit()
+        await CP.sync_safely(db, biz)
+    saved = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id))).scalars().first()
+    return {"matches": [_company_card(biz, saved)], "matched_by": matched_by}
+
+
+LINKEDIN_RULES = {
+    "version": 1,
+    "person": {
+        "name": ["main h1", "h1"],
+        "headline": ["main .text-body-medium.break-words", "main [data-generated-suggestion-target]", ".pv-text-details__left-panel .text-body-medium"],
+        "location": ["main .text-body-small.inline.t-black--light.break-words", ".pv-text-details__left-panel .text-body-small"],
+        "company_button": ["main button[aria-label^='Current company']", "main [aria-label^='Current company']"],
+        "company_link": ["main a[href*='/company/'][data-field='experience_company_logo']", "main section a[href*='/company/']"],
+        "title_from_experience": ["main section [data-view-name='profile-component-entity'] .t-bold span[aria-hidden='true']"],
+    },
+    "search": {
+        "item": ["li.reusable-search__result-container", "[data-view-name='search-entity-result-universal-template']", "main div[data-chameleon-result-urn]"],
+        "link": ["a.app-aware-link[href*='/in/']", "a[href*='/in/']"],
+        "name": ["span.entity-result__title-text a span[aria-hidden='true']", "a[href*='/in/'] span[aria-hidden='true']"],
+        "headline": [".entity-result__primary-subtitle", "div.t-14.t-black.t-normal"],
+        "location": [".entity-result__secondary-subtitle", "div.t-14.t-normal:not(.t-black)"],
+    },
+    "company": {
+        "name": ["main h1", "h1"],
+        "website": ["a[data-test-id='about-us__website']", "main a[href^='http'][rel*='noopener'][class*='link-without-visited-state']"],
+    },
+}
+
+
+class LinkedInTasksIn(BaseModel):
+    url: str = Field(..., max_length=500)
+
+
+class LinkedInTaskDoneIn(BaseModel):
+    status: str = Field("done", pattern="^(done|skipped)$")
+
+
+class LinkedInDraftIn(BaseModel):
+    page: Optional[LinkedInPersonIn] = None
+
+
+@router.post("/linkedin/tasks")
+async def linkedin_tasks(body: LinkedInTasksIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Your open LinkedIn tasks for the profile that is open: what to do there, with any text ready to copy."""
+    from app.services import journeys as J
+    from app.services import linkedin_people as LP
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"tasks": [], "simulated": True}
+    return {"tasks": await J.linkedin_tasks_for(db, LP.profile_key(body.url)[0])}
+
+
+async def _linkedin_task(db: AsyncSession, task_id: str):
+    from app.models.models import JourneyTask
+
+    task = (await db.execute(select(JourneyTask).where(JourneyTask.id == task_id, JourneyTask.kind == "linkedin_task"))).scalars().first()
+    if task is None:
+        fail(404, "not_found", "That LinkedIn task isn't there any more.")
+    return task
+
+
+@router.post("/linkedin/tasks/{task_id}/done")
+async def linkedin_task_done(task_id: str, body: LinkedInTaskDoneIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Mark a LinkedIn task done (or skipped). The person moves on to the next step of their email campaign."""
+    from app.services import journeys as J
+
+    ctx = await authorize(request, db, "email:write", "leads")
+    if is_test(ctx):
+        return {"task": {"id": task_id, "status": body.status}, "simulated": True}
+    await _linkedin_task(db, task_id)
+    try:
+        out = await J.complete_task(db, task_id, body.status, "linkedin")
+    except J.JourneyError as err:
+        fail(422, "invalid_request", str(err))
+    await db.commit()
+    return {"task": out}
+
+
+@router.post("/linkedin/tasks/{task_id}/draft")
+async def linkedin_task_draft(task_id: str, body: LinkedInDraftIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """AI text for the task (a connection note, a message or a comment idea), saved on the task. You send it yourself on LinkedIn."""
+    from app.services import journeys as J
+
+    ctx = await authorize(request, db, "email:write", "leads")
+    if is_test(ctx):
+        return {"text": "Hello, I work with businesses like yours and would be glad to connect.", "reason": "", "simulated": True}
+    await _linkedin_task(db, task_id)
+    try:
+        out = await J.draft_linkedin(db, ctx, task_id, body.page.model_dump() if body.page else None)
+    except J.JourneyError as err:
+        fail(422, "invalid_request", str(err))
+    await db.commit()
+    return out
+
+
+@router.get("/linkedin/address")
+async def linkedin_address(request: Request, url: str = "", db: AsyncSession = Depends(get_db)):
+    """The person or company behind a LinkedIn address, from what is already held: a profile gives the person (when known) and their
+    company, a company page gives the company. Free; nothing is fetched from LinkedIn."""
+    from app.services import linkedin_people as LP
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if not (LP.profile_key(url)[0] or LP.company_page(url)):
+        fail(422, "invalid_request", "Send `url`: a LinkedIn profile (linkedin.com/in/...) or company page (linkedin.com/company/...).")
+    if is_test(ctx):
+        return {"kind": "person", "person": None, "business_id": "", "business_name": "", "simulated": True}
+    return await LP.by_address(db, url[:500])
+
+
+@router.get("/linkedin/rules")
+async def linkedin_rules(request: Request, db: AsyncSession = Depends(get_db)):
+    """Where the extension finds each field on a LinkedIn page: data only (CSS selectors, tried in order), kept here so a LinkedIn
+    page change is fixed without a new extension."""
+    await authorize(request, db, "leads:search", "leads")
+    return LINKEDIN_RULES

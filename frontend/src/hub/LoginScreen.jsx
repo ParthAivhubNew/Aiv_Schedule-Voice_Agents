@@ -22,12 +22,20 @@ function initialMode() {
 // Reads ?verified= and ?t= once and removes them from the address bar.
 function takeReturnParams() {
   const q = new URLSearchParams(window.location.search);
-  const out = { verified: q.get("verified"), resetToken: q.get("t") };
-  if (out.verified || out.resetToken) {
+  const out = { verified: q.get("verified"), resetToken: q.get("t"), signin: q.get("signin") };
+  if (out.verified || out.resetToken || out.signin) {
     window.history.replaceState(null, "", window.location.pathname);
   }
   return out;
 }
+
+const LINKEDIN_ERRORS = {
+  linkedin_failed: "LinkedIn sign-in did not work. Try again.",
+  linkedin_unverified: "Your LinkedIn email isn't confirmed by LinkedIn, so it can't be used to sign in.",
+  linkedin_no_account: "No Outreach account uses your LinkedIn email. Sign in with your password, or ask your admin to add you.",
+  linkedin_refused: "Your company's rules don't allow signing in with LinkedIn.",
+  linkedin_off: "LinkedIn sign-in is not set up.",
+};
 
 const PATH_FOR = { signin: "/signin", signup: "/signup", forgot: "/signin", "check-email": "/signup", reset: "/reset-password" };
 
@@ -133,6 +141,7 @@ export function LoginScreen({ onLogin }) {
     if (back.resetToken) setResetToken(back.resetToken);
     if (back.verified === "1") setInfo("Email confirmed. Sign in to get started.");
     if (back.verified === "expired") setError({ text: "That confirmation link has expired or was already used." });
+    if (back.signin && LINKEDIN_ERRORS[back.signin]) setError({ text: LINKEDIN_ERRORS[back.signin] });
     // Runs once: the return parameters are read and cleared on the first render.
   }, []);
 
@@ -305,6 +314,9 @@ export function LoginScreen({ onLogin }) {
                 </>
               )}
 
+              {config?.linkedin && mode === "signin" && (
+                <a className="auth-secondary" href="/api/auth/linkedin/start" style={{ textDecoration: "none", textAlign: "center" }}>Continue with LinkedIn</a>
+              )}
               <div className={`auth-extra ${mode === "signup" ? "open" : ""}`} aria-hidden={mode !== "signup"}>
                 <div className="auth-extra-inner">
                   <Field id="signup-company" label="Company name" value={company} tabIndex={mode === "signup" ? 0 : -1}

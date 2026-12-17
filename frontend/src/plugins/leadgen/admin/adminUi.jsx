@@ -37,10 +37,10 @@ export const ADMIN_CSS = `
 .adm-rolecard { background: ${C.surface}; }
 .adm-rolecard[data-selected="true"] { background: ${C.cobaltSoft}; box-shadow: inset 3px 0 0 ${C.cobalt}; }
 .adm-icon:focus-visible, .adm-tab:focus-visible, .adm-chip:focus-visible, .adm-roleitem:focus-visible { outline: 2px solid ${C.cobalt}; outline-offset: 2px; }
-.adm-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid ${C.border}; position: sticky; top: -20px; z-index: 20; background: ${C.paper}; margin-top: -4px; padding-top: 4px; }
-.adm-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; margin: 6px 0; padding: 0 12px; background: none; border: 0; border-radius: 8px; font: 500 13px 'Inter', sans-serif; color: ${C.slate}; cursor: pointer; white-space: nowrap; }
-.adm-tab:hover { background: var(--ui-sunken); }
-.adm-tab[aria-selected="true"] { color: ${C.textInk}; background: var(--ui-hover); font-weight: 600; }
+.adm-tabs { display: inline-flex; align-self: flex-start; width: fit-content; max-width: 100%; height: 36px; box-sizing: border-box; gap: 3px; padding: 3px; overflow-x: auto; background: var(--ui-sunken); border: 1px solid var(--ui-line); border-radius: 10px; }
+.adm-tab { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; background: transparent; border: 0; border-radius: 7px; font: 600 13px 'Inter', sans-serif; color: var(--ui-muted); cursor: pointer; white-space: nowrap; }
+.adm-tab:hover:not([aria-selected="true"]) { color: var(--ui-ink); }
+.adm-tab[aria-selected="true"] { background: ${C.surface}; color: var(--ui-ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .adm-chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .adm-chip { min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid ${C.border}; background: ${C.surface}; font: 500 12.5px 'Inter', sans-serif; color: ${C.textInk}; cursor: pointer; }
 .adm-chip[aria-pressed="true"] { background: ${C.cobaltSoft}; border-color: ${C.cobalt}; color: ${C.cobaltDeep}; font-weight: 600; }

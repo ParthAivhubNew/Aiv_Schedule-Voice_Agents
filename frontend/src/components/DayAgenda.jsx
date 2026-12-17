@@ -61,7 +61,7 @@ export function DayAgenda({ date, focus, hideKinds = [], heading = "Across your 
             </div>
             <div style={{ display: "grid", gap: 6 }}>
               {g.items.map((it) => (
-                <button key={`${it.kind}:${it.id}:${it.time}`} type="button" onClick={() => navigateHash(it.href)} title={`Open in ${g.label}`}
+                <button key={`${it.kind}:${it.id}:${it.time}`} type="button" onClick={() => (it.link ? window.open(it.link, "_blank", "noopener") : navigateHash(it.href))} title={it.link ? "Open their LinkedIn profile. Our extension shows the task there" : `Open in ${g.label}`}
                   style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", minHeight: 48, padding: "8px 12px", textAlign: "left", border: `1px solid ${C.border}`, borderLeft: `3px solid ${DOT[g.plugin] || C.slate}`, borderRadius: 10, background: "#fff", cursor: "pointer", fontFamily: FONT_BODY }}>
                   <span style={{ width: 52, flexShrink: 0, fontSize: 12.5, fontWeight: 700, color: it.time ? C.ink : C.slate, fontVariantNumeric: "tabular-nums" }}>
                     {it.time ? formatOrgTime(it.time, org.timeFormat) : "All day"}

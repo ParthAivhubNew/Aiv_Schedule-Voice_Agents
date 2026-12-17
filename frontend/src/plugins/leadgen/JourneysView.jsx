@@ -18,7 +18,7 @@ import { openPhone } from "../../utils/humanCall";
 import { CampaignsPage, useBox } from "./CampaignsPage";
 import { AlertCircle, ArrowDown, ArrowUp, Bot, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileText, Info, Mail, MoreHorizontal, Pause, PenLine, Phone, Play, Plus, Search, Share2, SlidersHorizontal, Sparkles, Trash2, Users, X } from "lucide-react";
 import {
-  CALL_OUTCOMES, FINISH_WORDS, PERSON_WORDS, STAGES, STEP_TYPES, WEEKDAYS, addedText, blankStep, blockers, dayLabels, headline, moveStep, opensNote, rateText, resultsBar, sortTasks, stepLine, taskGroups,
+  CALL_OUTCOMES, CONNECT_NOTE_LIMIT, FINISH_WORDS, LINKEDIN_ACTIONS, PERSON_WORDS, STAGES, STEP_TYPES, WEEKDAYS, addedText, blankStep, blockers, dayLabels, headline, moveStep, opensNote, rateText, resultsBar, sortTasks, stepLine, taskGroups,
   ORANGE, SOURCE_EXAMPLES, builderChecks, filterPeople, personRow, routeIssues, placeAfterGreeting, safetyLines, sendDays, sourceState, sourceTagEnd, stepStats, stepTable, stepsForSave, typeOf, waitConnector, withSourceLine, weekStrip,
 } from "./journeyLogic";
 
@@ -432,6 +432,22 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
               <label style={label}>Task
                 <input style={input} value={step.title} onChange={set("title")} maxLength={120} placeholder={typeOf(step.channel).label} />
               </label>
+              {step.channel === "linkedin_task" ? (
+                <>
+                  <label style={label}>What to do on LinkedIn
+                    <select style={input} value={step.linkedin_action || "view"} onChange={set("linkedin_action")}>
+                      {LINKEDIN_ACTIONS.map(([v, w]) => <option key={v} value={v}>{w}</option>)}
+                    </select>
+                  </label>
+                  {step.linkedin_action === "connect" || step.linkedin_action === "message" ? (
+                    <label style={label}>{step.linkedin_action === "connect" ? `Connection note (up to ${CONNECT_NOTE_LIMIT} characters)` : "Message"}
+                      <textarea style={{ ...input, minHeight: 70, resize: "vertical" }} value={step.body} onChange={set("body")} maxLength={step.linkedin_action === "connect" ? CONNECT_NOTE_LIMIT : 1200}
+                        placeholder="Hi {{first_name}}, ... Leave it empty and write one per person from the task." />
+                    </label>
+                  ) : null}
+                  <div style={small}>You do it yourself on LinkedIn. Our extension shows the task, with the text to copy, when you open their profile.</div>
+                </>
+              ) : null}
               <label style={label}>What to do
                 <textarea style={{ ...input, minHeight: 70, resize: "vertical" }} value={step.notes} onChange={set("notes")} placeholder="Instructions for whoever does it" />
               </label>
@@ -451,7 +467,7 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
 }
 
 // ── What needs the person today, on the same page ───────────────────────────
-function NeedsYou({ tasks, replied, choices = 0, where = "above", onDone, onSkip, onMail, busy }) {
+function NeedsYou({ tasks, replied, choices = 0, where = "above", onDone, onSkip, onMail, onDraft, busy }) {
   const [outcome, setOutcome] = useState({});
   const voiceOk = useConnection("call_step").available;
   const list = sortTasks(tasks);
@@ -479,6 +495,13 @@ function NeedsYou({ tasks, replied, choices = 0, where = "above", onDone, onSkip
                 {t.instead_of_email ? <div style={small}>In place of an email, so the email campaign carries on.</div> : null}
                 <div style={small}>{[t.contact, t.company, t.phone, t.email].filter(Boolean).join(" · ")}{t.due_at ? ` · due ${when(t.due_at)}` : ""}</div>
                 {t.notes ? <div style={{ fontSize: 12.5, whiteSpace: "pre-wrap", marginTop: 4, color: C.textInk, overflowWrap: "anywhere" }}>{t.notes}</div> : null}
+                {t.kind === "linkedin_task" ? (
+                  <div style={{ ...row, marginTop: 6 }}>
+                    {t.linkedin_url ? <a href={t.linkedin_url} target="_blank" rel="noreferrer" style={{ ...btn(false, busy), textDecoration: "none", display: "inline-flex", alignItems: "center" }}>Open profile</a> : null}
+                    {t.linkedin_action && t.linkedin_action !== "view" && onDraft ? <button type="button" style={btn(false, busy)} disabled={busy} onClick={() => onDraft(t.id)}><Sparkles size={14} /> Write it for me</button> : null}
+                    {t.notes ? <button type="button" style={btn(false, busy)} disabled={busy} onClick={() => navigator.clipboard?.writeText(t.notes.split("\n\n")[0]).then(() => notice("Copied."))}>Copy text</button> : null}
+                  </div>
+                ) : null}
               </div>
               {!call ? <button type="button" style={btn(true, busy)} disabled={busy} onClick={() => onDone(t.id, "")}>Done</button> : null}
               <button type="button" style={btn(false, busy)} disabled={busy} onClick={() => onSkip(t.id)}>Skip</button>
@@ -1157,7 +1180,8 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
         onApproveAll={() => task(() => api.journeyApproveAll(j.id), "All approved. They go out in the next sending windows.")} />
 
       <NeedsYou tasks={j.tasks} choices={j.audience?.quick_choice || 0} where={draft ? "above" : "under People and results"} replied={j.results.by_status.replied} busy={busy} onMail={() => onGo("mail")}
-        onDone={(tid, outcome) => task(() => api.journeyTaskDone(tid, outcome), "Task done.")} onSkip={(tid) => task(() => api.journeyTaskSkip(tid), "Task skipped.")} />
+        onDone={(tid, outcome) => task(() => api.journeyTaskDone(tid, outcome), "Task done.")} onSkip={(tid) => task(() => api.journeyTaskSkip(tid), "Task skipped.")}
+        onDraft={(tid) => task(async () => { const r = await api.journeyTaskDraft(tid); if (!r.text) throw new Error(r.reason || "No text could be written for them."); },"Text written. Check it before you send it.")} />
 
       {draft ? (
         <>

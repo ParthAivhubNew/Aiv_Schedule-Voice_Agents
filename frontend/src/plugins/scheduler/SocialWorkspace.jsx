@@ -4011,13 +4011,14 @@ export function SocialWorkspace({
     setAssistantSeed({ id: Date.now(), text });
     setAssistantOpen(true);
   };
-  const [planView, setPlanView] = useState("carousel");
+  const [planView, setPlanView] = useState(() => (assistantOpen ? "carousel" : "calendar"));
   const [deckCtx, setDeckCtx] = useState(null);
   const [deckOpenId, setDeckOpenId] = useState("");
   useEffect(() => {
     if (assistantOpen) setPlanView("carousel");
   }, [assistantOpen]);
-  const showDeck = !pluginLocked && !approvalOpen && assistantOpen && !phone && planView === "carousel" && (page === "plan" || page === "overview");
+  // Closing the chat keeps the carousel (and an open post) where it is; only the Calendar switch leaves it.
+  const showDeck = !pluginLocked && !approvalOpen && !phone && planView === "carousel" && (page === "plan" || page === "overview");
   useEffect(() => {
     if (showDeck) return;
     setDeckCtx(null);

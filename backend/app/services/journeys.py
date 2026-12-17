@@ -33,6 +33,9 @@ VOICEMAIL = ("hang_up", "leave_message")
 STAGES = ["new", "contacted", "interested", "meeting", "won", "lost", "do_not_contact"]
 CALL_WAIT_HOURS = 36  # a call that reports nothing for this long is treated as unanswered and the journey carries on
 MAX_STEPS = 12
+LINKEDIN_ACTIONS = {"view": "View their profile", "connect": "Send a connection request", "message": "Send a LinkedIn message",
+                    "engage": "Like or comment on a recent post"}
+CONNECT_NOTE_LIMIT = 300  # LinkedIn's own cap on a connection note
 
 DEFAULT_RULES: Dict[str, Any] = {
     "on_reply": True, "on_meeting": True, "on_unsubscribe": True,  # always on: a person who answers, books or opts out is never written to again
@@ -166,7 +169,18 @@ def clean_steps(raw: Any) -> List[Dict[str, Any]]:
              "notes": str(s.get("notes") or "").strip()[:4000], "goal": str(s.get("goal") or "").strip()[:600],
              "voicemail": str(s.get("voicemail") or "hang_up"), "retries": _int(s.get("retries"), 0, 3),
              "retry_gap_hours": _int(s.get("retry_gap_hours"), 1, 72, 24),
-             "subject_b": str(s.get("subject_b") or "").strip()[:300], "body_b": str(s.get("body_b") or "").strip()[:10000]}
+             "subject_b": str(s.get("subject_b") or "").strip()[:300], "body_b": str(s.get("body_b") or "").strip()[:10000],
+             "linkedin_action": str(s.get("linkedin_action") or "").strip()}
+        if ch == "linkedin_task":
+            d["linkedin_action"] = d["linkedin_action"] or "view"
+            if d["linkedin_action"] not in LINKEDIN_ACTIONS:
+                raise JourneyError(f"Step {i} has a LinkedIn action we don't know.")
+            if not d["title"]:
+                d["title"] = LINKEDIN_ACTIONS[d["linkedin_action"]]
+            if d["linkedin_action"] == "connect":
+                d["body"] = d["body"][:CONNECT_NOTE_LIMIT]
+        else:
+            d["linkedin_action"] = ""
         if d["condition"] not in CALL_CONDITIONS:
             raise JourneyError(f"Step {i} has a condition we don't know.")
         if d["voicemail"] not in VOICEMAIL:
@@ -203,7 +217,7 @@ def step_out(s: EmailSequenceStep) -> Dict[str, Any]:
     return {"key": s.step_key or s.id, "step": s.step_number, "channel": ch, "delay_days": s.delay_days or 0, "delay_hours": s.delay_hours or 0,
             "subject": s.subject or "", "body": s.body_template or "", "condition": s.condition or "always", "title": s.title or "",
             "notes": s.notes or "", "goal": s.goal or "", "voicemail": s.voicemail or "hang_up", "retries": s.retries or 0,
-            "retry_gap_hours": s.retry_gap_hours or 24, "subject_b": s.subject_b or "", "body_b": s.body_b or ""}
+            "retry_gap_hours": s.retry_gap_hours or 24, "subject_b": s.subject_b or "", "body_b": s.body_b or "", "linkedin_action": s.linkedin_action or ""}
 
 
 async def steps_of(db: AsyncSession, campaign_id: str) -> List[EmailSequenceStep]:
@@ -223,7 +237,7 @@ async def save_steps(db: AsyncSession, camp: EmailCampaign, steps: List[Dict[str
                       condition=d["condition"], subject="" if is_call else d["subject"], body_template="" if is_call else d["body"],
                       title=d["title"], notes=d["notes"], goal=d["goal"], voicemail=d["voicemail"], retries=d["retries"],
                       retry_gap_hours=d["retry_gap_hours"], subject_b=d["subject_b"] if d["channel"] in EMAIL_LIKE else "",
-                      body_b=d["body_b"] if d["channel"] in EMAIL_LIKE else "")
+                      body_b=d["body_b"] if d["channel"] in EMAIL_LIKE else "", linkedin_action=d.get("linkedin_action") or "")
         row = old.get(d["key"])
         if row:
             for k, v in values.items():
@@ -362,7 +376,15 @@ def _task_out(t: JourneyTask, campaign_name: str = "") -> Dict[str, Any]:
     return {"id": t.id, "campaign_id": t.campaign_id, "journey": campaign_name, "enrollment_id": t.enrollment_id, "lead_id": t.lead_id or "",
             "kind": t.kind, "kind_label": TASK_KINDS.get(t.kind, "Task"), "title": t.title, "notes": t.notes, "contact": t.contact,
             "company": t.company, "email": t.email, "phone": t.phone, "due_at": t.due_at.isoformat() + "Z" if t.due_at else None,
-            "status": t.status, "outcome": t.outcome, "overdue": bool(t.status == "open" and t.due_at and t.due_at < datetime.utcnow()), "instead_of_email": instead, "needs_screening": instead and t.kind == "call_task"}
+            "status": t.status, "outcome": t.outcome, "overdue": bool(t.status == "open" and t.due_at and t.due_at < datetime.utcnow()), "instead_of_email": instead, "needs_screening": instead and t.kind == "call_task",
+            "linkedin_action": t.linkedin_action or "", "linkedin_url": f"https://www.linkedin.com/in/{t.linkedin_slug}/" if t.linkedin_slug else ""}
+
+
+def linkedin_of(lead: Optional[LeadAccount]) -> str:
+    """The person's /in/ profile slug from the lead, or "" when the lead only has a company page or nothing."""
+    from app.services.linkedin_people import profile_key
+
+    return profile_key(lead.linkedin_url or "")[0] if lead is not None else ""
 
 
 async def _lead(db: AsyncSession, enr: EmailEnrollment) -> Optional[LeadAccount]:
@@ -372,7 +394,8 @@ async def _lead(db: AsyncSession, enr: EmailEnrollment) -> Optional[LeadAccount]
 
 
 async def make_task(db: AsyncSession, camp: EmailCampaign, enr: EmailEnrollment, *, kind: str, title: str, notes: str = "",
-                    step_key: str = "", due: Optional[datetime] = None, park: bool = True, now: Optional[datetime] = None) -> JourneyTask:
+                    step_key: str = "", due: Optional[datetime] = None, park: bool = True, now: Optional[datetime] = None,
+                    linkedin_action: str = "") -> JourneyTask:
     from app.services.identity import lead_phone
 
     now = now or datetime.utcnow()
@@ -380,7 +403,8 @@ async def make_task(db: AsyncSession, camp: EmailCampaign, enr: EmailEnrollment,
     who = f"{enr.first_name} {enr.last_name}".strip() or (lead.contact_name if lead else "") or ""
     task = JourneyTask(id=f"jt_{uuid.uuid4().hex[:12]}", campaign_id=camp.id, enrollment_id=enr.id, lead_id=enr.lead_id or (lead.id if lead else None),
                        step_key=step_key, kind=kind, title=title[:200], notes=notes, contact=who, company=enr.company or (lead.name if lead else ""),
-                       email=enr.email or "", phone=lead_phone(lead) if lead else "", due_at=due or now, assignee=camp.owner_id or "")
+                       email=enr.email or "", phone=lead_phone(lead) if lead else "", due_at=due or now, assignee=camp.owner_id or "",
+                       linkedin_action=linkedin_action if kind == "linkedin_task" else "", linkedin_slug=linkedin_of(lead) if kind == "linkedin_task" else "")
     db.add(task)
     if park:
         enr.waiting_on, enr.waiting_since, enr.next_action_at, enr.last_action_at = f"task:{task.id}", now, None, now
@@ -398,8 +422,15 @@ async def start_task_step(db: AsyncSession, camp: EmailCampaign, enr: EmailEnrol
     if kind == "manual_email":
         body = render(await FL.resolve(db, camp.org_id, enr, step.body_template or ""), enr)
         notes = (f"Subject: {render(step.subject or '', enr)}\n\n{body}" + (f"\n\n{notes}" if notes else "")).strip()
+    action = ""
+    if kind == "linkedin_task":
+        action = step.linkedin_action or "view"
+        text = render(step.body_template or "", enr)
+        if action == "connect":
+            text = text[:CONNECT_NOTE_LIMIT]
+        notes = "\n\n".join(x for x in (text, notes) if x)
     return await make_task(db, camp, enr, kind=kind, title=render(step.title or TASK_KINDS.get(kind, "Task"), enr), notes=notes,
-                           step_key=step.step_key or step.id, now=now)
+                           step_key=step.step_key or step.id, now=now, linkedin_action=action)
 
 
 async def close_resolved_tasks(db: AsyncSession, campaign_id: str = "") -> int:
@@ -471,6 +502,38 @@ async def complete_task(db: AsyncSession, task_id: str, status: str = "done", ou
         except Exception as err:
             logger.debug("email campaign task event not written: %s", err)
     return _task_out(task)
+
+
+async def linkedin_tasks_for(db: AsyncSession, slug: str) -> List[Dict[str, Any]]:
+    """Open LinkedIn tasks for one profile in this organisation, soonest first, for the extension panel on that profile."""
+    if not slug:
+        return []
+    q = (select(JourneyTask, EmailCampaign.name).join(EmailCampaign, EmailCampaign.id == JourneyTask.campaign_id, isouter=True)
+         .where(JourneyTask.status == "open", JourneyTask.kind == "linkedin_task", JourneyTask.linkedin_slug == slug).order_by(JourneyTask.due_at).limit(10))
+    return [_task_out(t, name or "") for t, name in (await db.execute(q)).all()]
+
+
+async def draft_linkedin(db: AsyncSession, ctx: Dict[str, Any], task_id: str, page: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """AI text for one open LinkedIn task, from the business profile and what is known about the person (plus the page they have open).
+    Saved into the task's notes so it is there next time. Counts against the daily AI writing allowance."""
+    from app.api import email_outreach as EO
+    from app.services import email_writer as W
+
+    task = await db.get(JourneyTask, task_id)
+    if not task or task.kind != "linkedin_task" or task.status != "open":
+        raise JourneyError("That LinkedIn task isn't open any more.")
+    page = page or {}
+    lead = await db.get(LeadAccount, task.lead_id) if task.lead_id else None
+    person = {"name": page.get("name") or task.contact, "title": page.get("title") or (lead.contact_title if lead else ""),
+              "headline": page.get("headline") or "", "company": page.get("company_name") or page.get("company") or task.company, "location": page.get("location") or ""}
+    camp = await db.get(EmailCampaign, task.campaign_id)
+    profile = await EO._profile(db, ctx, need=False)
+    await W.spend_allowance(db, ctx["org_id"])
+    got = await W.linkedin_note(db, profile, person, task.linkedin_action or "message", goal=(camp.goal if camp else "") or "")
+    if got["text"]:
+        task.notes = got["text"] + ("\n\n" + task.notes if task.notes else "")
+        await db.flush()
+    return {"text": got["text"], "reason": got["reason"], "task": _task_out(task, camp.name if camp else "")}
 
 
 # ── Calls ───────────────────────────────────────────────────────────────────
@@ -686,9 +749,12 @@ async def reach_other_way(db: AsyncSession, camp: EmailCampaign, enr: EmailEnrol
             notes += " Needs screening: check the number against the TPS register before you call."
         elif kind == "letter_task" and lead is not None:
             notes += " Address: " + ", ".join(x for x in ((lead.address or "").strip(), (lead.postcode or "").strip()) if x) + "."
-        elif kind == "linkedin_task" and lead is not None:
+        elif kind == "linkedin_task" and lead is not None and lead.linkedin_url:
             notes += f" Profile: {lead.linkedin_url}."
-        await make_task(db, camp, enr, kind=kind, title=titles[kind], notes=notes, step_key=f"{SWAP_PREFIX}{step.step_key or step.id}", park=False, now=now)
+        if kind == "linkedin_task" and not linkedin_of(lead):
+            titles[kind] = f"Find {who} on LinkedIn"
+        await make_task(db, camp, enr, kind=kind, title=titles[kind], notes=notes, step_key=f"{SWAP_PREFIX}{step.step_key or step.id}", park=False, now=now,
+                        linkedin_action="message" if kind == "linkedin_task" else "")
     text = f"Step {enr.current_step}: email not sent ({why}). {OTHER_WAY_WORDS[kind][0].upper()}{OTHER_WAY_WORDS[kind][1:]} instead."
     note_timeline(enr, text, now)
     if enr.lead_id:

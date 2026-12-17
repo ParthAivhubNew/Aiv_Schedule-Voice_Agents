@@ -284,6 +284,9 @@ async def run_campaign(db: AsyncSession, org_id: str, camp: EmailCampaign, boxes
             subject_tpl, body_tpl = await FL.resolve(db, org_id, enr, subject_tpl), await FL.resolve(db, org_id, enr, body_tpl)
             subject = render(subject_tpl, enr, link).strip() or (f"Re: {enr.last_subject}" if enr.last_subject else "")
             body = render(body_tpl, enr, link)
+            from app.services import site_visits as SV
+
+            body = await SV.tag_links(db, enr, body)
         # Judged again right here, not trusted from when they joined: nobody who may not be emailed is, whatever let them in.
         verdict = await J.email_decision(db, enr)
         res, mb = None, None

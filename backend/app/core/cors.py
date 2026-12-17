@@ -33,7 +33,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 
-PUBLIC_PREFIXES: Tuple[str, ...] = ("/v1/", "/api/v1/", "/api/f/", "/api/legal/", "/api/docs/partners")
+PUBLIC_PREFIXES: Tuple[str, ...] = ("/v1/", "/api/v1/", "/api/f/", "/api/v/", "/api/legal/", "/api/docs/partners")
 DEV_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://localhost:8080")
 _TTL = 60.0
 

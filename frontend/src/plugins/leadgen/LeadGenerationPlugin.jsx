@@ -36,7 +36,7 @@ import {
   FileSpreadsheet,
   Upload,
   Workflow,
-  FileText, FileUp, CalendarClock, CreditCard, MapPin, UsersRound, BarChart3 } from "lucide-react";
+  FileText, FileUp, CalendarClock, CreditCard, MapPin, UsersRound, BarChart3, Eye } from "lucide-react";
 import { PluginHeader, PluginSidebar } from "../../hub/PluginShell";
 import { AppChrome } from "../../app/ui";
 import { MobileNavBackdrop, MobileNavButton, useMobileNav } from "../../components/MobileNav";
@@ -56,6 +56,8 @@ import { DialogHost } from "./Dialogs";
 import { NewCampaign } from "./CampaignSimple";
 import { JourneysView } from "./JourneysView";
 import { InboundFormsView } from "./InboundForms";
+import { SiteVisitorsView } from "./SiteVisitors";
+import { DealsView } from "./DealsView";
 import { TerritoryView } from "./territory/TerritoryView";
 import { RetentionReview } from "./RetentionReview";
 import { MemberList } from "./MemberList";
@@ -88,7 +90,7 @@ const LEADS_ACCENT = APPS.find((a) => a.id === "leadgen")?.accent; // the app's 
 
 const SAVED_VIEWS = ["saved_people", "saved_companies", "lists"];
 // Every screen this plugin can show. Any other address under #/leadgen/ gets a "Page not found" instead of a blank page.
-const KNOWN_VIEWS = ["find_leads", "lists", "territory", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "inbound_forms", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "meeting_hours", "subscription", "assistant", "connectors", "team"];
+const KNOWN_VIEWS = ["find_leads", "lists", "territory", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "inbound_forms", "visitors", "deals", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "meeting_hours", "subscription", "assistant", "connectors", "team"];
 
 export default function LeadGenerationPlugin({
   operator,
@@ -353,12 +355,14 @@ export default function LeadGenerationPlugin({
     ...(embedViews ? [] : showTeam ? [{ id: "team", label: "Team activity", short: "Team", icon: UsersRound, group: "Leads", title: "What each advisor logged, for their regional manager" }]
       : [{ id: "team", label: "My activity", short: "Activity", icon: BarChart3, group: "Leads", title: "What you logged: businesses contacted, visits, calls, letters and follow-ups" }]),
     { id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engagement" },
+    { id: "deals", label: "Deals", icon: BarChart3, group: "Engagement", title: "Your deal pipeline, its report, and sending it to your CRM" },
     { id: "mail", label: "Email Center", icon: Mail, group: "Engagement", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
     { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
     { id: "mailboxes", label: "Email accounts", icon: Mail, group: "Settings", title: "Connect the email accounts you send from, warm them up and check their health" },
     { id: "business", label: "Company profile", icon: Building2, group: "Settings", title: "What the AI may say about you, and who your ideal customer is" },
     { id: "meeting_hours", label: "Meeting Scheduler", icon: CalendarClock, group: "Settings", title: "Your availability, your calendar and upcoming meetings" },
     { id: "inbound_forms", label: "Forms", icon: FileText, group: "Settings", title: "Web forms that turn visitors into leads" },
+    { id: "visitors", label: "Visitors", icon: Eye, group: "Settings", title: "Who visited your website, and what people ask on calls" },
     { id: "workflows", label: "Workflows", icon: Workflow, group: "Settings", title: "When something happens, do something automatically" },
     ...(showDataAccess ? [{ id: "administration", label: "Administration", icon: Shield, group: "Settings", title: "Users, roles and what each person can see and do" }] : []),
     { id: "subscription", label: "Plan & credits", icon: CreditCard, group: "Settings", title: "Your Leads plan and credits" },
@@ -412,6 +416,8 @@ export default function LeadGenerationPlugin({
       : { title: "My activity", desc: "What you logged in your territory: businesses contacted, visits, calls, letters, email permissions and follow-ups." },
     outreach: { title: "Email campaigns", desc: "A path through emails, calls and tasks for each person: set it up once, and it stops when they reply, book or opt out." },
     mail: { title: "Email Center", desc: "Everything your email campaigns sent and got back: replies, sent emails and the do-not-email list." },
+    deals: { title: "Deals", desc: "Every deal on one pipeline, what you have won, and sending your own records to your CRM." },
+    visitors: { title: "Visitors", desc: "People you emailed who opened your website, and the questions people keep asking on your calls." },
     inbound_forms: { title: "Forms", desc: "Build a web form, share its link, and every answer with a working email becomes a lead in the list you choose." },
     import_match: { title: "Import & match", desc: "Upload your customer records, match them to the Companies House register, and confirm the ones we are not sure about." },
     changes: { title: "Monthly changes", desc: "What changed each month at the companies you follow: status, name, address, directors and insolvency notices." },
@@ -521,6 +527,8 @@ export default function LeadGenerationPlugin({
             try { sessionStorage.setItem("territory.own.tile", tile); sessionStorage.setItem("territory.own.q", ""); } catch (_) { /* private mode */ }
             setView("territory");
           }} />}
+          {view === "deals" && <DealsView accounts={store.accounts} onOpenLead={async (id) => { setWantedLead(id); setView("saved_companies"); }} />}
+          {view === "visitors" && <SiteVisitorsView onOpenLead={async (id) => { await store.reload(); setWantedLead(id); setView("saved_companies"); }} />}
           {view === "inbound_forms" && <InboundFormsView toast={showToast} onOpenLead={async (id) => { await Promise.all([store.reload(), listsStore.reload()]); setWantedLead(id); setView("saved_companies"); }} />}
           {view === "import_match" && !embedViews && canUseRecords(operator) && <ImportMatchView operator={operator} toast={showToast} onReviewCount={setReviewWaiting} />}
           {view === "changes" && !embedViews && canUseRecords(operator) && <MonthlyChangesView toast={showToast} />}

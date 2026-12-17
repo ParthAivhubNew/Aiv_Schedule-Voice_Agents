@@ -618,7 +618,9 @@ FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "
                # which source gave the phone, email or website, and whether the number has a TPS/CTPS result
                "tps_checked", "tps_status", "has_google_data", "data_from",
                # companies your organisation has enriched (Enrich contact / research), or not yet
-               "enriched")
+               "enriched",
+               # from the ONS Postcode Directory: urban/rural and the deprivation decile of the company's postcode
+               "area_kind", "imd_deciles")
 COUNT_CAP = 10_000
 # Memory each search query may use for its row bitmap, for its own transaction only. At the server's 4MB a wide search (13 trades
 # across BN) overflowed it: the bitmap went lossy, every row of 55,000 blocks was read and checked again, and the count took 13-16s
@@ -945,6 +947,12 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
             values = [v for v in values if len(re.sub(r"[^0-9A-Za-z]", "", v)) >= 2]
         if values:
             out[key] = values
+    kind = str((filters or {}).get("area_kind") or "").strip().lower()
+    if kind in ("urban", "rural"):
+        out["area_kind"] = kind
+    deciles = sorted({int(v) for v in _as_list((filters or {}).get("imd_deciles")) if str(v).strip().isdigit() and 1 <= int(v) <= 10})
+    if deciles and len(deciles) < 10:
+        out["imd_deciles"] = deciles
     for key in ("status", "company_category", "name_contains"):
         value = str((filters or {}).get(key) or "").strip()
         if value:
@@ -1252,6 +1260,13 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
         from app.models.models import PostcodeLookup as PL
 
         conds.append(B.postcode.in_(select(PL.postcode).where(func.lower(PL.local_authority).in_([x.lower() for x in f["local_authorities"]]))))
+    if f.get("area_kind") or f.get("imd_deciles"):
+        from app.models.models import PostcodeLookup as PL
+
+        area = [PL.area_kind == f["area_kind"]] if f.get("area_kind") else []
+        if f.get("imd_deciles"):
+            area.append(PL.imd_decile.in_(f["imd_deciles"]))
+        conds.append(B.postcode.in_(select(PL.postcode).where(*area)))
     if f.get("company_category"):
         conds.append(B.company_category.ilike(_like(f["company_category"]), escape="\\"))
     if f.get("size_bands"):

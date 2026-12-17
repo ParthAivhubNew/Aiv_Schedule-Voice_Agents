@@ -27,7 +27,7 @@ def test_the_zip_holds_the_snippet_a_test_page_and_the_extension_and_no_secret()
     names = set(z.namelist())
     assert {"START-HERE.txt", "snippet.html", "outreach-test.html", "extension/manifest.json", "extension/sidepanel.js"} <= names
     for name in names:
-        if name.endswith(".png"):
+        if name.endswith((".png", ".woff2")):
             continue
         text = _text(z, name)
         assert "psk_" not in text and "whsec_" not in text and "sk_live_" not in text and "sk_test_" not in text, name

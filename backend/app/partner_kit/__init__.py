@@ -80,6 +80,7 @@ def build(stack: str, *, client_id: str, host: str, origin: str, company: str) -
 SNIPPET = "snippet"
 _EXTENSION = Path(__file__).resolve().parent / "extension"
 _EXTENSION_FIREFOX = Path(__file__).resolve().parent / "extension_firefox"
+_EXTENSION_LINKEDIN = Path(__file__).resolve().parent / "extension_linkedin"
 
 
 def build_snippet(*, client_id: str, host: str, company: str) -> bytes:
@@ -117,4 +118,34 @@ def build_snippet(*, client_id: str, host: str, company: str) -> bytes:
                 z.writestr(name, path.read_bytes())
         for path in sorted((_EXTENSION_FIREFOX).iterdir()):
             z.writestr("extension-firefox/" + path.name, fill(path.read_text(encoding="utf-8")))
+    return out.getvalue()
+
+
+def own_extension_files(*, client_id: str, host: str) -> Dict[str, bytes]:
+    """Our own Chrome extension (not given to partners): the partner panel plus the LinkedIn reader, with its own manifest and id.
+    {path inside the extension folder: bytes}."""
+    import json
+
+    values = {"CLIENT_ID": client_id, "HOST": host.rstrip("/")}
+    files: Dict[str, bytes] = {}
+    for base in (_EXTENSION, _EXTENSION_LINKEDIN):
+        for path in sorted(p for p in base.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+            data = path.read_bytes()
+            if path.suffix in (".json", ".js", ".html", ".css"):
+                text = data.decode("utf-8")
+                for key, value in values.items():
+                    text = text.replace("{{" + key + "}}", value)
+                data = text.encode("utf-8")
+            files[path.relative_to(base).as_posix()] = data
+    cfg = json.loads(files["config.json"])
+    cfg["linkedin"] = True
+    files["config.json"] = (json.dumps(cfg, indent=2) + "\n").encode("utf-8")
+    return files
+
+
+def build_own_extension(*, client_id: str, host: str) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in own_extension_files(client_id=client_id, host=host).items():
+            z.writestr("extension/" + name, data)
     return out.getvalue()

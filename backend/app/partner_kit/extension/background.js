@@ -10,12 +10,42 @@ function readPage() {
   };
 }
 
+function linkedInKey(url) {
+  if (/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/search\/results\/people\//i.test(String(url || ""))) return String(url).toLowerCase();
+  const m = String(url || "").match(/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/(in|company)\/([^/?#]+)/i);
+  return m ? (m[1] + "/" + decodeURIComponent(m[2])).toLowerCase() : "";
+}
+
 chrome.action.onClicked.addListener(async (tab) => {
   chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  const onLinkedIn = linkedInKey(tab.url);
+  if (onLinkedIn) {
+    // Keep what the LinkedIn reader already handed over for this page, or ask it to read now (only our own build has a reader).
+    const held = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
+    if (held && held.linkedin && linkedInKey(held.linkedin.url) === onLinkedIn) return;
+    chrome.tabs.sendMessage(tab.id, { type: "linkedin-read-now" }).catch(() => {});
+  }
+  const heldMail = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
+  if (heldMail && heldMail.mail && heldMail.mail.url === tab.url) return; // keep the sender the mail reader handed over
   let page = null;
   try {
     const [out] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPage });
     page = out && out.result ? out.result : null;
   } catch (e) { /* a page the browser keeps private (settings, the web store): nothing to read */ }
+  const now = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
+  if (onLinkedIn && now && now.linkedin && linkedInKey(now.linkedin.url) === onLinkedIn) return; // the reader answered meanwhile
   await chrome.storage.session.set({ page: page ? { ...page, at: Date.now() } : null });
+});
+
+// Our own extension's LinkedIn reader (extension_linkedin/linkedin.js) hands over the profile or company page you opened. The partner
+// build has no such reader, so nothing arrives there.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || sender.id !== chrome.runtime.id || !sender.tab || !msg.page || !msg.page.url) return;
+  const p = msg.page;
+  if (msg.type === "mail-page") {
+    chrome.storage.session.set({ page: { url: p.url, title: p.subject || p.email, site: "Gmail", heading: p.name || "", selection: "", mail: p, at: Date.now() } }).catch(() => {});
+    return;
+  }
+  if (msg.type !== "linkedin-page") return;
+  chrome.storage.session.set({ page: { url: p.url, title: p.name || "", site: "LinkedIn", heading: p.name || "", selection: "", linkedin: p, at: Date.now() } }).catch(() => {});
 });

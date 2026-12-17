@@ -201,6 +201,15 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
     } catch (e) { say(e.message || "The lookup didn't finish. Try again later.", true); }
     setLi("");
   };
+  const dropNetwork = async (network) => {
+    setLi(network);
+    try {
+      await api.chooseContact(c.id, { kind: network, value: c.links[network], action: "reject" });
+      say(`Removed. That ${NETS[network]} won't be offered again for this company. Search again to look for the right one.`);
+      await load();
+    } catch (e) { say(e.message || "Couldn't remove that. Try again.", true); }
+    setLi("");
+  };
   const findPersonLinkedin = async (o) => {
     const key = `li:${o.name}`;
     if ((found[key]?.options || []).length) { setPick({ kind: "linkedin", person: `${o.first_name} ${o.last_name}`.trim(), names: { first_name: o.first_name, last_name: o.last_name }, anchor: key, options: found[key].options }); return; }
@@ -331,7 +340,11 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
           {Object.entries(NETS).map(([network, label]) => (
             <div key={network} data-reach={network} style={{ display: "inline-flex", gap: 7, alignItems: "center", padding: "6px 10px", border: `1px solid ${C.borderLight}`, borderRadius: 10, background: C.surface }}>
               <Link2 size={14} color={C.slate} aria-hidden="true" />
-              {(c.links || {})[network] ? <a href={c.links[network]} target="_blank" rel="noreferrer" style={{ color: C.cobalt, fontSize: 13 }}>{label}</a>
+              {(c.links || {})[network] ? <>
+                <a href={c.links[network]} target="_blank" rel="noreferrer" style={{ color: C.cobalt, fontSize: 13 }}>{label}</a>
+                <button type="button" title={`Not their ${label}, or the page no longer opens: remove it and never offer it again for this company`} aria-label={`Report the ${label} as wrong or broken`} disabled={li === network}
+                  style={{ all: "unset", cursor: "pointer", fontSize: 12, color: C.slate, textDecoration: "underline" }} onClick={() => dropNetwork(network)}>Wrong or broken?</button>
+              </>
                 : <button type="button" title={waiting[network] ? "Check the closest matches and choose the right one" : `Look for this company's ${label}${socialPrice ? `. ${socialPrice} if found` : ""}`} style={{ ...btn(false, li === network), padding: "3px 9px", minHeight: 28 }} disabled={li === network} onClick={() => findNetwork(network)}>
                   {li === network ? <Spinner size={12} /> : <Search size={12} />} {waiting[network] ? "Check matches" : `Find ${label}`}</button>}
             </div>

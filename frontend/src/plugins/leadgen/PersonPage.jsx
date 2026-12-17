@@ -80,6 +80,7 @@ export function PersonPage({ person, company, found, onBack, onFindEmail, onFind
                 {o.linkedin_title ? <div style={{ fontSize: 13.5, fontWeight: 600, overflowWrap: "anywhere" }}>{o.linkedin_title}</div> : null}
                 {o.linkedin_note ? <div style={{ fontSize: 13, lineHeight: 1.5 }}>{o.linkedin_note}</div> : null}
                 <div><a href={liUrl} target="_blank" rel="noreferrer" style={{ ...btn(false), textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}><Link2 size={14} /> Open the LinkedIn page</a></div>
+                <div style={small}>Some people limit who can see their profile. If it says unavailable, sign in to LinkedIn and open it again.</div>
               </>
             ) : !officer ? <div style={small}>LinkedIn can be searched for directors and officers.</div>
               : (

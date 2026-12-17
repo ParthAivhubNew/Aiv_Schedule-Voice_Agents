@@ -163,7 +163,7 @@ async def _may_remember(db: AsyncSession, op: Operator) -> bool:
     return not (await session_policy.org_choice(db, org_of(op))).get("max_hours")
 
 
-METHOD_NAMES = {"password": "a password", "google": "Google", "microsoft": "Microsoft"}
+METHOD_NAMES = {"password": "a password", "google": "Google", "microsoft": "Microsoft", "linkedin": "LinkedIn"}
 
 
 async def signin_refusal(db: AsyncSession, op: Operator, method: str) -> str:
@@ -174,6 +174,8 @@ async def signin_refusal(db: AsyncSession, op: Operator, method: str) -> str:
     if not method:
         return ""
     allowed = (await TP.effective(db, org_of(op))).data["signin"]
+    if method == "linkedin" and "linkedin" not in allowed:
+        allowed = {**allowed, "linkedin": allowed.get("google", True)}  # no switch of its own yet: off wherever Google sign-in is off
     if allowed.get(method, True):
         return ""
     others = [METHOD_NAMES[k] for k in ("password", "google") if allowed.get(k, True) and k != method]

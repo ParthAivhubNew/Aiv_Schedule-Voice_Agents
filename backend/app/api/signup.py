@@ -287,7 +287,9 @@ async def signup_config(request: Request):
         ready = ready and bool(branded.get("google"))
         return {"allowSignup": False, "google": ready, **({"firebase": firebase_config()} if ready else {})}
     allowed = signup_allowed()
-    return {"allowSignup": allowed, "google": ready, **({"firebase": firebase_config()} if ready else {}),
+    from app.api.linkedin_signin import ready as linkedin_ready
+
+    return {"allowSignup": allowed, "google": ready, "linkedin": linkedin_ready(), **({"firebase": firebase_config()} if ready else {}),
             **({"formToken": _sign({"typ": "signup_form"}, G.FORM_TTL_S)} if allowed else {})}
 
 

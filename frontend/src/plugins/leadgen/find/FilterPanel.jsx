@@ -7,7 +7,8 @@ import ExclusionBox from "../ExclusionBox";
 import IndustryPicker from "../IndustryPicker";
 import { RADIUS_MILES, SIGNAL_OPTIONS, SIGNAL_WINDOWS, coversText, signalName, toggleIn } from "../savedSearchLogic";
 import { COUNTY_NAMES, DATA_FROM_OPTIONS, TPS_OPTIONS, countyNamed, countyPostcode, currentCounty } from "../filterSummary";
-import { FORM_OPTIONS, SIZE_OPTIONS, SOURCE_OPTIONS, TYPE_OPTIONS, splitList } from "./findLogic";
+import { AREA_KIND_OPTIONS, FORM_OPTIONS, IMD_BANDS, SIZE_OPTIONS, SOURCE_OPTIONS, TYPE_OPTIONS, splitList } from "./findLogic";
+import { api } from "../../../api/apiClient";
 import { CHECK_TIPS, DistrictPicker, muted, text } from "./findParts";
 import { TOWN_NAMES } from "../townNames";
 import { StandingChip } from "../../../brand/StandingChip";
@@ -31,6 +32,50 @@ function CountyField({ postcode, onPick, field, label }) {
       <input className="ui-input" list="fl-counties" value={text} onChange={(e) => change(e.target.value)} placeholder="Oxfordshire, Kent" />
       <datalist id="fl-counties">{COUNTY_NAMES.map((n) => <option key={n} value={n} />)}</datalist>
     </label>
+  );
+}
+
+let areaDataOnce = null;
+
+// Urban / rural and deprivation come from the ONS Postcode Directory; they show only once that file is loaded (or when a search already uses them).
+function AreaFields({ form, setField, field, label }) {
+  const [ready, setReady] = useState({ area_kind: false, imd: false });
+  useEffect(() => {
+    let live = true;
+    areaDataOnce = areaDataOnce || api.areaData().catch(() => { areaDataOnce = null; return {}; });
+    areaDataOnce.then((d) => { if (live) setReady({ area_kind: !!d?.area_kind, imd: !!d?.imd }); });
+    return () => { live = false; };
+  }, []);
+  const showKind = ready.area_kind || Boolean(form.areaKind);
+  const showImd = ready.imd || (form.imdBands || []).length > 0;
+  const toggleBand = (id) => setField("imdBands", (form.imdBands || []).includes(id) ? form.imdBands.filter((x) => x !== id) : [...(form.imdBands || []), id]);
+  return (
+    <>
+      {showKind ? (
+        <div style={field}>
+          <LabelTip style={label} tip="From the official rural-urban classification of each company's postcode (ONS). Towns of 10,000 people or more count as urban">Urban / rural</LabelTip>
+          <div role="radiogroup" aria-label="Urban or rural" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {AREA_KIND_OPTIONS.map(([id, name]) => {
+              const on = (form.areaKind || "") === id;
+              return <button key={id || "any"} type="button" role="radio" aria-checked={on} className={`ui-chip${on ? " is-active" : ""}`} onClick={() => setField("areaKind", id)}
+                style={on ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>;
+            })}
+          </div>
+        </div>
+      ) : null}
+      {showImd ? (
+        <div style={field}>
+          <LabelTip style={label} tip="How deprived the neighbourhood of each company's postcode is, from the official Index of Multiple Deprivation. Ranked within its own country: England and Wales 2025, Scotland 2020, Northern Ireland 2017">Neighbourhood deprivation</LabelTip>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {IMD_BANDS.map(([id, name]) => {
+              const on = (form.imdBands || []).includes(id);
+              return <button key={id} type="button" aria-pressed={on} aria-label={`Deprivation: ${name}`} className={`ui-chip${on ? " is-active" : ""}`} onClick={() => toggleBand(id)}
+                style={on ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>{name}</button>;
+            })}
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -106,6 +151,7 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
             {form.near?.districts?.length ? <span style={muted}>{coversText(form.near)}</span> : null}
             {form.nearError ? <span role="alert" style={{ ...muted, color: C.red }}>{form.nearError}</span> : null}
           </div>
+          <AreaFields form={form} setField={setField} field={field} label={label} />
         </FilterGroup>
         <FilterGroup title="Reasons to get in touch now" active={activeIn("signals")} open={groups.signals} onToggle={() => setGroup("signals")} onClear={() => clearGroup("signals")} chips={chipsFor("signals")}>
           {SIGNAL_OPTIONS.map(([key, name, tip]) => {

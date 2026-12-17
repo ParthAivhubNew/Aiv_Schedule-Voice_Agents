@@ -1562,6 +1562,7 @@ class EmailSequenceStep(Base):
     retry_gap_hours = Column(Integer, default=24)
     subject_b = Column(Text, default="")  # an email step's second version, for an A/B test
     body_b = Column(Text, default="")
+    linkedin_action = Column(String, default="")  # a LinkedIn task step: view | connect | message | engage
 
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -1620,8 +1621,72 @@ class JourneyTask(Base):
     status = Column(String, default="open", index=True)  # open | done | skipped | cancelled
     outcome = Column(String, default="")  # how a call task went: connected | interested | not_interested | no_answer | wrong_number | callback
     assignee = Column(String, default="")
+    linkedin_action = Column(String, default="")
+    linkedin_slug = Column(String, default="", index=True)  # the person's /in/ profile, so the extension shows the task on that page
     created_at = Column(DateTime, default=datetime.utcnow)
     completed_at = Column(DateTime, nullable=True)
+
+
+class Deal(Base):
+    """A sale being worked on with one saved company, on the one pipeline (the lead stages from interested on)."""
+    __tablename__ = "deals"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+
+    id = Column(String, primary_key=True)
+    lead_id = Column(String, index=True, nullable=False)
+    name = Column(String, default="")
+    value = Column(Float, default=0.0)
+    currency = Column(String, default="GBP")
+    stage = Column(String, default="interested", index=True)  # interested | meeting | won | lost
+    close_date = Column(Date, nullable=True)
+    source = Column(String, default="manual")  # manual | meeting
+    meeting_id = Column(String, default="")
+    owner_id = Column(String, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+    closed_at = Column(DateTime, nullable=True)
+
+
+class CrmLink(Base):
+    """What an organisation sent to its CRM: one of its own records and the CRM record it became, so the next sync updates instead of adding."""
+    __tablename__ = "crm_links"
+    __table_args__ = (UniqueConstraint("org_id", "provider", "kind", "local_id", name="uq_crm_link"),)
+    org_id = Column(String, index=True, server_default=FetchedValue())
+
+    id = Column(String, primary_key=True)
+    provider = Column(String, nullable=False)  # salesforce | hubspot
+    kind = Column(String, nullable=False)  # company | contact | deal | activity
+    local_id = Column(String, nullable=False)
+    remote_id = Column(String, default="")
+    status = Column(String, default="")  # synced | failed
+    error = Column(String, default="")
+    synced_at = Column(DateTime, nullable=True)
+
+
+class SiteTracker(Base):
+    """An organisation's website tracking snippet: its public key and the sites it may count visits on."""
+    __tablename__ = "site_trackers"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+
+    id = Column(String, primary_key=True)  # the public key the snippet carries
+    domains = Column(JSON, default=list)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class SiteVisit(Base):
+    """One page view on an organisation's own website. Known when the visitor came from one of its campaign emails; otherwise anonymous."""
+    __tablename__ = "site_visits"
+    org_id = Column(String, index=True, server_default=FetchedValue())
+
+    id = Column(String, primary_key=True)
+    visitor_id = Column(String, index=True, default="")
+    enrollment_id = Column(String, default="")
+    lead_id = Column(String, index=True, default="")
+    email = Column(String, default="")
+    url = Column(String, default="")
+    title = Column(String, default="")
+    referrer = Column(String, default="")
+    at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
 class PersonCache(Base):
@@ -2749,6 +2814,48 @@ class PersonEmail(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class LinkedInPerson(Base):
+    """A person whose public LinkedIn profile a user had open, shared by every organisation (like business_records, no org_id).
+    Keyed by the profile's lower-cased address part. Contact details are not kept here: emails live in person_cache, and each
+    organisation opens them through linkedin_person_reveals."""
+    __tablename__ = "linkedin_people"
+
+    id = Column(String, primary_key=True, default=lambda: f"lp_{uuid.uuid4().hex[:14]}")
+    slug = Column(String, unique=True, index=True, nullable=False)
+    url = Column(String, nullable=False)
+    name = Column(String, default="")
+    first_name = Column(String, default="")
+    last_name = Column(String, default="")
+    headline = Column(String, default="")
+    title = Column(String, default="")
+    company_name = Column(String, default="")
+    company_linkedin = Column(String, default="")
+    location = Column(String, default="")
+    business_id = Column(String, nullable=True, index=True)  # the business_records row the company matched, once known
+    domain = Column(String, default="")
+    sources = Column(JSON, nullable=True)  # {field: "page" | "licensed" | "finder"}: a licensed value can be held back later without a migration
+    lookups = Column(JSON, nullable=True)  # {"licensed": {"at", "found"}}: when the licensed record was last asked, so it is not paid for again
+    suppressed = Column(Boolean, default=False)  # the person asked to be removed: never shown to anyone
+    seen_count = Column(Integer, default=0)
+    last_read_org = Column(String, default="")
+    first_seen_at = Column(DateTime, default=datetime.utcnow)
+    last_seen_at = Column(DateTime, default=datetime.utcnow)
+
+
+class LinkedInPersonReveal(Base):
+    """A LinkedIn person's email (or other contact) this organisation found and paid for: shown again free to this organisation only."""
+    __tablename__ = "linkedin_person_reveals"
+    __table_args__ = (UniqueConstraint("org_id", "person_id", "kind", name="uq_linkedin_person_reveal"),)
+
+    id = Column(String, primary_key=True, default=lambda: f"lr_{uuid.uuid4().hex[:14]}")
+    org_id = Column(String, index=True, server_default=FetchedValue())
+    person_id = Column(String, index=True, nullable=False)
+    kind = Column(String, nullable=False)  # email | missed_email
+    value = Column(String, default="")
+    status = Column(String, default="")  # verified | catch_all
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class LeadNote(Base):
     """One note on a company or on a person at a company, shared with everyone in the organisation, with who wrote it and when.
     A company's notes are kept against its company store record when the saved company is linked to one, else against the saved
@@ -2962,11 +3069,13 @@ class PostcodeLookup(Base):
     district = Column(String, index=True)  # "BN1"
     lat = Column(Float, nullable=True)
     lng = Column(Float, nullable=True)
-    local_authority = Column(String, default="")  # ONS code
+    local_authority = Column(String, default="")  # council name (the ONS code when the file has no name for it)
     county = Column(String, default="", index=True)  # ONS county code (cty), e.g. E10000025 for Oxfordshire; blank where only unitary councils exist
     ward = Column(String, default="")
     region = Column(String, default="")
     country = Column(String, default="")
+    imd_decile = Column(Integer, nullable=True)  # 1 = 10% most deprived areas of its own country .. 10 = least deprived
+    area_kind = Column(String, default="")  # "urban" / "rural" from the rural-urban classification; "" where none
     loaded_from = Column(String, default="")
 
 

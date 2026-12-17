@@ -58,6 +58,9 @@ TENANT_TABLES: List[str] = [
     "contact_status", "contact_status_dirty", "consent_ledger",  # the one contact-status engine (services/contact_status.py)
     "support_tickets",  # help-desk tickets raised from Outreach (services/support_desk.py)
     "assistant_flags",  # plan 18: assistant messages held back as attempts to change its rules, or over a limit
+    "linkedin_person_reveals",  # a LinkedIn person's email an organisation paid for (the people themselves are shared: linkedin_people)
+    "site_trackers", "site_visits",  # an organisation's website snippet and the visits it counted
+    "deals", "crm_links",  # the deal pipeline and what was sent to the organisation's own CRM
 ]
 # Tables that keep one row per organisation under a fixed id (e.g. id "default").
 # Provider groups every organisation runs on (ours); see ensure_tenancy.

@@ -209,6 +209,50 @@ async def test_webhook_events_reach_the_raiser(db, funded_house_org, anon, remot
     assert notes[0].link == {"app": "support", "ticket": number}
 
 
+async def _op_id(db, username):
+    with org_scope("org_default"):
+        return (await db.execute(select(Operator.id).where(Operator.username == username))).scalar_one()
+
+
+async def test_a_ticket_raised_in_their_screen_reaches_the_requester(db, funded_house_org, anon, remote, monkeypatch):
+    monkeypatch.setattr(settings, "SUPPORT_WEBHOOK_SECRET", SECRET)
+    (await _person(db, "ann"))
+    ann = await _op_id(db, "ann")
+    data = {"ticket_number": "OUT-7", "subject": "Export stuck", "status": "OPEN", "priority": "HIGH",
+            "requester": {"email": "ann@example.com", "external_id": ann}}
+    r = await _hook(anon, {"event": "ticket.assigned", "data": {**data, "agent": {"name": "Dev One"}}})
+    assert r.json()["result"] == "ok", r.text
+    r = await _hook(anon, {"event": "ticket.status_changed", "data": {**data, "status": "RESOLVED"}})
+    assert r.json()["result"] == "ok"
+    no_owner = {"ticket_number": "OUT-8", "requester": {"email": "x@example.com", "external_id": "nobody"}}
+    assert (await _hook(anon, {"event": "ticket.assigned", "data": no_owner})).json()["result"] == "unknown ticket"
+    db.expire_all()
+    with org_scope("org_default"):
+        row = (await db.execute(select(SupportTicket))).scalar_one()
+        notes = (await db.execute(select(Notification).order_by(Notification.created_at))).scalars().all()
+    assert (row.ticket_number, row.operator_id, row.subject, row.priority, row.status, row.agent_name) == \
+        ("OUT-7", ann, "Export stuck", "HIGH", "RESOLVED", "Dev One")
+    assert [n.operator_id for n in notes] == [ann, ann]
+    async with await _person(db, "bob") as bob:
+        assert (await bob.get("/api/support/tickets/OUT-7")).status_code == 404
+
+
+async def test_setup_creates_the_admin_and_syncs_users_silently(db, funded_house_org, remote):
+    (await _person(db, "ann"))
+    (await _person(db, "nomail", email=False))
+    n = await SD.provision(db, "admin@example.com", "Ada", "Admin", batch=1)
+    syncs = [c["json"] for c in remote if c["path"] == "/api/external/users/sync"]
+    assert n == len(syncs) >= 1
+    assert syncs[0]["adminEmail"] == "admin@example.com" and syncs[0]["adminFirstName"] == "Ada"
+    assert all("adminEmail" not in s for s in syncs[1:])
+    users = [u for s in syncs for u in s["users"]]
+    assert all(s["tenantSlug"] == "outreach" for s in syncs)
+    assert all(u["user_type"] == "customer_user" and u["externalId"] for u in users)
+    assert "ann@example.com" in [u["email"] for u in users] and all("@" in u["email"] for u in users)
+    with pytest.raises(SD.SupportError):
+        await SD.provision(db, "not-an-address")
+
+
 async def test_a_retried_event_is_recorded_once(db, funded_house_org, anon, remote, monkeypatch):
     monkeypatch.setattr(settings, "SUPPORT_WEBHOOK_SECRET", SECRET)
     number = await _raise_ticket(db, remote)
@@ -234,6 +278,7 @@ async def test_embed_link_is_signed_for_the_signed_in_person(db, funded_house_or
     assert sync["json"]["users"][0]["email"] == "ann@example.com"
     assert token["path"] == "/api/external/embed-token"
     assert token["json"]["email"] == "ann@example.com" and token["json"]["company"] == "Default"
+    assert token["json"]["externalId"] and token["json"]["externalId"] == sync["json"]["users"][0]["externalId"]
     assert [c["path"] for c in remote].count("/api/external/users/sync") == 1
 
 

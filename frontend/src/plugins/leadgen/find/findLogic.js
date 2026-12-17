@@ -7,12 +7,17 @@ export const SELECT_ALL_LIMIT = 2000;
 export const FAVOURITES = "Favourites";
 
 export const SIZE_OPTIONS = [["micro", "Micro"], ["small", "Small"], ["medium_large", "Medium / large"], ["dormant", "Dormant"]];
-export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minEmployees: "", maxEmployees: "", includeNoEmployees: false, includeHolding: false, includeContacted: false, contactedDays: "", minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", enriched: "", notes: "", title: "", nearPostcode: "", nearMiles: "10", near: null, nearError: "", signals: [], newCompanyDays: "365", newDirectorDays: "90", keep: {} };
+export const EMPTY_FORM = { name: "", sector: "", sic: "", industryTypes: [], town: "", postcode: "", sizes: [], minEmployees: "", maxEmployees: "", includeNoEmployees: false, includeHolding: false, includeContacted: false, contactedDays: "", minAge: "", maxAge: "", includeClosed: false, includeNonBusiness: false, includeSecondary: false, hasWebsite: false, hasPhone: false, hasEmail: false, tpsChecked: false, tpsStatus: "", googleData: false, dataFrom: [], category: "", types: [], noCharities: false, excludeItems: "", legalForm: "", recordSources: [], notSector: "", notTown: "", notCategory: "", saved: "", enriched: "", notes: "", title: "", nearPostcode: "", nearMiles: "10", near: null, nearError: "", signals: [], newCompanyDays: "365", newDirectorDays: "90", areaKind: "", imdBands: [], keep: {} };
 export const FIRST_KEY = "aivhub_find_first";
-export const GROUP_KEYS = { name: ["name"], industry: ["sector", "sic", "industryTypes", "notSector", "includeSecondary", "includeNonBusiness"], location: ["town", "postcode", "notTown", "nearPostcode", "near", "nearError"], signals: ["signals", "newCompanyDays", "newDirectorDays"], size: ["sizes", "minEmployees", "maxEmployees", "includeNoEmployees"], company: ["category", "types", "noCharities", "excludeItems", "legalForm", "notCategory", "includeHolding", "includeContacted", "contactedDays"], sources: ["recordSources", "googleData", "dataFrom"], status: ["minAge", "maxAge", "includeClosed"], contact: ["hasWebsite", "hasPhone", "hasEmail", "tpsChecked", "tpsStatus"], lists: ["saved", "enriched"], person: ["title"] };
+export const GROUP_KEYS = { name: ["name"], industry: ["sector", "sic", "industryTypes", "notSector", "includeSecondary", "includeNonBusiness"], location: ["town", "postcode", "notTown", "nearPostcode", "near", "nearError", "areaKind", "imdBands"], signals: ["signals", "newCompanyDays", "newDirectorDays"], size: ["sizes", "minEmployees", "maxEmployees", "includeNoEmployees"], company: ["category", "types", "noCharities", "excludeItems", "legalForm", "notCategory", "includeHolding", "includeContacted", "contactedDays"], sources: ["recordSources", "googleData", "dataFrom"], status: ["minAge", "maxAge", "includeClosed"], contact: ["hasWebsite", "hasPhone", "hasEmail", "tpsChecked", "tpsStatus"], lists: ["saved", "enriched"], person: ["title"] };
 export const isOn = (form, k) => (k === "nearPostcode" || k === "nearError" || k === "newCompanyDays" || k === "newDirectorDays" ? false : k === "tpsStatus" ? false : k === "near" ? Boolean(form.near?.districts?.length) : Array.isArray(form[k]) ? form[k].length > 0 : typeof form[k] === "boolean" ? form[k] : String(form[k] || "").trim() !== "");
 export const FORM_OPTIONS = [["", "Any"], ["company", "Registered company"], ["sole", "Sole trader / no company number"]];
 export const SOURCE_OPTIONS = [["ch", "Companies House"], ["charity", "Charity Commission"], ["oscr", "Scottish Charity Regulator"], ["food", "Food hygiene register"], ["care", "Care register (CQC)"], ["ico", "Data protection register (ICO)"], ["nhs", "NHS practices"], ["gpg", "Gender pay gap"], ["bcorp", "Certified B Corp (B Lab list)"], ["other", "Imported or web-found"]];
+export const AREA_KIND_OPTIONS = [["", "Any"], ["urban", "Urban"], ["rural", "Rural"]];
+// Fifths of the deprivation index, each two of its deciles. Ranked within the postcode's own country (England, Wales, Scotland or Northern Ireland).
+export const IMD_BANDS = [["1-2", "Most deprived 20%", [1, 2]], ["3-4", "20–40%", [3, 4]], ["5-6", "40–60%", [5, 6]], ["7-8", "60–80%", [7, 8]], ["9-10", "Least deprived 20%", [9, 10]]];
+export const imdBandsToDeciles = (bands) => IMD_BANDS.filter(([id]) => (bands || []).includes(id)).flatMap(([, , d]) => d);
+export const decilesToImdBands = (deciles) => IMD_BANDS.filter(([, , d]) => d.some((x) => (deciles || []).map(Number).includes(x))).map(([id]) => id);
 export const TYPE_OPTIONS = [["ltd", "Ltd"], ["plc", "PLC"], ["llp", "LLP"], ["cic", "CIC"], ["guarantee", "By guarantee"], ["partnership", "Partnership"]];
 
 export const splitList = (v) => String(v || "").split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
@@ -29,7 +34,7 @@ const FORM_KEYS = new Set(["name_contains", "keyword", "sector", "sic_codes", "i
   "legal_form", "record_sources", "towns", "postcode_prefixes", "size_bands", "employees_min", "employees_max", "include_no_employees", "include_holding",
   "include_contacted", "contacted_days", "min_age_years", "max_age_years", "status", "company_category", "include_non_business",
   "include_secondary_activity", "has_website", "has_phone", "has_email", "tps_checked", "tps_status", "has_google_data", "data_from", "not_keyword",
-  "not_towns", "not_company_category", "saved", "enriched", "notes", "near", "signals", "new_company_days", "new_director_days"]);
+  "not_towns", "not_company_category", "saved", "enriched", "notes", "near", "signals", "new_company_days", "new_director_days", "area_kind", "imd_deciles"]);
 const isSet = (v) => v != null && v !== "" && v !== false && !(Array.isArray(v) && !v.length) && !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length);
 const keptFrom = (fl) => {
   const keep = Object.fromEntries(Object.entries(fl || {}).filter(([k, v]) => !FORM_KEYS.has(k) && isSet(v)));
@@ -85,6 +90,9 @@ export function formToFilters(f) {
   if (f.notes === "only") out.notes = "only";
   if (f.near?.districts?.length) out.near = f.near;
   if ((f.signals || []).length) out.signals = f.signals;
+  if (f.areaKind === "urban" || f.areaKind === "rural") out.area_kind = f.areaKind;
+  const deciles = imdBandsToDeciles(f.imdBands);
+  if (deciles.length && deciles.length < 10) out.imd_deciles = deciles;
   // A chosen window goes with its own signal; the default is left out (plan 16, step 1.2).
   Object.entries(SIGNAL_WINDOWS).forEach(([signal, w]) => {
     if ((f.signals || []).includes(signal) && f[w.key] && f[w.key] !== w.choices[0][0]) out[w.filter] = Number(f[w.key]);
@@ -130,6 +138,7 @@ export function filtersToForm(fl) {
     saved: fl.saved || "", enriched: fl.enriched || "", notes: fl.notes === "only" ? "only" : "", title: "",
     near: fl.near || null, nearPostcode: fl.near?.postcode || "", nearMiles: fl.near ? String(fl.near.miles) : "10", nearError: "", signals: fl.signals || [],
     newCompanyDays: fl.new_company_days ? String(fl.new_company_days) : "365", newDirectorDays: fl.new_director_days ? String(fl.new_director_days) : "90",
+    areaKind: ["urban", "rural"].includes(fl.area_kind) ? fl.area_kind : "", imdBands: decilesToImdBands(fl.imd_deciles),
     keep: keptFrom(fl),
   };
 }

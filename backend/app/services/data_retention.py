@@ -33,6 +33,8 @@ POLICIES: List[Dict[str, Any]] = [
     {"id": "finder_searches", "label": "Who was searched for in e-mail finding (the name and the address found)", "days": 90, "does": "blanked"},
     {"id": "supplier_logs", "label": "Supplier call logs (web search, Apollo, e-mail finders, the provider wrapper)", "days": 396, "does": "deleted"},
     {"id": "number_checks", "label": "Number check results", "days": 396, "does": "deleted"},
+    {"id": "linkedin_people", "label": "LinkedIn profiles nobody has opened since (and the emails found for them)", "days": 730, "does": "deleted"},
+    {"id": "site_visits", "label": "Website visits counted by the visitor snippet", "days": 396, "does": "deleted"},
 ]
 MIN_DAYS, MAX_DAYS = 30, 3650
 BY_ID = {p["id"]: p for p in POLICIES}
@@ -82,6 +84,11 @@ _SQL = {
                         "UPDATE enrichment_attempts SET query = '', found_email = '' WHERE created_at < :c "
                         "AND (coalesce(query, '') <> '' OR coalesce(found_email, '') <> '')"),
     "number_checks": ("SELECT count(*) FROM number_checks WHERE checked_at < :c", "DELETE FROM number_checks WHERE checked_at < :c"),
+    # Opted-out profiles stay as blank markers, so a later read does not add them back.
+    "linkedin_people": ("SELECT count(*) FROM linkedin_people WHERE last_seen_at < :c AND NOT coalesce(suppressed, false)",
+                        "WITH gone AS (DELETE FROM linkedin_people WHERE last_seen_at < :c AND NOT coalesce(suppressed, false) RETURNING id) "
+                        "DELETE FROM linkedin_person_reveals WHERE person_id IN (SELECT id FROM gone)"),
+    "site_visits": ("SELECT count(*) FROM site_visits WHERE at < :c", "DELETE FROM site_visits WHERE at < :c"),
 }
 _SUPPLIER_TABLES = [("tavily_calls", "at"), ("apollo_calls", "at"), ("enrichment_attempts", "created_at")]
 _KEEP_FIRST = "SELECT DISTINCT ON (provider) id FROM provider_call_log ORDER BY provider, at"  # each supplier's switch to the wrapper

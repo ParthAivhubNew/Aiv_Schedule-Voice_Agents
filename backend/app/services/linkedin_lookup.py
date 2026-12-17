@@ -118,6 +118,11 @@ def score_person(row: Dict[str, Any], first: str, last: str, company: str, area:
     return int(min(100, pts))
 
 
+def apollo_fit(url: str, name: str, postcode: str = "", area: str = "") -> int:
+    """0-100 from the page's address alone: a provider's link has no title or snippet to check, and it can be stale or another company's."""
+    return score_company({"url": url, "title": "", "snippet": ""}, name, postcode, area)
+
+
 def _rank(rows: List[Dict[str, Any]], kind: str, scorer) -> List[Dict[str, Any]]:
     by: Dict[str, Dict[str, Any]] = {}
     for r in rows:
@@ -178,13 +183,19 @@ async def find(db: Any, biz: Any, person: Optional[Dict[str, str]] = None, *, re
         found = {"url": taught, "options": [], "at": datetime.utcnow().isoformat() + "Z", "by": "users"}
         _save(biz, raw, store, who, found, bool(person))
         return {"url": taught, "options": [], "cached": False, "searched": False, "taught": True}
-    if not person and not hint:  # Apollo first: its company record usually holds the page
+    apollo_cand = None
+    if not person and not hint:  # Apollo first: used straight away only when the page's address fits the company's name
         from app.services import apollo_first as AF
 
-        url = (await AF.record(db, biz)).get("linkedin") or ""
-        if url:
-            _save(biz, raw, store, who, {"url": url, "options": [], "at": datetime.utcnow().isoformat() + "Z", "by": "apollo"}, False)
-            return {"url": url, "options": [], "cached": False, "searched": True}
+        url = clean_url((await AF.record(db, biz)).get("linkedin") or "")
+        raw = copy.deepcopy(biz.raw_data or {})  # AF.record kept its answer on the record: start from that, or saving below would drop it
+        store = dict(raw.get("linkedin") or {})
+        if url and url not in turned_down:
+            fit = apollo_fit(url, biz.name, biz.postcode or "", biz.region or "")
+            if fit >= PM.NAME_FLOOR:
+                _save(biz, raw, store, who, {"url": url, "options": [], "at": datetime.utcnow().isoformat() + "Z", "by": "apollo"}, False)
+                return {"url": url, "options": [], "cached": False, "searched": True}
+            apollo_cand = {"value": url, "score": fit, "_row": {"url": url, "title": "", "snippet": "From a business data provider's record for this company"}}
     area = biz.region or ""
     if person:
         query = f'{who} {biz.name} LinkedIn'
@@ -212,10 +223,10 @@ async def find(db: Any, biz: Any, person: Optional[Dict[str, str]] = None, *, re
 
         got = await asyncio.gather(*[ES.search_web(query, max_results=8, include_domains=["linkedin.com"], must_mention=None, depth="basic", engine=e)
                                      for e in ("tavily", "deepseek")], return_exceptions=True)
-        if all(isinstance(g, Exception) for g in got):
+        if all(isinstance(g, Exception) for g in got) and not apollo_cand:
             logger.warning("linkedin search failed for %s: %s", biz.name, got[0])
             return {"url": "", "options": [], "cached": False, "searched": False, "failed": True}
-        per = {}
+        per = {"apollo": [apollo_cand]} if apollo_cand else {}
         for engine, rows in zip(("tavily", "deepseek"), got):
             if not isinstance(rows, Exception):
                 per[engine] = [c for c in _rank(rows, "company", lambda r: score_company(r, biz.name, biz.postcode or "", area)) if c["value"] not in turned_down]

@@ -360,6 +360,34 @@ async def personal_line(db: Any, profile: Dict[str, Any], acct: Any, facts: List
     return {"line": line, "facts": [{"text": f["text"], "source": f["source"], "verified": f["verified"]} for f in used], "reason": ""}
 
 
+LINKEDIN_ASKS = {
+    "connect": ("a LinkedIn connection note", 50, 300),
+    "message": ("a short LinkedIn message", 90, 1200),
+    "engage": ("a one or two sentence comment idea for one of their posts, without claiming to have read a specific post", 40, 400),
+    "view": ("a one-line reminder of why this person is worth a look", 25, 200),
+}
+
+
+async def linkedin_note(db: Any, profile: Dict[str, Any], person: Dict[str, Any], action: str, goal: str = "") -> Dict[str, Any]:
+    """Text for one LinkedIn action for one person, from the sender's profile and what is known about the person. The person sends it by hand."""
+    what, words, chars = LINKEDIN_ASKS.get(action, LINKEDIN_ASKS["message"])
+    facts = [f"{k}: {v}" for k, v in (("Name", person.get("name")), ("Job title", person.get("title")), ("Headline", person.get("headline")),
+                                      ("Company", person.get("company")), ("Location", person.get("location"))) if v]
+    user = (f"SENDER\n{_profile_prompt(profile)}\n\nRECEIVER (use only these facts):\n" + "\n".join(facts) +
+            (f"\n\nGOAL: {goal}" if goal else "") +
+            f"\n\nWrite {what}, at most {words} words, first person, no subject line, no sign-off block, no links, no merge tags. "
+            "Do not invent anything about the receiver.\n" + 'Answer as JSON: {"text":"..."}')
+    try:
+        out = await _ask(db, _RULES, user, max_tokens=400)
+    except WriterUnavailable:
+        return {"text": "", "reason": "The writing AI was not available."}
+    text = str(out.get("text") or "").strip()[:chars]
+    allowed = [str(v) for v in person.values() if v] + [profile.get("company", ""), profile.get("sells", ""), goal]
+    if not text or "{{" in text or violations(text, allowed, max_words=words + 10):
+        return {"text": "", "reason": "The draft said something we can't back up, so it was dropped."}
+    return {"text": text, "reason": ""}
+
+
 async def personalise_many(db: Any, profile: Dict[str, Any], rows: List[Tuple[Any, List[Dict[str, Any]]]]) -> List[Dict[str, Any]]:
     """Lines for many companies at once (a few at a time). Each result is for one company, in order."""
     try:

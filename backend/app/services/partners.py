@@ -131,6 +131,7 @@ def usable(partner: Optional[Partner]) -> Partner:
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 EXTENSION_ID = "nojmlpmpnfjoilhajkdpdbobcjajbmca"  # the Outreach Chrome extension (its public key is pinned in the manifest)
+OWN_EXTENSION_ID = "oelpmmcfoidgjiihjfefmeliejfnghol"  # our own build with the LinkedIn reader (partner_kit/extension_linkedin)
 _EXT_ORIGIN = re.compile(r"^chrome-extension://([a-p]{32})$")
 _MOZ_ORIGIN = re.compile(r"^moz-extension://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _EXT_SCHEMES = ("chrome-extension://", "moz-extension://")
@@ -149,7 +150,7 @@ def extension_return_ok(origin: str, ret: str) -> bool:
 def extension_ids() -> List[str]:
     from app.config import settings
 
-    return list(dict.fromkeys([EXTENSION_ID] + [x for x in re.split(r"[,\s]+", settings.EXTENSION_IDS or "") if x]))
+    return list(dict.fromkeys([EXTENSION_ID, OWN_EXTENSION_ID] + [x for x in re.split(r"[,\s]+", settings.EXTENSION_IDS or "") if x]))
 
 
 def page_origin(value: str) -> str:

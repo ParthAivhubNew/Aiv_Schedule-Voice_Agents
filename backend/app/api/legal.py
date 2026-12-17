@@ -94,6 +94,8 @@ async def notice() -> HTMLResponse:
 <p>Customers of our service, who use it to find businesses, and the suppliers that host our systems. We do not sell the database as a file.</p>
 <h2>How long we keep it</h2>
 <p>{keep}</p>
+<h2>LinkedIn profile details</h2>
+<p>Our customers can use our browser extension while they look at public LinkedIn profiles. When they open a profile, we keep what it shows about the person's work: their name, headline, job title, current company, location and the profile's address, so the person is recognised the next time a customer opens it. When a customer asks for it, we look for the person's work email address, and keep it only for that customer. We do not keep anything from a profile that the customer did not open themselves. You can have your profile removed with the form below; we then keep only a blank marker so it is not added again.</p>
 <h2>Your rights</h2>
 <p>You can ask for a copy of your details, ask us to correct them, or ask us to remove them and stop contacting you. You can object to us holding them at any time and we will act on it. Write to {contact}, or use the form: <a href="{_base()}/api/legal/opt-out">opt out</a>. If you are not happy with how we handle your details, you can complain to the Information Commissioner's Office at ico.org.uk.</p>"""
     return _page("How we use business contact details", body)
@@ -104,6 +106,7 @@ _FORM = """<h1>Opt out</h1>
 <form method="post" action="{base}/api/legal/opt-out">
 <label for="email">Your email address</label><input id="email" name="email" type="email" required autocomplete="email">
 <label for="phone">Phone number (optional)</label><input id="phone" name="phone" type="text" autocomplete="tel">
+<label for="linkedin">Your LinkedIn profile address (optional)</label><input id="linkedin" name="linkedin" type="text" placeholder="https://www.linkedin.com/in/...">
 <div class="hp" aria-hidden="true"><label for="website">Leave this empty</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
 <button type="submit">Send me the confirmation link</button></form>
 <p class="note"><a href="{base}/api/legal/business-data">How we use business contact details</a></p>"""
@@ -126,10 +129,13 @@ async def opt_out_request(request: Request) -> HTMLResponse:
     if check_rate(f"optout:{_ip(request)}", True):
         return _page("Too many requests", "<h1>Too many requests</h1><p>Please try again in a few minutes.</p>", 429)
     email, phone = OO.clean_email(form.get("email")), form.get("phone", "")[:40]
+    from app.services import linkedin_people as LP
+
+    linkedin = LP.profile_key(form.get("linkedin", "")[:300])[1]
     if not email:
         return _page("Opt out", "<p>Enter a valid email address.</p>" + _FORM.format(base=_base()), 422)
     if not check_rate(f"optoutmail:{email}", True):
-        link = f"{_base()}/api/legal/opt-out/confirm/{OO.make_token(email, phone)}"
+        link = f"{_base()}/api/legal/opt-out/confirm/{OO.make_token(email, phone, linkedin=linkedin)}"
         await send_system_email(
             email, "Confirm your opt-out",
             f'<p>Someone asked for this email address to be removed from our business data.</p><p><a href="{html.escape(link)}">Confirm the opt-out</a></p>'
@@ -144,19 +150,20 @@ _CONFIRM = ('<h1>Confirm your opt-out</h1><p>Remove <b>{email}</b>{phone} from o
 
 @router.get("/opt-out/confirm/{token}", response_class=HTMLResponse)
 async def opt_out_confirm_page(token: str) -> HTMLResponse:
-    got = OO.read_token(token)
+    got = OO.read_token_full(token)
     if not got:
         return _page("Link not valid", "<h1>This link is not valid or has expired</h1><p>Start again from the <a href=\"" + _base() + "/api/legal/opt-out\">opt-out form</a>.</p>", 404)
-    email, phone = got
-    return _page("Confirm your opt-out", _CONFIRM.format(email=_e(email), phone=f" and {_e(phone)}" if OO.phone_key(phone) else ""))
+    email, phone, linkedin = got
+    extra = (f" and {_e(phone)}" if OO.phone_key(phone) else "") + (f", and the LinkedIn profile {_e(linkedin)}," if linkedin else "")
+    return _page("Confirm your opt-out", _CONFIRM.format(email=_e(email), phone=extra))
 
 
 @router.post("/opt-out/confirm/{token}", response_class=HTMLResponse)
 async def opt_out_confirm(token: str) -> HTMLResponse:
-    got = OO.read_token(token)
+    got = OO.read_token_full(token)
     if not got:
         return _page("Link not valid", "<h1>This link is not valid or has expired</h1>", 404)
-    email, phone = got
+    email, phone, linkedin = got
     with system_scope():
         async with AsyncSessionLocal() as db:
             await OO.record(db, email, phone)
@@ -167,6 +174,7 @@ async def opt_out_confirm(token: str) -> HTMLResponse:
             with system_scope():
                 async with AsyncSessionLocal() as db:
                     await OO.scrub(db, email, phone)
+                    await OO.scrub_linkedin(db, email, linkedin)
         except Exception as err:
             logger.error(f"[legal] could not clear an opted-out person's details: {err}")
 

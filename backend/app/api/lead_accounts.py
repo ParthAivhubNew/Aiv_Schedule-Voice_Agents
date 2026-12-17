@@ -1002,6 +1002,36 @@ async def geocode_postcode(postcode: str = "", db: AsyncSession = Depends(get_db
     return {"postcode": code, "lat": point[0], "lng": point[1]}
 
 
+_AREA_DATA: Dict[str, Any] = {"at": 0.0, "value": None}
+
+
+@router.get("/area-data")
+async def area_data(db: AsyncSession = Depends(get_db)):
+    """Whether the national postcode file with urban/rural and deprivation is loaded, so Find Leads shows those filters only when they work."""
+    import time
+
+    from app.models.models import PostcodeLookup as PL
+
+    ttl = 600 if _AREA_DATA["value"] and any(_AREA_DATA["value"].values()) else 60
+    if _AREA_DATA["value"] is None or time.monotonic() - _AREA_DATA["at"] > ttl:
+        try:
+            kind = (await db.execute(select(PL.postcode).where(PL.area_kind != "").limit(1))).first() is not None
+            imd = (await db.execute(select(PL.postcode).where(PL.imd_decile.isnot(None)).limit(1))).first() is not None
+        except Exception:
+            await db.rollback()
+            kind = imd = False
+        _AREA_DATA.update(at=time.monotonic(), value={"area_kind": kind, "imd": imd})
+    return _AREA_DATA["value"]
+
+
+@router.get("/linkedin-address")
+async def linkedin_address(url: str = "", db: AsyncSession = Depends(get_db)):
+    """The person or company behind a pasted LinkedIn address, from what is already held. Free."""
+    from app.services import linkedin_people as LP
+
+    return await LP.by_address(db, url[:500])
+
+
 @router.get("/industries")
 async def industries(db: AsyncSession = Depends(get_db)):
     """Every industry that can be picked, with how many Active companies carry it, for the picker to match as the person types.
@@ -1973,9 +2003,8 @@ async def choose_contact(company_id: str, body: ChooseIn, db: AsyncSession = Dep
         else:
             (SL.reject if body.action == "reject" else SL.pasted)(biz, body.kind, clean)
         await db.commit()
-        if body.action == "paste":
-            await CP.sync_safely(db, biz)
-            forget_pages()
+        await CP.sync_safely(db, biz)  # a rejected page leaves the contact points and the remembered search rows too
+        forget_pages()
         return {"found": body.action == "paste", "charged": 0, "value": clean, "company": await RV.mask_one(db, lead_filters_card(biz))}
     if body.kind == "linkedin":
         if not LI.allowed(biz, body.person, value):
@@ -2394,6 +2423,15 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             flags = [{"code": c, "text": t} for c, t in zip(verdict["warn"], lead_cleaner.explain(verdict["warn"]))]
         regno = normalise.company_number(item.registration_number)
         postcode = normalise.postcode(item.postcode)
+        if not item.business_record_id and item.linkedin_url:
+            from app.services import linkedin_people as LP
+
+            got = await LP.by_address(db, item.linkedin_url)
+            if got["business_id"] and (not _clean(item.name) or LP.names_fit(name, got["business_name"])):
+                item.business_record_id = got["business_id"]
+                known_biz.add(got["business_id"])
+            if got["person"] and not _clean(item.contact_name, 120):
+                item.contact_name, item.contact_title = got["person"]["name"], item.contact_title or got["person"]["title"]
         if not item.business_record_id and item.source == "import":
             biz = await _register_match(db, name, regno, postcode, flags)
             if biz:

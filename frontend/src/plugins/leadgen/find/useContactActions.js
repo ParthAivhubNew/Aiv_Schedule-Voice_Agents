@@ -4,6 +4,8 @@ import { SOCIAL } from "../PickOptions";
 import { api } from "../../../api/apiClient";
 import { domainOf } from "../accounts/accountsLogic";
 
+const FOUND_LABEL = { linkedin: "LinkedIn page", facebook: "Facebook page", x: "X profile", instagram: "Instagram profile" };
+
 // A saved company is the same company as a row on screen when it is tied to the row's record. One tied to no record (saved from a file,
 // say) is matched by website, then by name. One tied to a different record is a different company, even with the same name.
 export function sameCompany(a, c) {
@@ -78,7 +80,9 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
       const listed = !r.found && r.listing && r.listing.url; // no site of its own, but the company's exact directory page: shown in the cell, no box
       if (!r.found && !listed) setPick({ company: c, kind, options: matches || [] }); // a miss opens the box too, so the person can add details and search again
       if (matches) setWaiting((w) => ({ ...w, [key]: matches }));
-      if (r.found || !matches || listed) store.toast(r.found ? `Found the ${kind} for ${c.name}${r.source === "deep" ? " with the deep web search" : r.source === "web" ? " with the web search" : ""}${r.charged ? ". Credits used for this find" : ""}.` : r.note || "Nothing found.");
+      const label = FOUND_LABEL[kind] || kind;
+      const where = SOCIAL.includes(kind) ? ` Open it from the ${label} icon in the company's Links.` : "";
+      if (r.found || !matches || listed) store.toast(r.found ? `Found the ${label} for ${c.name}${r.source === "deep" ? " with the deep web search" : r.source === "web" ? " with the web search" : ""}${r.charged ? ". Credits used for this find" : ""}.${where}` : r.note || "Nothing found.");
     } catch (err) {
       setLookups((m) => { const n = { ...m }; delete n[key]; return n; });
       store.toast(err.message || "The lookup didn't finish. Nothing was charged.");

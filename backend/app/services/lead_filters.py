@@ -278,6 +278,10 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips.append("Town: " + ", ".join(t.title() for t in filters["towns"]))
     if filters.get("local_authorities"):
         chips.append("Local authority: " + ", ".join(filters["local_authorities"]))
+    if filters.get("area_kind"):
+        chips.append("Area: " + str(filters["area_kind"]).title())
+    if filters.get("imd_deciles"):
+        chips.append("Deprivation decile: " + ", ".join(str(d) for d in filters["imd_deciles"]) + " (1 = most deprived)")
     if filters.get("postcode_prefixes"):
         from app.services import search_guard
 

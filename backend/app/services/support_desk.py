@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.tenancy import org_scope, system_scope
-from app.models.models import Notification, Organization, SupportTicket
+from app.models.models import Notification, Operator, Organization, SupportTicket
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +203,27 @@ async def _sync_user(name: str, email: str, ctx: Dict[str, Any]) -> None:
     _synced[key] = time.time()
 
 
+def _customer(op: Operator) -> Dict[str, Any]:
+    name = (op.name or op.username or "").strip()
+    first, _, last = name.partition(" ")
+    return {"email": op.email.strip(), "firstName": first or name, "lastName": last, "user_type": "customer_user", "externalId": op.id}
+
+
+async def provision(db: AsyncSession, admin_address: str, admin_first: str = "", admin_last: str = "", batch: int = 100) -> int:
+    """One-time setup: their server creates the tenant and mails the admin a login; every active user with an address is synced silently."""
+    if "@" not in (admin_address or ""):
+        raise SupportError("Give the support admin's address.")
+    with system_scope():
+        ops = (await db.execute(select(Operator).where(Operator.is_active.is_(True)))).scalars().all()
+        users = [_customer(o) for o in ops if "@" in (o.email or "")]
+        await db.rollback()
+    admin = {"adminEmail": admin_address.strip(), "adminFirstName": admin_first, "adminLastName": admin_last}
+    for i in range(0, max(len(users), 1), batch):
+        await _send("POST", "/api/external/users/sync", json={"tenantSlug": _tenant(), **(admin if i == 0 else {}),
+                                                              "users": users[i:i + batch]})
+    return len(users)
+
+
 async def embed_link(db: AsyncSession, ctx: Dict[str, Any]) -> Dict[str, Any]:
     """A short-lived link to the support desk's own screen, signed for the signed-in person only; the API key stays on our server."""
     if not settings.SUPPORT_API_KEY:
@@ -211,7 +232,8 @@ async def embed_link(db: AsyncSession, ctx: Dict[str, Any]) -> Dict[str, Any]:
     company = await _company(db, ctx.get("org_id") or "")
     # The token does not need the person registered yet (only raising a ticket does), so both calls run together.
     _, body = await asyncio.gather(_sync_user(name, email, ctx), _send("POST", "/api/external/embed-token", json={
-        "email": email, "name": name, "company": company, "tenantSlug": _tenant(), "expiresInSeconds": EMBED_SECONDS}))
+        "email": email, "name": name, "company": company, "externalId": str(ctx.get("operator_id") or ""),
+        "tenantSlug": _tenant(), "expiresInSeconds": EMBED_SECONDS}))
     token = str(body.get("token") or "").strip()
     if not token:
         raise SupportError(UNREACHABLE, 502)
@@ -249,6 +271,30 @@ def done(event_id: str) -> None:
         _seen[event_id] = time.time()
 
 
+async def _adopt(db: AsyncSession, number: str, data: Dict[str, Any]) -> Optional[SupportTicket]:
+    """A ticket raised inside their own screen: data.requester.external_id is our operator id, so file it under that person."""
+    req = data.get("requester") if isinstance(data.get("requester"), dict) else {}
+    op_id = str(req.get("external_id") or req.get("externalId") or "").strip()
+    if not op_id:
+        return None
+    with system_scope():
+        op = await db.get(Operator, op_id)
+        org_id = op.org_id if op else ""
+        await db.rollback()
+    if not org_id:
+        return None
+    now = datetime.utcnow()
+    priority = str(data.get("priority") or "MEDIUM").upper()
+    row = SupportTicket(id=uuid.uuid4().hex, org_id=org_id, operator_id=op_id, ticket_number=number,
+                        remote_id=str(data.get("ticket_id") or ""), subject=str(data.get("subject") or "")[:200],
+                        priority=priority if priority in PRIORITIES else "MEDIUM",
+                        status=str(data.get("status") or "OPEN"), created_at=now, updated_at=now)
+    with org_scope(org_id):
+        db.add(row)
+        await db.commit()
+    return row
+
+
 _STATUS_WORDS = {"RESOLVED": "was resolved", "CLOSED": "was closed", "IN_PROGRESS": "is being worked on", "OPEN": "was reopened"}
 
 
@@ -263,7 +309,10 @@ async def handle_event(db: AsyncSession, payload: Dict[str, Any]) -> str:
         org_id = row.org_id if row else ""
         await db.rollback()  # the next transaction starts under the ticket's own organisation
     if not row:
-        return "unknown ticket"
+        row = await _adopt(db, number, data)
+        if not row:
+            return "unknown ticket"
+        org_id = row.org_id
     with org_scope(org_id):
         row = (await db.execute(select(SupportTicket).where(SupportTicket.ticket_number == number))).scalar_one()
         text = ""

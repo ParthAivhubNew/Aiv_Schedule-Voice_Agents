@@ -438,11 +438,12 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, sel
   useEffect(() => {
     const el = vpRef.current;
     if (!el || total < 2) return undefined;
-    // One swipe = one turn: add up the deltas, turn once past the threshold, then ignore the
-    // trackpad's momentum tail until it goes quiet or a fresh, stronger swipe starts.
+    // A mouse wheel sends separate notches: each one turns once. A touchpad sends a stream of small deltas:
+    // add them up, turn once past the threshold, then ignore its momentum tail until it goes quiet or a fresh, stronger swipe starts.
     let acc = 0;
     let lockedAt = 0;
     let lastAt = 0;
+    let lastNotch = 0;
     let tailMin = Infinity;
     const onWheel = (e) => {
       const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
@@ -452,14 +453,22 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, sel
       const raw = sideways ? e.deltaX : e.deltaY;
       const d = e.deltaMode === 1 ? raw * 40 : raw;
       const mag = Math.abs(d);
-      const quiet = now - lastAt > 200;
+      const gap = now - lastAt;
+      lastAt = now;
+      if (e.deltaMode === 1 || (mag >= 50 && Number.isInteger(raw) && gap > 40)) {
+        if (now - lastNotch >= 180) { moveRef.current(d > 0 ? 1 : -1); lastNotch = now; }
+        acc = 0;
+        lockedAt = now;
+        tailMin = Infinity;
+        return;
+      }
+      const quiet = gap > 200;
       if (lockedAt) {
         const settled = now - lockedAt > 550;
         if (settled && (quiet || mag > tailMin * 3 + 10)) lockedAt = 0;
         else tailMin = Math.min(tailMin, mag);
       }
       if (quiet) acc = 0;
-      lastAt = now;
       if (lockedAt) return;
       acc += d;
       if (Math.abs(acc) >= 60) {

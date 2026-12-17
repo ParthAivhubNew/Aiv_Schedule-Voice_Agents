@@ -1,6 +1,6 @@
 import { SIGNAL_OPTIONS, coversText, signalName } from "./savedSearchLogic";
 import { SOURCE_LABELS } from "./SourceMark";
-import { SOURCE_OPTIONS } from "./find/findLogic";
+import { IMD_BANDS, SOURCE_OPTIONS } from "./find/findLogic";
 import { COUNTY_AREAS } from "./countyAreas";
 
 // What a closed filter group shows under its name: one small chip per value that is on, each able to remove just that value.
@@ -9,6 +9,7 @@ import { COUNTY_AREAS } from "./countyAreas";
 const SIZE_NAMES = { micro: "Micro", small: "Small", medium_large: "Medium / large", dormant: "Dormant" };
 const TYPE_NAMES = { ltd: "Ltd", plc: "PLC", llp: "LLP", cic: "CIC", guarantee: "By guarantee", partnership: "Partnership" };
 const SOURCE_NAMES = Object.fromEntries(SOURCE_OPTIONS);
+const IMD_BAND_NAMES = Object.fromEntries(IMD_BANDS.map(([id, name]) => [id, name]));
 const LEGAL_NAMES = { company: "Registered company", sole: "Sole trader / no company number" };
 // The sources the server can tell apart (business_records.DATA_FROM), in the plain names clients see.
 export const DATA_FROM_OPTIONS = [["register", SOURCE_LABELS.register], ["web", SOURCE_LABELS.web], ["data", "Business data (licensed or scraped)"],
@@ -76,6 +77,8 @@ export function summaryChips(group, form, sicLabels = {}) {
           const left = (f.keep?.local_authorities || []).filter((x) => x !== v);
           return left.length ? { keep: { ...f.keep, local_authorities: left } } : dropKept(f, "local_authorities");
         } })),
+        ...(form.areaKind ? [{ id: "areaKind", text: form.areaKind === "rural" ? "Rural areas" : "Urban areas", patch: () => ({ areaKind: "" }) }] : []),
+        ...fromArray(form, "imdBands", IMD_BAND_NAMES, "Deprivation: "),
         ...(form.near?.districts?.length ? [{ id: "near", text: `${form.near.miles || ""} mi of ${form.near.postcode || "postcode"} · ${coversText(form.near).replace("Covers ", "")}`, patch: () => ({ near: null, nearPostcode: "", nearError: "" }) }] : []),
       ];
     case "signals":

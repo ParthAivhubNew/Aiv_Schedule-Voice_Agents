@@ -48,22 +48,66 @@ def _secret() -> bytes:
     return hashlib.sha256(("business-opt-out:" + (settings.SECRET_KEY or "")).encode()).digest()
 
 
-def make_token(email: str, phone: str, now: Optional[float] = None) -> str:
-    body = base64.urlsafe_b64encode(json.dumps([email, phone, int(now or time.time())], separators=(",", ":")).encode()).decode().rstrip("=")
+def make_token(email: str, phone: str, now: Optional[float] = None, linkedin: str = "") -> str:
+    parts = [email, phone, int(now or time.time())] + ([linkedin] if linkedin else [])
+    body = base64.urlsafe_b64encode(json.dumps(parts, separators=(",", ":")).encode()).decode().rstrip("=")
     return f"{body}.{hmac.new(_secret(), body.encode(), hashlib.sha256).hexdigest()[:32]}"
 
 
-def read_token(token: str, now: Optional[float] = None) -> Optional[Tuple[str, str]]:
+def read_token_full(token: str, now: Optional[float] = None) -> Optional[Tuple[str, str, str]]:
+    """(email, phone, LinkedIn profile address) from a confirmation link, or None when it is not ours or has expired."""
     try:
         body, mac = str(token or "").rsplit(".", 1)
         if not hmac.compare_digest(mac, hmac.new(_secret(), body.encode(), hashlib.sha256).hexdigest()[:32]):
             return None
-        email, phone, issued = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        parts = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        email, phone, issued = parts[:3]
         if (now or time.time()) - int(issued) > TOKEN_TTL_S:
             return None
-        return str(email), str(phone)
+        return str(email), str(phone), str(parts[3]) if len(parts) > 3 else ""
     except Exception:
         return None
+
+
+def read_token(token: str, now: Optional[float] = None) -> Optional[Tuple[str, str]]:
+    got = read_token_full(token, now)
+    return (got[0], got[1]) if got else None
+
+
+async def scrub_linkedin(db: AsyncSession, email: str = "", linkedin: str = "") -> int:
+    """Remove a person from the shared LinkedIn people store: the profile named, and any profile whose found email is this one. The row stays
+    as a blank marker (suppressed) so a later profile read does not add the person back; every organisation's found email for them goes,
+    and the shared email cache forgets the address. Returns how many profiles were removed."""
+    from app.models.models import LinkedInPerson, LinkedInPersonReveal, PersonCache
+    from app.services import linkedin_people as LP
+
+    email = clean_email(email)
+    ids: Set[str] = set()
+    slug, url = LP.profile_key(linkedin) if linkedin else ("", "")
+    if slug:
+        row = (await db.execute(select(LinkedInPerson).where(LinkedInPerson.slug == slug))).scalars().first()
+        if row is None:
+            row = LinkedInPerson(slug=slug, url=url, seen_count=0)
+            db.add(row)
+            await db.flush()
+        ids.add(row.id)
+    if email:
+        ids |= {pid for (pid,) in (await db.execute(select(LinkedInPersonReveal.person_id).where(
+            LinkedInPersonReveal.kind == "email", text("lower(linkedin_person_reveals.value) = :e")).params(e=email))).all()}
+        for cached in (await db.execute(select(PersonCache).where(text("lower(person_cache.email) = :e")).params(e=email))).scalars().all():
+            await db.delete(cached)
+    for pid in ids:
+        person = await db.get(LinkedInPerson, pid)
+        if person is None:
+            continue
+        for field in ("name", "first_name", "last_name", "headline", "title", "company_name", "company_linkedin", "location", "domain"):
+            setattr(person, field, "")
+        person.business_id, person.sources, person.lookups, person.suppressed = None, None, None, True
+        for rv in (await db.execute(select(LinkedInPersonReveal).where(LinkedInPersonReveal.person_id == pid))).scalars().all():
+            await db.delete(rv)
+    await db.commit()
+    logger.info(f"[optouts] removed {len(ids)} LinkedIn profile(s)")
+    return len(ids)
 
 
 # ── The list ────────────────────────────────────────────────────────────────

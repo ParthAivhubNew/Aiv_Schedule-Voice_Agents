@@ -31,6 +31,7 @@ PUBLIC_HTTP = [re.compile(p) for p in (
     r"^/(privacy|privacy-policy|terms|terms-of-service|data-deletion|build-with-outreach)$",
     _OPT_API + r"auth/(login|refresh|signup|signup-config|pricing|verify-email|resend-verification|forgot-password|reset-password)$",
     _OPT_API + r"auth/firebase$",  # Google sign-in through Firebase
+    _OPT_API + r"auth/linkedin/(start|callback)$",  # Sign in with LinkedIn (existing accounts only)
     _OPT_API + r"brand$",  # the look of a white-label sign-in page, by host name (never returns policy)
     # Carrier / provider webhooks (verified by their own signatures inside the handlers)
     _OPT_API + r"sip-webhook/?$",
@@ -48,6 +49,8 @@ PUBLIC_HTTP = [re.compile(p) for p in (
     _OPT_API + r"scheduler/(review|schedule-extend|report-view|post-results-view)$",
     _OPT_API + r"l/[A-Za-z0-9]{4,12}$",  # tracked short links in published posts
     _OPT_API + r"f/[A-Za-z0-9_-]{16,64}(/(page|config|submit))?$",  # a published web form: its page, and posting an answer
+    _OPT_API + r"v/st_[A-Za-z0-9]{8,32}/(t\.js|hit)$",  # the website visitor snippet and its page-view beacon
+    _OPT_API + r"crm/(salesforce|hubspot)/callback$",  # the CRM's sign-in page sends the person back here (the signed state names the organisation)
     _OPT_API + r"email/u/[A-Za-z0-9_.-]+$",  # unsubscribe links in cold emails (signed)
     _OPT_API + r"email/o/[A-Za-z0-9_.-]+$",  # the open marker in a cold email (signed)
     _OPT_API + r"mail/[us]/[A-Za-z0-9_.-]+$",  # unsubscribe links in our own system emails (signed)

@@ -60,8 +60,10 @@ def merge(per_engine: Dict[str, List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
 
 def reasons_of(m: Dict[str, Any], name: str) -> List[str]:
     out: List[str] = []
-    if len(m["engines"]) > 1:
+    if len(m["engines"] - {"apollo"}) > 1:
         out.append("Both searches found it")
+    if "apollo" in m["engines"]:
+        out.append("A business data record lists it")
     if m["high"]:
         out.append("The search rates it a close answer")
     if G.squash(name) and m["org"] and (m["org"] == G.squash(name) or m["org"] == G.squash(re.sub(r"\b(ltd|limited|plc)\b", "", name, flags=re.I))):

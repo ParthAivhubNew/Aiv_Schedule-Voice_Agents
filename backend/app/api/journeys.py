@@ -160,6 +160,21 @@ async def task_done(task_id: str, body: TaskIn, request: Request, db: AsyncSessi
     return {"task": out}
 
 
+class DraftIn(BaseModel):
+    page: Optional[Dict[str, str]] = None
+
+
+@router.post("/tasks/{task_id}/draft")
+async def task_draft(task_id: str, body: DraftIn, request: Request, db: AsyncSession = Depends(get_db)):
+    ctx = current(request)
+    try:
+        out = await J.draft_linkedin(db, ctx, task_id, body.page)
+    except J.JourneyError as err:
+        raise _fail(err)
+    await db.commit()
+    return out
+
+
 @router.post("/tasks/{task_id}/skip")
 async def task_skip(task_id: str, request: Request, db: AsyncSession = Depends(get_db)):
     current(request)

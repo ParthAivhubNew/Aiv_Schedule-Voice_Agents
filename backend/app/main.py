@@ -102,6 +102,9 @@ from app.api.jobs import router as jobs_router
 from app.api.human_calls import router as human_calls_router
 from app.api.call_permissions import router as call_permissions_router  # Phase 7a
 from app.api.inbound_forms import public_router as inbound_public_router, router as inbound_router
+from app.api.site_visits import public_router as site_public_router, router as site_router
+from app.api.deals import router as deals_router
+from app.api.linkedin_signin import router as linkedin_signin_router
 from app.api.support import router as support_router, webhook_router as support_webhook_router
 from app.public_api.preview import router as preview_router
 from app.websockets.media_stream import router as media_stream_router
@@ -1298,6 +1301,10 @@ app.include_router(jobs_router, prefix=settings.API_PREFIX)
 app.include_router(human_calls_router, prefix=settings.API_PREFIX)
 app.include_router(call_permissions_router, prefix=settings.API_PREFIX)  # Phase 7a
 app.include_router(inbound_public_router, prefix=settings.API_PREFIX)  # /api/f/<key>: a published web form, no sign-in
+app.include_router(site_router, prefix=settings.API_PREFIX)
+app.include_router(deals_router, prefix=settings.API_PREFIX)
+app.include_router(linkedin_signin_router, prefix=settings.API_PREFIX)
+app.include_router(site_public_router, prefix=settings.API_PREFIX)  # /api/v/<key>: the website visitor snippet, no sign-in
 app.include_router(connected_router, prefix=settings.API_PREFIX)
 app.include_router(connected_home_router, prefix=settings.API_PREFIX)
 app.include_router(connected_social_router, prefix=settings.API_PREFIX)

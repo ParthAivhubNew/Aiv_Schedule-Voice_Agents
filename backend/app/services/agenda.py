@@ -123,6 +123,8 @@ async def _leads(db: AsyncSession, start: datetime, end: datetime, tz: str) -> L
         out.append(_item("leads", "journey_task", t.title, time="" if late else _local_hhmm(t.due_at, tz),
                          detail=" · ".join(x for x in (t.contact or t.company, names.get(t.campaign_id, "")) if x), status="Overdue" if late else "To do",
                          id_=t.id, href="#/leadgen/outreach"))
+        if t.kind == "linkedin_task" and t.linkedin_slug:
+            out[-1]["link"] = f"https://www.linkedin.com/in/{t.linkedin_slug}/"
     base = (EmailMessage.is_warmup.is_(False),)
     sent = (await db.execute(select(func.count(EmailMessage.id)).where(*base, EmailMessage.sent_at >= start, EmailMessage.sent_at < end))).scalar() or 0
     if sent:

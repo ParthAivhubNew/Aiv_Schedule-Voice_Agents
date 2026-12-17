@@ -40,6 +40,8 @@ EVENT_INFO: Dict[str, Dict[str, Any]] = {
     "campaign.reply": {"label": "Someone replied to an email", "plugin": "leads", "lead": True, "outcomes": REPLY_KINDS, "hint": "When someone replies"},
     "email.opened": {"label": "Someone opened an email", "plugin": "leads", "lead": True, "outcomes": [], "hint": "When an email is opened"},
     "lead.created": {"label": "A company was saved", "plugin": "leads", "lead": True, "outcomes": [], "hint": "When a company is saved"},
+    "site.visited": {"label": "Someone from your emails visited your website", "plugin": "leads", "lead": True, "outcomes": [], "hint": "When a person you emailed opens your website"},
+    "contact.job_changed": {"label": "A saved contact changed jobs", "plugin": "leads", "lead": True, "outcomes": [], "hint": "When a saved contact's LinkedIn shows a new company"},
     "campaign.completed": {"label": "An email campaign finished sending", "plugin": "leads", "lead": False, "outcomes": [], "hint": "When a campaign finishes"},
     "post.published": {"label": "A post went live", "plugin": "social", "lead": False, "outcomes": [], "hint": "When a post goes live"},
     "list.imported": {"label": "A list received new companies", "plugin": "leads", "lead": False, "outcomes": [], "hint": "When a list is saved or imported"},

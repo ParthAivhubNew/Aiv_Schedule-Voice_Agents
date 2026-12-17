@@ -50,7 +50,7 @@ async def test_nothing_is_deleted_until_retention_is_switched_on_but_the_dry_run
         out = await DR.overview(db)
         assert out["on"] is False
         due = {r["id"]: r["dueNow"] for r in out["rules"]}
-        assert due == {"call_recordings": 1, "finder_searches": 2, "supplier_logs": 4, "number_checks": 1}
+        assert due == {"call_recordings": 1, "finder_searches": 2, "supplier_logs": 4, "number_checks": 1, "linkedin_people": 0, "site_visits": 0}
         assert (await DR.run(db)) == {"ran": False}
     assert (tmp_path / "old_call.wav").exists()
 
@@ -65,7 +65,7 @@ async def test_when_on_each_rule_removes_only_what_is_past_its_period(db, tmp_pa
         await db.commit()
         out = await DR.run(db)
         await db.commit()
-    assert out["ran"] is True and out["done"] == {"call_recordings": 1, "finder_searches": 2, "supplier_logs": 4, "number_checks": 1}
+    assert out["ran"] is True and out["done"] == {"call_recordings": 1, "finder_searches": 2, "supplier_logs": 4, "number_checks": 1, "linkedin_people": 0, "site_visits": 0}
     assert not (tmp_path / "old_call.wav").exists() and (tmp_path / "new_call.mp3").exists()
     assert (tmp_path / "notes.txt").exists() and (tmp_path / "browser" / "old.mp3").exists()  # not audio / not this rule's folder
     with system_scope():
@@ -84,7 +84,7 @@ async def test_periods_can_be_changed_within_limits(db):
 
     with system_scope():
         doc = await DR.save(db, on=False, days={"call_recordings": 5, "supplier_logs": 99999})
-        assert DR.days_of(doc) == {"call_recordings": 30, "finder_searches": 90, "supplier_logs": 3650, "number_checks": 396}
+        assert DR.days_of(doc) == {"call_recordings": 30, "finder_searches": 90, "supplier_logs": 3650, "number_checks": 396, "linkedin_people": 730, "site_visits": 396}
         with pytest.raises(ValueError):
             await DR.save(db, on=False, days={"everything": 1})
 

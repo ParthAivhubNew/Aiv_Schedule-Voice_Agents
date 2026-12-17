@@ -12,7 +12,11 @@ export const STEP_TYPES = [
   { channel: "letter_task", label: "Letter task", plugin: "Leads", hint: "A reminder to post a letter" },
 ];
 
-export const TASK_CHANNELS = ["manual_email", "call_task", "task", "social_task", "linkedin_task", "letter_task"];
+export const LINKEDIN_ACTIONS = [
+  ["view", "View their profile"], ["connect", "Send a connection request"], ["message", "Send a LinkedIn message"], ["engage", "Like or comment on a recent post"],
+];
+export const CONNECT_NOTE_LIMIT = 300;
+export const TASK_CHANNELS =["manual_email", "call_task", "task", "social_task", "linkedin_task", "letter_task"];
 export const STATUS_WORDS = { draft: "Draft", running: "Running", paused: "Paused", completed: "Finished" };
 export const STATUS_TONES = { draft: "slate", running: "green", paused: "amber", completed: "blue" };
 export const PERSON_WORDS = {
@@ -48,6 +52,7 @@ export function stepLine(step) {
     case "email": return step.subject || "Follow-up in the same thread";
     case "manual_email": return step.title || step.subject || "Write an email";
     case "call": return step.goal ? `Call: ${step.goal}` : "AI call";
+    case "linkedin_task": return step.title || (LINKEDIN_ACTIONS.find(([v]) => v === step.linkedin_action) || [])[1] || "LinkedIn task";
     default: return step.title || typeOf(step.channel).label;
   }
 }
@@ -70,6 +75,7 @@ export function blankStep(channel, index) {
   const base = { channel, delay_days: index === 0 ? 0 : (channel === "email" || channel === "call" ? 2 : 1), delay_hours: 0, subject: "", body: "", title: "", notes: "", goal: "", condition: "always", voicemail: "hang_up", retries: 0, retry_gap_hours: 24, subject_b: "", body_b: "" };
   if (channel === "email") return { ...base, subject: index === 0 ? "" : "", body: "" };
   if (channel === "call") return { ...base, condition: "no_reply" };
+  if (channel === "linkedin_task") return { ...base, linkedin_action: "view" };
   return base;
 }
 
@@ -108,7 +114,7 @@ export function stepsForSave(steps) {
   return (steps || []).map((s) => ({
     key: s.key || undefined, channel: s.channel, delay_days: Number(s.delay_days) || 0, delay_hours: Number(s.delay_hours) || 0, subject: s.subject || "", body: s.body || "",
     condition: s.condition || "always", title: s.title || "", notes: s.notes || "", goal: s.goal || "", voicemail: s.voicemail || "hang_up", retries: Number(s.retries) || 0,
-    retry_gap_hours: Number(s.retry_gap_hours) || 24, subject_b: s.subject_b || "", body_b: s.body_b || "",
+    retry_gap_hours: Number(s.retry_gap_hours) || 24, subject_b: s.subject_b || "", body_b: s.body_b || "", linkedin_action: s.linkedin_action || "",
   }));
 }
 

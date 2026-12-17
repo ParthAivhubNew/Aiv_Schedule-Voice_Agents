@@ -487,6 +487,20 @@ async def _postcode_lookup_county(conn: AsyncConnection) -> None:
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_postcode_lookup_county ON postcode_lookup (county)"))
 
 
+async def _postcode_lookup_area_extras(conn: AsyncConnection) -> None:
+    """Deprivation decile and urban/rural on each postcode, plus a point index so a drawn map area is read from this table."""
+    if conn.dialect.name != "postgresql":
+        return
+    if (await conn.execute(text("SELECT to_regclass('public.postcode_lookup')"))).scalar() is None:
+        return
+    await conn.execute(text("ALTER TABLE postcode_lookup ADD COLUMN IF NOT EXISTS imd_decile INTEGER"))
+    await conn.execute(text("ALTER TABLE postcode_lookup ADD COLUMN IF NOT EXISTS area_kind VARCHAR DEFAULT ''"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_postcode_lookup_imd ON postcode_lookup (imd_decile) WHERE imd_decile IS NOT NULL"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_postcode_lookup_area_kind ON postcode_lookup (area_kind) WHERE area_kind <> ''"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_postcode_lookup_point ON postcode_lookup USING gist (point(lng, lat)) "
+                            "WHERE lat IS NOT NULL AND lng IS NOT NULL"))
+
+
 async def _lead_account_verification_column(conn: AsyncConnection) -> None:
     """Saved Accounts > Check companies keeps its result in its own column, apart from what the
     user imported (see models.py)."""
@@ -1886,6 +1900,7 @@ async def _one_credits_ledger(conn: AsyncConnection) -> None:
 STEPS += [
     ("2026_12_09_postcode_authority_index", _postcode_lookup_authority_index),
     ("2026_12_10_postcode_county", _postcode_lookup_county),
+    ("2026_12_16_postcode_area_extras", _postcode_lookup_area_extras),
     ("2026_12_10_business_employees", _business_record_employees),
     ("2026_12_10_business_trading_postcode", _business_record_trading_postcode),
     ("2026_12_11_business_trading_postcode_index", _business_record_trading_postcode_index),
@@ -1958,3 +1973,63 @@ async def _advisor_workflows(conn: AsyncConnection) -> None:
 
 
 STEPS += [("2027_01_07_advisor_workflows", _advisor_workflows)]
+
+
+async def _linkedin_people(conn: AsyncConnection) -> None:
+    """The shared LinkedIn people store and each organisation's paid emails for them (services/linkedin_people.py). create_all makes both
+    tables on a fresh database; this covers one that predates them. Row-level security on the reveals comes from ensure_tenancy."""
+    await conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS linkedin_people (id VARCHAR PRIMARY KEY, slug VARCHAR NOT NULL UNIQUE, url VARCHAR NOT NULL, "
+        "name VARCHAR DEFAULT '', first_name VARCHAR DEFAULT '', last_name VARCHAR DEFAULT '', headline VARCHAR DEFAULT '', title VARCHAR DEFAULT '', "
+        "company_name VARCHAR DEFAULT '', company_linkedin VARCHAR DEFAULT '', location VARCHAR DEFAULT '', business_id VARCHAR, domain VARCHAR DEFAULT '', "
+        "sources JSON, lookups JSON, suppressed BOOLEAN DEFAULT FALSE, seen_count INTEGER DEFAULT 0, last_read_org VARCHAR DEFAULT '', "
+        "first_seen_at TIMESTAMP, last_seen_at TIMESTAMP)"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_linkedin_people_business_id ON linkedin_people (business_id)"))
+    await conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS linkedin_person_reveals (id VARCHAR PRIMARY KEY, org_id VARCHAR, person_id VARCHAR NOT NULL, "
+        "kind VARCHAR NOT NULL, value VARCHAR DEFAULT '', status VARCHAR DEFAULT '', created_at TIMESTAMP, "
+        "CONSTRAINT uq_linkedin_person_reveal UNIQUE (org_id, person_id, kind))"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_linkedin_person_reveals_person_id ON linkedin_person_reveals (person_id)"))
+
+
+STEPS += [("2027_01_08_linkedin_people", _linkedin_people)]
+
+
+async def _linkedin_tasks(conn: AsyncConnection) -> None:
+    await conn.execute(text("ALTER TABLE email_sequence_steps ADD COLUMN IF NOT EXISTS linkedin_action VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE journey_tasks ADD COLUMN IF NOT EXISTS linkedin_action VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE journey_tasks ADD COLUMN IF NOT EXISTS linkedin_slug VARCHAR DEFAULT ''"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_journey_tasks_linkedin_slug ON journey_tasks (linkedin_slug)"))
+
+
+STEPS += [("2027_01_09_linkedin_tasks", _linkedin_tasks)]
+
+
+async def _site_visits(conn: AsyncConnection) -> None:
+    await conn.execute(text("CREATE TABLE IF NOT EXISTS site_trackers (id VARCHAR PRIMARY KEY, org_id VARCHAR, domains JSON, created_at TIMESTAMP)"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_site_trackers_org_id ON site_trackers (org_id)"))
+    await conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS site_visits (id VARCHAR PRIMARY KEY, org_id VARCHAR, visitor_id VARCHAR DEFAULT '', enrollment_id VARCHAR DEFAULT '', "
+        "lead_id VARCHAR DEFAULT '', email VARCHAR DEFAULT '', url VARCHAR DEFAULT '', title VARCHAR DEFAULT '', referrer VARCHAR DEFAULT '', at TIMESTAMP)"))
+    for col in ("org_id", "visitor_id", "lead_id", "at"):
+        await conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_site_visits_{col} ON site_visits ({col})"))
+
+
+STEPS += [("2027_01_10_site_visits", _site_visits)]
+
+
+async def _deals_crm(conn: AsyncConnection) -> None:
+    await conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS deals (id VARCHAR PRIMARY KEY, org_id VARCHAR, lead_id VARCHAR NOT NULL, name VARCHAR DEFAULT '', value FLOAT DEFAULT 0, "
+        "currency VARCHAR DEFAULT 'GBP', stage VARCHAR DEFAULT 'interested', close_date DATE, source VARCHAR DEFAULT 'manual', meeting_id VARCHAR DEFAULT '', "
+        "owner_id VARCHAR DEFAULT '', created_at TIMESTAMP, updated_at TIMESTAMP, closed_at TIMESTAMP)"))
+    for col in ("org_id", "lead_id", "stage"):
+        await conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_deals_{col} ON deals ({col})"))
+    await conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS crm_links (id VARCHAR PRIMARY KEY, org_id VARCHAR, provider VARCHAR NOT NULL, kind VARCHAR NOT NULL, local_id VARCHAR NOT NULL, "
+        "remote_id VARCHAR DEFAULT '', status VARCHAR DEFAULT '', error VARCHAR DEFAULT '', synced_at TIMESTAMP, "
+        "CONSTRAINT uq_crm_link UNIQUE (org_id, provider, kind, local_id))"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_crm_links_org_id ON crm_links (org_id)"))
+
+
+STEPS += [("2027_01_11_deals_crm", _deals_crm)]

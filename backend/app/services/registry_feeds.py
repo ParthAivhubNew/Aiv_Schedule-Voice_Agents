@@ -440,7 +440,8 @@ def _la_names(zf: "zipfile.ZipFile") -> Dict[str, str]:
     """{local authority code: name} from the names file the ONS zip carries (columns like LAD25CD, LAD25NM)."""
     for n in zf.namelist():
         low = n.lower().replace("\\", "/")
-        if low.endswith(".csv") and "la_ua" in low and "names" in low:
+        base = low.rsplit("/", 1)[-1]
+        if low.endswith(".csv") and "names" in base and ("la_ua" in base or base.startswith("lad ")):
             with io.TextIOWrapper(zf.open(n), encoding="utf-8-sig", errors="replace") as fh:
                 rd = csv.DictReader(fh)
                 cd = next((c for c in rd.fieldnames or [] if c.upper().startswith("LAD") and c.upper().endswith("CD")), "")
@@ -448,6 +449,65 @@ def _la_names(zf: "zipfile.ZipFile") -> Dict[str, str]:
                 if cd and nm:
                     return {str(r[cd]).strip(): str(r[nm]).strip() for r in rd if r.get(cd)}
     return {}
+
+
+_ONSPD_ALIASES = {"oslaua": r"lad\d\dcd", "cty": r"cty\d\dcd", "osward": r"wd\d\dcd", "rgn": r"rgn\d\dcd", "ctry": r"ctry\d\dcd"}
+
+
+def _onspd_cols(fieldnames: List[str]) -> Dict[str, str]:
+    """Lower-cased column map; newer files name columns by year (lad26cd), so those also answer to the old names (oslaua)."""
+    cols = {c.lower().strip(): c for c in fieldnames}
+    for old, pattern in _ONSPD_ALIASES.items():
+        if old not in cols:
+            hit = sorted((c for c in cols if re.fullmatch(pattern, c)), reverse=True)
+            if hit:
+                cols[old] = cols[hit[0]]
+    return cols
+
+
+# Ranks in each country's own deprivation index run 1 (most deprived) to the number of small areas it ranks. imd25ind holds England's and
+# Wales' 2025 indices; Scotland (SIMD 2020) and Northern Ireland (MDM 2017) are only in imd20ind. Totals are the row counts of the file's IMD lookups.
+_IMD_TOTALS = {("imd25ind", "E92000001"): 33755, ("imd25ind", "W92000004"): 1917,
+               ("imd20ind", "E92000001"): 32844, ("imd20ind", "W92000004"): 1909, ("imd20ind", "S92000003"): 6976, ("imd20ind", "N92000002"): 890}
+
+
+def imd_decile(country: str, imd25: Any, imd20: Any) -> Optional[int]:
+    """1 = among the 10% most deprived areas of its own country, 10 = the 10% least deprived; None when the file has no rank."""
+    for col, raw in (("imd25ind", imd25), ("imd20ind", imd20)):
+        total = _IMD_TOTALS.get((col, country))
+        try:
+            rank = int(str(raw or "0").strip() or 0)
+        except ValueError:
+            rank = 0
+        if total and 0 < rank <= total:
+            return min(10, max(1, -(-rank * 10 // total)))
+    return None
+
+
+def area_kind(country: str, ruc21: Any, ruc11: Any, ruc01: Any) -> str:
+    """'urban', 'rural' or '' from the official rural-urban classification of the postcode's output area."""
+    r21, r11, r01 = (str(x or "").strip().upper() for x in (ruc21, ruc11, ruc01))
+    if country in ("E92000001", "W92000004"):
+        if r21[:1] in ("U", "R"):
+            return "urban" if r21[0] == "U" else "rural"
+        if r11[:1] in "ABCDEF" and r11:
+            return "urban" if r11[0] in "ABC" else "rural"
+    elif country == "S92000003":
+        if r21 in ("1", "2", "3", "4", "5", "6"):
+            return "urban" if r21 in ("1", "2", "3", "4") else "rural"
+        if r11 in ("1", "2", "3", "4", "5", "6", "7", "8"):
+            return "urban" if r11 in ("1", "2", "3", "4", "5") else "rural"
+    elif country == "N92000002" and r01 in ("A", "B", "C", "D", "E", "F", "G", "H"):
+        return "urban" if r01 in ("A", "B", "C", "D", "E") else "rural"
+    return ""
+
+
+def _coord(rec: Dict[str, Any], cols: Dict[str, str], key: str, limit: float) -> Optional[float]:
+    try:
+        v = float(rec.get(cols.get(key, ""), "") or "nan")
+    except ValueError:
+        return None
+    return v if -limit <= v <= limit and v != 0 else None
 
 
 async def _load_onspd_file(path: str, prefix: str, source: str) -> Dict[str, int]:
@@ -471,26 +531,20 @@ async def _load_onspd_file(path: str, prefix: str, source: str) -> Dict[str, int
     else:
         files = [path]
 
-    def num(rec: Dict[str, Any], cols: Dict[str, str], key: str):
-        try:
-            return float(rec.get(cols.get(key, ""), "") or 0) or None
-        except ValueError:
-            return None
-
     loaded, batch = 0, []
 
     async def flush() -> None:
         async with AsyncSessionLocal() as s:
             stmt = pg_insert(PostcodeLookup).values(batch)
             await s.execute(stmt.on_conflict_do_update(index_elements=["postcode"], set_={k: stmt.excluded[k] for k in (
-                "district", "lat", "lng", "local_authority", "county", "ward", "region", "country", "loaded_from")}))
+                "district", "lat", "lng", "local_authority", "county", "ward", "region", "country", "imd_decile", "area_kind", "loaded_from")}))
             await s.commit()
 
     for member in files:
         handle = io.TextIOWrapper(zf.open(member), encoding="utf-8-sig", errors="replace") if zf else open(member, encoding="utf-8-sig", errors="replace")
         try:
             reader = csv.DictReader(handle)
-            cols = {c.lower(): c for c in (reader.fieldnames or [])}
+            cols = _onspd_cols(reader.fieldnames or [])
             pc_col = cols.get("pcds") or cols.get("pcd") or cols.get("pcd2")
             if not pc_col:
                 if member == files[0] and len(files) == 1:
@@ -502,10 +556,16 @@ async def _load_onspd_file(path: str, prefix: str, source: str) -> Dict[str, int
                 if not pc or not pc.startswith(prefix) or rec.get(cols.get("doterm", ""), "x") not in ("", "x", None):
                     continue  # postcodes that have been terminated carry a termination date
                 code = rec.get(cols.get("oslaua", ""), "") or ""
-                batch.append({"postcode": pc, "district": pc.split(" ")[0], "lat": num(rec, cols, "lat"), "lng": num(rec, cols, "long"),
+                lat, lng = _coord(rec, cols, "lat", 90), _coord(rec, cols, "long", 180)
+                if lat is None or lng is None:  # no grid reference: the file writes 99.999999 / 0
+                    lat = lng = None
+                ctry = (rec.get(cols.get("ctry", ""), "") or "").strip()
+                extra = {"imd_decile": imd_decile(ctry, rec.get(cols.get("imd25ind", "")), rec.get(cols.get("imd20ind", ""))),
+                         "area_kind": area_kind(ctry, rec.get(cols.get("ruc21ind", "")), rec.get(cols.get("ruc11ind", "")), rec.get(cols.get("ruc01ind", "")))}
+                batch.append({"postcode": pc, "district": pc.split(" ")[0], "lat": lat, "lng": lng, **extra,
                               "local_authority": names.get(code, code), "county": (rec.get(cols.get("cty", ""), "") or "").strip(), "ward": rec.get(cols.get("osward", ""), "") or "",
                               "region": rec.get(cols.get("rgn", ""), "") or "", "country": rec.get(cols.get("ctry", ""), "") or "", "loaded_from": source})
-                if len(batch) >= 5000:
+                if len(batch) >= 2000:  # 13 values a row: asyncpg takes at most 32,767 per statement
                     await flush()
                     loaded += len(batch)
                     batch = []
