@@ -513,6 +513,14 @@ async def linkedin_tasks_for(db: AsyncSession, slug: str) -> List[Dict[str, Any]
     return [_task_out(t, name or "") for t, name in (await db.execute(q)).all()]
 
 
+async def linkedin_tasks_due(db: AsyncSession, until: datetime, limit: int = 10) -> List[Dict[str, Any]]:
+    """Open LinkedIn tasks in this organisation due by `until`, soonest first, for the extension's home."""
+    q = (select(JourneyTask, EmailCampaign.name).join(EmailCampaign, EmailCampaign.id == JourneyTask.campaign_id, isouter=True)
+         .where(JourneyTask.status == "open", JourneyTask.kind == "linkedin_task", JourneyTask.due_at <= until)
+         .order_by(JourneyTask.due_at).limit(limit))
+    return [{**_task_out(t, name or ""), "linkedin_slug": t.linkedin_slug or ""} for t, name in (await db.execute(q)).all()]
+
+
 async def draft_linkedin(db: AsyncSession, ctx: Dict[str, Any], task_id: str, page: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """AI text for one open LinkedIn task, from the business profile and what is known about the person (plus the page they have open).
     Saved into the task's notes so it is there next time. Counts against the daily AI writing allowance."""

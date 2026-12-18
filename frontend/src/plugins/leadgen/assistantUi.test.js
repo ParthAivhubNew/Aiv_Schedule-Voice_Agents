@@ -150,3 +150,29 @@ describe("groupChats", () => {
     expect(g.map(([k, rows]) => [k, rows.map((r) => [r.id, r.count])])).toEqual([["Recent", [["1", 2]]], ["Older", [["3", 1]]]]);
   });
 });
+
+describe("a pick-one stays a switch", () => {
+  it("keeps the picked option and the other picks' answers through a save and reopen", () => {
+    const top = Array.from({ length: 5 }, (_, i) => ({ name: `Co ${i}` }));
+    const answer = {
+      id: "a1", role: "assistant", text: "Pick one", choices: [{ id: "x", label: "X", prompt: "do x" }, { id: "y", label: "Y", prompt: "do y" }],
+      picked: "y", base: { state: { k: 1 }, filters: { town: "Leeds" }, listed: { total: 5, filters: { town: "Leeds" }, top } },
+      branches: { x: { tail: [{ id: "u2", role: "user", text: "do x" }, { id: "a2", role: "assistant", text: "X answer" }], state: { k: 2 }, filters: {}, listed: null } },
+    };
+    const saved = savedMessage(answer);
+    expect(saved.picked).toBe("y");
+    expect(saved.base.listed.top).toEqual([]);
+    expect(saved.branches.x.tail.map((m) => m.text)).toEqual(["do x", "X answer"]);
+    const back = restoreChat({ chat: [{ id: "u1", role: "user", text: "hi" }, saved] }).messages[1];
+    expect(back.picked).toBe("y");
+    expect(back.base.filters).toEqual({ town: "Leeds" });
+    expect(back.branches.x.tail[1]).toMatchObject({ role: "assistant", text: "X answer" });
+    expect(back.branches.x.state).toEqual({ k: 2 });
+  });
+
+  it("an answer without a pick saves no switch fields", () => {
+    const saved = savedMessage({ id: "a", role: "assistant", text: "t", choices: [{ id: "x", label: "X" }] });
+    expect(saved).not.toHaveProperty("picked");
+    expect(saved).not.toHaveProperty("branches");
+  });
+});

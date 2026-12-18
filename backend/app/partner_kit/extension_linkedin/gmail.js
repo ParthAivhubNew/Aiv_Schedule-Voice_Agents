@@ -16,10 +16,16 @@
 
   root.OutreachGmail = { readSender };
   if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.sendMessage || typeof document === "undefined") return;
+  if (root.__outreachGmailOn) return; // the panel may add this reader to a tab that already has it
+  root.__outreachGmailOn = true;
 
   let lastKey = "";
+  let off = false; // switched off in the panel's settings
+  chrome.storage.local.get("gmailOff").then((s) => { off = !!s.gmailOff; }).catch(() => {});
+  chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && c.gmailOff) { off = !!c.gmailOff.newValue; lastKey = ""; } });
+  chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === "mail-read-now") lastKey = ""; });
   setInterval(() => {
-    if (document.visibilityState !== "visible" || !/#.+\/[A-Za-z0-9]{12,}/.test(location.hash)) return; // an open email, not a list
+    if (off || document.visibilityState !== "visible" || !/#.+\/[A-Za-z0-9]{12,}/.test(location.hash)) return; // an open email, not a list
     const p = readSender(document);
     if (!p) return;
     const key = location.hash + "|" + p.email;

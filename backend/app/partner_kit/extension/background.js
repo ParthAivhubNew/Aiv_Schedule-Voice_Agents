@@ -16,8 +16,12 @@ function linkedInKey(url) {
   return m ? (m[1] + "/" + decodeURIComponent(m[2])).toLowerCase() : "";
 }
 
-chrome.action.onClicked.addListener(async (tab) => {
+chrome.action.onClicked.addListener((tab) => {
   chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  readFor(tab);
+});
+
+async function readFor(tab) {
   const onLinkedIn = linkedInKey(tab.url);
   if (onLinkedIn) {
     // Keep what the LinkedIn reader already handed over for this page, or ask it to read now (only our own build has a reader).
@@ -35,11 +39,16 @@ chrome.action.onClicked.addListener(async (tab) => {
   const now = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
   if (onLinkedIn && now && now.linkedin && linkedInKey(now.linkedin.url) === onLinkedIn) return; // the reader answered meanwhile
   await chrome.storage.session.set({ page: page ? { ...page, at: Date.now() } : null });
-});
+}
 
 // Our own extension's LinkedIn reader (extension_linkedin/linkedin.js) hands over the profile or company page you opened. The partner
 // build has no such reader, so nothing arrives there.
 chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === "open-panel" && sender.id === chrome.runtime.id && sender.tab) { // the Outreach button on the page (our own build)
+    chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {});
+    readFor(sender.tab);
+    return;
+  }
   if (!msg || sender.id !== chrome.runtime.id || !sender.tab || !msg.page || !msg.page.url) return;
   const p = msg.page;
   if (msg.type === "mail-page") {

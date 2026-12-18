@@ -123,10 +123,13 @@ class JourneyAddIn(BaseModel):
 @router.get("/company-journeys")
 async def company_journeys(request: Request, company_id: str = "", account_id: str = "", db: AsyncSession = Depends(get_db)):
     """The journeys the company's saved record is in, running ones first."""
+    _who(request)
+    return await journeys_of(db, await N.resolve(db, company_id, account_id))
+
+
+async def journeys_of(db: AsyncSession, company: "N.Company") -> Dict[str, Any]:
     from app.models.models import EmailCampaign, EmailEnrollment
 
-    _who(request)
-    company = await N.resolve(db, company_id, account_id)
     if not company.leads:
         return {"journeys": [], "saved": False}
     emails = [x.email.lower() for x in company.leads if x.email]

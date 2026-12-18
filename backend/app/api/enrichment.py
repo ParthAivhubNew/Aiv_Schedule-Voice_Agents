@@ -397,7 +397,7 @@ _CHAT_PLUGINS = ("leadgen", "voice", "leadgen_assistant", "leadgen_assistant_mem
                  "social_assistant", "social_assistant_memory")
 # What an assistant answer showed beside its words (the draft card, offers, pick-one). Kept so a reopened chat shows them again
 # instead of a reply that says "on screen" over nothing.
-_CARD_KEYS = ("view", "found", "proposals", "choices", "from", "steps", "log", "plan", "tookMs", "sig")
+_CARD_KEYS = ("view", "found", "proposals", "choices", "picked", "branches", "base", "from", "steps", "log", "plan", "tookMs", "sig")
 _CARDS_MAX = 150_000  # characters of JSON per answer; past that the cards are dropped and the answer is marked
 _EXTRA_MAX = 60_000
 
@@ -410,6 +410,8 @@ def _cards(m: Dict[str, Any]) -> Dict[str, Any]:
     out = {k: m[k] for k in _CARD_KEYS if m.get(k) not in (None, "", [], {})}
     if isinstance(out.get("found"), int) or not out:
         return out
+    if _size(out) > _CARDS_MAX:
+        out.pop("branches", None)  # the other picks' answers go first; the chat as it stands is kept
     if _size(out) > _CARDS_MAX and isinstance(out.get("found"), dict):
         out["found"] = {**out["found"], "top": []}  # the card still reopens the search; only the names it listed are lost
     if _size(out) > _CARDS_MAX:

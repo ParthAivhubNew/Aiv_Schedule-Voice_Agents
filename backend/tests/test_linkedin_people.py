@@ -155,8 +155,8 @@ def test_only_our_own_extension_reads_linkedin_and_partners_never_get_it():
 
     own = K.own_extension_files(client_id="pk_own", host="https://app.example/")
     manifest = json.loads(own["manifest.json"])
-    assert manifest["host_permissions"] == ["https://www.linkedin.com/*", "https://mail.google.com/*"]
-    assert [c["js"] for c in manifest["content_scripts"]] == [["linkedin_reader.js", "linkedin.js"], ["gmail.js"]]
+    assert manifest["host_permissions"] == ["https://www.linkedin.com/*", "https://mail.google.com/*", "http://*/*", "https://*/*"]  # all sites: the page button
+    assert [c["js"] for c in manifest["content_scripts"]] == [["linkedin_reader.js", "linkedin.js"], ["gmail.js"], ["launcher.js"]]
     assert json.loads(own["config.json"]) == {**json.loads(own["config.json"]), "clientId": "pk_own", "host": "https://app.example", "linkedin": True}
     assert "sidepanel.js" in own and "icons/icon48.png" in own
     partner = zipfile.ZipFile(io.BytesIO(K.build_snippet(client_id="pk_p", host="https://app.example", company="Acme")))

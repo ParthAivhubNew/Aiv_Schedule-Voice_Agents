@@ -139,6 +139,7 @@ def own_extension_files(*, host: str, client_id: str = "pk_outreach_own") -> Dic
             files[path.relative_to(base).as_posix()] = data
     cfg = json.loads(files["config.json"])
     cfg["linkedin"] = True
+    cfg["tool"] = True  # a tool beside the pages you work on: no app screens inside the panel
     files["config.json"] = (json.dumps(cfg, indent=2) + "\n").encode("utf-8")
     return files
 

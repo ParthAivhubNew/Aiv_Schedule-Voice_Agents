@@ -35,6 +35,11 @@ export const cardsCss = `
 .as-choice-t{display:flex;flex-direction:column;gap:2px;min-width:0}
 .as-choice-l{font:600 13.5px Inter,sans-serif;color:var(--ui-ink,#111827);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .as-choice-n{font:12.5px/1.4 Inter,sans-serif;color:var(--ui-muted,#6B7280)}
+.as-choice-o[aria-pressed="true"]{background:var(--ui-accent-soft,#EEF2FF);cursor:default}
+.as-choice-o[aria-pressed="true"] .as-choice-dot{border:5px solid var(--ui-accent,#3457D5)}
+.as-choice[data-picked] .as-choice-o{padding:7px 6px}
+.as-choice[data-picked] .as-choice-n{display:none}
+.as-seen{font:500 11px Inter,sans-serif;color:var(--ui-muted,#6B7280);border:1px solid var(--ui-line,#E5E7EB);border-radius:999px;padding:1px 7px}
 .as-rec{font:600 11px Inter,sans-serif;padding:1px 8px;border-radius:999px;background:${C.greenSoft};color:${C.successInk}}
 .as-fb{display:flex;gap:2px;align-items:center;margin-top:8px;white-space:normal}
 .as-fb button{all:unset;cursor:pointer;width:28px;height:28px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:var(--ui-muted,#6B7280);transition:background-color .12s,color .12s}
@@ -83,15 +88,16 @@ export function ViewCard({ view, onOpen, hideSummary = false }) {
 }
 
 // "Select one of the following": the next steps worth taking, the recommended one first. Code decides which are offered.
-export function ChoiceCard({ choices, disabled, onPick }) {
+// Once one is picked the card stays as a switch: the picked option is filled, and another can be picked to see its answer instead.
+export function ChoiceCard({ choices, picked, seen = [], disabled, onPick }) {
   return (
-    <div className="as-card as-choice" role="group" aria-label="Select one of the following">
-      <div className="as-choice-h">Select one of the following</div>
+    <div className="as-card as-choice" role="group" aria-label="Select one of the following" data-picked={picked ? "" : undefined}>
+      <div className="as-choice-h">{picked ? "Switch any time to see another answer. Answers you already saw are kept." : "Select one of the following"}</div>
       {choices.map((c) => (
-        <button key={c.id} type="button" className="as-choice-o" disabled={disabled} onClick={() => onPick(c)}>
+        <button key={c.id} type="button" className="as-choice-o" disabled={disabled && c.id !== picked} aria-pressed={picked ? c.id === picked : undefined} onClick={() => onPick(c)}>
           <span className="as-choice-dot" aria-hidden="true" />
           <span className="as-choice-t">
-            <span className="as-choice-l">{c.label}{c.recommended ? <span className="as-rec">Recommended</span> : null}</span>
+            <span className="as-choice-l">{c.label}{c.recommended ? <span className="as-rec">Recommended</span> : null}{seen.includes(c.id) ? <span className="as-seen">Answer kept</span> : null}</span>
             {c.note ? <span className="as-choice-n">{c.note}</span> : null}
           </span>
         </button>

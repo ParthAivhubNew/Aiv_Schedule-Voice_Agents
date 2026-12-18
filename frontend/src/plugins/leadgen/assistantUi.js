@@ -93,6 +93,12 @@ export function savedMessage(m) {
   if (m.view) out.view = m.view;
   if (m.proposals?.length) out.proposals = m.proposals;
   if (m.choices?.length) out.choices = m.choices;
+  if (m.picked) {
+    out.picked = m.picked;
+    if (m.base) out.base = { state: m.base.state, filters: m.base.filters, listed: m.base.listed && { ...m.base.listed, top: [] } };
+    const kept = Object.entries(m.branches || {}).filter(([, b]) => b?.tail?.length);
+    if (kept.length) out.branches = Object.fromEntries(kept.map(([k, b]) => [k, { tail: b.tail.map(savedMessage), state: b.state, filters: b.filters, listed: b.listed && { ...b.listed, top: [] } }]));
+  }
   return out;
 }
 
@@ -128,6 +134,11 @@ export function restoreChat(saved) {
     const view = m.view || viewFromFound(found);
     const proposals = m.proposals || [];
     const out = { ...base, from: m.from, steps: m.steps, log: m.log, plan: m.plan, tookMs: m.tookMs, found, view, proposals, choices: m.choices || [] };
+    if (m.picked) {
+      out.picked = m.picked;
+      out.base = m.base;
+      out.branches = Object.fromEntries(Object.entries(m.branches || {}).map(([k, b]) => [k, { ...b, tail: restoreChat({ chat: b.tail || [] }).messages }]));
+    }
     if (!view && !proposals.length && (m.cards_lost || ON_SCREEN.test(base.text))) out.text = withoutScreenClaim(base.text);
     return out;
   });

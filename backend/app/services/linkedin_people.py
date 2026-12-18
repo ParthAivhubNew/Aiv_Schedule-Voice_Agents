@@ -174,14 +174,30 @@ async def resolve_company(db: AsyncSession, person: LinkedInPerson) -> Optional[
                 biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == row[0]))).scalars().first()
                 if biz is not None and person.company_name and not names_fit(person.company_name, biz.name):
                     biz = None  # the page's company link can be a past employer's: the current company's name decides
-    if biz is None and len(person.company_name or "") >= 2:
-        biz = await _by_name(db, person.company_name)
+    if biz is None:
+        for name in current_company_names(person.company_name, person.headline):
+            biz = await _by_name(db, name)
+            if biz is not None:
+                break
     if biz is not None:
         from app.services import enrichment_service as ES
 
         person.business_id = biz.id
         person.domain = biz.domain or ES._host_of(biz.website or "") or ""
     return biz
+
+
+_FORMERLY = re.compile(r"\s+(?:formerly|previously)(?:\s+known\s+as)?\b.*$|\s*\((?:formerly|previously)[^)]*\)|\s*\+\s*\d+\s+more$|\s+·.*$", re.I)
+
+
+def current_company_names(company: str, headline: str = "") -> List[str]:
+    """Names to try for the person's company: the profile's company without "formerly known as …", then the one in "… at Acme" in the headline."""
+    out: List[str] = []
+    for raw in (company or "", (re.search(r"\bat\s+(.+)$", headline or "", re.I) or [None, ""])[1]):
+        name = clip(_FORMERLY.sub("", raw or "").strip(" ,.-"), 160)
+        if len(name) >= 2 and name.lower() not in [n.lower() for n in out]:
+            out.append(name)
+    return out
 
 
 def names_fit(shown: str, registered: str) -> bool:

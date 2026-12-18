@@ -243,8 +243,9 @@ async def _send(db: AsyncSession, client: _Client, links: Dict[Tuple[str, str], 
     return link.remote_id if link.status == "synced" else ""
 
 
-async def sync(db: AsyncSession, org_id: str, provider: str, http: Optional[httpx.AsyncClient] = None) -> Dict[str, int]:
-    """Send the organisation's saved companies (newest first, up to BATCH a run), each one's contact, deals and recent activity."""
+async def sync(db: AsyncSession, org_id: str, provider: str, http: Optional[httpx.AsyncClient] = None,
+               lead_ids: Optional[List[str]] = None) -> Dict[str, int]:
+    """Send the organisation's saved companies (newest first, up to BATCH a run, or only lead_ids), each one's contact, deals and recent activity."""
     from app.services import credits as K
 
     if provider not in PROVIDERS:
@@ -256,7 +257,8 @@ async def sync(db: AsyncSession, org_id: str, provider: str, http: Optional[http
     http = http or httpx.AsyncClient(timeout=20)
     try:
         client = _Client(provider, auth["token"], auth["instance_url"], http)
-        leads = (await db.execute(select(LeadAccount).order_by(LeadAccount.created_at.desc()).limit(BATCH))).scalars().all()
+        q = select(LeadAccount).where(LeadAccount.id.in_(lead_ids)) if lead_ids else select(LeadAccount)
+        leads = (await db.execute(q.order_by(LeadAccount.created_at.desc()).limit(BATCH))).scalars().all()
         for lead in leads:
             company = await _send(db, client, links, "company", lead.id, company_fields(provider, lead), counts)
             if not company:

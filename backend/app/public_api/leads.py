@@ -1024,6 +1024,19 @@ async def linkedin_tasks(body: LinkedInTasksIn, request: Request, db: AsyncSessi
     return {"tasks": await J.linkedin_tasks_for(db, LP.profile_key(body.url)[0])}
 
 
+@router.get("/linkedin/tasks/due")
+async def linkedin_tasks_due(request: Request, db: AsyncSession = Depends(get_db)):
+    """Your open LinkedIn tasks due by the end of today, soonest first (the extension's home)."""
+    from datetime import datetime, time as dtime
+
+    from app.services import journeys as J
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"tasks": [], "simulated": True}
+    return {"tasks": await J.linkedin_tasks_due(db, datetime.combine(datetime.utcnow().date(), dtime.max))}
+
+
 async def _linkedin_task(db: AsyncSession, task_id: str):
     from app.models.models import JourneyTask
 
@@ -1087,3 +1100,160 @@ async def linkedin_rules(request: Request, db: AsyncSession = Depends(get_db)):
     page change is fixed without a new extension."""
     await authorize(request, db, "leads:search", "leads")
     return LINKEDIN_RULES
+
+
+async def _record_company(db: AsyncSession, company_id: str, account_id: str):
+    from app.services import lead_notes as N
+
+    if not (company_id or account_id):
+        fail(422, "invalid_request", "Send `company_id` (a company's id) or `account_id` (your saved lead's id).")
+    company = await N.resolve(db, company_id[:64], account_id[:64])
+    if not (company.business_ids or company.leads):
+        fail(404, "not_found", "That company isn't there any more.")
+    return company
+
+
+def _colleagues(b: Optional[BusinessRecord], seen: List[Any]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for p in seen:
+        out.append({"name": p.name, "title": p.title or p.headline or "", "linkedin_url": p.url, "on_record": False})
+    known = {x["name"].lower() for x in out}
+    for o in (b.officers or []) if b is not None else []:
+        if isinstance(o, dict) and o.get("name") and not o.get("resigned_on") and str(o["name"]).lower() not in known:
+            out.append({"name": str(o["name"])[:120], "title": str(o.get("role") or "")[:80], "linkedin_url": "", "on_record": True})
+    return out[:25]
+
+
+@router.get("/record")
+async def lead_record(request: Request, company_id: str = "", account_id: str = "", db: AsyncSession = Depends(get_db)):
+    """Everything your team holds on one company, for the browser extension: whether it is saved (stage, lists, journeys), its fit
+    with your ideal customer, team notes, latest activity, the people known there and the CRMs it can be sent to. Free."""
+    from app.api.lead_lists import _caller, all_lists
+    from app.api.lead_notes import journeys_of
+    from app.core.tenancy import current_org
+    from app.models.models import LinkedInPerson
+    from app.services import business_records as BR, connections as C, crm_sync as CRM, fit_score as FS, icp as ICP, lead_notes as N
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"saved": None, "lists": [], "journeys": [], "fit": None, "record": "", "notes": [], "activity": [], "colleagues": [], "crm": [], "simulated": True}
+    company = await _record_company(db, company_id, account_id)
+    biz_id = sorted(company.business_ids)[0] if company.business_ids else ""
+    b = await db.get(BusinessRecord, biz_id) if biz_id else None
+    lead = company.leads[0] if company.leads else None
+    me = await _caller(db)
+    lead_ids = {x.id for x in company.leads}
+    lists = [{"id": l["id"], "name": l.get("name") or "Untitled list"} for l in (await all_lists(db)).get("lists", []) if lead_ids & set(l.get("ids") or [])]
+    journeys = (await journeys_of(db, company))["journeys"]
+    fit = None
+    if b is not None:
+        icp = await ICP.context(db)
+        got = FS.fit(b, icp[0], FS.signals(b), FS.contacts_of(b), icp[1]) if icp else None
+        fit = {"score": got["score"], "reasons": got.get("reasons", [])[:4]} if got else None
+    notes = (await N.notes_for(db, company, me["id"] if me else "", bool(me and me["admin"])))["notes"][:10]
+    activity: List[Dict[str, Any]] = []
+    for x in company.leads[:3]:
+        activity += await C.timeline(db, lead_id=x.id, registry_id=x.registry_id or "", limit=8)
+    activity = sorted({a["id"]: a for a in activity}.values(), key=lambda a: a["at"] or "", reverse=True)[:8]
+    seen = list((await db.execute(select(LinkedInPerson).where(LinkedInPerson.business_id == biz_id, LinkedInPerson.suppressed.is_(False))
+                                  .order_by(LinkedInPerson.last_seen_at.desc()).limit(15))).scalars().all()) if biz_id else []
+    crm = [{"provider": c["provider"], "name": c["name"]} for c in await CRM.status(db, current_org()) if c["connected"]]
+    return {
+        "saved": {"id": lead.id, "name": lead.name, "stage": lead.stage or "new", "email": lead.email or "", "phone": lead.phone or ""} if lead else None,
+        "lists": lists, "journeys": [{"id": j["id"], "name": j["name"], "status": j["person_status"]} for j in journeys],
+        "fit": fit, "record": BR.profile_of(b.rank_score) if b is not None else "",
+        "notes": [{k: n[k] for k in ("id", "text", "author_name", "created_at")} for n in notes],
+        "activity": [{"kind": a["kind"], "summary": (a["summary"] or "")[:200], "at": a["at"]} for a in activity],
+        "colleagues": _colleagues(b, seen), "crm": crm,
+    }
+
+
+class RecordNoteIn(BaseModel):
+    company_id: str = Field("", max_length=64)
+    account_id: str = Field("", max_length=64)
+    text: str = Field(..., max_length=2000)
+
+
+@router.post("/record/notes", status_code=201)
+async def lead_record_note(body: RecordNoteIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """A team note on the company, shared with everyone in your organisation and shown on its timeline."""
+    from app.api.lead_lists import _caller
+    from app.api.lead_notes import _on_timeline
+    from app.core.tenancy import current_org
+    from app.models.models import LeadNote
+    from app.services import lead_notes as N
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    try:
+        text = N.clean_text(body.text)
+    except N.NoteError as err:
+        fail(422, "invalid_request", str(err))
+    if is_test(ctx):
+        return {"note": {"id": "ln_test", "text": text, "author_name": "Test", "created_at": None}, "simulated": True}
+    company = await _record_company(db, body.company_id, body.account_id)
+    me = await _caller(db)
+    row = LeadNote(org_id=current_org(), target_kind="company", person_key="", text=text, author_user_id=me["id"] if me else "",
+                   author_name=((me["name"] or me["username"]) if me else "")[:120], **company.key)
+    db.add(row)
+    await db.flush()
+    await _on_timeline(db, company, row, "")
+    await db.commit()
+    return {"note": {"id": row.id, "text": row.text, "author_name": row.author_name or "You", "created_at": N.iso(row.created_at)}}
+
+
+class RecordFlagIn(BaseModel):
+    account_id: str = Field(..., max_length=64)
+    field: Literal["email", "phone"]
+    value: str = Field(..., min_length=3, max_length=200)
+
+
+@router.post("/record/flag")
+async def lead_record_flag(body: RecordFlagIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Report a saved lead's email address or phone number as wrong. It is marked as not working (a phone for 30 days, for everyone)
+    and the report is kept on the lead's timeline."""
+    from app.api.lead_lists import _caller
+    from app.services import connection_handlers as H, connections as C
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"ok": True, "simulated": True}
+    lead = await db.get(LeadAccount, body.account_id)
+    if not lead:
+        fail(404, "not_found", "Save the lead first, then report its details.")
+    value = body.value.strip()
+    if body.field == "phone":
+        await H.mark_wrong_number(db, lead, value)
+    else:
+        ver = dict(lead.verification or {})
+        if value.lower() == (lead.email or "").strip().lower():
+            ver["email"] = {"state": "invalid", "verified": False, "note": "Reported as wrong from the browser extension"}
+            lead.verification = ver
+    me = await _caller(db)
+    who = (me["name"] or me["username"]) if me else "Someone in your team"
+    await C.record_event(db, "status", lead_id=lead.id, registry_id=lead.registry_id or "", summary=f"{who} reported the {body.field} {value} as wrong"[:500])
+    await db.commit()
+    return {"ok": True}
+
+
+class RecordCrmIn(BaseModel):
+    account_id: str = Field(..., max_length=64)
+    provider: Literal["salesforce", "hubspot"]
+
+
+@router.post("/record/crm")
+async def lead_record_crm(body: RecordCrmIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Send one saved lead (the company, its contact, deals and recent activity) to your connected CRM. Sent again, it is updated."""
+    from app.core.tenancy import current_org
+    from app.services import crm_sync as CRM
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"sent": {}, "simulated": True}
+    if not await db.get(LeadAccount, body.account_id):
+        fail(404, "not_found", "Save the lead first, then send it to your CRM.")
+    try:
+        sent = await CRM.sync(db, current_org(), body.provider, lead_ids=[body.account_id])
+    except CRM.CrmError as err:
+        fail(400, "invalid_request", str(err))
+    await db.commit()
+    return {"sent": sent, "crm": CRM.NAMES[body.provider]}

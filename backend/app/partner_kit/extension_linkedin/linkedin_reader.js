@@ -71,6 +71,63 @@
     return false;
   }
 
+  // Read by the page's layout, not LinkedIn's class names (which change): the heading's card, the "Contact info" line, and the
+  // Experience, Education and About sections by their headings. Used for whatever the rules above did not find.
+  const lines = (n) => {
+    const out = [];
+    for (const l of String((n && (n.innerText || n.textContent)) || "").split("\n")) {
+      const v = clip(l, 300);
+      if (v && v !== out[out.length - 1]) out.push(v); // LinkedIn repeats each line for screen readers
+    }
+    return out;
+  };
+  const NOISE = /^(?:·\s*)?(?:1st|2nd|3rd\+?|he\/him|she\/her|they\/them|·|contact info|message|connect|follow|more|pending|open to|verified)$/i;
+  function cleanCompany(v) {
+    return clip(String(v || "").replace(/\s+(?:formerly|previously)(?:\s+known\s+as)?\b.*$/i, "").replace(/\s*\((?:formerly|previously)[^)]*\)/gi, "")
+      .replace(/\s*\+\s*\d+\s+more$/i, "").replace(/\s+·.*$/, ""), 160);
+  }
+  function section(doc, title) {
+    for (const s of doc.querySelectorAll("main section, section")) {
+      const h = s.querySelector("h2");
+      if (h && clip(h.innerText || h.textContent, 60).toLowerCase().startsWith(title.toLowerCase())) return s;
+    }
+    return null;
+  }
+  function entries(sec, max) {
+    if (!sec) return [];
+    const out = [];
+    for (const li of sec.querySelectorAll("li")) {
+      if (li.parentElement && li.parentElement.closest("li") && sec.contains(li.parentElement.closest("li"))) continue; // a role inside a company
+      const ls = lines(li).filter((l) => !/^(show all|see more|…see more)/i.test(l));
+      if (ls.length < 2) continue;
+      out.push({ lines: ls.slice(0, 4), link: absolute(href(li.querySelector("a[href*='/company/'], a[href*='/school/']") || { getAttribute: () => "" })) });
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+  function fromLayout(doc, name) {
+    const h1 = doc.querySelector("main h1") || doc.querySelector("h1");
+    let box = h1;
+    for (let i = 0; box && i < 7 && box.parentElement; i++) { box = box.parentElement; if (box.tagName === "SECTION") break; }
+    const top = box ? lines(box) : [];
+    const at = top.findIndex((l) => sameName(l, name));
+    const after = top.slice(at + 1).filter((l) => !NOISE.test(l) && !sameName(l, name) && !/^\d+\+?\s+(connections|followers)/i.test(l));
+    const contact = top.findIndex((l) => /contact info/i.test(l));
+    let location = contact > 0 ? clip(top[contact].replace(/·?\s*contact info/i, "").replace(/·\s*$/, ""), 120) : "";
+    if (!location && contact > 0) location = clip(top[contact - 1], 120);
+    const headline = after.find((l) => l !== location && !/contact info/i.test(l)) || "";
+    const companyNode = box && box.querySelector("[aria-label^='Current company'], a[href*='/company/']");
+    let company = companyNode ? companyFromButton(companyNode.getAttribute("aria-label")) || clip(companyNode.innerText || companyNode.textContent, 160) : "";
+    const exp = entries(section(doc, "Experience"), 3).map((e) => ({ title: e.lines[0], company: cleanCompany(e.lines[1]), when: e.lines[2] || "", link: e.link }));
+    const edu = entries(section(doc, "Education"), 2).map((e) => ({ school: e.lines[0], detail: e.lines[1] || "", link: e.link }));
+    const aboutSec = section(doc, "About");
+    const about = aboutSec ? clip(lines(aboutSec).filter((l) => !/^about/i.test(l)).join(" ").replace(/…?\s*see more$/i, ""), 600) : "";
+    if (!company && exp[0]) company = exp[0].company;
+    if (!company) { const m = headline.match(/\bat\s+(.+)$/i); if (m) company = m[1]; }
+    return { headline: clip(headline, 220), location, company: cleanCompany(company), experience: exp, education: edu, about,
+      company_link: (exp[0] && exp[0].link) || absolute(companyNode && href(companyNode)) };
+  }
+
   function titleOnly(doc, page) {
     return { kind: page.kind, url: page.url, name: titleName(doc) || page.name, headline: "", location: "", title: "", company_name: "", company_linkedin: "" };
   }
@@ -119,13 +176,17 @@
     const name = heading || fromTitle;
     if (!name) return null;
     const company = first(doc, pick("company_button"), (n) => companyFromButton(n.getAttribute("aria-label")));
+    let laid = { experience: [], education: [], about: "" };
+    try { laid = fromLayout(doc, name); } catch (e) { /* the layout read is a fallback only */ }
+    const exp0 = laid.experience[0] || {};
     return {
       kind: "person", url: page.url, name: clip(name, 120), mismatch: Boolean(heading && fromTitle && !sameName(heading, fromTitle)),
-      headline: clip(first(doc, pick("headline"), text), 220),
-      location: clip(first(doc, pick("location"), text), 120),
-      title: clip(first(doc, pick("title_from_experience"), text), 160),
-      company_name: company,
-      company_linkedin: absolute(first(doc, pick("company_link"), href)),
+      headline: clip(first(doc, pick("headline"), text), 220) || laid.headline || "",
+      location: clip(first(doc, pick("location"), text), 120) || laid.location || "",
+      title: clip(first(doc, pick("title_from_experience"), text), 160) || clip(exp0.title, 160),
+      company_name: cleanCompany(company) || laid.company || "",
+      company_linkedin: absolute(first(doc, pick("company_link"), href)) || laid.company_link || "",
+      experience: laid.experience, education: laid.education, about: laid.about,
     };
   }
 

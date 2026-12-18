@@ -5,6 +5,7 @@
   const LABELS = { leadgen: "Leads", leads: "Leads", campaigns: "Campaigns", mail: "Mail", voice: "Voice", social: "Social" };
   const cfg = await (await fetch(chrome.runtime.getURL("config.json"))).json();
   const host = String(cfg.host || "").replace(/\/+$/, "");
+  if (cfg.tool) { document.body.classList.add("tool"); chrome.storage.local.set({ outreachHost: host }).catch(() => {}); } // the page button stays off our own app
   const frame = document.getElementById("frame");
   const connectBox = document.getElementById("connect");
   const connectText = document.getElementById("connect-text");
@@ -135,6 +136,7 @@
     spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 17l.8 2.2L22 20l-2.2.8L19 23l-.8-2.2L16 20l2.2-.8z"/>',
     check: '<path d="M4 12l5 5L20 6"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
   };
   function icon(name, size) {
     const s = size || 18;
@@ -418,6 +420,29 @@
     fill(rows, listName, msg, foot, dock(save));
   }
 
+  // Everything useful the reader picked up from the profile you have open, as shown there (text only).
+  function pageDetails(li) {
+    if (!li) return null;
+    const box = el("section", "card co-panel co-seen");
+    box.append(el("h3", "", "From their profile"));
+    const row = (label, value) => { if (!value) return; const d = el("div", "seen-row"); d.append(el("small", "", label), el("p", "", value)); box.append(d); };
+    row("Headline", li.headline);
+    row("Location", li.location);
+    const exp = (li.experience || []).filter((e) => e && e.title);
+    if (exp.length) {
+      const d = el("div", "seen-row");
+      d.append(el("small", "", "Experience"));
+      const ul = el("ul");
+      for (const e of exp) { const item = el("li"); item.append(el("strong", "", e.title), el("span", "", [e.company, e.when].filter(Boolean).join(" · "))); ul.append(item); }
+      d.append(ul);
+      box.append(d);
+    }
+    const edu = (li.education || []).filter((e) => e && e.school);
+    if (edu.length) row("Education", edu.map((e) => [e.school, e.detail].filter(Boolean).join(", ")).join("; "));
+    row("About", li.about);
+    return box.childElementCount > 1 ? box : null;
+  }
+
   function showPerson(pp, li) {
     const co = pp.company || null;
     const role = [pp.title, co ? co.name : pp.company_name].filter(Boolean).join(" · ") || li.headline || "";
@@ -425,6 +450,7 @@
     hero(pp.name || li.name || "", role, co ? "Matched" + (place ? " · " + place : "") : "From this page", co ? "" : "warn");
     const taskBox = el("div", "co-tasks");
     const kids = [taskBox];
+    if (cfg.tool && co) kids.unshift(switcher("person", null, () => showMatches([co], "domain", 0, () => showPerson(pp, li))));
     loadTasks(taskBox, li);
     const facts = el("dl", "card facts co-facts");
     const emailRow = el("div", "fact");
@@ -440,6 +466,7 @@
         a.href = "mailto:" + pp.email;
         emailCell.append(a);
         emailRow.append(copyButton("Email", pp.email));
+        if (cfg.tool && co && co.saved && co.saved.id) emailRow.append(flagButton("email", pp.email, co.saved.id));
       } else if (pp.email_missed) {
         emailCell.append("No email found");
       } else if (pp.can_find_email) {
@@ -470,6 +497,9 @@
       ]) if (f) facts.append(f);
     }
     kids.push(facts);
+    const seen = pageDetails(li);
+    if (seen) kids.push(seen);
+    if (cfg.tool && co) kids.push(recordBox(co));
     const saved = co && co.saved;
     const save = button("co-primary", saved ? "In your leads" : "Save as lead", "lead");
     save.disabled = !!saved || !(co || pp.company_name);
@@ -481,7 +511,7 @@
         label(save, "In your leads");
         toast("Saved as lead");
         if (co) co.saved = out.saved;
-        if (out.saved && out.saved.id) slot.after(listPicker(out.saved.id));
+        if (out.saved && out.saved.id) { slot.after(listPicker(out.saved.id)); afterSave(out.saved.id); }
       } catch (e) { save.disabled = false; label(save, "Save as lead"); foot.after(el("p", "co-err", e.message || "Could not save.")); }
     });
     const slot = el("div", "co-slot");
@@ -569,7 +599,7 @@
     return card;
   }
 
-  function fact(label, value, href, plain) {
+  function fact(label, value, href, plain, flagFor) {
     if (!value) return null;
     const row = el("div", "fact");
     const kind = /email/i.test(label) ? "email" : /phone/i.test(label) ? "phone" : /website/i.test(label) ? "web" : /journey/i.test(label) ? "journey" : "lead";
@@ -580,10 +610,176 @@
     wrap.append(el("dt", "", label), dd);
     row.append(icon(kind), wrap);
     if (!plain) row.append(copyButton(label, value));
+    if (flagFor) row.append(flagButton(kind === "phone" ? "phone" : "email", value, flagFor));
     return row;
   }
 
-  function showMatches(matches, by, i) {
+  // "This is wrong": marks a saved lead's email or phone as not working, for the whole team.
+  function flagButton(field, value, accountId) {
+    const b = el("button", "cp flag");
+    b.type = "button";
+    b.title = "Flag as wrong";
+    b.setAttribute("aria-label", "Flag the " + field + " as wrong");
+    b.append(icon("flag", 15));
+    b.addEventListener("click", async () => {
+      if (b.classList.contains("sure")) {
+        b.disabled = true;
+        try { await run("lead.flag", { account_id: accountId, field, value }); b.classList.add("done"); b.title = "Flagged as wrong"; toast("Flagged as wrong"); }
+        catch (e) { b.disabled = false; toast(e.message || "Could not flag it"); }
+        return;
+      }
+      b.classList.add("sure");
+      b.title = "Click again to flag it as wrong";
+      toast("Click the flag again to report it as wrong");
+      setTimeout(() => b.classList.remove("sure"), 4000);
+    });
+    return b;
+  }
+
+  async function afterSave(leadId) {
+    const s = await chrome.storage.local.get("defaultList").catch(() => ({}));
+    if (!leadId || !s.defaultList || !s.defaultList.id) return;
+    try { await run("list.edit", { add: [leadId] }, s.defaultList.id); toast("Saved to " + s.defaultList.name); } catch (e) { /* the list may be gone: the lead stays saved */ }
+  }
+
+  function switcher(active, toPerson, toCompany) {
+    const box = el("div", "seg");
+    box.setAttribute("role", "tablist");
+    for (const [key, word, go] of [["person", "Person", toPerson], ["company", "Company", toCompany]]) {
+      const b = el("button", "", word);
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(key === active));
+      if (key !== active && go) b.addEventListener("click", go);
+      box.append(b);
+    }
+    return box;
+  }
+
+  function aboutCompany(m) {
+    const box = el("section", "card co-panel co-seen");
+    box.append(el("h3", "", "About the company"));
+    const row = (k, v) => { if (!v) return; const d = el("div", "seen-row"); d.append(el("small", "", k), el("p", "", v)); box.append(d); };
+    row("About", m.about);
+    row("Industry", m.industry);
+    row("Size", m.size);
+    row("Founded", m.founded);
+    row("Company number", m.registration_number);
+    row("Address", m.address);
+    return box.childElementCount > 1 ? box : null;
+  }
+
+  const WHEN = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  function ago(iso) {
+    const s = (Date.parse(iso) - Date.now()) / 1000;
+    if (!isFinite(s)) return "";
+    for (const [unit, n] of [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]]) if (Math.abs(s) >= n) return WHEN.format(Math.round(s / n), unit);
+    return "just now";
+  }
+
+  function fold(title, count, open) {
+    const d = el("details", "card fold");
+    d.open = !!open;
+    const sum = el("summary");
+    sum.append(el("span", "", title));
+    if (count !== undefined) sum.append(el("small", "", String(count)));
+    d.append(sum);
+    return d;
+  }
+
+  // What your team holds on this company (our own build): fit, record, notes, activity, the people there and your CRM.
+  function recordBox(m) {
+    const box = el("div", "co-record");
+    if (!m || !(m.id || (m.saved && m.saved.id))) return box;
+    box.append(el("div", "card co-note co-wait", "Loading your record"));
+    run("lead.record", { company_id: m.id || "", account_id: (m.saved && m.saved.id) || "" }).then((r) => {
+      const kids = [];
+      if (r.fit || r.record) {
+        const fit = el("div", "card fitline");
+        if (r.fit) {
+          const tone = r.fit.score >= 70 ? "" : r.fit.score >= 40 ? " warn" : " bad";
+          fit.append(el("span", "score" + tone, String(r.fit.score)), el("span", "", "Fit with your ideal customer"));
+          if (r.fit.reasons.length) fit.title = r.fit.reasons.join("\n");
+        }
+        if (r.record) fit.append(el("small", "", (r.record === "full" ? "Full" : r.record === "partial" ? "Partial" : "Basic") + " record"));
+        kids.push(fit);
+      }
+      if (r.saved) {
+        const rec = el("dl", "card facts co-facts");
+        const stage = r.saved.stage.replace(/_/g, " ");
+        rec.append(fact("Stage", stage.charAt(0).toUpperCase() + stage.slice(1), "", true));
+        rec.append(fact("Lists", r.lists.length ? r.lists.map((l) => l.name).join(", ") : "Not in a list", "", true));
+        if (r.journeys.length) rec.append(fact("Journey", r.journeys.map((j) => j.name + " · " + j.status).join(", "), "", true));
+        const all = button("co-quiet see-all", "See all in Outreach", "open");
+        all.addEventListener("click", openApp);
+        kids.push(rec, all);
+      }
+      const notes = fold("Notes", r.notes.length, r.notes.length > 0);
+      const list = el("ul", "plain");
+      const noteItem = (n) => { const li = el("li"); li.append(el("p", "", n.text), el("small", "", [n.author_name, ago(n.created_at)].filter(Boolean).join(" · "))); return li; };
+      for (const n of r.notes) list.append(noteItem(n));
+      const text = el("textarea", "co-input");
+      text.placeholder = "Add a note for your team";
+      text.maxLength = 2000;
+      text.rows = 2;
+      const add = el("button", "co-quiet", "Add note");
+      add.type = "button";
+      add.addEventListener("click", async () => {
+        if (!text.value.trim()) return text.focus();
+        add.disabled = true;
+        try {
+          const out = await run("lead.note_add", { company_id: m.id || "", account_id: (m.saved && m.saved.id) || "", text: text.value });
+          list.prepend(noteItem(out.note));
+          text.value = "";
+          notes.querySelector("summary small").textContent = String(list.childElementCount);
+          toast("Note added");
+        } catch (e) { toast(e.message || "Could not add the note"); }
+        add.disabled = false;
+      });
+      notes.append(list, text, add);
+      kids.push(notes);
+      if (r.activity.length) {
+        const act = fold("Latest activity", r.activity.length, false);
+        const ul = el("ul", "plain");
+        for (const a of r.activity) { const li = el("li"); li.append(el("p", "", a.summary || a.kind), el("small", "", [a.kind, ago(a.at)].filter(Boolean).join(" · "))); ul.append(li); }
+        act.append(ul);
+        kids.push(act);
+      }
+      if (r.colleagues.length) {
+        const ppl = fold("People at this company", r.colleagues.length, false);
+        const ul = el("ul", "plain people");
+        for (const c of r.colleagues) {
+          const li = el("li");
+          const who = el("div");
+          who.append(el("strong", "", c.name), el("small", "", [c.title, c.on_record ? "on the official register" : "seen on LinkedIn"].filter(Boolean).join(" · ")));
+          const go = el("button", "co-quiet", c.linkedin_url ? "Open profile" : "Find on LinkedIn");
+          go.type = "button";
+          go.addEventListener("click", () => chrome.tabs.create({ url: c.linkedin_url || "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(c.name + " " + (m.name || "")) }).catch(() => {}));
+          li.append(who, go);
+          ul.append(li);
+        }
+        ppl.append(ul, el("p", "co-foot", "Open a profile to save that person, add them to a list or a journey."));
+        kids.push(ppl);
+      }
+      if (r.saved && r.crm.length) {
+        const row = el("div", "row crm");
+        for (const c of r.crm) {
+          const b = button("co-quiet", "Send to " + c.name, "open");
+          b.addEventListener("click", async () => {
+            b.disabled = true; label(b, "Sending");
+            try { await run("crm.push", { account_id: r.saved.id, provider: c.provider }); label(b, "Sent to " + c.name); toast("Sent to " + c.name); }
+            catch (e) { b.disabled = false; label(b, "Send to " + c.name); toast(e.message || "Could not send it"); }
+          });
+          row.append(b);
+        }
+        kids.push(row);
+      }
+      box.replaceChildren(...kids);
+    }).catch((e) => box.replaceChildren(el("p", "co-foot", e.message || "Your record could not be loaded.")));
+    return box;
+  }
+
+  function showMatches(matches, by, i, back) {
     if (!matches.length) {
       const b = el("button", "co-quiet", "Search in Leads");
       b.type = "button";
@@ -597,14 +793,17 @@
     hero(m.name, meta, m.status || (by === "name" ? "Matched by name" : "Matched by web address"), inactive ? "warn" : (by === "name" && !m.status ? "warn" : ""));
     const facts = el("dl", "card facts co-facts");
     const site = m.website || m.domain || "";
+    const flagFor = cfg.tool && m.saved && m.saved.id;
     for (const f of [
-      fact("Phone", m.phone, m.phone ? "tel:" + m.phone.replace(/\s+/g, "") : ""),
-      fact("Email", m.email, m.email ? "mailto:" + m.email : ""),
+      fact("Phone", m.phone, m.phone ? "tel:" + m.phone.replace(/\s+/g, "") : "", false, flagFor),
+      fact("Email", m.email, m.email ? "mailto:" + m.email : "", false, flagFor),
       fact("Website", site, /^https?:\/\//i.test(site) ? site : (site ? "https://" + site : "")),
     ]) if (f) facts.append(f);
     const kids = [];
+    if (back) kids.push(switcher("company", back, null));
     if (facts.childElementCount) kids.push(facts);
-    if (m.people && m.people.length) {
+    if (cfg.tool) { const about = aboutCompany(m); if (about) kids.push(about); kids.push(recordBox(m)); }
+    else if (m.people && m.people.length) {
       const ul = el("ul", "card co-people");
       for (const x of m.people) { const li = el("li"); li.append(el("span", "", x.name)); if (x.role) li.append(el("small", "", x.role)); ul.append(li); }
       kids.push(el("h2", "co-h", "People on record"), ul);
@@ -619,7 +818,8 @@
         const row = rows.find((x) => String(x.name || "").toLowerCase() === m.name.toLowerCase()) || rows[0];
         m.saved = { id: row ? row.id : "", stage: "" };
         toast("Saved as lead");
-        showMatches(matches, by, i);
+        afterSave(m.saved.id);
+        showMatches(matches, by, i, back);
       } catch (e) { save.disabled = false; label(save, "Save as lead"); card.append(el("p", "co-err", e.message || "Could not save.")); }
     });
     const open = square("Open in Leads", "open");
@@ -648,7 +848,7 @@
     if (matches.length > 1) {
       const next = el("button", "co-quiet", "Not this one? " + (matches.length - 1) + " more");
       next.type = "button";
-      next.addEventListener("click", () => showMatches(matches, by, (i + 1) % matches.length));
+      next.addEventListener("click", () => showMatches(matches, by, (i + 1) % matches.length, back));
       foot.append(next);
     }
     const other = el("button", "co-quiet", "Search another name");
@@ -747,8 +947,11 @@
     return box;
   }
 
+  function openApp() { chrome.tabs.create({ url: host + "/" }).catch(() => {}); }
+
   function openFind(company) {
     if (!company) return;
+    if (cfg.tool) return openApp(); // our own build: the full app opens in its own tab, never inside the panel
     if ((current === "leadgen" || current === "leads") && !frame.hidden && frame.contentWindow) frame.contentWindow.postMessage({ source: "outreach-loader", type: "find", company }, host);
     else { pendingFind = company; choose((cfg.screens || []).includes("leads") && !(cfg.screens || []).includes("leadgen") ? "leads" : "leadgen"); }
   }
@@ -774,6 +977,11 @@
     return (p.site || parts[parts.length > 1 ? parts.length - 1 : 0] || host).slice(0, 120);
   }
   function showPage(p) {
+    if (cfg.tool) {
+      const focused = Boolean(p && p.url && (p.linkedin || p.mail)); // a person or email open: only its card, nothing below
+      document.body.classList.toggle("card-only", focused);
+      if (focused) homeBox.hidden = true; else showHome();
+    }
     if (!p || !p.url) { pageBox.hidden = true; pageClear.hidden = true; card.hidden = true; closeSheet(); return; }
     pageBox.hidden = false;
     pageClear.hidden = false;
@@ -800,11 +1008,182 @@
     else { pendingFind = company; choose((cfg.screens || []).includes("leads") && !(cfg.screens || []).includes("leadgen") ? "leads" : "leadgen"); }
   });
   pageClear.addEventListener("click", () => { pageBox.hidden = true; pageClear.hidden = true; card.hidden = true; closeSheet(); cardSeq += 1; chrome.storage.session.set({ page: null }).catch(() => {}); });
+
+  // Our own build's home, when no person or email is open: find a saved lead, today's LinkedIn tasks and your newest leads.
+  const homeBox = document.getElementById("home");
+  let homeSeq = 0;
+  function rows(items, draw) {
+    const ul = el("ul", "card rows");
+    for (const it of items) { const li = el("li"); li.append(draw(it)); ul.append(li); }
+    return ul;
+  }
+  function leadRow(l) {
+    const b = el("button");
+    b.type = "button";
+    const t = el("span");
+    t.append(el("strong", "", l.name || "Lead"), el("small", "", [l.industry, l.postcode].filter(Boolean).join(" · ")));
+    b.append(t);
+    b.addEventListener("click", openApp);
+    return b;
+  }
+  function taskRow(t) {
+    const b = el("button");
+    b.type = "button";
+    const s = el("span");
+    s.append(el("strong", "", t.title || "LinkedIn task"), el("small", "", [t.contact, t.journey].filter(Boolean).join(" · ")));
+    b.append(s, el("span", "due", t.overdue ? "Overdue" : "Today"));
+    b.addEventListener("click", () => { if (t.linkedin_url) chrome.tabs.create({ url: t.linkedin_url }).catch(() => {}); else openApp(); });
+    return b;
+  }
+  // The Outreach button on web pages: on or off everywhere, and the sites where it was hidden with ×.
+  async function launcherSettings() {
+    const box = el("div", "card co-panel launcher-set");
+    const draw = async () => {
+      const s = await chrome.storage.local.get(["launcherOff", "launcherHidden", "gmailOff", "defaultList"]).catch(() => ({}));
+      const hidden = s.launcherHidden || [];
+      const toggle = (on, text, key) => {
+        const row = el("label", "set-row");
+        const tick = el("input");
+        tick.type = "checkbox";
+        tick.checked = on;
+        tick.addEventListener("change", async () => { await chrome.storage.local.set({ [key]: !tick.checked }); draw(); });
+        row.append(tick, el("span", "", text));
+        return row;
+      };
+      const pick = el("label", "set-pick");
+      const sel = el("select");
+      sel.append(Object.assign(el("option", "", "Don't add to a list"), { value: "" }));
+      pick.append(el("span", "", "Put new saves in"), sel);
+      run("list.list", {}).then((out) => {
+        for (const l of out.lists || []) { const o = el("option", "", l.name || "Untitled list"); o.value = l.id; sel.append(o); }
+        sel.value = (s.defaultList && s.defaultList.id) || "";
+      }).catch(() => { pick.hidden = true; });
+      sel.addEventListener("change", () => {
+        const o = sel.selectedOptions[0];
+        chrome.storage.local.set({ defaultList: sel.value ? { id: sel.value, name: o.textContent } : null });
+        toast(sel.value ? "New saves go to " + o.textContent : "New saves stay out of lists");
+      });
+      const kids = [el("h3", "", "Settings"), pick, toggle(!s.launcherOff, "Show the Outreach button on web pages", "launcherOff"),
+        toggle(!s.gmailOff, "Show who sent the email open in Gmail", "gmailOff")];
+      if (hidden.length) {
+        const again = el("button", "co-quiet", "Show it again");
+        again.type = "button";
+        again.addEventListener("click", async () => { await chrome.storage.local.set({ launcherHidden: [] }); draw(); });
+        const line = el("p", "set-note", "Hidden on " + hidden.length + (hidden.length === 1 ? " site: " : " sites: ") + hidden.slice(-3).join(", ") + (hidden.length > 3 ? "…" : ""));
+        kids.push(line, again);
+      }
+      kids.push(el("p", "set-note", "Drag the button to move it along either edge. Press × on it to hide it on that site."));
+      box.replaceChildren(...kids);
+    };
+    await draw();
+    return box;
+  }
+
+  async function showHome() {
+    const mine = ++homeSeq;
+    homeBox.hidden = false;
+    if (!(await tokenFor(cardScreen))) { try { await signIn(cardScreen, false); } catch (e) { /* asked for below */ } }
+    if (mine !== homeSeq) return;
+    if (!(await tokenFor(cardScreen))) {
+      const b = el("button", "co-primary", "Sign in");
+      b.type = "button";
+      b.addEventListener("click", async () => { try { await signIn(cardScreen, true); showHome(); } catch (err) { msg.textContent = err.message || "Could not sign in."; } });
+      const box = el("div", "card co-note");
+      const msg = el("p", "", "Sign in with your Outreach account to use it on the pages you open.");
+      box.append(msg, b);
+      return homeBox.replaceChildren(box);
+    }
+    const form = el("form");
+    const input = el("input");
+    input.type = "search";
+    input.placeholder = "Search your saved leads";
+    input.setAttribute("aria-label", "Search your saved leads");
+    const find = el("button", "co-primary", "Find");
+    find.type = "submit";
+    form.append(input, find);
+    const results = el("div");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = input.value.trim();
+      if (!q) return results.replaceChildren();
+      results.replaceChildren(el("p", "empty", "Searching…"));
+      try {
+        const out = await run("lead.list", { q, limit: 8 });
+        const items = out.data || out.items || [];
+        results.replaceChildren(items.length ? rows(items, leadRow) : el("p", "empty", "No saved lead matches “" + q + "”."));
+      } catch (err) { results.replaceChildren(el("p", "empty", err.message || "Could not search.")); }
+    });
+    const tasksBox = el("div", "", "");
+    const recentBox = el("div", "", "");
+    const open = button("co-quiet open-app", "Open Outreach", "open");
+    open.addEventListener("click", openApp);
+    homeBox.replaceChildren(form, results, el("h2", "", "Due today"), tasksBox, el("h2", "", "Recent leads"), recentBox, open, await launcherSettings());
+    tasksBox.append(el("p", "empty", "Loading…"));
+    recentBox.append(el("p", "empty", "Loading…"));
+    run("linkedin.tasks_due", {}).then((out) => {
+      if (mine !== homeSeq) return;
+      const items = out.tasks || [];
+      tasksBox.replaceChildren(items.length ? rows(items, taskRow) : el("p", "empty", "Nothing due today."));
+    }).catch(() => tasksBox.replaceChildren(el("p", "empty", "Tasks could not be loaded.")));
+    run("lead.list", { limit: 5 }).then((out) => {
+      if (mine !== homeSeq) return;
+      const items = out.data || out.items || [];
+      recentBox.replaceChildren(items.length ? rows(items, leadRow) : el("p", "empty", "No saved leads yet. Open a LinkedIn profile or a company's website to save one."));
+    }).catch((err) => recentBox.replaceChildren(el("p", "empty", err.message || "Leads could not be loaded.")));
+  }
   chrome.storage.onChanged.addListener((changes, area) => { if (area === "session" && changes.page) showPage(changes.page.newValue); });
   const stored = await chrome.storage.session.get(null).catch(() => ({}));
   for (const k of Object.keys(stored)) if (k.startsWith("t:")) tokens[k.slice(2)] = stored[k];
   showPage(stored.page); // after the remembered sign-ins are loaded, so the card doesn't ask to sign in again
 
+  // Our own build: ask the tab you are looking at for its LinkedIn or Gmail page whenever the panel opens or you switch tabs. A tab
+  // opened before the extension was installed has no reader yet, so it is added then (only on LinkedIn and Gmail).
+  // Any other website (our own build may read all sites): the same few facts the toolbar click reads, so the panel follows your tab.
+  function readPageFacts() {
+    const meta = (n) => (document.querySelector(`meta[property="${n}"],meta[name="${n}"]`) || {}).content || "";
+    const clip = (v, n) => String(v || "").replace(/\s+/g, " ").trim().slice(0, n);
+    return { url: location.href.split("#")[0], title: clip(document.title, 200), site: clip(meta("og:site_name"), 120),
+      heading: clip((document.querySelector("h1") || {}).innerText, 200), selection: clip(String(getSelection() || ""), 300) };
+  }
+  async function readOtherPage(tab) {
+    if (!cfg.tool || !/^https?:\/\//i.test(tab.url)) return;
+    try { if (new URL(tab.url).origin === new URL(host).origin) return; } catch (e) { return; }
+    const held = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
+    if (held && held.url === tab.url.split("#")[0]) return;
+    try {
+      const [out] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPageFacts });
+      if (out && out.result) await chrome.storage.session.set({ page: { ...out.result, at: Date.now() } });
+    } catch (e) { /* a page Chrome keeps private: nothing to read */ }
+  }
+
+  async function readActiveTab() {
+    if (!cfg.linkedin) return;
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    if (!tab || !tab.url) return;
+    const fits = (m) => new RegExp("^" + m.replace(/[.?+^$()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$").test(tab.url);
+    const reader = (chrome.runtime.getManifest().content_scripts || []).find((cs) => !cs.js.includes("launcher.js") && (cs.matches || []).some(fits));
+    if (!reader) return readOtherPage(tab);
+    const li = reader.js.includes("linkedin.js");
+    if (li && !/linkedin\.com\/(?:in|company|search\/results\/people)\//i.test(tab.url)) return;
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: li ? "linkedin-read-now" : "mail-read-now" });
+    } catch (e) {
+      if (!/receiving end does not exist/i.test(String(e && e.message))) return;
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: reader.js }).catch(() => {});
+    }
+  }
+  if (cfg.linkedin) {
+    readActiveTab();
+    chrome.tabs.onActivated.addListener(() => { readActiveTab(); });
+    chrome.tabs.onUpdated.addListener((id, info, tab) => { if (tab.active && (info.url || info.status === "complete")) readActiveTab(); });
+  }
+
+  if (cfg.tool) { // our own build: a tool beside the pages you work on; the full app only ever opens in its own tab
+    const openBtn = document.getElementById("open-app");
+    openBtn.hidden = false;
+    openBtn.addEventListener("click", openApp);
+    return;
+  }
   const tabs = document.getElementById("tabs");
   for (const screen of (cfg.screens || Object.keys(LABELS)).filter((s) => LABELS[s])) {
     const b = document.createElement("button");

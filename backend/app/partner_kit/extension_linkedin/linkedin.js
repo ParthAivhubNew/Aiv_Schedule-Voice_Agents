@@ -2,6 +2,8 @@
 // Nothing is clicked, scrolled, typed or sent on LinkedIn, nothing is added to the page, and only pages you open yourself are read.
 (function () {
   "use strict";
+  if (globalThis.__outreachLinkedInOn) return; // the panel may add this reader to a tab that already has it
+  globalThis.__outreachLinkedInOn = true;
   const SAME_PAGE_GAP = 5 * 60 * 1000;
   const sent = {};
   let lastUrl = "";

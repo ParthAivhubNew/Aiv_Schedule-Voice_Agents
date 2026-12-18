@@ -140,3 +140,23 @@ async def test_the_panel_card_works_for_a_member_with_their_own_pass(anon, db, o
         r = await anon.post("/api/v1/run", json={"plugin": plugin, "action": action, "data": data or {}},
                             headers={**_as(token), "Origin": EXT})
         assert r.status_code in (200, 402), (plugin, action, r.text)  # 402: the test account has no plan; never refused for permission
+
+
+@pytest.mark.db
+async def test_home_reads_todays_linkedin_tasks(anon, db, own):
+    await make_user(db, "uma", "Admin", org_id="org_home")
+    _, login = await _sign_in(anon, "uma")
+    token = (await _run(anon, "exchange", {"code": login.json()["code"]})).json()["token"]
+    r = await anon.post("/api/v1/run", json={"plugin": "leads", "action": "linkedin.tasks_due", "data": {}}, headers={**_as(token), "Origin": EXT})
+    assert r.status_code in (200, 402), r.text
+    if r.status_code == 200:
+        assert r.json()["tasks"] == []
+
+
+def test_only_our_build_is_a_tool_and_partner_builds_keep_their_screens():
+    import json
+
+    from app import partner_kit as K
+
+    assert json.loads(K.own_extension_files(host="https://app.example/")["config.json"])["tool"] is True
+    assert "tool" not in json.loads((K._EXTENSION / "config.json").read_text(encoding="utf-8"))

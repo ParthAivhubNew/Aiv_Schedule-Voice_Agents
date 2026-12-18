@@ -153,3 +153,36 @@ async def test_a_linkedin_task_is_found_on_its_profile_written_and_marked_done(d
     assert drafted.json()["text"] == "Hello Ann, happy to connect."
     assert done.status_code == 200, done.text
     assert done.json()["task"]["status"] == "done" and again["tasks"] == []
+
+
+async def test_the_record_shows_notes_lists_colleagues_and_a_flag_lands_on_the_timeline(db, admin_token):
+    from app.models.models import BusinessRecord, LeadAccount, LinkedInPerson
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    db.add(BusinessRecord(id="br_rec", identity_hash="hrec", name="ACME TOOLS LIMITED", status="Active", confidence_tier="verified_registry",
+                          officers=[{"name": "JANE ROE", "role": "director"}, {"name": "OLD BOY", "role": "director", "resigned_on": "2020-01-01"}]))
+    db.add(LeadAccount(id="acc_rec", name="ACME TOOLS LIMITED", business_record_id="br_rec", phone="+441132000123"))
+    db.add(LinkedInPerson(slug="sam-lee", url="https://www.linkedin.com/in/sam-lee", name="Sam Lee", title="Sales Director", business_id="br_rec"))
+    await db.commit()
+    key = await _key(admin_token)
+    async with _http(key) as c:
+        run = lambda action, data: c.post("/v1/run", json={"plugin": "leads", "action": action, "data": data})
+        lst = await c.post("/v1/run", json={"plugin": "leads", "action": "list.create", "data": {"name": "Toolmakers", "ids": ["acc_rec"]}})
+        assert lst.status_code == 201, lst.text
+        added = await run("lead.note_add", {"company_id": "br_rec", "text": "Owner wants a call in May."})
+        assert added.status_code == 201, added.text
+        flag = await run("lead.flag", {"account_id": "acc_rec", "field": "phone", "value": "+441132000123"})
+        assert flag.status_code == 200, flag.text
+        rec = await run("lead.record", {"company_id": "br_rec"})
+        crm = await run("crm.push", {"account_id": "acc_rec", "provider": "hubspot"})
+    assert rec.status_code == 200, rec.text
+    out = rec.json()
+    assert out["saved"]["id"] == "acc_rec" and [l["name"] for l in out["lists"]] == ["Toolmakers"]
+    assert [n["text"] for n in out["notes"]] == ["Owner wants a call in May."]
+    assert [(p["name"], p["on_record"]) for p in out["colleagues"]] == [("Sam Lee", False), ("JANE ROE", True)]
+    assert any("reported the phone" in a["summary"] for a in out["activity"]) and out["crm"] == []
+    assert crm.status_code == 400  # no CRM connected
+    lead = await db.get(LeadAccount, "acc_rec")
+    await db.refresh(lead)
+    assert lead.verification["phone"]["state"] == "invalid"

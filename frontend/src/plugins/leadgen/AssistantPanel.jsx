@@ -591,8 +591,9 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     if (/^\/remember(\s|$)/i.test(text)) { await remember_(text.replace(/^\/remember\s*/i, "")); return; }
     if (/^\/memory(\s|$)/i.test(text)) { showMemory(); return; }
     // sig: the server's mark on each of its own answers; an answer without one is left out of what the assistant reads back.
-    const prior = messages.map((m) => ({ role: m.role, content: m.text, ...(m.sig ? { sig: m.sig } : {}) }));
-    const asked = [...messages, { id: `u${Date.now()}`, role: "user", text, ...(opts.display ? { display: opts.display } : {}) }];
+    const from = opts.base || messages; // a switched pick-one asks again from that answer, not from the end of the chat
+    const prior = from.map((m) => ({ role: m.role, content: m.text, ...(m.sig ? { sig: m.sig } : {}) }));
+    const asked = [...from, { id: `u${Date.now()}`, role: "user", text, ...(opts.display ? { display: opts.display } : {}) }];
     setMessages(asked);
     setBusy(true);
     const mine = ++run.current;
@@ -825,12 +826,36 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     if (!question || !act?.retry) return;
     send(question, { retry: act.retry, display: `Try again: ${act.label}` });
   };
+  // A pick-one stays as a switch: picking another option keeps the chat that followed the first one, and picking it again brings that back.
   const pickChoice = (m, c) => {
-    setActs((a) => ({ ...a, [`choice:${m.id}`]: { state: "done" } }));
     const act = choiceAction(c);
-    if (act.type === "send") send(act.text);
-    else if (act.type === "view") openView(m);
-    else if (act.type === "screen") { goTo(act.hash); if (!page) onClose?.(); }
+    if (act.type !== "send") {
+      setActs((a) => ({ ...a, [`choice:${m.id}`]: { state: "done" } }));
+      if (act.type === "view") openView(m);
+      else if (act.type === "screen") { goTo(act.hash); if (!page) onClose?.(); }
+      return;
+    }
+    const at = messages.findIndex((x) => x.id === m.id);
+    if (busy || at < 0 || m.picked === c.id) return;
+    const now = { state: turn.current, filters: filters.current, listed: listed.current };
+    const base = m.base || now;
+    const tail = messages.slice(at + 1);
+    const { [c.id]: kept, ...branches } = m.branches || {};
+    if (m.picked && tail.length) branches[m.picked] = { tail, ...now };
+    const head = { ...m, picked: c.id, branches, base };
+    const upTo = [...messages.slice(0, at), head];
+    setActs((a) => ({ ...a, [`choice:${m.id}`]: { state: "done" } }));
+    if (kept?.tail?.length) {
+      const back = [...upTo, ...kept.tail];
+      turn.current = kept.state || {}; filters.current = kept.filters || {}; listed.current = kept.listed || null;
+      setMessages(back);
+      remember(back);
+      if (kept.listed?.filters) onSearch?.(kept.listed.filters, { asked: kept.listed.asked || 0, total: kept.listed.total });
+      return;
+    }
+    turn.current = base.state || {}; filters.current = base.filters || {}; listed.current = base.listed || null;
+    if (m.picked && base.listed?.filters) onSearch?.(base.listed.filters, { asked: base.listed.asked || 0, total: base.listed.total });
+    send(act.text, { base: upTo });
   };
   const nudge = cfg.leads && gaps.length > 0 && !nudgeOff && messages.length > 0;
   const hideNudge = () => { setNudgeOff(true); try { sessionStorage.setItem(NUDGE_KEY, "1"); } catch { /* it just comes back next time */ } };
@@ -1028,7 +1053,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                       </div>
                     );
                   })}
-                  {liveChoice && liveChoice.id === m.id ? <ChoiceCard choices={m.choices} disabled={busy} onPick={(c) => pickChoice(m, c)} /> : null}
+                  {(liveChoice && liveChoice.id === m.id) || m.picked ? <ChoiceCard choices={m.choices} picked={m.picked} seen={Object.keys(m.branches || {})} disabled={busy} onPick={(c) => pickChoice(m, c)} /> : null}
                   {!m.error && m.text && !m.from ? (
                     <FeedbackBar key={m.id} message={m} question={questionFor(messages, mi)} plugin={cfg.id} chatId={chatId.current}
                       context={{ filters: m.found?.filters, total: m.found?.total ?? m.view?.total, tools: (m.steps || []).map((x) => x.label), kind: m.view?.kind }}
