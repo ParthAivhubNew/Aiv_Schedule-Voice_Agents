@@ -42,7 +42,9 @@ def _org(request: Request) -> str:
 async def brand_kit_get(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     from app.services import brand_kit as BK
 
-    return {"kit": await BK.load(db), "templates": [{"id": i, "name": n, "note": t} for i, n, t in BK.TEMPLATES], "positions": list(BK.POSITIONS),
+    row = await BK._row(db)
+    saved = isinstance((row.data or {}).get("brandKit") if isinstance(row.data, dict) else None, dict)
+    return {"kit": await BK.load(db), "saved": saved, "templates": [{"id": i, "name": n, "note": t} for i, n, t in BK.TEMPLATES], "positions": list(BK.POSITIONS),
             "presets": [{"id": i, "name": n, "colours": c} for i, n, c in BK.PRESETS]}
 
 
@@ -105,6 +107,32 @@ async def brand_kit_preview(payload: Dict[str, Any], db: AsyncSession = Depends(
     elif shown:
         pic, _ = local_media_bytes(shown)  # only a picture already in our own store: this route never fetches an address it was given
     pic = pic or BK.preview_backdrop(kit)
+    logo, _ = local_media_bytes(kit["logoUrl"]) if kit["logoUrl"] else (None, "")
+    done = BK.compose(pic, logo, kit)
+    if not done:
+        raise HTTPException(status_code=422, detail="That picture could not be read.")
+    return {"image": "data:image/jpeg;base64," + base64.b64encode(done).decode()}
+
+
+@router.post("/posts/{post_id}/brand-preview")
+async def post_brand_preview(post_id: str, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """This post's own first picture with the saved kit on it, the way it will go out. Display only: the post is not changed."""
+    import base64
+
+    from app.services import brand_kit as BK
+    from app.services.media_store import local_media_bytes
+    from app.services.social_publisher import fetch_image_bytes, post_media
+
+    post = (await db.execute(select(SocialPost).where(SocialPost.id == post_id))).scalars().first()
+    if not post:
+        raise HTTPException(status_code=404, detail="That post was not found.")
+    kit = await BK.load(db)
+    first = next((m for m in post_media(post) if m["kind"] == "image"), None)
+    if not first:
+        raise HTTPException(status_code=422, detail="This post has no picture.")
+    pic, _ = await fetch_image_bytes(first["url"])
+    if not pic:
+        raise HTTPException(status_code=422, detail="That picture could not be read.")
     logo, _ = local_media_bytes(kit["logoUrl"]) if kit["logoUrl"] else (None, "")
     done = BK.compose(pic, logo, kit)
     if not done:

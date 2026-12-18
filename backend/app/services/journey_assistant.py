@@ -126,7 +126,7 @@ async def _draft(db: AsyncSession, t: Any, args: Dict[str, Any], ms) -> None:
     await db.commit()
     steps = [J.step_out(s) for s in await J.steps_of(db, camp.id)]
     _propose(t, "journey_open", f"Review “{camp.name}”", f"A draft with {len(steps)} steps. Nothing is sent until you add people and press Start.", {"journey_id": camp.id})
-    t.steps.append({"label": "Wrote a draft email campaign", "detail": f"{camp.name}: {len(steps)} steps", "ms": ms()})
+    t.steps.append({"label": "Wrote a draft email campaign", "detail": f"{camp.name}: {len(steps)} steps", "ms": ms(), "open": {"kind": "journey", "id": camp.id}})
     t.notes.append(f"A draft email campaign called '{camp.name}' was saved and is on screen to review: {J.describe_steps(steps)}. Nothing is sent. "
                    "Tell the person what it does in two or three plain sentences, and that they add people and press Start when ready.")
 
@@ -146,7 +146,7 @@ async def _edit(db: AsyncSession, t: Any, args: Dict[str, Any], ms) -> None:
         await db.commit()
         steps = [J.step_out(s) for s in await J.steps_of(db, camp.id)]
         _propose(t, "journey_open", f"Review “{camp.name}”", f"Changed. It now has {len(steps)} steps.", {"journey_id": camp.id})
-        t.steps.append({"label": "Changed the draft", "detail": f"{camp.name}: {len(changes)} change(s)", "ms": ms()})
+        t.steps.append({"label": "Changed the draft", "detail": f"{camp.name}: {len(changes)} change(s)", "ms": ms(), "open": {"kind": "journey", "id": camp.id}})
         t.notes.append(f"The draft '{camp.name}' was changed ({len(changes)} change(s)). It now reads: {J.describe_steps(steps)}. Say what changed in one sentence.")
         return
     _propose(t, "journey_edit", f"Change “{camp.name}”", f"{len(changes)} change(s) to an email campaign that is {camp.status}. People part-way through keep their place.",
@@ -224,7 +224,7 @@ async def _report(db: AsyncSession, t: Any, args: Dict[str, Any], ms) -> None:
     steps = [J.step_out(s) for s in await J.steps_of(db, camp.id)]
     advice = J.suggestions_from(res, steps)
     variants = ("; A/B: " + ", ".join(f"version {k.upper()} {v['sent']} sent, {v['reply_rate']}% replied" for k, v in res["variants"].items())) if res["variants"] else ""
-    t.steps.append({"label": "Read an email campaign's results", "detail": camp.name, "ms": ms()})
+    t.steps.append({"label": "Read an email campaign's results", "detail": camp.name, "ms": ms(), "open": {"kind": "journey", "id": camp.id}})
     t.notes.append(f"'{camp.name}' is {camp.status}. {res['people']} people: {res['in_progress']} in progress ({res['waiting_on_a_task']} waiting on a task), "
                    f"{res['by_status']['replied']} replied, {res['by_status']['booked']} booked, {res['by_status']['unresponsive']} unresponsive, {res['by_status']['bounced']} bounced. "
                    f"{res['sent']} emails sent, {res['opened']} opened, reply rate {res['reply_rate']}%, bounce rate {res['bounce_rate']}%{variants}. Steps: {J.describe_steps(steps)}. "

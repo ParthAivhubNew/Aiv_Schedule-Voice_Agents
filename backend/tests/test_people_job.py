@@ -43,8 +43,10 @@ async def test_officers_are_mapped_and_a_company_the_register_has_none_for_is_em
 
     _answer(monkeypatch, handler)
     got = await connector.fetch_people(_source(), "00445790")
-    assert got == {"officers": [{"name": "MURPHY, Ken", "role": "director", "nationality": "Irish"}]}
-    assert await connector.fetch_people(_source(), "00000404") == {"officers": []}
+    assert got["officers"] == [{"name": "MURPHY, Ken", "role": "director", "nationality": "Irish"}]
+    assert got["docs"]["officers"]["json"]["items"][0]["officer_role"] == "director"  # the full reply is kept too
+    none = await connector.fetch_people(_source(), "00000404")
+    assert none["officers"] == [] and none["docs"] == {"officers": {"status": 404, "json": None}}
 
 
 async def test_owners_are_read_only_when_asked(monkeypatch):
@@ -104,7 +106,7 @@ async def test_the_job_reads_best_ranked_first_and_skips_what_it_should(db, monk
                       _company("00000005", "Broken", 700), _company("00000006", "Nobody", 600)])
     order = []
 
-    async def fake(source, number, *, owners=False):
+    async def fake(source, number, **kw):
         order.append(number)
         if number == "00000005":
             raise connector.ConnectorError("503 from the registry")
@@ -132,7 +134,7 @@ async def test_the_job_stops_at_the_number_asked_for_and_picks_up_where_it_left_
     await _setup(db, [_company(f"0000000{i}", f"Co {i}", 100 - i) for i in range(1, 6)])
     seen = []
 
-    async def fake(source, number, *, owners=False):
+    async def fake(source, number, **kw):
         seen.append(number)
         return {"officers": [{"name": "A, B", "role": "director"}]}
 
@@ -150,7 +152,7 @@ async def test_a_busy_registry_makes_the_job_wait_and_then_carry_on(db, monkeypa
     calls = {"n": 0}
     waited = []
 
-    async def fake(source, number, *, owners=False):
+    async def fake(source, number, **kw):
         calls["n"] += 1
         if calls["n"] == 1:
             raise connector.RateLimited(7)
@@ -177,7 +179,7 @@ async def test_a_busy_registry_makes_the_job_wait_and_then_carry_on(db, monkeypa
 async def test_a_refused_key_ends_the_run_with_the_reason(db, monkeypatch):
     await _setup(db, [_company("00000001", "One", 50)])
 
-    async def fake(source, number, *, owners=False):
+    async def fake(source, number, **kw):
         raise connector.KeyRejected("401: the API key was rejected")
 
     monkeypatch.setattr(connector, "fetch_people", fake)
@@ -226,6 +228,119 @@ async def test_the_admin_screen_reports_how_many_are_read_and_how_many_are_waiti
     await db.commit()
     r = await staff.get("/api/admin-api/data-sources/ds_companies_house/people-status")
     assert r.status_code == 200, r.text
-    assert r.json() == {"read": 1, "withPeople": 1, "waiting": 2}
+    assert r.json() == {"read": 1, "withPeople": 1, "waiting": 2, "fullRead": 0}
     bad = await staff.post("/api/admin-api/data-sources/ds_companies_house/start", json={"job": "people", "limit": 0})
     assert bad.status_code == 400
+
+
+async def test_a_full_read_keeps_every_reply_and_asks_for_charges_and_insolvency_only_when_the_profile_has_them(monkeypatch):
+    seen = []
+
+    def handler(request):
+        path = request.url.path
+        seen.append(path.rsplit("/", 1)[-1])
+        if path.endswith("/00445790"):
+            return httpx.Response(200, json={"company_number": "00445790", "has_charges": True, "has_insolvency_history": False})
+        return httpx.Response(200, json={"items": [{"name": "X", "officer_role": "director"}], "total_count": 1})
+
+    _answer(monkeypatch, handler)
+    got = await connector.fetch_people(_source(), "00445790", extras=True)
+    assert seen == ["officers", "00445790", "filing-history", "charges"]
+    assert set(got["docs"]) == {"officers", "profile", "filing_history", "charges"}
+    assert got["docs"]["profile"]["json"]["has_charges"] is True
+    seen.clear()
+    got = await connector.fetch_people(_source(), "00445790", extras=True, officers=False)
+    assert "officers" not in got and seen[0] == "00445790"
+
+
+async def test_a_halted_pacer_gives_no_more_slots():
+    pacer = connector.Pacer(0)
+    await pacer.wait()
+    pacer.halt()
+    with pytest.raises(connector.Halted):
+        await pacer.wait()
+
+
+def test_the_estimate_counts_a_full_read():
+    assert DS.people_days(100_000, 75, False, extras=True) == pytest.approx(3.4 * DS.people_days(100_000, 75, False))
+
+
+@pytest.mark.db
+async def test_a_full_read_job_saves_the_replies_and_skips_fresh_officers(db, monkeypatch):
+    from datetime import datetime
+
+    from app.models.models import RegistryDoc
+
+    fresh = _company("00000002", "Fresh", 40)
+    fresh.officers, fresh.people_checked_at = [{"name": "Old, One", "role": "director", "v": 2}], datetime.utcnow()
+    await _setup(db, [_company("00000001", "New", 50), fresh])
+    asked = {}
+
+    async def fake(source, number, **kw):
+        asked[number] = kw
+        docs = {"profile": {"status": 200, "json": {"company_number": number}}, "filing_history": {"status": 200, "json": {"items": []}}}
+        out = {"docs": docs}
+        if kw.get("officers"):
+            docs["officers"] = {"status": 200, "json": {"items": [{"name": "New, Two"}]}}
+            out["officers"] = [{"name": "New, Two"}]
+        return out
+
+    monkeypatch.setattr(connector, "fetch_people", fake)
+    monkeypatch.setattr(DS, "people_interval", lambda share: 0)
+    await DS.run_people(await _start(db, limit=10, extras=True))
+    assert asked["00000001"]["officers"] is True and asked["00000002"]["officers"] is False and asked["00000001"]["extras"] is True
+    db.expire_all()
+    rows = {r.registration_number: r for r in (await db.execute(select(BusinessRecord))).scalars().all()}
+    assert rows["00000001"].registry_read_at and rows["00000002"].registry_read_at
+    assert rows["00000002"].officers == [{"name": "Old, One", "role": "director", "v": 2}]  # not read again, kept
+    kinds = {(d.company_number, d.kind) for d in (await db.execute(select(RegistryDoc))).scalars().all()}
+    assert kinds == {("00000001", "profile"), ("00000001", "filing_history"), ("00000001", "officers"), ("00000002", "profile"), ("00000002", "filing_history")}
+
+
+@pytest.mark.db
+async def test_opening_a_company_reads_the_extras_in_the_background(db, monkeypatch):
+    from app.models.models import RegistryDoc
+    from app.services import registry_docs
+
+    await _setup(db, [_company("00000001", "New", 50)])
+    biz = (await db.execute(select(BusinessRecord))).scalars().one()
+    gate = asyncio.Event()
+    asked = []
+
+    async def fake(source, number, kinds, **kw):
+        await gate.wait()
+        asked.append(list(kinds))
+        return {k: {"status": 200, "json": {"items": []}} for k in kinds}
+
+    monkeypatch.setattr(connector, "fetch_registry", fake)
+    monkeypatch.setattr(registry_docs, "_later_on", True)
+    source = SimpleNamespace(id="ds_companies_house", name="CH", kind="api", base_url="", auth_type="none", api_key="", config={})
+    docs = {"profile": {"status": 200, "json": {"company_number": "00000001", "has_charges": True}}}
+    assert registry_docs.read_extras_later(biz, source, docs) is True
+    assert registry_docs.read_extras_later(biz, source, docs) is False  # already running for this company
+    assert asked == []  # the caller returned before any registry call
+    gate.set()
+    await asyncio.gather(*registry_docs._pending)
+    assert asked == [["filing_history", "charges"]]
+    db.expire_all()
+    assert (await db.execute(select(BusinessRecord))).scalars().one().registry_read_at
+    assert {d.kind for d in (await db.execute(select(RegistryDoc))).scalars().all()} == {"filing_history", "charges"}
+
+
+@pytest.mark.db
+async def test_an_api_lookup_keeps_the_register_row_and_saves_the_replies(db):
+    from app.models.models import RegistryDoc
+    from app.services import business_records
+
+    db.add(BusinessRecord(id="br_x", identity_hash=business_records.identity_hash(registration_number="00445790", domain="", name="Acme Ltd", postcode=""),
+                          name="Acme Ltd", registration_number="00445790", status="Active", confidence_tier="verified_registry",
+                          raw_data={"ds_companies_house": {"CompanyNumber": "00445790", "Mortgages.NumMortCharges": "2"}}))
+    await db.commit()
+    docs = {"profile": {"status": 200, "json": {"company_number": "00445790", "has_charges": True}}}
+    row = await business_records.upsert(db, source_id="ds_companies_house", source_type="api", confidence_tier="verified_registry",
+                                        data={"name": "ACME LTD", "registration_number": "00445790", "raw": {"company_number": "00445790"},
+                                              "registry_docs": docs})
+    await db.commit()
+    assert row.id == "br_x" and row.raw_data["ds_companies_house"]["Mortgages.NumMortCharges"] == "2"
+    saved = (await db.execute(select(RegistryDoc))).scalars().all()
+    assert [(d.kind, d.payload["has_charges"]) for d in saved] == [("profile", True)]

@@ -976,6 +976,9 @@ async def _director_for(row: Dict[str, Any], ctx: "Context", record_id: str) -> 
                 o["v"] = CO.PEOPLE_V
             biz.officers = people
             biz.people_checked_at = datetime.utcnow()
+            from app.services import registry_docs
+
+            await registry_docs.save(db, biz.registration_number, got.get("docs") or {}, source_id=src.id)
             await db.commit()
             return director_contact(people)
     except Exception as err:

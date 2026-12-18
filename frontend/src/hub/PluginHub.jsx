@@ -1,6 +1,7 @@
 import {
   BookOpen,
   ChevronDown,
+  Eye,
   Headset,
   LogOut,
   Settings,
@@ -8,7 +9,7 @@ import {
   User,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { openSupport } from "./openSupport";
+import { openSupport, setLauncherHidden, useLauncherHidden } from "./openSupport";
 import { C, FONT_BODY, FONT_MONO } from "../app/constants";
 import { CallTimer } from "../app/ui";
 import { routeHash } from "../utils/route";
@@ -29,6 +30,7 @@ import { AdminCrown } from "../components/AdminCrown";
 // help for the app you are in, and Sign out. Outreach staff also get AI Configuration.
 export function UserProfileMenu({ operator, onLogout, commonAi, onOpenCommonAi, onOpenProfileSettings, onOpenSettings, compact }) {
   const [open, setOpen] = useState(false);
+  const launcherHidden = useLauncherHidden();
   const menuRef = useRef(null);
 
   useEffect(() => {
@@ -126,6 +128,7 @@ export function UserProfileMenu({ operator, onLogout, commonAi, onOpenCommonAi, 
             <MenuItem leaves icon={Settings} title="Settings" sub="People, plans, rules and everything you set up" onClick={() => { setOpen(false); onOpenSettings(); }} />
           ) : null}
           <MenuItem icon={Headset} title="Support" sub="Report an issue or ask a question" onClick={() => { setOpen(false); openSupport({ plugin: helpForHere().plugin }); }} />
+          {launcherHidden ? <MenuItem icon={Eye} title="Show the Support button" sub="Bring back the round button in the corner" onClick={() => { setOpen(false); setLauncherHidden(false); }} /> : null}
           <MenuItem icon={BookOpen} title="Documentation" sub="Open documentation in a new tab" onClick={() => { setOpen(false); window.open(helpForHere().docs, "_blank"); }} />
 
           {/* AI Configuration (Outreach's own organisation only) */}

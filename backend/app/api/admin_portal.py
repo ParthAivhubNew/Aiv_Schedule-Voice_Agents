@@ -1337,7 +1337,7 @@ async def registry_feeds_overview(request: Request, limit: int = 10, offset: int
         postcodes = (await db.execute(select(func.count()).select_from(PostcodeLookup))).scalar() or 0
     labels = {"ch_companies": "Companies House: company changes (live)", "ch_officers": "Companies House: directors joining or leaving (live)",
               "gazette": "The Gazette: insolvency notices (daily)", "fca": "FCA register check (run by staff)", "onspd": "ONS Postcode Directory (file load)",
-              "accounts": "Companies House accounts: employee figures (twice a day)"}
+              "accounts": "Companies House accounts: employee figures (twice a day)", "psc": "Companies House owners (PSC file, run by staff)"}
     feeds = [{"id": k, "label": v, **{a: b for a, b in (state.get(k) or {"status": "not started"}).items() if a != "files"}} for k, v in labels.items()]
     return {"keys": await RF.keys_present(), "feeds": feeds, "total": total, "limit": limit, "offset": max(offset, 0), "bySource": by_source, "postcodes": postcodes,
             "events": [{"at": e.event_date.isoformat() + "Z" if e.event_date else None, "source": e.source, "company": e.company_name, "number": e.company_number,
@@ -1417,7 +1417,7 @@ async def registry_postcode_file(request: Request, name: str = "postcodes.zip", 
 
 @router.post("/registry-feeds/run")
 async def registry_feeds_run(body: Dict[str, Any], request: Request):
-    """Start a one-off job in the background: the Gazette now, the FCA check, or the postcode file load. Progress shows in the feed list."""
+    """Start a one-off job in the background: the Gazette now, the FCA check, the postcode file load, accounts files or the owners (PSC) snapshot. Progress shows in the feed list."""
     import asyncio
 
     from app.services import registry_feeds as RF
@@ -1445,10 +1445,14 @@ async def registry_feeds_run(body: Dict[str, Any], request: Request):
                 from app.services import accounts_employees
 
                 await accounts_employees.refresh_coverage()
+            elif job == "psc":
+                from app.services import psc_snapshot
+
+                await psc_snapshot.run_job()
         except Exception as err:
             await RF.patch_state("accounts" if job.startswith("accounts") else job, status="error", error=str(err)[:200])
 
-    if job not in ("gazette", "fca", "onspd", "accounts", "accounts_all", "accounts_coverage"):
+    if job not in ("gazette", "fca", "onspd", "accounts", "accounts_all", "accounts_coverage", "psc"):
         raise HTTPException(status_code=400, detail="Unknown job.")
     if job == "onspd" and not str(body.get("url") or "").startswith("http"):
         raise HTTPException(status_code=400, detail="Paste the download link of the ONS Postcode Directory zip.")
@@ -3111,6 +3115,7 @@ class StartRunBody(BaseModel):
     limit: int = 0  # people job: how many companies to read
     share: int = 75  # people job: the share of the registry's rate limit it may use
     owners: bool = False  # people job: also read each company's owners (doubles the calls)
+    extras: bool = False  # people job: also read profile, filing history, charges and insolvency, and keep every full reply
     priority: str = ""  # people job: postcode districts to read first, e.g. "BN1, BN3"; the job then carries on with everyone else
 
 
@@ -3130,7 +3135,7 @@ async def start_data_source_run(source_id: str, body: StartRunBody, request: Req
         bulk = is_bulk(source)
         try:
             if body.job == "people":
-                run = await DS.start_people_run(db, source, limit=body.limit, share=body.share, owners=body.owners, priority=body.priority)
+                run = await DS.start_people_run(db, source, limit=body.limit, share=body.share, owners=body.owners, priority=body.priority, extras=body.extras)
             else:
                 run = await DS.start_run(db, source, body.queries)
         except ValueError as err:
@@ -3159,6 +3164,7 @@ async def data_source_people_status(source_id: str, request: Request):
             with_people = (await db.execute(select(func.count()).select_from(B).where(B.people_checked_at.isnot(None), B.officers.isnot(None),
                                                                                     func.json_array_length(B.officers) > 0))).scalar() or 0
             waiting = (await db.execute(select(func.count()).select_from(DS._people_todo(set()).order_by(None).subquery()))).scalar() or 0
+            full_read = (await db.execute(select(func.count()).select_from(B).where(B.registry_read_at.isnot(None)))).scalar() or 0
         from app.services.connector_catalog import STATS_KEY
         from app.services.credits import _get_doc, _put_doc
 
@@ -3166,7 +3172,7 @@ async def data_source_people_status(source_id: str, request: Request):
         if doc:
             await _put_doc(db, STATS_KEY, {**doc, "people": int(read)})
             await db.commit()
-    return {"read": read, "withPeople": with_people, "waiting": waiting}
+    return {"read": read, "withPeople": with_people, "waiting": waiting, "fullRead": full_read}
 
 
 @router.post("/data-sources/{source_id}/{action}")

@@ -188,6 +188,9 @@ async def refresh_from_registry(db: AsyncSession, biz: BusinessRecord) -> bool:
         await business_records.upsert(db, source_id=source.id, source_type=source.kind, confidence_tier="verified_registry", data=profile)
         await db.refresh(biz)
         biz.people_checked_at = datetime.utcnow()
+        from app.services import registry_docs
+
+        registry_docs.read_extras_later(biz, source, profile.get("registry_docs") or {})
         return True
     if asked and not failed:
         biz.people_checked_at = datetime.utcnow()  # the registry answered and does not list this company: not asked again until it is stale

@@ -511,3 +511,27 @@ async def test_the_documents_route_reads_files_and_keeps_nothing(client):
     r = await client.post("/api/scheduler/brand-kit/documents", files=[("files", ("about.txt", b"We bake bread for the whole street every morning, fresh and warm.\nSourdough\nRolls\n", "text/plain"))])
     assert r.status_code == 200 and r.json()["business"]["products"] == ["Sourdough", "Rolls"] and r.json()["read"] == ["about.txt"]
     assert (await client.get("/api/scheduler/brand-kit")).json()["kit"]["business"]["products"] == []  # nothing was saved
+
+
+@pytest.mark.db
+async def test_a_post_preview_shows_its_own_picture_with_the_saved_kit_and_changes_nothing(client, db, tmp_path, monkeypatch):
+    from app.models.models import SocialPost
+    from app.services import media_store as MS
+
+    monkeypatch.setattr(MS, "MEDIA_DIR", tmp_path)
+    assert (await client.get("/api/scheduler/brand-kit")).json()["saved"] is False
+    pic = MS.store_image_bytes(_jpg(), "image/jpeg")
+    db.add(SocialPost(id="bp1", title="Hello", copy="x", channels=["linkedin"], status="draft", image_url=pic, time="09:00"))
+    db.add(SocialPost(id="bp2", title="No picture", copy="x", channels=["linkedin"], status="draft", time="09:00"))
+    await db.commit()
+    await client.put("/api/scheduler/brand-kit", json={"enabled": True, "template": "footer", "primary": "#C81E3C", "footerText": "Oak Street Cafe"})
+    assert (await client.get("/api/scheduler/brand-kit")).json()["saved"] is True
+    r = await client.post("/api/scheduler/posts/bp1/brand-preview")
+    assert r.status_code == 200
+    import base64
+    shown = base64.b64decode(r.json()["image"].split(",", 1)[1])
+    assert _px(shown, (500, 975))[0] > 150 and _px(shown, (500, 975))[1] < 90
+    still, _ = MS.local_media_bytes(pic)
+    assert _px(still, (500, 975))[1] > 140
+    assert (await client.post("/api/scheduler/posts/bp2/brand-preview")).status_code == 422
+    assert (await client.post("/api/scheduler/posts/nope/brand-preview")).status_code == 404

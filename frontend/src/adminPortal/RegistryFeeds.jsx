@@ -107,6 +107,7 @@ export function RegistryFeeds({ canEdit }) {
             <button type="button" style={btn(false, !accountsUrl.trim())} disabled={!accountsUrl.trim()} onClick={() => start({ job: "accounts", url: accountsUrl.trim() }, "Accounts load started: employee numbers from filed accounts.")}>Load employee numbers from the link</button>
             <button type="button" style={btn(false)} onClick={() => start({ job: "accounts_all" }, "Reading every new Companies House accounts file (daily and monthly).")}>Load all new accounts files</button>
             <button type="button" style={btn(false)} onClick={() => start({ job: "accounts_coverage" }, "Working out employee figure coverage.")}>Work out coverage</button>
+            <button type="button" style={btn(false)} onClick={() => start({ job: "psc" }, "Loading every company's owners from today's Companies House owners file (33 parts, about an hour).")}>Load all owners (PSC file)</button>
             <label style={{ ...btn(false, pcProgress !== null), display: "inline-block", cursor: pcProgress !== null ? "default" : "pointer" }}>
               {pcProgress !== null ? `Uploading ${Math.round(pcProgress * 100)}%` : "Upload the postcode zip"}
               <input type="file" accept=".zip,.csv" aria-label="Upload the ONS Postcode Directory file" disabled={pcProgress !== null} style={{ display: "none" }}

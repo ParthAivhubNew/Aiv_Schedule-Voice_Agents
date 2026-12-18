@@ -123,7 +123,7 @@ export function ThemePage({ showToast, onOpenVoice }) {
   const fileRef = useRef(null);
 
   useEffect(() => {
-    api.getBrandKit().then((d) => { setMeta(d); setKit(d.kit); setSaved(d.kit); setSite(d.kit.website || ""); }).catch((e) => setError(e.message || "Could not load your theme."));
+    api.getBrandKit().then((d) => { setMeta(d); setKit(d.saved ? d.kit : { ...d.kit, enabled: true }); setSaved(d.kit); setSite(d.kit.website || ""); }).catch((e) => setError(e.message || "Could not load your theme."));
   }, []);
 
   useEffect(() => {

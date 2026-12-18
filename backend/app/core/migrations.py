@@ -1164,6 +1164,27 @@ async def _bcorp_drop_certified_date(conn: AsyncConnection) -> None:
     await conn.execute(text("UPDATE data_sources SET config = CAST(:c AS JSON) WHERE id = 'ds_bcorp'"), {"c": json.dumps(config)})
 
 
+async def _business_record_owners_snapshot_on(conn: AsyncConnection) -> None:
+    await conn.execute(text("ALTER TABLE business_records ADD COLUMN IF NOT EXISTS owners_snapshot_on DATE"))
+
+
+REGISTRY_TODO_INDEX = ("ix_business_records_registry_todo ON business_records (rank_score DESC NULLS LAST, id) WHERE registry_read_at IS NULL")
+
+
+async def _business_record_registry_read(conn: AsyncConnection) -> None:
+    """The full-read job's queue, best-ranked first. On a big store build it by hand without blocking the app:
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_business_records_registry_todo ON business_records (rank_score DESC NULLS LAST, id) WHERE registry_read_at IS NULL;"""
+    await conn.execute(text("ALTER TABLE business_records ADD COLUMN IF NOT EXISTS registry_read_at TIMESTAMP"))
+    if conn.dialect.name != "postgresql":
+        return
+    small = (await conn.execute(text(
+        "SELECT COALESCE(MAX(reltuples), 0) < 200000 FROM pg_class WHERE relname = 'business_records'"))).scalar()
+    if small:
+        await conn.execute(text(f"CREATE INDEX IF NOT EXISTS {REGISTRY_TODO_INDEX}"))
+    else:
+        logger.warning("ix_business_records_registry_todo is not built here: build it CONCURRENTLY (see this step's note)")
+
+
 async def _social_account_expiry(conn: AsyncConnection) -> None:
     await conn.execute(text("ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP"))
 
@@ -1735,6 +1756,8 @@ STEPS: List[Tuple[str, Step]] = [
     ("2026_12_23_size_band_rule", _size_band_rule),
     ("2026_12_24_bcorp_register", _bcorp_register),
     ("2026_12_25_bcorp_drop_certified_date", _bcorp_drop_certified_date),
+    ("2026_12_26_business_record_owners_snapshot_on", _business_record_owners_snapshot_on),
+    ("2026_12_27_business_record_registry_read", _business_record_registry_read),
 ]
 
 

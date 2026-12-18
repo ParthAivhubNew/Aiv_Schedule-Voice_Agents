@@ -82,10 +82,13 @@ const TOP_KEPT = 50; // the names a search listed: enough for "save these", the 
 
 export function savedMessage(m) {
   const out = { id: m.id, role: m.role, text: m.text };
-  if (m.role === "user") return out;
+  if (m.role === "user") return m.display ? { ...out, display: m.display } : out;
   if (m.sig) out.sig = m.sig; // kept so a reopened chat's answers still count as the assistant's own
   if (m.from) out.from = m.from;
   if (m.steps?.length) out.steps = m.steps;
+  if (m.log?.length) out.log = m.log;
+  if (m.plan?.length) out.plan = m.plan;
+  if (m.tookMs) out.tookMs = m.tookMs;
   if (m.found) out.found = { ...m.found, top: (m.found.top || []).slice(0, TOP_KEPT) };
   if (m.view) out.view = m.view;
   if (m.proposals?.length) out.proposals = m.proposals;
@@ -118,13 +121,13 @@ export function restoreChat(saved) {
   chat.forEach((m, i) => { if (typeof m.found === "number" && m.found > 0) lastCount = i; });
   const messages = chat.map((m, i) => {
     const base = { id: m.id, role: m.role === "user" || m.who === "user" ? "user" : "assistant", text: m.text || "" };
-    if (base.role === "user") return base;
+    if (base.role === "user") return m.display ? { ...base, display: m.display } : base;
     if (m.sig) base.sig = m.sig;
     let found = m.found && typeof m.found === "object" ? m.found : null;
     if (i === lastCount) found = { total: m.found, filters: saved.filters || {}, top: [] };
     const view = m.view || viewFromFound(found);
     const proposals = m.proposals || [];
-    const out = { ...base, from: m.from, steps: m.steps, found, view, proposals, choices: m.choices || [] };
+    const out = { ...base, from: m.from, steps: m.steps, log: m.log, plan: m.plan, tookMs: m.tookMs, found, view, proposals, choices: m.choices || [] };
     if (!view && !proposals.length && (m.cards_lost || ON_SCREEN.test(base.text))) out.text = withoutScreenClaim(base.text);
     return out;
   });

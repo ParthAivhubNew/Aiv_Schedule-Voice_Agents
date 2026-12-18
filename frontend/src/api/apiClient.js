@@ -744,6 +744,7 @@ export const api = {
     for (const f of files) form.append('files', f);
     return apiRequest('/scheduler/brand-kit/documents', { method: 'POST', body: form, timeoutMs: 120000 });
   },
+  previewPostBrand: (postId) => apiRequest(`/scheduler/posts/${encodeURIComponent(postId)}/brand-preview`, { method: 'POST', timeoutMs: 30000 }),
   previewBrandKit: (body) => apiRequest('/scheduler/brand-kit/preview', { method: 'POST', body, timeoutMs: 30000 }),
   uploadBrandLogo: (file) => {
     const form = new FormData();

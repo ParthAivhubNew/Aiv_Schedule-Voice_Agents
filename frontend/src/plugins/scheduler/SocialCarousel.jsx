@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, RefreshCw, Send, Sparkles, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, Palette, RefreshCw, Send, Sparkles, Trash2, X } from "lucide-react";
+import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { EditableText, GenProgressBar, dayLabel, isPastSlot, postDueMs, queueProgress } from "./SocialWorkspace";
 
@@ -29,6 +30,57 @@ const STATUS = {
 };
 const statusOf = (p) => STATUS[p.status] || STATUS.draft;
 
+export function useBrandKit() {
+  const [kit, setKit] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    const read = () => api.getBrandKit().then((d) => { if (alive) setKit((d && d.kit) || null); }).catch(() => {});
+    read();
+    window.addEventListener("aivhub:brand-kit", read);
+    return () => { alive = false; window.removeEventListener("aivhub:brand-kit", read); };
+  }, []);
+  return kit;
+}
+
+const firstImage = (p) => (p.media && p.media.length ? p.media : (p.imageUrl ? [{ url: p.imageUrl, kind: "image" }] : [])).find((m) => m.kind !== "video");
+export const brandOffFor = (p) => !!((p.channelOptions || {})._brand || {}).off;
+// "on" | "off" for this post when the company's branding is switched on; "setup" when it is not, so the button leads to Brand look.
+export function brandState(kit, p) {
+  if (!kit || !kit.enabled) return "setup";
+  return p && brandOffFor(p) ? "off" : "on";
+}
+
+const brandedCache = new Map();
+const brandedWaiting = new Map();
+function fetchBranded(key, postId) {
+  if (brandedCache.has(key)) return Promise.resolve(brandedCache.get(key));
+  if (!brandedWaiting.has(key)) {
+    brandedWaiting.set(key, api.previewPostBrand(postId)
+      .then((r) => (r && r.image) || "")
+      .catch(() => "")
+      .then((img) => { brandedCache.set(key, img); brandedWaiting.delete(key); return img; }));
+  }
+  return brandedWaiting.get(key);
+}
+
+// The post's picture as it will go out with the brand on it. Display only: the post's own picture is never replaced.
+function useBrandedPicture(p, kit, active) {
+  const first = p ? firstImage(p) : null;
+  const want = !!(active && first && brandState(kit, p) === "on");
+  const key = want ? `${p.id}|${first.url}|${JSON.stringify(kit)}` : "";
+  const [shown, setShown] = useState({ key: "", image: "" });
+  useEffect(() => {
+    if (!key) return undefined;
+    let alive = true;
+    if (brandedCache.has(key)) { setShown({ key, image: brandedCache.get(key) }); return undefined; }
+    fetchBranded(key, p.id).then((image) => { if (alive) setShown({ key, image }); });
+    return () => { alive = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!key) return { image: "", busy: false };
+  const image = shown.key === key ? shown.image : (brandedCache.get(key) || "");
+  return { image, busy: shown.key !== key && !brandedCache.has(key) };
+}
+
 export function deckGroups(posts, hidden) {
   const by = {};
   const skip = new Set(hidden || []);
@@ -42,7 +94,7 @@ export function deckGroups(posts, hidden) {
 }
 
 // The suggestion buttons above the chat box. `ask` goes to the chat; `run` is done here, without the AI.
-export function deckSuggestions(ctx, posts) {
+export function deckSuggestions(ctx, posts, kit) {
   if (!ctx) {
     return {
       title: "Your posts",
@@ -70,14 +122,16 @@ export function deckSuggestions(ctx, posts) {
     };
   }
   const p = (posts || []).find((x) => x.id === ctx.postId);
-  if (!p) return deckSuggestions(null, posts);
+  if (!p) return deckSuggestions(null, posts, kit);
   const head = String(p.headline || "Post");
   // `fresh` asks are sent without the selected post, which the AI would otherwise rewrite in place.
   const followUp = { label: "Write a follow-up post", ask: `Write a new ${name} post that follows up on "${head}"`, fresh: true };
   const bestTimes = { label: `Best times on ${name}`, ask: `What are the best times to post on ${name}?`, fresh: true };
+  const brand = firstImage(p) && !isDone(p) ? { state: brandState(kit, p) } : null;
   if (ctx.element === "picture") {
     return {
       title: `Picture · ${name}`,
+      brand,
       tip: "A clear subject and strong contrast stop the scroll better than a busy scene.",
       actions: [
         { label: "Make a stronger picture", ask: "Make a stronger picture for this post" },
@@ -109,6 +163,7 @@ export function deckSuggestions(ctx, posts) {
   }
   return {
     title: `${name} · "${head.length > 28 ? head.slice(0, 28) + "…" : head}"`,
+    brand,
     tip: isWaiting(p) ? "This draft is waiting for you. Polish it or approve it." : isDone(p) ? "This post has gone out. Write a follow-up or reuse the idea." : needsFix(p) ? "This post did not go out. Fix it in Posts to approve, or polish it here first." : "This post is scheduled. You can still change it or write a follow-up.",
     actions: [
       { label: "Make it punchier", ask: `Rewrite this ${name} post to be punchier` },
@@ -122,7 +177,7 @@ export function deckSuggestions(ctx, posts) {
 export function DeckSuggestions({ rec, busy, onPick, onReset }) {
   return (
     <div className="sd-rec" role="group" aria-label="Suggestions for what you picked">
-      <style>{REC_CSS}</style>
+      <style>{REC_CSS + BRAND_CSS}</style>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <strong style={{ fontSize: 12, color: C.teal, display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           <Sparkles size={12} aria-hidden="true" /> {rec.title}
@@ -130,6 +185,7 @@ export function DeckSuggestions({ rec, busy, onPick, onReset }) {
         {onReset ? <button type="button" className="sd-rec-reset" onClick={onReset}>Reset</button> : null}
       </div>
       <div style={{ fontSize: 11.5, color: C.slate, lineHeight: 1.4 }}>{rec.tip}</div>
+      {rec.brand ? <BrandRow state={rec.brand.state} onToggle={() => onPick({ run: "brandToggle" })} onLook={() => onPick({ run: "brandLook" })} /> : null}
       <div className="sd-rec-grid">
         {rec.actions.map((a) => (
           <button key={a.label} type="button" className="sd-rec-btn" disabled={busy && !!a.ask} onClick={() => onPick(a)}>
@@ -137,6 +193,28 @@ export function DeckSuggestions({ rec, busy, onPick, onReset }) {
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+export function BrandRow({ state, disabled, onToggle, onLook }) {
+  if (state === "setup") {
+    return (
+      <div className="sd-brand">
+        <Palette size={13} color={C.teal} aria-hidden="true" style={{ flexShrink: 0 }} />
+        <span style={{ flex: 1, minWidth: 0 }}><b>Branding is not on yet.</b> Add your logo and colours once and they go on every picture.</span>
+        <button type="button" className="sd-btn sd-btn--xs sd-btn--primary" onClick={onLook}>Set up brand look</button>
+      </div>
+    );
+  }
+  const on = state === "on";
+  return (
+    <div className="sd-brand">
+      <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0, cursor: disabled ? "default" : "pointer" }}>
+        <input type="checkbox" role="switch" className="sd-switch" checked={on} disabled={disabled} onChange={onToggle} aria-label="Your branding on this picture" />
+        <span style={{ minWidth: 0 }}><b>Your branding {on ? "on" : "off"}</b> · {on ? "logo and colours shown as they will go out" : "this picture goes out as it is"}</span>
+      </label>
+      <button type="button" className="sd-btn sd-btn--xs" onClick={onLook} title="Change your logo, colours and footer for every post"><Palette size={11} /> Brand look</button>
     </div>
   );
 }
@@ -282,6 +360,16 @@ const INTRO_CSS = `
 .sd-intro-ex:disabled{opacity:.5;cursor:default}
 `;
 
+const BRAND_CSS = `
+.sd-brand{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:9px;background:${C.tealSoft};font-size:11.5px;color:${C.ink};line-height:1.35}
+.sd-switch{appearance:none;-webkit-appearance:none;flex:none;width:30px;height:17px;border-radius:99px;background:#CBD5E1;position:relative;cursor:pointer;margin:0;transition:background .15s}
+.sd-switch::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:99px;background:#fff;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sd-switch:checked{background:${C.teal}}
+.sd-switch:checked::after{transform:translateX(13px)}
+.sd-switch:disabled{opacity:.5;cursor:default}
+.sd-switch:focus-visible{outline:2px solid ${C.teal};outline-offset:2px}
+`;
+
 const REC_CSS = `
 .sd-rec{font-family:${FONT_BODY};margin:0 0 8px;padding:9px 11px;border-radius:10px;background:var(--ui-sunken,#F8FAFC);border:1px solid var(--ui-line,#E3E6EF);border-left:3px solid ${C.teal};display:flex;flex-direction:column;gap:7px}
 .sd-rec-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
@@ -292,9 +380,9 @@ const REC_CSS = `
 `;
 
 // Fixed frame per place, whole picture always shown (blurred fill behind), so nothing is cut or oversized.
-function Picture({ p, tall, compact }) {
+function Picture({ p, tall, compact, branded }) {
   const media = (p.media && p.media.length ? p.media : p.imageUrl ? [{ url: p.imageUrl, kind: "image" }] : []);
-  const first = media[0];
+  const first = media[0] && branded && media[0].kind !== "video" ? { ...media[0], url: branded } : media[0];
   const ratio = tall && !compact ? "1 / 1" : "16 / 9";
   if (!first) {
     return (
@@ -324,7 +412,7 @@ function bodyText(text, color) {
 }
 
 // A post drawn the way the network shows it. Parts marked `data-part` are the person's own; the rest is the network's frame.
-function NativePost({ p, brandName, handle, compact, onPart }) {
+function NativePost({ p, brandName, handle, compact, onPart, branded }) {
   const n = net(p.channel);
   const when = `${dayLabel(p.date)} · ${p.time || "09:00"}`;
   // Same text height on every card; the open view shows a few more lines, the full caption is edited below it.
@@ -366,7 +454,7 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
     return (
       <div className="sd-native">
         {headLine(true, "Scheduled · " + when)}
-        <div {...part("picture")}><Picture p={p} tall compact={compact} /></div>
+        <div {...part("picture")}><Picture p={p} tall compact={compact} branded={branded} /></div>
         {actions(["Like", "Comment", "Share", "Save"])}
         <div style={{ padding: "4px 12px 10px" }}><div {...part("copy")} style={{ fontSize: 12, color: "#111", ...clamp(2) }}>
           <b {...fixed}>{at.replace(/^@/, "")}</b> {bodyText(tidy(p.caption), "#00376B")}
@@ -382,7 +470,7 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div {...fixed} style={{ fontSize: 12, color: "#536471" }}><strong style={{ fontSize: 13, color: "#0F1419" }}>{brandName}</strong> {at} · {when}</div>
             <div {...part("copy")} style={{ marginTop: 4, fontSize: 12.5, lineHeight: 1.45, color: "#0F1419", ...clamp(3) }}>{bodyText(tidy(p.caption) || "Caption is being written…", "#1D9BF0")}</div>
-            <div {...part("picture")} style={{ marginTop: 8, borderRadius: 12, overflow: "hidden", border: "1px solid #EFF3F4" }}><Picture p={p} compact={compact} /></div>
+            <div {...part("picture")} style={{ marginTop: 8, borderRadius: 12, overflow: "hidden", border: "1px solid #EFF3F4" }}><Picture p={p} compact={compact} branded={branded} /></div>
             {actions(p.channel === "x" ? ["Reply", "Repost", "Like", "Share"] : ["Like", "Reply", "Repost", "Share"])}
           </div>
         </div>
@@ -393,7 +481,7 @@ function NativePost({ p, brandName, handle, compact, onPart }) {
     <div className="sd-native">
       {headLine(p.channel === "facebook" || p.channel === "reddit", when)}
       {caption(3, n.color)}
-      <div {...part("picture")}><Picture p={p} compact={compact} /></div>
+      <div {...part("picture")}><Picture p={p} compact={compact} branded={branded} /></div>
       <div {...part("headline")} style={{ padding: "6px 12px", background: "#F3F2EF", fontSize: 11.5, fontWeight: 600, color: "#333", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.headline}</div>
       {actions(p.channel === "reddit" ? ["Upvote", "Comment", "Share"] : ["Like", "Comment", "Share", "Send"])}
     </div>
@@ -424,9 +512,10 @@ function StatusPill({ p }) {
   );
 }
 
-function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveChannel, onHide }) {
+function ChannelCarousel({ group, ix, setIx, brandName, handle, brandKit, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveChannel, onHide }) {
   const { channel, posts } = group;
   const total = posts.length;
+  const front = useBrandedPicture(posts[ix], brandKit, true);
   const vpRef = useRef(null);
   const [height, setHeight] = useState(0);
   const move = (d) => setIx((ix + d + total) % total);
@@ -549,7 +638,7 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, sel
                   </span>
                 </div>
                 {prog ? <div style={{ padding: "6px 10px" }}><GenProgressBar pct={prog.pct} label={prog.label} compact /></div> : null}
-                <NativePost p={p} brandName={brandName} handle={handle} compact />
+                <NativePost p={p} brandName={brandName} handle={handle} compact branded={i === ix ? front.image : ""} />
               </div>
             </div>
           );
@@ -559,8 +648,9 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, genProgress, sel
   );
 }
 
-function OpenPost({ p, brandName, handle, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onPostNow, onFix, onRedraw, onDelete }) {
+function OpenPost({ p, brandName, handle, brandKit, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onPostNow, onFix, onRedraw, onDelete, onBrandToggle, onBrandLook }) {
   const [zones, setZones] = useState(true);
+  const branded = useBrandedPicture(p, brandKit, true);
   const [when, setWhen] = useState({ date: p.date || "", time: p.time || "09:00" });
   const [whenErr, setWhenErr] = useState("");
   useEffect(() => {
@@ -621,8 +711,14 @@ function OpenPost({ p, brandName, handle, genProgress, busyId, imageBusy, onBack
           <button type="button" className="sd-btn sd-btn--xs" onClick={() => setZones((z) => !z)}>{zones ? "Hide highlights" : "Show highlights"}</button>
         </div>
         <div className={"sd-preview" + (zones ? " show-zones" : "")}>
-          <NativePost p={p} brandName={brandName} handle={handle} onPart={frozen ? null : focusPart} />
+          <NativePost p={p} brandName={brandName} handle={handle} onPart={frozen ? null : focusPart} branded={branded.image} />
         </div>
+        {firstImage(p) && !done ? (
+          <div style={{ maxWidth: 500, width: "100%", alignSelf: "center" }}>
+            <BrandRow state={brandState(brandKit, p)} disabled={frozen} onToggle={() => onBrandToggle(p)} onLook={onBrandLook} />
+            {branded.busy ? <div style={{ fontSize: 11.5, color: C.slate, marginTop: 4 }}>Putting your branding on the preview…</div> : null}
+          </div>
+        ) : null}
         <div ref={headRef} onClick={() => onPart("headline")}>
           <div className="sd-label">Headline</div>
           <EditableText label="Headline" value={p.headline} disabled={frozen} onSave={(v) => onEdit(p.id, { headline: v })}
@@ -667,7 +763,7 @@ function startIndex(list) {
   return i < 0 ? Math.max(0, list.length - 1) : i;
 }
 
-export function SocialCarousel({ posts, hidden, viewSwitch, brandName, handles, genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveAll, onApproveChannel, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
+export function SocialCarousel({ posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, handles, genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveAll, onApproveChannel, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
   const groups = deckGroups(posts, hidden);
   const [ixBy, setIxBy] = useState({});
   const open = openId ? (posts || []).find((p) => p.id === openId) : null;
@@ -686,9 +782,9 @@ export function SocialCarousel({ posts, hidden, viewSwitch, brandName, handles, 
 
   return (
     <div className="sd-root">
-      <style>{DECK_CSS}</style>
+      <style>{DECK_CSS + BRAND_CSS}</style>
       {open ? (
-        <OpenPost p={open} brandName={brandName} handle={handles[open.channel]} genProgress={genProgress} busyId={busyId} imageBusy={imageBusy}
+        <OpenPost p={open} brandName={brandName} handle={handles[open.channel]} brandKit={brandKit} onBrandToggle={onBrandToggle} onBrandLook={onBrandLook} genProgress={genProgress} busyId={busyId} imageBusy={imageBusy}
           onBack={() => { onOpenChange(""); onSelect({ type: "channel", channel: open.channel }); }}
           onPart={(element) => onSelect({ type: "post", element, channel: open.channel, postId: open.id })}
           onEdit={onEdit} onReschedule={onReschedule} onApprove={onApprove} onPostNow={onPostNow} onFix={onFix} onRedraw={onRedraw}
@@ -713,7 +809,7 @@ export function SocialCarousel({ posts, hidden, viewSwitch, brandName, handles, 
               const ix = Math.min(ixBy[g.channel] ?? startIndex(g.posts), g.posts.length - 1);
               return (
                 <ChannelCarousel key={g.channel} group={g} ix={ix} setIx={(i) => setIxBy((m) => ({ ...m, [g.channel]: i }))}
-                  brandName={brandName} handle={handles[g.channel]} genProgress={genProgress} selection={selection} busyId={busyId}
+                  brandName={brandName} handle={handles[g.channel]} brandKit={brandKit} genProgress={genProgress} selection={selection} busyId={busyId}
                   onSelect={onSelect} onOpen={openPost} onApprove={onApprove} onApproveChannel={onApproveChannel} onHide={onHide} />
               );
             }) : (

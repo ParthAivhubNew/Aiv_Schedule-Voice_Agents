@@ -132,21 +132,69 @@ def _retry_after(resp: httpx.Response) -> float:
     return 60.0
 
 
-async def fetch_people(source, company_number: str, *, owners: bool = False) -> Dict[str, List[Dict[str, Any]]]:
-    """One company's officers (and its owners when asked) for the background job. Unlike fetch_profile it says WHY nothing came back: a
-    company the register has no officers for (404) gives an empty list, while a 429, a refused key or an outage raises, so the job never
-    records a failed call as "this company has no officers"."""
+class Halted(ConnectorError):
+    """The job stopped handing out call slots (a 429 or a refused key elsewhere): this company is read next time."""
+
+
+class Pacer:
+    """Spaces every registry call of a job evenly, however many calls each company needs. `halt()` makes waiting calls give up."""
+
+    def __init__(self, interval: float):
+        self.interval = interval
+        self._next = 0.0
+        self._lock = asyncio.Lock()
+        self.halted = False
+
+    def halt(self) -> None:
+        self.halted = True
+
+    async def wait(self) -> None:
+        import time
+
+        async with self._lock:
+            now = time.monotonic()
+            slot = max(now, self._next)
+            self._next = slot + self.interval
+        await asyncio.sleep(max(0.0, slot - time.monotonic()))
+        if self.halted:
+            raise Halted("halted")
+
+
+REGISTRY_KINDS = ("profile", "officers", "psc", "filing_history", "charges", "insolvency")
+_DEFAULT_ENDPOINTS = {
+    "profile": "/company/{id}",
+    "officers": "/company/{id}/officers?items_per_page=100",
+    "psc": "/company/{id}/persons-with-significant-control?items_per_page=100",
+    "filing_history": "/company/{id}/filing-history?items_per_page=100",
+    "charges": "/company/{id}/charges?items_per_page=100",
+    "insolvency": "/company/{id}/insolvency",
+}
+
+
+def registry_endpoint(source, kind: str) -> str:
     cfg = source.config or {}
+    own = {"profile": cfg.get("profile_endpoint"), "officers": cfg.get("officers_endpoint"), "psc": cfg.get("psc_endpoint"),
+           "filing_history": cfg.get("filing_history_endpoint"), "charges": cfg.get("charges_endpoint"),
+           "insolvency": cfg.get("insolvency_endpoint")}.get(kind)
+    return own or _DEFAULT_ENDPOINTS.get(kind, "")
+
+
+async def fetch_registry(source, company_number: str, kinds, *, pacer: Optional[Pacer] = None,
+                         client: Optional[httpx.AsyncClient] = None) -> Dict[str, Dict[str, Any]]:
+    """{kind: {"status": http status, "json": the full reply or None}} for each kind asked. A 404 is an answer (none on the register);
+    a 429, a refused key or an outage raises, so nothing failed is ever saved as "none"."""
     if source.auth_type not in ("none", "", None) and not source.api_key:
         raise KeyRejected("No API key is saved for this source.")
-    plan = [("officers", cfg.get("officers_endpoint"), cfg.get("officers_items_path", "items"), cfg.get("officers_field_map") or {}, 100)]
-    if owners:
-        plan.append(("significant_control", cfg.get("psc_endpoint"), cfg.get("psc_items_path", "items"), cfg.get("psc_field_map") or {}, 50))
-    out: Dict[str, List[Dict[str, Any]]] = {}
-    async with _client(source) as client:
-        for name, endpoint, items_path, field_map, limit in plan:
+    out: Dict[str, Dict[str, Any]] = {}
+    own = client is None
+    client = client or _client(source)
+    try:
+        for kind in kinds:
+            endpoint = registry_endpoint(source, kind)
             if not endpoint:
                 continue
+            if pacer:
+                await pacer.wait()
             try:
                 resp = await client.get(endpoint.format(id=company_number))
             except httpx.HTTPError as err:
@@ -156,13 +204,52 @@ async def fetch_people(source, company_number: str, *, owners: bool = False) -> 
             if resp.status_code in (401, 403):
                 raise KeyRejected(f"{resp.status_code}: the API key was rejected -- check it's correct and still active.")
             if resp.status_code == 404:
-                out[name] = []
+                out[kind] = {"status": 404, "json": None}
                 continue
             if resp.status_code >= 400:
                 raise ConnectorError(f"{resp.status_code} from {source.base_url} for {company_number}")
-            items = _dig(resp.json(), items_path)
-            out[name] = [map_fields(it, field_map) for it in items[:limit] if isinstance(it, dict)] if isinstance(items, list) else []
+            try:
+                out[kind] = {"status": resp.status_code, "json": resp.json()}
+            except ValueError as err:
+                raise ConnectorError(f"{source.base_url} sent something that is not JSON for {company_number}") from err
+    finally:
+        if own:
+            await client.aclose()
     return out
+
+
+def extra_kinds(profile: Optional[Dict[str, Any]]) -> List[str]:
+    """What else to read once the profile is in: filing history always, charges and insolvency only when the profile says there are any."""
+    p = profile or {}
+    return ["filing_history"] + (["charges"] if p.get("has_charges") else []) + (["insolvency"] if p.get("has_insolvency_history") else [])
+
+
+def map_people(source, docs: Dict[str, Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """The officers and owners lists we keep on the company, from the full replies."""
+    cfg = source.config or {}
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for kind, name, items_path, field_map, limit in (
+            ("officers", "officers", cfg.get("officers_items_path", "items"), cfg.get("officers_field_map") or {}, 100),
+            ("psc", "significant_control", cfg.get("psc_items_path", "items"), cfg.get("psc_field_map") or {}, 50)):
+        if kind not in docs:
+            continue
+        items = _dig(docs[kind].get("json") or {}, items_path)
+        out[name] = [map_fields(it, field_map) for it in items[:limit] if isinstance(it, dict)] if isinstance(items, list) else []
+    return out
+
+
+async def fetch_people(source, company_number: str, *, owners: bool = False, extras: bool = False, officers: bool = True,
+                       pacer: Optional[Pacer] = None) -> Dict[str, Any]:
+    """One company's officers (and owners, and with `extras` its profile, filing history, charges and insolvency) for the background job.
+    Returns the mapped lists plus "docs", the full replies by kind."""
+    if not (source.config or {}).get("officers_endpoint"):
+        return {"docs": {}}
+    kinds = (["officers"] if officers else []) + (["psc"] if owners else []) + (["profile"] if extras else [])
+    async with _client(source) as client:
+        docs = await fetch_registry(source, company_number, kinds, pacer=pacer, client=client)
+        if extras:
+            docs.update(await fetch_registry(source, company_number, extra_kinds((docs.get("profile") or {}).get("json")), pacer=pacer, client=client))
+    return {**map_people(source, docs), "docs": docs}
 
 
 async def _raw_search(source, query: str, limit: int = 10) -> List[Dict[str, Any]]:
@@ -690,15 +777,21 @@ def _sample_columns(binary, name: str) -> List[str]:
     return max(rows, key=lambda r: sum(1 for c in r if c.strip()), default=[])
 
 
-async def _fetch_list(source, url_template: str, id_value: str, items_path: str, field_map: Dict[str, Any], limit: int = 25) -> List[Dict[str, Any]]:
+async def _fetch_list(source, url_template: str, id_value: str, items_path: str, field_map: Dict[str, Any], limit: int = 25,
+                      docs: Optional[Dict[str, Any]] = None, kind: str = "") -> List[Dict[str, Any]]:
     try:
         async with _client(source) as client:
             resp = await client.get(url_template.format(id=id_value))
+            if resp.status_code == 404 and docs is not None and kind:
+                docs[kind] = {"status": 404, "json": None}
+                return []
             resp.raise_for_status()
             data = resp.json()
-    except httpx.HTTPError as err:
+    except (httpx.HTTPError, ValueError) as err:
         logger.warning(f"[data_source_connector] {url_template}: {err}")
         return []
+    if docs is not None and kind:
+        docs[kind] = {"status": resp.status_code, "json": data}
     items = _dig(data, items_path)
     if not isinstance(items, list):
         return []
@@ -733,6 +826,7 @@ async def fetch_profile(source, item: Dict[str, Any]) -> Dict[str, Any]:
     would take forever and blow through any real API's rate limit), only here, on demand."""
     cfg = source.config or {}
     raw = item
+    docs: Dict[str, Any] = {}
     profile_endpoint = cfg.get("profile_endpoint")
     id_value = _dig(item, cfg.get("id_field_from_search", "id"))
     if profile_endpoint and id_value:
@@ -742,6 +836,7 @@ async def fetch_profile(source, item: Dict[str, Any]) -> Dict[str, Any]:
                 resp = await client.get(path)
                 resp.raise_for_status()
                 raw = resp.json()
+            docs["profile"] = {"status": resp.status_code, "json": raw}
         except httpx.HTTPError as err:
             logger.warning(f"[data_source_connector] profile fetch failed for {source.name} {id_value}: {err}")
             raw = item
@@ -749,10 +844,10 @@ async def fetch_profile(source, item: Dict[str, Any]) -> Dict[str, Any]:
     if id_value:
         officers_endpoint = cfg.get("officers_endpoint")
         if officers_endpoint:
-            mapped["officers"] = await _fetch_list(source, officers_endpoint, id_value,
-                                                     cfg.get("officers_items_path", "items"), cfg.get("officers_field_map") or {}, limit=100)
+            mapped["officers"] = await _fetch_list(source, officers_endpoint, id_value, cfg.get("officers_items_path", "items"),
+                                                   cfg.get("officers_field_map") or {}, limit=100, docs=docs, kind="officers")
         psc_endpoint = cfg.get("psc_endpoint")
         if psc_endpoint:
-            mapped["significant_control"] = await _fetch_list(source, psc_endpoint, id_value,
-                                                                cfg.get("psc_items_path", "items"), cfg.get("psc_field_map") or {}, limit=50)
-    return {**mapped, "raw": raw}
+            mapped["significant_control"] = await _fetch_list(source, psc_endpoint, id_value, cfg.get("psc_items_path", "items"),
+                                                              cfg.get("psc_field_map") or {}, limit=50, docs=docs, kind="psc")
+    return {**mapped, "raw": raw, "registry_docs": docs}

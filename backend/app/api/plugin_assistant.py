@@ -12,7 +12,7 @@ import json
 import logging
 import time
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -45,6 +45,7 @@ class PluginAskIn(BaseModel):
     memory: List[str] = Field([], max_length=60)  # things the person asked the assistant to remember
     state: Dict[str, Any] = {}
     workspace: Dict[str, Any] = {}  # the open screen: pinned days, chosen channels, the post being edited, the calendar
+    retry: Optional[Dict[str, Any]] = None  # {name, args}: one failed action from the last answer, run again without asking the model first
 
 
 # ── Shared pieces ───────────────────────────────────────────────────────────
@@ -83,7 +84,7 @@ def _open_screen(screens: Dict[str, str], plugin_hash: str):
             t.notes.append(f"There is no screen called '{page}'. The screens are: {', '.join(f'{k} ({v})' for k, v in screens.items())}.")
             return
         t.propose("go", f"Open {screens[page]}", "Takes you there. Nothing changes.", {"hash": f"#/{plugin_hash}/{page}"})
-        t.step("Found the screen", screens[page], t0)
+        t.step("Found the screen", screens[page], t0, open={"kind": "screen", "screen": f"#/{plugin_hash}/{page}"})
         t.notes.append(f"A button to open {screens[page]} is on screen for the person to press.")
     return run
 
@@ -449,7 +450,7 @@ async def _post_details(t: Turn, args: Dict[str, Any]) -> None:
         m = (await t.db.execute(select(SocialPostMetric).where(SocialPostMetric.post_id == p.id))).scalars().all()
         nums = "; ".join(f"{x.platform}: reach {'not reported' if x.reach is None else f'{x.reach:,}'}, likes {'not reported' if x.likes is None else x.likes}" for x in m) or "no numbers yet"
         t.notes.append(f"Post “{p.title[:80]}” ({p.status.replace('_', ' ')}, {', '.join(p.channels or [])}, {when}): {fence((p.copy or '(no text yet)')[:700])} | Results: {nums}")
-    t.step("Read the post", f"{len(rows)} found for “{q[:50]}”", t0)
+    t.step("Read the post", f"{len(rows)} found for “{q[:50]}”", t0, open={"kind": "post", "id": rows[0].id})
 
 
 async def _write_caption(t: Turn, args: Dict[str, Any]) -> None:
@@ -553,7 +554,7 @@ async def _stream(plugin: str, body: PluginAskIn, db: AsyncSession, actor: Dict[
     async def count() -> None:
         await _count(db, plugin)
 
-    async for ev in events(spec, db, body.message, body.history, context, count, actor, body.workspace):
+    async for ev in events(spec, db, body.message, body.history, context, count, actor, body.workspace, retry=body.retry):
         yield ev
 
 

@@ -132,6 +132,7 @@ class AskIn(BaseModel):
     web_search: bool = False  # the Web search toggle in the chat: only then does the model get the search_web tool
     listed: Optional[Dict[str, Any]] = None  # the companies the last search listed on screen ({total, asked, filters, top}): "save these" saves those
     state: Dict[str, Any] = {}  # what the last turn left behind ({last_total, last_names}), sent back so "those" and "the second one" resolve
+    retry: Optional[Dict[str, Any]] = None  # {name, args}: one failed action from the last answer, run again without asking the model first
 
 
 class SiteIn(BaseModel):
@@ -537,7 +538,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
                        f"basic {tiers.get('basic', 'unknown')}. With a website {_fmt_n(m.get('has_website'))}, with an email {_fmt_n(m.get('has_email'))}, with a phone {_fmt_n(m.get('has_phone'))}. "
                        f"Already saved by the person: {m['saved'] if m['saved'] is not None else 'unknown'}."
                        + (f" {_BROADENED_TELL.format(note=lead_filters.broadened_note(m['filters']))}" if m.get("broadened") else ""))
-        t.steps.append({"label": "Sized the market", "detail": f"{words}: {search_guard.count_words(m['total'], m['capped'], m.get('pending'))}", "ms": _ms(t0)})
+        t.steps.append({"label": "Sized the market", "detail": f"{words}: {search_guard.count_words(m['total'], m['capped'], m.get('pending'))}", "ms": _ms(t0), "open": {"kind": "results"}})
         await _area_note(db, t, m["filters"], m["total"])
         # A sized search is still a search: the Find Leads list and the chat's card follow it, with no companies listed in the chat.
         # One that lost the trade of an earlier search this turn only answers the count; the list keeps the trade.
@@ -563,7 +564,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     t.found = res
     t.filters = res["filters"]  # kept before the extra counts below, so a turn that runs out of time during them still answers
     words = " · ".join(lead_filters.describe(res["filters"])) or "your filters"
-    t.steps.append({"label": "Searched the company register", "detail": f"{words}: {search_guard.count_words(res['total'], res.get('capped'), res.get('pending'))} found", "ms": _ms(t0)})
+    t.steps.append({"label": "Searched the company register", "detail": f"{words}: {search_guard.count_words(res['total'], res.get('capped'), res.get('pending'))} found", "ms": _ms(t0), "open": {"kind": "results"}})
     shown_f = res["filters"]
     t.gap = None
     if not res.get("total") and t.left() > SPARE_S:
@@ -674,7 +675,7 @@ async def _tool_company(db: AsyncSession, t: _Turn, name: str) -> None:
     p = await CP.build(db, biz)
     t.proposals.append({"id": f"p{len(t.proposals)}", "kind": "company_open", "title": f"Open {biz.name}", "detail": "The full page: facts, why now, people and contact details.",
                         "params": {"company_id": biz.id}})
-    t.steps.append({"label": "Read a company", "detail": biz.name, "ms": _ms(t0)})
+    t.steps.append({"label": "Read a company", "detail": biz.name, "ms": _ms(t0), "open": {"kind": "company", "id": biz.id}})
     t.notes.append(f"{biz.name}: {fence(CP.brief_text(p))} Use only these facts; say what is not known.")
 
 
@@ -800,7 +801,7 @@ async def _run_tool(db: AsyncSession, t: _Turn, name: str, args: Dict[str, Any])
         else:
             t.proposals.append({"id": f"p{len(t.proposals)}", "kind": "campaign", "title": f"Start an email campaign to “{hit['name']}”",
                                 "detail": "You set it up and review it before anything is sent.", "params": {"list_id": hit["id"]}})
-        t.steps.append({"label": "Found your list", "detail": hit["name"], "ms": _ms(t0)})
+        t.steps.append({"label": "Found your list", "detail": hit["name"], "ms": _ms(t0), "open": {"kind": "list", "id": hit["id"]}})
         t.notes.append(f"A proposal for the list '{hit['name']}' is on screen, waiting for the person.")
     elif name in JA.NAMES or name in JA.ALIASES:
         await JA.run(db, t, name, args)
@@ -903,7 +904,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     timed_out = False
     ait = AE.run_rounds(db=db, system=system, tools=tools, messages=messages, notes=turn.notes, run_tool=run_tool, steps=turn.steps,
                         scope="leadgen", label="leads", count_message=count, doing=_DOING, after_tool=after_tool, out=got,
-                        progress=lambda: turn.doing).__aiter__()
+                        progress=lambda: turn.doing, first=AE.retry_call(body.retry, tools)).__aiter__()
     try:
         while True:
             rem = deadline - time.monotonic()
@@ -996,7 +997,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
                 time.time() - started, setup_s, got.ai_s, got.rounds, write_s,
                 "; ".join(f"{s.get('label')} {s.get('ms', '?')}ms" for s in turn.steps) or "none", " | TIMED OUT" if timed_out else "", body.message[:80])
     yield {"type": "final", "result": {
-        "reply": reply, "sig": AE.sign_reply(reply), "steps": turn.steps, "proposals": turn.proposals, "took_ms": int((time.time() - started) * 1000),
+        "reply": reply, "sig": AE.sign_reply(reply), "steps": turn.steps, "log": AE.settle_log(got.log, turn.steps), "plan": got.plan, "proposals": turn.proposals, "took_ms": int((time.time() - started) * 1000),
         "suggestions": suggestions(found=bool(found and found["total"]), proposals=bool(turn.proposals), lists=lists, has_profile=has_profile,
                                    asked=body.message, thin=thin, web=body.web_search),
         "found": ({"total": found["total"], "capped": found.get("capped", False), "pending": bool(found.get("pending")), "filters": found["filters"], "top": found["top"], "asked": found.get("asked", 0),

@@ -76,7 +76,7 @@ import { approvalBatch, approvalQuestion } from "./approveAll";
 import { NOTICE_EVENT, notice } from "../../utils/notice";
 import { creditWord, priceWord, useRate } from "../../app/usePrice";
 import { savedNotice } from "./savedNotice";
-import { DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, deckSuggestions } from "./SocialCarousel";
+import { DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, brandOffFor, deckSuggestions, useBrandKit } from "./SocialCarousel";
 
 const LS_POSTS = "aivhub_social_v2_posts";
 const LS_PLAN = "aivhub_social_v2_plan";
@@ -4013,6 +4013,7 @@ export function SocialWorkspace({
   };
   const [planView, setPlanView] = useState(() => (assistantOpen ? "carousel" : "calendar"));
   const [deckCtx, setDeckCtx] = useState(null);
+  const brandKit = useBrandKit();
   const [deckOpenId, setDeckOpenId] = useState("");
   useEffect(() => {
     if (assistantOpen) setPlanView("carousel");
@@ -4085,6 +4086,10 @@ export function SocialWorkspace({
     setDeckCtx(null);
     deletePost(id);
   };
+  const toggleBrand = (p) => {
+    if (!brandKit || !brandKit.enabled) { goPage("theme"); return; }
+    editPostFields(p.id, { channelOptions: { ...(p.channelOptions || {}), _brand: { off: !brandOffFor(p) } } });
+  };
   const runDeckAction = (a, send) => {
     if (a.ask && a.fresh) {
       pickDeck(deckCtx ? { type: "channel", channel: deckCtx.channel } : null);
@@ -4096,6 +4101,8 @@ export function SocialWorkspace({
     if (a.run === "approve" && p) approveOne(p);
     else if (a.run === "redraw" && p) regenImage(p);
     else if (a.run === "approveChannel" && deckCtx) approveAllDrafts(deckCtx.channel);
+    else if (a.run === "brandToggle" && p) toggleBrand(p);
+    else if (a.run === "brandLook") goPage("theme");
   };
   // Leaving the full-screen assistant for another page docks it in the right corner, so the chat carries on beside the page.
   const lastPage = useRef(page);
@@ -4330,7 +4337,7 @@ export function SocialWorkspace({
               </div>
             ) : null}
             <SocialCarousel posts={posts} hidden={deckHidden} viewSwitch={viewSwitch} onHide={hideFromDeck} onShowHidden={() => saveHidden([])}
-              onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} handles={deckHandles} genProgress={genProgress}
+              onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} brandKit={brandKit} onBrandToggle={toggleBrand} onBrandLook={() => goPage("theme")} handles={deckHandles} genProgress={genProgress}
               busyId={publishing} imageBusy={imageBusy} selection={deckCtx} onSelect={pickDeck}
               openId={deckOpenId} onOpenChange={setDeckOpenId} onCalendar={() => setPlanView("calendar")} onAskAi={openAiWithPrompt}
               onApproveAll={() => approveAllDrafts()} onApproveChannel={(ch) => approveAllDrafts(ch)} onApprove={(p) => approveOne(p)}
@@ -4649,7 +4656,7 @@ export function SocialWorkspace({
       ) : null}
       {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} open={assistantOpen}
         wide={showDeck && !!deckOpenPost} intro={showDeck && deckOpenPost ? ({ busy, send }) => <DeckChatIntro post={deckOpenPost} busy={busy} onAsk={send} onFix={() => openApprovals(deckOpenPost.id)} /> : null}
-        footerTop={showDeck ? ({ busy, send }) => <DeckSuggestions rec={deckSuggestions(deckCtx, posts)} busy={busy} onPick={(a) => runDeckAction(a, send)} onReset={deckCtx ? () => pickDeck(null) : null} /> : null} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
+        footerTop={showDeck ? ({ busy, send }) => <DeckSuggestions rec={deckSuggestions(deckCtx, posts, brandKit)} busy={busy} onPick={(a) => runDeckAction(a, send)} onReset={deckCtx ? () => pickDeck(null) : null} /> : null} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
       {!pluginLocked && page !== "assistant" && !assistantOpen ? (
         <aside
           className="social-ai-rail"

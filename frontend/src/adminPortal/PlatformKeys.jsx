@@ -804,12 +804,13 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
   const [limit, setLimit] = useState(500000);
   const [share, setShare] = useState(75);
   const [owners, setOwners] = useState(false);
+  const [extras, setExtras] = useState(false);
   const [priority, setPriority] = useState("");
   const [status, setStatus] = useState(null);
   const [msg, run] = useAction(() => { onStarted(); adminApi.peopleStatus(source.id).then(setStatus).catch(() => {}); });
   useEffect(() => { adminApi.peopleStatus(source.id).then(setStatus).catch(() => setStatus(null)); }, [source.id, source.runState]);
   const busy = source.runState === "running" || source.runState === "paused";
-  const calls = Number(limit || 0) * (owners ? 2 : 1);
+  const calls = Math.round(Number(limit || 0) * (1 + (owners ? 1 : 0) + (extras ? 2.4 : 0)));
   const days = calls / (600 * 12 * 24 * (share / 100));
   const job = latest && latest.job === "people" ? latest : null;
   const hoursRunning = job && job.startedAt ? (Date.now() - new Date(job.startedAt).getTime()) / 3600000 : 0;
@@ -824,7 +825,7 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
       </div>
       {status && (
         <div style={{ fontSize: 12 }}>
-          Read so far: <b>{status.read.toLocaleString()}</b> ({status.withPeople.toLocaleString()} had people) · Still waiting: <b>{status.waiting.toLocaleString()}</b> active companies
+          Read so far: <b>{status.read.toLocaleString()}</b> ({status.withPeople.toLocaleString()} had people) · Still waiting: <b>{status.waiting.toLocaleString()}</b> active companies{status.fullRead ? <> · Read in full: <b>{status.fullRead.toLocaleString()}</b></> : null}
         </div>
       )}
       {job && busy && (
@@ -855,6 +856,9 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
           <label style={{ ...label, display: "flex", alignItems: "center", gap: 6, paddingBottom: 6 }}>
             <input type="checkbox" checked={owners} onChange={(e) => setOwners(e.target.checked)} /> Also read owners (doubles the calls)
           </label>
+          <label style={{ ...label, display: "flex", alignItems: "center", gap: 6, paddingBottom: 6 }}>
+            <input type="checkbox" checked={extras} onChange={(e) => setExtras(e.target.checked)} /> Also read profile, filing history, charges and insolvency (about 3.4 calls a company)
+          </label>
           <label style={{ ...label, flex: "1 1 220px" }}>Read these postcode districts first (optional)
             <span style={{ display: "flex", gap: 6 }}>
               <input value={priority} onChange={(e) => setPriority(e.target.value)} placeholder="BN1, BN3, BN5" style={{ ...input, flex: 1, minWidth: 0 }} />
@@ -864,13 +868,13 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
           <button type="button" style={btn(true)} disabled={!source.hasKey}
             title={source.hasKey ? "" : "Save this source's API key first"}
             onClick={() => {
-              if (window.confirm(`Read directors for up to ${Number(limit).toLocaleString()} companies? About ${days < 1 ? "under a day" : `${days.toFixed(1)} days`} at ${share}% of the limit. You can pause or stop it at any time.`)) {
-                run(() => adminApi.startPeopleJob(source.id, { limit: Number(limit), share, owners, priority }), "Started. Watch the progress here, or under Runs.");
+              if (window.confirm(`Read ${extras ? "everything the registry holds" : "directors"} for up to ${Number(limit).toLocaleString()} companies? About ${days < 1 ? "under a day" : `${days.toFixed(1)} days`} at ${share}% of the limit. You can pause or stop it at any time.`)) {
+                run(() => adminApi.startPeopleJob(source.id, { limit: Number(limit), share, owners, extras, priority }), "Started. Watch the progress here, or under Runs.");
               }
             }}>Start reading people</button>
         </div>
       )}
-      {canEdit && !busy && <div style={{ fontSize: 11.5, color: C.slate }}>About {days < 1 ? "under a day" : `${days.toFixed(1)} days`} at {share}% of the limit ({calls.toLocaleString()} calls). Directors' names, roles, nationality, occupation and birth year are saved; home addresses are not.</div>}
+      {canEdit && !busy && <div style={{ fontSize: 11.5, color: C.slate }}>About {days < 1 ? "under a day" : `${days.toFixed(1)} days`} at {share}% of the limit ({calls.toLocaleString()} calls). Directors' names, roles, nationality, occupation and birth year are saved on the company. The registry's full replies are kept apart for staff only. They include the service addresses the registry publishes, which for some directors are their home address.</div>}
       {busy && <div style={{ fontSize: 11.5, color: C.slate }}>Use Pause or Stop above to control it. Another run on this source can't start until it ends.</div>}
       {(!busy || msg.error) && <Note error={msg.error}>{msg.text}</Note>}
     </div>

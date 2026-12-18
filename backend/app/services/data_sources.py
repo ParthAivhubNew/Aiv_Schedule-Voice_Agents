@@ -258,13 +258,21 @@ def people_interval(share: int) -> float:
     return 300.0 / (REGISTRY_CALLS_PER_5_MIN * share / 100.0)
 
 
-def people_days(limit: int, share: int, owners: bool) -> float:
+EXTRAS_CALLS = 2.4  # profile + filing history, plus charges or insolvency for the minority that have them
+
+
+def people_calls(owners: bool, extras: bool = False) -> float:
+    return 1 + (1 if owners else 0) + (EXTRAS_CALLS if extras else 0)
+
+
+def people_days(limit: int, share: int, owners: bool, extras: bool = False) -> float:
     """About how many days a job of this size takes."""
-    calls = int(limit) * (2 if owners else 1)
+    calls = int(limit) * people_calls(owners, extras)
     return calls / (REGISTRY_CALLS_PER_5_MIN * 12 * 24 * max(10, min(int(share or 75), 100)) / 100.0)
 
 
-async def start_people_run(db: AsyncSession, source: DataSource, *, limit: int, share: int = 75, owners: bool = False, priority: str = "") -> DataSourceRun:
+async def start_people_run(db: AsyncSession, source: DataSource, *, limit: int, share: int = 75, owners: bool = False, priority: str = "",
+                           extras: bool = False) -> DataSourceRun:
     """Creates the run row for the people job (the caller commits, then spawns run_people). Same one-run-at-a-time rule as any source."""
     import uuid
 
@@ -279,8 +287,16 @@ async def start_people_run(db: AsyncSession, source: DataSource, *, limit: int, 
     current = await latest_run(db, source.id)
     if current and current.status in ACTIVE_STATUSES:
         raise ValueError(f"A run is already {current.status} for this source -- stop it first.")
+    if extras and db.get_bind().dialect.name == "postgresql":
+        from sqlalchemy import text
+
+        ready = (await db.execute(text("SELECT to_regclass('ix_business_records_registry_todo') IS NOT NULL "
+                                       "OR (SELECT COALESCE(MAX(reltuples), 0) < 200000 FROM pg_class WHERE relname = 'business_records')"))).scalar()
+        if not ready:
+            raise ValueError("The full-read queue index is not built yet. On the server run: CREATE INDEX CONCURRENTLY IF NOT EXISTS "
+                             "ix_business_records_registry_todo ON business_records (rank_score DESC NULLS LAST, id) WHERE registry_read_at IS NULL;")
     cursor = {"people": True, "job": "people", "limit": limit, "total": limit, "share": max(10, min(int(share or 75), 100)), "owners": bool(owners),
-              "failed": 0, "waiting": "", "priority": parse_priority(priority)}
+              "extras": bool(extras), "failed": 0, "waiting": "", "priority": parse_priority(priority)}
     run = DataSourceRun(id=f"dsr_{uuid.uuid4().hex[:16]}", source_id=source.id, status="running", cursor=cursor)
     db.add(run)
     source.run_state = "running"
@@ -306,12 +322,13 @@ def parse_priority(raw) -> list:
     return out
 
 
-def _people_todo(skip: set, districts: Optional[list] = None):
+def _people_todo(skip: set, districts: Optional[list] = None, extras: bool = False):
     """The companies still to read: active, with a real registry number, never read, best-ranked first. With `districts`, only companies in those
     postcode districts: the job reads them first, then carries on with everyone else."""
     from app.models.models import BusinessRecord as B
 
-    q = select(B).where(B.people_checked_at.is_(None), B.confidence_tier == "verified_registry", B.status.ilike("active%"),
+    todo = B.registry_read_at.is_(None) if extras else B.people_checked_at.is_(None)  # with extras: every company not yet read in full
+    q = select(B).where(todo, B.confidence_tier == "verified_registry", B.status.ilike("active%"),
                         B.registration_number.op("~")("^[A-Z0-9]{8}$"))
     if districts:
         from sqlalchemy import func, or_
@@ -327,13 +344,12 @@ async def run_people(run_id: str) -> None:
     """The background loop for the people job. Reads one company at a time at a steady pace under the registry's limit, saves its officers
     (and owners) on the company, and marks it read even when it had none. Checks the run's status before every batch, so Pause and Stop
     work within seconds; starting again carries on from the next unread company because the mark on each company is the checkpoint."""
-    import time
-
     from app.core.tenancy import system_scope
     from app.database import AsyncSessionLocal
     from app.services import business_records
     from app.services import company_contacts as CC
     from app.services import data_source_connector as connector
+    from app.services import registry_docs
 
     with system_scope():
         async with AsyncSessionLocal() as db:
@@ -344,8 +360,8 @@ async def run_people(run_id: str) -> None:
             if not source:
                 return
         cursor: Dict[str, Any] = dict(run.cursor or {})
-        limit, owners = int(cursor.get("limit") or 0), bool(cursor.get("owners"))
-        pace = people_interval(cursor.get("share") or 75) * (2 if owners else 1)
+        limit, owners, extras = int(cursor.get("limit") or 0), bool(cursor.get("owners")), bool(cursor.get("extras"))
+        interval = people_interval(cursor.get("share") or 75)  # per call: the pacer spaces every call, however many a company needs
         done, with_people, none_found, failed = int(run.records_found or 0), int(run.records_new or 0), int(run.records_updated or 0), int(cursor.get("failed") or 0)
         skip: set = set()
         priority = list(cursor.get("priority") or [])  # districts to read first (for example the BN areas)
@@ -362,42 +378,44 @@ async def run_people(run_id: str) -> None:
                     src.run_state, src.last_error = ("error" if error else "idle"), error[:500]
                 await fdb.commit()
 
+        pacer = connector.Pacer(interval)  # one for the whole run, so batches never bunch calls at their edges
         while done < limit:
             wait, fatal, last = 0.0, "", ""
             async with AsyncSessionLocal() as db:
                 live = (await db.execute(select(DataSourceRun).where(DataSourceRun.id == run_id))).scalars().first()
                 if not live or live.status != "running":
                     return  # paused or stopped elsewhere
-                rows = (await db.execute(_people_todo(skip, priority or None).limit(min(PEOPLE_BATCH, limit - done)))).scalars().all()
+                rows = (await db.execute(_people_todo(skip, priority or None, extras).limit(min(PEOPLE_BATCH, limit - done)))).scalars().all()
                 if not rows and priority:
                     priority = []  # every company in the chosen districts is read: carry on with the best-ranked companies everywhere
                     note = f"{datetime.utcnow():%H:%M} UTC: the chosen districts are done, now reading the best-ranked companies everywhere"
                     continue
                 if not rows:
                     break  # nothing left to read
-                # Calls start on an even schedule (one every `pace` seconds, the same rate as before) but run side by side, so a slow reply
-                # no longer holds up the next call. `halt` stops calls not yet started once the registry says slow down or rejects the key.
-                halt = asyncio.Event()
-                batch_started = time.monotonic()
+                # Companies are read side by side; the pacer hands out call slots evenly, so a slow reply never holds up the next call.
+                # Once the registry says slow down or rejects the key, the pacer is halted and calls not yet made give up.
+                if pacer.halted:
+                    pacer = connector.Pacer(interval)
 
-                async def _read(i: int, biz):
-                    await asyncio.sleep(max(0.0, batch_started + i * pace - time.monotonic()))
-                    if halt.is_set():
-                        return biz, None, None
+                async def _read(biz):
+                    officers = not extras or CC.people_stale(biz)  # a full read skips officers read in the last 90 days
                     for attempt in (0, 1):
                         try:
-                            return biz, await connector.fetch_people(source, biz.registration_number, owners=owners), None
+                            return biz, await connector.fetch_people(source, biz.registration_number, owners=owners, extras=extras,
+                                                                     officers=officers, pacer=pacer), None
+                        except connector.Halted:
+                            return biz, None, None
                         except (connector.RateLimited, connector.KeyRejected) as err:
-                            halt.set()
+                            pacer.halt()
                             return biz, None, err
                         except connector.ConnectorError as err:
-                            if attempt == 0 and not halt.is_set():
+                            if attempt == 0 and not pacer.halted:
                                 await asyncio.sleep(2.0)  # a dropped connection or name lookup often works a moment later
                                 continue
                             return biz, None, err
                     return biz, None, None
 
-                results = await asyncio.gather(*[_read(i, biz) for i, biz in enumerate(rows)])
+                results = await asyncio.gather(*[_read(biz) for biz in rows])
                 for biz, got, err in results:
                     if err is None and got is None:
                         continue  # not started: the run was halted first, it is read next time
@@ -418,20 +436,21 @@ async def run_people(run_id: str) -> None:
                             fatal = f"Ten calls in a row failed, so the job stopped. Last error: {err}"
                         continue
                     in_a_row = 0
-                    people = got.get("officers") or []
-                    for o in people:
-                        o["v"] = CC.PEOPLE_V
-                    biz.officers = people
+                    if "officers" in got:
+                        for o in got["officers"]:
+                            o["v"] = CC.PEOPLE_V
+                        biz.officers = got["officers"]
+                        biz.people_checked_at = datetime.utcnow()
+                    people = biz.officers or []
                     if owners:
                         biz.significant_control = got.get("significant_control") or []
-                    biz.people_checked_at = datetime.utcnow()
+                    await registry_docs.save(db, biz.registration_number, got.get("docs") or {}, source_id=source.id)
+                    if extras:
+                        biz.registry_read_at = datetime.utcnow()
                     business_records.refresh_rank(biz)
                     done += 1
                     with_people, none_found = with_people + (1 if people else 0), none_found + (0 if people else 1)
                     last = biz.name
-                spare = len(rows) * pace - (time.monotonic() - batch_started)  # never faster than the chosen share of the limit
-                if spare > 0 and not halt.is_set():
-                    await asyncio.sleep(spare)
                 live.records_found, live.records_new, live.records_updated = done, with_people, none_found
                 live.cursor = {**cursor, "failed": failed, "current": last or (cursor.get("current") or ""), "waiting": "the registry's limit" if wait else "", "note": note}
                 live.updated_at = datetime.utcnow()

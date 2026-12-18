@@ -72,6 +72,9 @@ def no_background_ai_usage(monkeypatch):
     # The assistant limits count in Redis when it runs; tests count in memory so runs never share or keep counts.
     monkeypatch.setattr(assistant_limits, "_redis", lambda: None)
     monkeypatch.setattr(assistant_limits, "_flags_on", False)
+    from app.services import registry_docs
+
+    monkeypatch.setattr(registry_docs, "_later_on", False)
     yield
 
 

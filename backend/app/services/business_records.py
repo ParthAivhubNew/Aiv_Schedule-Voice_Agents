@@ -297,7 +297,10 @@ async def upsert(db: AsyncSession, *, source_id: str, source_type: str, confiden
     if incoming_rank > current_rank:
         row.confidence_tier = confidence_tier
     raw = dict(row.raw_data or {})
-    raw[source_id] = data.get("raw", data)
+    docs = data.get("registry_docs")
+    had = raw.get(source_id)
+    if not (docs and isinstance(had, dict) and any(str(k).strip() == "CompanyNumber" for k in had)):  # the API reply goes to registry_docs; the register row stays
+        raw[source_id] = {k: v for k, v in data.items() if k != "registry_docs"} if "raw" not in data else data["raw"]
     row.raw_data = raw
     sources = [s for s in (row.sources or []) if s.get("source_id") != source_id]
     sources.append({"source_id": source_id, "source_type": source_type, "confirmed_at": datetime.utcnow().isoformat()})
@@ -314,6 +317,10 @@ async def upsert(db: AsyncSession, *, source_id: str, source_type: str, confiden
     except Exception as err:  # semantic search is a convenience; a record must still save without it
         logger.debug(f"[business_records] embedding skipped for {row.id}: {err}")
     await db.flush()
+    if docs and row.registration_number and confidence_tier == "verified_registry":
+        from app.services import registry_docs
+
+        await registry_docs.save(db, row.registration_number, docs, source_id=source_id)
     try:  # every website, phone, email and page the record now holds is also in the contact list
         from app.services import contact_points
 

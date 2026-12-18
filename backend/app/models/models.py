@@ -2422,6 +2422,7 @@ class BusinessRecord(Base):
     last_confstmt_on = Column(Date, nullable=True)
     officers = Column(JSON, nullable=True)  # [{name, role, appointed_on, ...}] -- fetched per-company, not during a bulk import
     significant_control = Column(JSON, nullable=True)  # [{name, kind, notified_on, ...}] -- who actually owns/controls it
+    owners_snapshot_on = Column(Date, nullable=True)  # date of the Companies House owners (PSC) bulk file that last wrote significant_control
     sources = Column(JSON, nullable=True)  # [{source_id, source_type, confirmed_at}, ...]
     # The full dossier (team, named contacts, phones, emails, sources, overview) from whichever
     # organisation's own Research run found the most recently -- this is public fact about the
@@ -2443,8 +2444,22 @@ class BusinessRecord(Base):
     last_verified_at = Column(DateTime, nullable=True)
     live_state = Column(String, nullable=True)  # "live" when a check found enough separate signs it is operating now (company_check.live_evidence); ''/NULL otherwise. Counts as Active / registered for the exclusion rules
     people_checked_at = Column(DateTime, nullable=True)  # when the registry was asked for this company's officers: set even when it had none, so it is not asked again
+    registry_read_at = Column(DateTime, nullable=True)  # when profile, filing history, charges and insolvency were last read in full (registry_docs)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class RegistryDoc(Base):
+    """The registry API's full reply for one company and one endpoint (profile, officers, psc, filing_history, charges, insolvency), kept as sent.
+    Shared like BusinessRecord, and apart from it so the big table stays small. A 404 is kept with no payload: the register has none."""
+    __tablename__ = "registry_docs"
+
+    company_number = Column(String, primary_key=True)
+    kind = Column(String, primary_key=True)
+    payload = Column(JSON, nullable=True)
+    http_status = Column(Integer, nullable=False, default=200)
+    source_id = Column(String, default="")
+    fetched_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 class CompanyContactPoint(Base):

@@ -17,6 +17,8 @@ import { webResultText } from "./foundText";
 import { addedText } from "./journeyLogic";
 import { creditWord, useLeadCredits } from "./CreditsChip";
 import { RichText } from "./RichText";
+import { LiveLog, StatusLine, WorkLog, useStepsOpen } from "./WorkLog";
+import { applyLogEvent, emptyLog } from "./workLogData";
 
 // The AI assistant: a panel that sits to the right of any Leads page and pushes the page aside, opened from the dark button in the
 // header or the menu. The server picks tools and words the answer (see api/lead_assistant.py). Companies always come from the stored
@@ -50,7 +52,7 @@ const readNudgeOff = () => { try { return sessionStorage.getItem(NUDGE_KEY) === 
 // The chat belongs to the person who had it: when someone else signs in to this tab, or the sign-in is lost, every assistant starts
 // empty, and an answer still streaming for the last person is stopped (its run number moves on, so nothing it sends lands).
 const stores = {};
-const freshChat = (run = 0) => ({ messages: [], busy: false, live: { status: "", steps: [], draft: "" }, acts: {}, suggest: [], filters: {}, chatId: `a_${Date.now()}`, run, turnState: {} });
+const freshChat = (run = 0) => ({ messages: [], busy: false, live: { status: "", steps: [], draft: "", log: emptyLog() }, acts: {}, suggest: [], filters: {}, chatId: `a_${Date.now()}`, run, turnState: {} });
 const storeFor = (id) => stores[id] || (stores[id] = { s: freshChat(), subs: new Set(), aborter: null }); // aborter stops the answer that is being streamed
 let chatOwner = signedInId();
 let chatSession = 0; // moves on with each new person, so a panel that stays on screen reloads their memory and earlier chats
@@ -320,32 +322,6 @@ export function AssistantButton({ open, onClick, label = "AI Assistant" }) {
   );
 }
 
-const seconds = (ms) => (ms < 1000 ? "less than a second" : `${Math.round(ms / 1000)} second${Math.round(ms / 1000) === 1 ? "" : "s"}`);
-
-function Steps({ steps, tookMs }) {
-  const [on, setOn] = useState(false);
-  if (!steps?.length) return null;
-  return (
-    <div>
-      <button type="button" className="as-toggle" aria-expanded={on} onClick={() => setOn((v) => !v)}>
-        <ChevronRight size={13} className="as-chev" data-open={on} aria-hidden="true" /> Worked for {seconds(tookMs || 0)}
-      </button>
-      <div className="as-steps" data-open={on}>
-        <div>
-          <ol style={{ margin: "0 0 8px", padding: "0 0 0 4px", listStyle: "none", display: "grid", gap: 6 }}>
-            {steps.map((s, i) => (
-              <li key={i} style={{ display: "flex", gap: 8, fontFamily: FONT_BODY, fontSize: 12.5, color: C.slate }}>
-                <Check size={13} color={C.green} aria-hidden="true" style={{ flex: "none", marginTop: 2 }} />
-                <span><strong style={{ color: C.ink, fontWeight: 600 }}>{s.label}</strong>{s.detail ? <><br />{s.detail}</> : null}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // "Tell me about your business": read the website, let the person fix the fields, save them where every tool reads them.
 function ProfileSetup({ onSaved, editable = false }) {
   const [url, setUrl] = useState("");
@@ -438,6 +414,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   const setActs = settable(sh, "acts");
   const setSuggest = settable(sh, "suggest");
   const [stage, setStage] = useState(0);
+  const [stepsOpen, setStepsOpen] = useStepsOpen();
   const [elapsed, setElapsed] = useState(0);
   const [needsProfile, setNeedsProfile] = useState(false);
   const [gaps, setGaps] = useState([]); // what the business profile still lacks, for the "Customize your AI" banner
@@ -546,7 +523,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   };
   saveRef.current = () => remember(messages);
 
-  const send = async (override) => {
+  const send = async (override, opts = {}) => {
     const text = String(override ?? input).trim();
     if (!text || busy) return;
     setInput("");
@@ -554,24 +531,25 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     if (/^\/memory(\s|$)/i.test(text)) { showMemory(); return; }
     // sig: the server's mark on each of its own answers; an answer without one is left out of what the assistant reads back.
     const prior = messages.map((m) => ({ role: m.role, content: m.text, ...(m.sig ? { sig: m.sig } : {}) }));
-    const asked = [...messages, { id: `u${Date.now()}`, role: "user", text }];
+    const asked = [...messages, { id: `u${Date.now()}`, role: "user", text, ...(opts.display ? { display: opts.display } : {}) }];
     setMessages(asked);
     setBusy(true);
     const mine = ++run.current;
     let res = null;
     let failure = null;
-    setLive({ status: "Thinking", steps: [], draft: "" });
+    setLive({ status: "Thinking", steps: [], draft: "", log: emptyLog() });
     sh.aborter = new AbortController();
     let timedOut = false;
     // A safety net only: the server stops itself at 15 seconds and still answers with what it found, so this must wait longer than that.
     const timeoutId = cfg.leads ? setTimeout(() => { timedOut = true; sh.aborter?.abort(); }, 40000) : null;
     try {
       const body = cfg.leads
-        ? { message: text, history: prior, filters: filters.current, lists: (lists || []).map((l) => ({ id: l.id, name: l.name, count: l.count })), memory: memory.map((m) => m.text), web_search: web, state: turn.current, listed: listed.current || null, ...(workspace ? { workspace: workspace() } : {}) }
-        : { message: text, history: prior, memory: memory.map((m) => m.text), state: turn.current, ...(workspace ? { workspace: workspace() } : {}) };
+        ? { message: text, history: prior, filters: filters.current, lists: (lists || []).map((l) => ({ id: l.id, name: l.name, count: l.count })), memory: memory.map((m) => m.text), web_search: web, state: turn.current, listed: listed.current || null, ...(workspace ? { workspace: workspace() } : {}), ...(opts.retry ? { retry: opts.retry } : {}) }
+        : { message: text, history: prior, memory: memory.map((m) => m.text), state: turn.current, ...(workspace ? { workspace: workspace() } : {}), ...(opts.retry ? { retry: opts.retry } : {}) };
       await cfg.ask(body, (ev) => {
         if (mine !== run.current) return;
         if (ev.type === "tool" && (ev.name === "search_companies" || ev.name === "size_market") && !searching.current) { searching.current = true; onSearch?.(null, { thinking: true }); }
+        if (["narrate", "plan", "tool", "step", "act_done"].includes(ev.type)) setLive((l) => ({ ...l, log: applyLogEvent(l.log || emptyLog(), ev) }));
         if (ev.type === "status" || ev.type === "tool") setLive((l) => ({ ...l, status: ev.text }));
         else if (ev.type === "step") setLive((l) => ({ ...l, steps: [...l.steps, ev.step] }));
         else if (ev.type === "delta") setLive((l) => ({ ...l, draft: (l.draft || "") + (ev.text || "") }));
@@ -592,7 +570,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     }
     if (mine !== run.current) return;
     setBusy(false);
-    setLive({ status: "", steps: [], draft: "" });
+    setLive({ status: "", steps: [], draft: "", log: emptyLog() });
     if (searching.current) { searching.current = false; if (!res?.found?.filters) onSearch?.(null, { thinking: false }); } // no new list after all: the one on screen comes back
     let next;
     if (failure) {
@@ -606,7 +584,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
       if (res.found?.filters) onSearch?.(res.found.filters, { asked: res.found.asked || 0, total: res.found.total });
       if (res.state) turn.current = res.state;
       setSuggest(res.suggestions || []);
-      next = [...asked, { id: `a${Date.now()}`, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, tookMs: res.took_ms, found: res.found, proposals: res.proposals, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
+      next = [...asked, { id: `a${Date.now()}`, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, log: res.log, plan: res.plan, tookMs: res.took_ms, found: res.found, proposals: res.proposals, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
     }
     setMessages(next);
     if (!failure) remember(next);
@@ -624,7 +602,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     } catch { if (!quiet) say(["I couldn't save that. Try again in a moment."]); }
   };
   const showMemory = () => say([memory.length ? "Here is what I remember. Use the Earlier chats clock, then Remembered, to remove any." : "I haven't been asked to remember anything yet. Use /remember followed by what to remember."]);
-  const stop = () => { run.current += 1; sh.aborter?.abort(); setBusy(false); setLive({ status: "", steps: [], draft: "" }); if (searching.current) { searching.current = false; onSearch?.(null, { thinking: false }); } };
+  const stop = () => { run.current += 1; sh.aborter?.abort(); setBusy(false); setLive({ status: "", steps: [], draft: "", log: emptyLog() }); if (searching.current) { searching.current = false; onSearch?.(null, { thinking: false }); } };
   // D-7: a new chat starts clean; the filters it had are offered back in the panel ("Keep filters"), never through a browser pop-up.
   const fresh = () => { searching.current = false; const had = Object.keys(filters.current || {}).length > 0 ? filters.current : null; run.current += 1; sh.aborter?.abort(); setBusy(false); setSuggest([]); setMessages([]); setInput(""); setActs({}); filters.current = {}; turn.current = {}; listed.current = null; chatId.current = `a_${Date.now()}`; setPreset(""); setView("chat"); setKeepOffer(had); onSearch?.({}, { reset: true }); };
   const keepFilters = () => { const f = keepOffer; setKeepOffer(null); if (!f) return; filters.current = f; onSearch?.(f, {}); };
@@ -761,6 +739,27 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     if (isHashScreen(v.screen)) goTo(v.screen);
     else onShowResults?.(m.found?.filters || {}, { asked: v.asked, total: v.total });
     if (!page && window.innerWidth <= 820) onClose?.();
+  };
+  // "Show me" on a step: opens where on screen that step's result is. With `check`, only says whether it can.
+  const showMe = (target, m, check = false) => {
+    const t = target || {};
+    let go = null;
+    if (t.kind === "results" && m && (m.view || m.found?.filters)) go = () => (m.view ? openView(m) : onShowResults?.(m.found.filters, { asked: m.found.asked || 0, total: m.found.total }));
+    else if (t.kind === "company" && t.id && onOpenCompany) go = () => onOpenCompany(t.id);
+    else if (t.kind === "journey" && t.id && onOpenJourney) go = () => onOpenJourney(t.id);
+    else if (t.kind === "list" && t.id && onOpenList) go = () => onOpenList(t.id);
+    else if (t.kind === "post" && t.id) go = () => window.dispatchEvent(new CustomEvent("aivhub:social-open-post", { detail: { id: t.id } }));
+    else if (t.kind === "screen" && isHashScreen(t.screen)) go = () => goTo(t.screen);
+    if (check) return !!go;
+    if (!go) return false;
+    go();
+    if (t.kind !== "results" && t.kind !== "post" && !page && window.innerWidth <= 820) onClose?.();
+    return true;
+  };
+  const retryStep = (mi, act) => {
+    const question = questionFor(messages, mi);
+    if (!question || !act?.retry) return;
+    send(question, { retry: act.retry, display: `Try again: ${act.label}` });
   };
   const pickChoice = (m, c) => {
     setActs((a) => ({ ...a, [`choice:${m.id}`]: { state: "done" } }));
@@ -919,11 +918,11 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
               ) : null}
 
               {messages.map((m, mi) => (m.role === "user" ? (
-                <div key={m.id} className="as-me" style={text}>{m.text}</div>
+                <div key={m.id} className="as-me" style={text}>{m.display || m.text}</div>
               ) : (
                 <div key={m.id} className="as-bot" style={{ ...text, color: m.error ? C.red : C.ink }}>
                   {m.from ? <div style={{ ...muted, fontSize: 11.5, fontWeight: 600, marginBottom: 2 }}>From the {m.from} assistant</div> : null}
-                  <Steps steps={m.steps} tookMs={m.tookMs} />
+                  <WorkLog message={m} busy={busy} onShow={(o, check) => showMe(o, m, check)} onRetry={mi === messages.length - 1 ? (a) => retryStep(mi, a) : null} />
                   {(() => {
                     const sum = m.view && m.found?.summary ? String(m.found.summary).trim() : "";
                     const bodyText = sum && m.text?.startsWith(sum) ? m.text.slice(sum.length).replace(/^\s*\.?\s*/, "") : m.text;
@@ -972,24 +971,14 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                 </div>
               )))}
 
+              {busy && stepsOpen ? <LiveLog log={live.log} onShow={(o, check) => showMe(o, null, check)} /> : null}
               {busy && live.draft ? (
                 <div className="as-bot" style={{ ...text, color: C.ink }}>
                   <RichText text={live.draft} />
                 </div>
               ) : null}
               {busy ? (
-                <div role="status" aria-live="polite" style={{ ...muted, display: "flex", alignItems: "center", gap: 8 }}>
-                  <Spinner size={14} /> <span>{live.status || STAGES[stage]}<span className="as-dots" aria-hidden="true"><i /><i /><i /></span></span>
-                  <span style={{ fontVariantNumeric: "tabular-nums", fontSize: 12, opacity: 0.8 }}>{elapsed}s</span>
-                  <button type="button" className="ui-link" style={{ marginLeft: "auto" }} onClick={stop}>Stop</button>
-                </div>
-              ) : null}
-              {busy && live.steps.length ? (
-                <ol className="as-live" aria-label="What I have done so far">
-                  {live.steps.map((s, i) => (
-                    <li key={i}><Check size={13} color={C.green} aria-hidden="true" style={{ flex: "none", marginTop: 2 }} /><span><strong>{s.label}</strong>{s.detail ? <> · {s.detail}</> : null}</span></li>
-                  ))}
-                </ol>
+                <StatusLine label={live.status || STAGES[stage]} elapsed={elapsed} log={live.log} open={stepsOpen} onToggle={setStepsOpen} onStop={stop} spinner={<Spinner size={14} />} />
               ) : null}
               <div ref={endRef} />
             </>
