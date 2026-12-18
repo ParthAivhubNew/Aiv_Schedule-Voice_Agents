@@ -1538,6 +1538,14 @@ async def _extract_team(page_text: str, *, db=None, scope: str = "leadgen") -> L
     return out[:10]
 
 
+def _site_signals(pages: Any) -> Dict[str, Any]:
+    if not pages:
+        return {}
+    from app.services import site_signals
+
+    return site_signals.extract(pages)
+
+
 async def crawl_homepage_contacts(domain_url: str, *, db=None, scope: str = "leadgen") -> Dict[str, Any]:
     clean_url = domain_url.strip()
     if not clean_url.startswith("http"):
@@ -1550,6 +1558,17 @@ async def crawl_homepage_contacts(domain_url: str, *, db=None, scope: str = "lea
     description = ""
     team: List[Dict[str, str]] = []
     seen_names = set()
+    pages: List[Dict[str, str]] = []  # the site's own words, for site_signals (software, MTD, hiring)
+
+    def _keep_page(url: str, html: str) -> None:
+        if len(pages) >= 6:
+            return
+        try:
+            from app.services.crawler_service import extract_clean_text_from_html
+
+            pages.append({"url": url, "text": extract_clean_text_from_html(html)[1][:20000]})
+        except Exception:
+            pass
 
     def _merge_team(found: List[Dict[str, str]]) -> None:
         for t in found:
@@ -1565,6 +1584,7 @@ async def crawl_homepage_contacts(domain_url: str, *, db=None, scope: str = "lea
             resp = await client.get(clean_url)
             if resp.status_code == 200:
                 extra, title, description = await _ingest_html(resp.text, phones, emails, socials)
+                _keep_page(str(resp.url), resp.text)
                 parsed = urllib.parse.urlparse(str(resp.url))
                 origin = f"{parsed.scheme}://{parsed.netloc}"
                 follow = _pick_follow_pages(extra, origin, parsed.netloc) if extra else []
@@ -1579,6 +1599,7 @@ async def crawl_homepage_contacts(domain_url: str, *, db=None, scope: str = "lea
                         extra_resp = await client.get(abs_url)
                         if extra_resp.status_code == 200:
                             await _ingest_html(extra_resp.text, phones, emails, socials)
+                            _keep_page(abs_url, extra_resp.text)
                             if len(team) < 10:
                                 from app.services.crawler_service import extract_clean_text_from_html
 
@@ -1596,6 +1617,7 @@ async def crawl_homepage_contacts(domain_url: str, *, db=None, scope: str = "lea
         "emails": list(emails)[:8],
         "socials": socials,
         "team": team,
+        "pages": pages,
     }
 
 # UK dialling codes of towns and cities. A firm's number in one town starts with that town's code,
@@ -1934,6 +1956,7 @@ async def enrich_prospect_intelligence(
         "openingHook": hook,
         "keyPeople": people[:3],
         "team": scraped_info.get("team") or [],
+        "siteSignals": _site_signals(scraped_info.get("pages")),
         "socials": socials,
         "redditMentions": reddit_mentions[:3],
         "confidenceScore": confidence,

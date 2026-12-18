@@ -41,16 +41,16 @@ export function tipsFor(a) {
   if (gaps.length) {
     const list = gaps.map((k) => NAMES[k]).join(", ");
     tips.push(searched
-      ? ["Still missing: " + list, "Our records and the web were searched and these are not published anywhere we can reach. Find contact again re-runs the search. New details appear here as we find them."]
-      : ["Missing: " + list, "Press Find contact. We check our records, then the web, and fill in what we find."]);
+      ? ["Still missing: " + list, "Our records and the web were searched and these are not published anywhere we can reach. Research again re-runs the search. New details appear here as we find them."]
+      : ["Missing: " + list, "Press Research this company on this tab. We check our records, then the web, and fill in what we find."]);
   }
-  if (!has("website") && gaps.length) tips.push(["Know the website?", "If you have it from your own file or a conversation, type it under Details. We then read that site for the phone, email and contact."]);
-  if (has("website") && !has("phone") && searched) tips.push(["No phone on their site", "We read the company's own pages and found no number. A deep web search looks beyond the site and runs as part of Find contact."]);
-  if (has("website") && !has("contact_name")) tips.push(["No named contact", has("email") && SHARED_INBOX.test(a.email) ? "Only a shared inbox was found. An email to it reaches the firm, not a person. Find contact looks for the owner or director on their pages." : "We look for the owner or director on the company's own pages."]);
+  if (!has("website") && gaps.length) tips.push(["Know the website?", "If you have it from your own file or a conversation, use Edit on the Overview tab. We then read that site for the phone, email and contact."]);
+  if (has("website") && !has("phone") && searched) tips.push(["No phone on their site", "We read the company's own pages and found no number. A deep web search looks beyond the site and runs as part of Research again."]);
+  if (has("website") && !has("contact_name")) tips.push(["No named contact", has("email") && SHARED_INBOX.test(a.email) ? "Only a shared inbox was found. An email to it reaches the firm, not a person. Research looks for the owner or director on their pages." : "We look for the owner or director on the company's own pages."]);
   if (has("email") && SHARED_INBOX.test(a.email) && has("contact_name")) tips.push(["Shared inbox", "The email is a shared address. It works, but a message to a named person usually gets more replies. Check the email lines for this lead."]);
-  if (v.phone?.state === "invalid") tips.push(["This number isn't usable", (v.phone.note ? v.phone.note + " " : "") + "Correct it under Details, or use Find contact to look for another."]);
+  if (v.phone?.state === "invalid") tips.push(["This number isn't usable", (v.phone.note ? v.phone.note + " " : "") + "Correct it with Edit on the Overview tab, or use Research this company to look for another."]);
   else if (has("phone") && v.phone?.verified !== true) tips.push(["Number not confirmed", "Use Enrich contact from the list. We check whether the number is real and live (the price shows before it runs) and tag it when it matches the company's own website."]);
-  if (v.email?.state === "invalid") tips.push(["This email will bounce", "The address failed our test. Correct it under Details, or use Find contact to look for another."]);
+  if (v.email?.state === "invalid") tips.push(["This email will bounce", "The address failed our test. Correct it with Edit on the Overview tab, or use Research this company to look for another."]);
   else if (has("email") && !GOOD_EMAIL.has(v.email?.state)) tips.push(["Email not confirmed", "Use Enrich contact from the list. We test the address before you send, so it doesn't bounce."]);
   if (gaps.length && searched) tips.push(["If it stays incomplete", "Small firms often publish no contact details. You are charged only when we find something. You can also leave this company out of an email campaign."]);
   return tips;

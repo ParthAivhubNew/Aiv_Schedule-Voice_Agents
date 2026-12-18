@@ -1,16 +1,14 @@
 import React from "react";
 import { C, FONT_BODY } from "../../tokens";
 import { CompanyAvatar, Drawer, Fact, HowComplete, PROFILE, SIZE_LABEL, plainSector, profileOf } from "./FindLeadsParts";
-import { BottomBar, Collapsible, JourneyControl, ProfileTabs, TabPanel, useProfileTab } from "./ProfileLayout";
+import { BottomBar, Collapsible, JourneyControl, ProfileTabs, TabPanel, openNextOn, useProfileTab } from "./ProfileLayout";
 import { LatestNote, NotesTab, useNotes } from "./Notes";
 import { LeadActivity } from "./LeadActivity";
 import { filledSummary } from "./profileState";
 import { legalTag, niceName } from "./companyLogic";
 import { GoogleView } from "./GoogleView";
 import { SearchedMark } from "./SearchedMark";
-import { checkedFinding, searchedLabel, searchedOf } from "./searchedLogic";
 import { SummaryTab, useCompanyProfile } from "./SummaryParts";
-import { ResearchTab } from "./accounts/ResearchFindings";
 import { FitBadge } from "./FitParts";
 
 // The Find Leads profile drawer: the same tabs, folding sections and bottom bar as the saved company panel.
@@ -20,14 +18,14 @@ const muted = { fontFamily: FONT_BODY, fontSize: 12.5, color: C.slate, lineHeigh
 const TABS = [
   { id: "summary", label: "Summary", tip: "The fit, who to contact, the best email and phone, and the next step" },
   { id: "overview", label: "Overview", tip: "Contact details and the register's facts, with buttons to find a missing phone, email or website" },
-  { id: "research", label: "Research", tip: "Look the company up on the web: fill in missing details, get a summary your AI uses, and see what was found" },
   { id: "notes", label: "Notes", tip: "Notes your team wrote on this company. Everyone in your organisation sees them" },
   { id: "activity", label: "Activity", tip: "Call, email or book a meeting, set the stage, and see everything that has happened" },
 ];
 
 // openCo: the result row. saved: the saved company linked to it, if any. contacts: the contact details panel for it.
-export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveAction, contacts, onOpenPage, onReveal, onSave = null, person = null, personPanel = null, personTitle = "", personSub = "" }) {
+export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveAction, contacts, onOpenPage = null, onReveal, onSave = null, person = null, personPanel = null, personTitle = "", personSub = "" }) {
   const [tab, setTab] = useProfileTab("drawer.v2", TABS.map((t) => t.id), "summary");
+  const goTab = (t) => { if (t !== "research") { setTab(t); return; } openNextOn("company", "research"); onOpenPage?.(); }; // Research is only on the full page
   const summary = useCompanyProfile(openCo?.id || "", tab === "summary");
   const notesApi = useNotes({ companyId: openCo?.id || "", accountId: saved?.id || "" });
   const base = `drawer-${openCo?.id || "none"}`;
@@ -46,7 +44,7 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
           <ProfileTabs idBase={base} label={`${openCo.name} sections`} value={tab} onChange={setTab} style={{ margin: "0 -16px", padding: "0 8px" }}
             tabs={TABS.map((t) => (t.id === "notes" ? { ...t, count: notesApi.notes.length || 0 } : t))} />
           <TabPanel idBase={base} id="summary" value={tab}>
-            <SummaryTab profile={summary.profile} account={saved || null} loading={summary.loading} error={summary.error} denied={summary.denied} onGoTab={setTab} companyId={openCo.id} onPicked={summary.reload}
+            <SummaryTab profile={summary.profile} account={saved || null} loading={summary.loading} error={summary.error} denied={summary.denied} onGoTab={goTab} companyId={openCo.id} onPicked={summary.reload}
               closed={openCo.closed} onReveal={onReveal ? async (kind) => { await onReveal(openCo, kind); summary.reload?.(); } : null} />
           </TabPanel>
           <TabPanel idBase={base} id="overview" value={tab}>
@@ -64,15 +62,6 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
             </Collapsible>
             <Collapsible id="drawer:profile" title="How complete" summary={PROFILE[profileOf(openCo)]?.short || ""}>
               <HowComplete co={openCo} />
-            </Collapsible>
-          </TabPanel>
-          <TabPanel idBase={base} id="research" value={tab}>
-            <Collapsible id="drawer:research" defaultOpen title="Research" summary={searchedOf(openCo, saved)?.researched ? searchedLabel(searchedOf(openCo, saved)) : "Not researched yet"}>
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {!saved && checkedFinding(openCo, searchedOf(openCo, saved)) ? <div style={{ ...muted, color: C.textInk }}>{checkedFinding(openCo, searchedOf(openCo, saved))}</div> : null}
-                <ResearchTab store={store} account={saved} onSave={saved ? null : onSave} onGoOverview={() => setTab("overview")} />
-                {onOpenPage ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ alignSelf: "flex-start" }} title="The company's full page: why now, people and contact details" onClick={onOpenPage}>Open the full company page</button> : null}
-              </div>
             </Collapsible>
           </TabPanel>
           <TabPanel idBase={base} id="notes" value={tab} style={{ paddingTop: 12 }}>

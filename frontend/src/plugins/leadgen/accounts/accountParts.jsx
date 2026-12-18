@@ -152,7 +152,7 @@ export function FoundSummary({ account, store }) {
       {extra.length ? <div style={{ ...text, fontSize: 12.5, color: C.textInk }}>Also found: {extra.join(", ")}. See the research below.</div> : null}
       <div style={{ ...text, fontSize: 12, color: C.slateLight }}>
         {tried.length ? `Checked: ${tried.join(", ")}.` : "Not checked yet."}
-        {missing.length ? ` ${missing.length === 1 ? "One detail is" : `${missing.length} details are`} still missing${looked ? "" : ". Use Find contact on the Research tab to search for them"}.` : ""}
+        {missing.length ? ` ${missing.length === 1 ? "One detail is" : `${missing.length} details are`} still missing${looked ? "" : ". Use Research on the company\u2019s full profile to search for them"}.` : ""}
         {` The ${f.after_pct}% counts four details: website, phone, email and contact, 25% each.`}
       </div>
     </section>

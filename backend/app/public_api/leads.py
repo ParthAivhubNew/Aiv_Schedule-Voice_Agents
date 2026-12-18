@@ -734,6 +734,7 @@ async def email_sender(body: SenderIn, request: Request, db: AsyncSession = Depe
 class JourneyPeopleIn(BaseModel):
     people: List[Dict[str, Any]] = Field(..., min_length=1, max_length=200, description="Who to add: {email, company, lead_id}. lead_id is a saved lead's id.")
     dry_run: bool = Field(False, description="Show who would be added or kept out, without adding anyone")
+    start_at: Optional[datetime] = Field(None, description="Start them on this day and time instead of now (up to 60 days ahead; a running journey only)")
 
 
 @router.get("/journeys")
@@ -762,7 +763,14 @@ async def journey_add_people(journey_id: str, body: JourneyPeopleIn, request: Re
     if camp is None:
         fail(404, "not_found", "That email campaign is not there any more.")
     try:
-        out = await J.enrol(db, camp, body.people, ctx["org_id"], dry_run=body.dry_run)
+        start = None
+        if body.start_at is not None:
+            from datetime import timezone
+
+            start = body.start_at.astimezone(timezone.utc).replace(tzinfo=None) if body.start_at.tzinfo else body.start_at
+            if start > datetime.utcnow() + timedelta(days=60):
+                fail(422, "invalid_request", "A start can be up to 60 days ahead.")
+        out = await J.enrol(db, camp, body.people, ctx["org_id"], dry_run=body.dry_run, start_at=start)
     except J.JourneyError as err:
         fail(422, "invalid_request", str(err))
     if not body.dry_run:
@@ -851,6 +859,28 @@ async def linkedin_person_email(person_id: str, request: Request, db: AsyncSessi
         fail(503 if out["error"] == "not_configured" else 422, out["error"], out.get("detail", ""))
     if out.get("error"):
         fail(422, "invalid_request", out.get("detail") or "The email couldn't be looked for.")
+    return out
+
+
+@router.post("/linkedin/people/{person_id}/phone")
+async def linkedin_person_phone(person_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """A person's direct or mobile number from the licensed business data. The answer arrives a few minutes later (`pending: true`
+    until then; ask again or reopen the profile). Free when this organisation already has it; credits only when a number arrives."""
+    from app.models.models import LinkedInPerson
+    from app.services import linkedin_people as LP
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"found": False, "pending": True, "simulated": True}
+    person = (await db.execute(select(LinkedInPerson).where(LinkedInPerson.id == person_id))).scalars().first()
+    if person is None or person.suppressed:
+        fail(404, "not_found", "That person isn't known any more. Open their profile again.")
+    try:
+        out = await LP.find_phone(db, person, ctx["org_id"], links.public_base().rstrip("/") + "/api/hooks/person-phone")
+    except LP.LinkedInError as err:
+        fail(422, "invalid_request", str(err))
+    if out.get("error") == "insufficient_credits":
+        fail(402, "insufficient_credits", out.get("detail") or "Not enough credits.", top_up_url=links.fix_url("billing"))
     return out
 
 
@@ -1165,8 +1195,15 @@ async def lead_record(request: Request, company_id: str = "", account_id: str = 
 
     visits = list((await db.execute(select(SiteVisit).where(SiteVisit.lead_id.in_(list(lead_ids))).order_by(SiteVisit.at.desc()).limit(5))).scalars().all()) if lead_ids else []
     ver = (lead.verification or {}) if lead else {}
+    owner = None
+    if lead and lead.owner_id:
+        from app.models.models import Operator
+
+        op = await db.get(Operator, lead.owner_id)
+        owner = {"id": lead.owner_id, "name": (op.name or op.username) if op else ""}
     return {
-        "saved": {"id": lead.id, "name": lead.name, "stage": lead.stage or "new", "email": lead.email or "", "phone": lead.phone or ""} if lead else None,
+        "saved": {"id": lead.id, "name": lead.name, "stage": lead.stage or "new", "email": lead.email or "", "phone": lead.phone or "",
+                  "owner": owner, "next_action": lead.next_action or "", "next_action_at": lead.next_action_at.isoformat() + "Z" if lead.next_action_at else None} if lead else None,
         "lists": lists, "journeys": [{"id": j["id"], "name": j["name"], "status": j["person_status"]} for j in journeys],
         "fit": fit, "record": BR.profile_of(b.rank_score) if b is not None else "",
         "notes": [{k: n[k] for k in ("id", "text", "author_name", "created_at")} for n in notes],
@@ -1296,25 +1333,88 @@ async def lead_record_news(request: Request, company_id: str = "", db: AsyncSess
 @router.get("/record/similar")
 async def lead_record_similar(request: Request, company_id: str = "", db: AsyncSession = Depends(get_db)):
     """Up to six companies in the same main trade and postcode area, best records first. Free."""
-    from app.services import business_records as BR
-
     ctx = await authorize(request, db, "leads:search", "leads")
     if is_test(ctx):
         return {"companies": [], "simulated": True}
     b = await _store_company(db, company_id)
+    return {"companies": [{"id": r.id, "name": r.name, "industry": r.industry or "", "address": r.address or "", "website": r.website or r.domain or ""}
+                          for r in await _similar_rows(db, b, 6)]}
+
+
+async def _similar_rows(db: AsyncSession, b: BusinessRecord, limit: int) -> List[BusinessRecord]:
+    from app.services import business_records as BR
+
     sic = next((c for c in str(b.sic_codes or "").split("|") if c.strip()), "").strip()
     if not sic:
-        return {"companies": []}
+        return []
     filters: Dict[str, Any] = {"sic_codes": [sic[:5]]}
     area = re.match(r"[A-Za-z]{1,2}", str(b.postcode or "").strip())
     if area:
         filters["postcode_prefixes"] = [area.group(0).upper()]
     try:
-        found = await BR.search_filtered(db, filters, limit=7, exclude_ids=[b.id], stats=False, broaden=False)
+        found = await BR.search_filtered(db, filters, limit=limit + 1, exclude_ids=[b.id], stats=False, broaden=False)
     except ValueError:
-        return {"companies": []}
-    return {"companies": [{"id": r.id, "name": r.name, "industry": r.industry or "", "address": r.address or "", "website": r.website or r.domain or ""}
-                          for r in found["rows"] if r.id != b.id][:6]}
+        return []
+    return [r for r in found["rows"] if r.id != b.id][:limit]
+
+
+ROLE_AREAS = {"finance", "financial", "accounts", "operations", "sales", "marketing", "commercial", "people", "hr", "technology", "it", "digital",
+              "practice", "office", "production", "engineering", "estates", "property", "procurement", "purchasing", "customer", "growth"}
+ROLE_LEVELS = {"director", "head", "manager", "owner", "founder", "partner", "ceo", "cfo", "coo", "cto", "md", "chief", "chair", "chairman",
+               "president", "principal", "proprietor", "secretary", "lead"}
+
+
+def _role_words(title: str) -> tuple:
+    words = set(re.findall(r"[a-z]+", str(title or "").lower()))
+    return words & ROLE_AREAS, words & ROLE_LEVELS
+
+
+def _role_match(title: str, areas: set, levels: set) -> int:
+    got_areas, got_levels = _role_words(title)
+    if areas and not (got_areas & areas):
+        return 0
+    if not areas and levels and not (got_levels & levels):
+        return 0
+    return len(got_areas & areas) * 2 + len(got_levels & levels)
+
+
+@router.get("/record/similar-people")
+async def lead_record_similar_people(request: Request, company_id: str = "", title: str = "", db: AsyncSession = Depends(get_db)):
+    """People in a role like this one (by job title) at similar companies: same main trade and postcode area. Seen on LinkedIn first,
+    then officers on the official register. With no title, the directors. Free."""
+    from app.models.models import LinkedInPerson
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"people": [], "simulated": True}
+    b = await _store_company(db, company_id)
+    rows = await _similar_rows(db, b, 15)
+    if not rows:
+        return {"people": []}
+    by_id = {r.id: r for r in rows}
+    areas, levels = _role_words(title) if title.strip() else (set(), {"director", "owner", "founder", "partner", "md", "ceo"})
+    seen = (await db.execute(select(LinkedInPerson).where(LinkedInPerson.business_id.in_(list(by_id)), LinkedInPerson.suppressed.is_(False))
+                             .order_by(LinkedInPerson.last_seen_at.desc()).limit(200))).scalars().all()
+    urls = [p.url.rstrip("/") for p in seen]
+    saved_urls = {u.rstrip("/").lower() for (u,) in (await db.execute(select(LeadAccount.linkedin_url).where(LeadAccount.linkedin_url.in_(urls + [u + "/" for u in urls])))).all() if u} if urls else set()
+    found: List[tuple] = []
+    for p in seen:
+        score = _role_match(p.title or p.headline, areas, levels)
+        if score:
+            co = by_id[p.business_id]
+            found.append((score + 10, {"id": p.id, "name": p.name, "title": p.title or p.headline or "", "company_id": co.id, "company_name": co.name,
+                                       "linkedin_url": p.url, "on_record": False, "saved": p.url.rstrip("/").lower() in saved_urls}))
+    names = {x[1]["name"].lower() for x in found}
+    for co in rows:
+        for o in co.officers or []:
+            if not (isinstance(o, dict) and o.get("name")) or o.get("resigned_on") or str(o["name"]).lower() in names:
+                continue
+            score = len(_role_words(str(o.get("role") or ""))[1] & (levels or {"director"}))  # small firms: the directors are who to reach
+            if score:
+                found.append((score, {"id": "", "name": str(o["name"])[:120], "title": str(o.get("role") or "")[:80], "company_id": co.id,
+                                      "company_name": co.name, "linkedin_url": "", "on_record": True, "saved": False}))
+    found.sort(key=lambda x: -x[0])
+    return {"people": [x[1] for x in found[:12]]}
 
 
 class RecordCallIn(BaseModel):
@@ -1350,3 +1450,165 @@ async def lead_record_call(body: RecordCallIn, request: Request, db: AsyncSessio
             await H.mark_wrong_number(db, lead, lead.phone)
     await db.commit()
     return {"ok": True, "outcome": words}
+
+
+class RecordFollowUpIn(BaseModel):
+    account_id: str = Field(..., max_length=64)
+    due_at: datetime
+    what: str = Field("Follow up", max_length=200)
+
+
+@router.post("/record/followup")
+async def lead_record_followup(body: RecordFollowUpIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """A reminder to follow up with a saved lead on a day and time. It shows as the lead's next action in Outreach."""
+    from datetime import timezone
+
+    from app.services import connections as C
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"ok": True, "simulated": True}
+    lead = await db.get(LeadAccount, body.account_id)
+    if not lead:
+        fail(404, "not_found", "Save the lead first, then set a reminder.")
+    due = body.due_at.astimezone(timezone.utc).replace(tzinfo=None) if body.due_at.tzinfo else body.due_at
+    if due > datetime.utcnow() + timedelta(days=366):
+        fail(422, "invalid_request", "A reminder can be up to a year ahead.")
+    lead.next_action_at, lead.next_action = due, body.what.strip()[:200] or "Follow up"
+    if not lead.owner_id:
+        from app.core.tenancy import current_actor
+
+        lead.owner_id = current_actor() or ""
+    await C.record_event(db, "status", lead_id=lead.id, registry_id=lead.registry_id or "", summary=f"Reminder set: {lead.next_action} on {due:%d %b %Y %H:%M} UTC")
+    await db.commit()
+    return {"ok": True, "next_action": lead.next_action, "next_action_at": due.isoformat() + "Z"}
+
+
+async def _team(db: AsyncSession) -> Dict[str, str]:
+    from app.models.models import Operator
+
+    rows = (await db.execute(select(Operator).where(Operator.is_active.is_(True)).order_by(Operator.name).limit(200))).scalars().all()
+    return {o.id: o.name or o.username for o in rows}
+
+
+class RecordOwnerIn(BaseModel):
+    account_id: str = Field(..., max_length=64)
+    owner_id: str = Field("", max_length=64, description="A team member's id, \"me\", or empty for nobody")
+
+
+@router.post("/record/owner")
+async def lead_record_owner(body: RecordOwnerIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Who on the team looks after a saved lead. The team list comes with the answer, to choose from."""
+    from app.core.tenancy import current_actor
+    from app.services import connections as C
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"owner": None, "team": [], "simulated": True}
+    lead = await db.get(LeadAccount, body.account_id)
+    if not lead:
+        fail(404, "not_found", "Save the lead first, then choose who looks after it.")
+    team = await _team(db)
+    want = current_actor() if body.owner_id == "me" else body.owner_id
+    if want and want not in team:
+        fail(422, "invalid_request", "That person isn't an active member of your team.")
+    if want != (lead.owner_id or ""):
+        lead.owner_id = want or ""
+        await C.record_event(db, "status", lead_id=lead.id, registry_id=lead.registry_id or "",
+                             summary=f"Looked after by {team[want]}" if want else "Nobody looks after it now")
+        await db.commit()
+    return {"owner": {"id": want, "name": team[want]} if want else None, "team": [{"id": k, "name": v} for k, v in team.items()]}
+
+
+@router.get("/followups")
+async def lead_followups(request: Request, who: Literal["mine", "everyone"] = "mine", when: Literal["overdue", "today", "week", "all"] = "week",
+                         db: AsyncSession = Depends(get_db)):
+    """Saved leads with a follow-up due: yours or everyone's, overdue, due today, this week or any time. Soonest first, at most 50."""
+    from app.core.tenancy import current_actor
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"data": [], "simulated": True}
+    now = datetime.utcnow()
+    end_of_today = now.replace(hour=23, minute=59, second=59)
+    q = select(LeadAccount).where(LeadAccount.next_action_at.isnot(None))
+    if when == "overdue":
+        q = q.where(LeadAccount.next_action_at < now)
+    elif when == "today":
+        q = q.where(LeadAccount.next_action_at <= end_of_today)
+    elif when == "week":
+        q = q.where(LeadAccount.next_action_at <= end_of_today + timedelta(days=6))
+    me = current_actor()
+    if who == "mine" and me:
+        q = q.where(LeadAccount.owner_id == me)
+    rows = (await db.execute(q.order_by(LeadAccount.next_action_at).limit(50))).scalars().all()
+    team = await _team(db) if rows else {}
+    return {"data": [{"account_id": r.id, "name": r.name, "next_action": r.next_action or "Follow up", "due_at": r.next_action_at.isoformat() + "Z",
+                      "overdue": r.next_action_at < now, "owner": team.get(r.owner_id or "", "")} for r in rows]}
+
+
+@router.post("/followups/{account_id}/done")
+async def lead_followup_done(account_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Marks a lead's follow-up as done: it leaves the list and the lead's timeline says so."""
+    from app.services import connections as C
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"ok": True, "simulated": True}
+    lead = await db.get(LeadAccount, account_id[:64])
+    if not lead:
+        fail(404, "not_found", "That lead isn't saved.")
+    if lead.next_action_at is not None:
+        what = lead.next_action or "Follow up"
+        lead.next_action_at, lead.next_action = None, ""
+        await C.record_event(db, "status", lead_id=lead.id, registry_id=lead.registry_id or "", summary=f"Done: {what}"[:200])
+        await db.commit()
+    return {"ok": True}
+
+
+class RecordDealIn(BaseModel):
+    account_id: str = Field(..., max_length=64)
+    name: str = Field("", max_length=160)
+    value: float = Field(0, ge=0)
+    stage: Literal["interested", "meeting", "won", "lost"] = "interested"
+    close_date: Optional[str] = Field(None, max_length=10, description="YYYY-MM-DD")
+
+
+@router.post("/record/deal", status_code=201)
+async def lead_record_deal(body: RecordDealIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Open a deal for a saved lead: a name, value, stage and expected close date. It shows under Leads > Deals."""
+    from app.core.tenancy import current_actor
+    from app.services import deals as D
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"deal": {"id": "deal_test", "name": body.name}, "simulated": True}
+    if not await db.get(LeadAccount, body.account_id):
+        fail(404, "not_found", "Save the lead first, then open a deal.")
+    try:
+        d = await D.create(db, lead_id=body.account_id, name=body.name, value=body.value, stage=body.stage, close_date=body.close_date,
+                           owner_id=current_actor() or "")
+    except D.DealError as err:
+        fail(422, "invalid_request", str(err))
+    await db.commit()
+    return {"deal": D.out(d)}
+
+
+@router.get("/record/kit")
+async def lead_record_kit(request: Request, account_id: str = "", db: AsyncSession = Depends(get_db)):
+    """What helps you write an email: your saved email templates, your booking link (for this lead when one is given) and the CRMs
+    a sent email can be logged to."""
+    from app.core.tenancy import current_org
+    from app.models.models import EmailTemplate
+    from app.public_api import book_page
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"templates": [], "booking_link": "", "crm": [], "simulated": True}
+    from app.services import crm_sync as CRM
+
+    rows = (await db.execute(select(EmailTemplate).order_by(EmailTemplate.updated_at.desc()).limit(50))).scalars().all()
+    lead = await db.get(LeadAccount, account_id[:64]) if account_id else None
+    crm = [{"provider": c["provider"], "name": c["name"]} for c in await CRM.status(db, current_org()) if c["connected"]] if lead else []
+    return {"templates": [{"id": t.id, "name": t.name, "subject": t.subject or "", "body": (t.body_text or "")[:10000]} for t in rows],
+            "booking_link": book_page.booking_url(current_org(), lead_id=lead.id if lead else ""), "crm": crm}

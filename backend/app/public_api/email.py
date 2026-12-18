@@ -685,6 +685,7 @@ class SendIn(BaseModel):
     mailbox_id: Optional[str] = Field(None, description="Send from this mailbox (its id from GET /v1/email/mailboxes). Default: the best one that can send")
     from_: Optional[str] = Field(None, alias="from", max_length=254, description="Send from the mailbox with this address (any letter case). Use this or mailbox_id; if you send both they must be the same mailbox")
     to_is_a_person: bool = Field(False, description="True if this is a named person's own address (UK PECR: they need to have agreed to hear from you first)")
+    send_at: Optional[datetime] = Field(None, description="Send it later, at this time (ISO 8601, up to 30 days ahead). Left out: sent now")
 
 
 DIRECT_DAILY_LIMIT = 25  # one-to-one emails an organisation may send through the API in a day
@@ -732,14 +733,25 @@ async def send_one(body: SendIn, request: Request, db: AsyncSession = Depends(ge
         find_mailbox(await _visible_mailboxes(db, ctx), body.mailbox_id, body.from_)
         return {"id": f"em_test_{uuid.uuid4().hex[:12]}", "status": "sent", "to": to, "from": "test@example.com", "mailbox_id": "mb_test", "test": True}
 
+    later = None
+    if body.send_at is not None:
+        from datetime import timedelta, timezone
+
+        from app.services import scheduled_sends as SS
+
+        later = body.send_at.astimezone(timezone.utc).replace(tzinfo=None) if body.send_at.tzinfo else body.send_at
+        if later <= datetime.utcnow() + timedelta(minutes=1):
+            later = None  # a time already here is sent now
+        elif later > datetime.utcnow() + SS.MAX_AHEAD:
+            fail(422, "invalid_request", "An email can be scheduled up to 30 days ahead.")
     start = datetime.combine(datetime.utcnow().date(), datetime.min.time())  # sent_at is stored in UTC, so the day starts at UTC midnight
     sent_today = len([m for m in (await db.execute(select(EmailMessage).where(
         EmailMessage.campaign_id == "", EmailMessage.is_warmup.is_(False), EmailMessage.sent_at >= start))).scalars().all()])
-    if sent_today >= DIRECT_DAILY_LIMIT:
+    if later is None and sent_today >= DIRECT_DAILY_LIMIT:
         fail(429, "daily_limit", f"You have sent {DIRECT_DAILY_LIMIT} one-to-one emails today, which is the limit. Try again tomorrow, or use a campaign.")
 
     boxes = list((await db.execute(select(EmailMailbox))).scalars().all())
-    today = await sent_today_by_mailbox(db, boxes)
+    today = {} if later else await sent_today_by_mailbox(db, boxes)  # today's use doesn't stop an email for another day
     chosen = find_mailbox(boxes, body.mailbox_id, body.from_)  # 422 mailbox_not_found / mailbox_mismatch
     mailbox = None
     if chosen is not None:
@@ -758,8 +770,17 @@ async def send_one(body: SendIn, request: Request, db: AsyncSession = Depends(ge
 
     who = SimpleNamespace(first_name=body.first_name, last_name=body.last_name, company=body.company, email=to, vars=None)
     entity = await _entity_for(db, to, body)
+    if later is not None:
+        from app.core.tenancy import current_actor
+
+        row = await SS.schedule(db, to=to, subject=body.subject, body=body.body, first_name=body.first_name, last_name=body.last_name,
+                                company=body.company, mailbox_id=mailbox.id, entity=entity, send_at=later, by=current_actor() or "")
+        await db.commit()
+        return {"id": row.id, "status": "scheduled", "to": to, "from": mailbox.email, "mailbox_id": mailbox.id, "send_at": later.isoformat() + "Z"}
     result = await send_cold_email(db, org, mailbox, to, render(body.subject, who), render(body.body, who), entity_type=entity)
     await db.commit()
+    if result["status"] == "sent":
+        await log_sent(db, to, render(body.subject, who), result.get("id", ""))
     status = result["status"]
     if status == "sent":
         return {"id": result["id"], "status": "sent", "to": to, "from": mailbox.email, "mailbox_id": mailbox.id, "message_id": result["message_id"]}
@@ -770,6 +791,94 @@ async def send_one(body: SendIn, request: Request, db: AsyncSession = Depends(ge
     if status == "insufficient_credits":
         fail(402, "insufficient_credits", result.get("reason") or "Not enough Leads credits.")
     fail(502, "send_failed", f"The mailbox could not send it: {result.get('reason') or 'unknown error'}. Nothing was recorded as sent.")
+
+
+async def log_sent(db: AsyncSession, to: str, subject: str, message_id: str) -> None:
+    """A one-off email on the lead's timeline, so the team (and a CRM it is sent to) sees it. The send is committed first, and a failure
+    here is only logged: the email has gone, so the caller must not be told otherwise."""
+    from app.services import connections as C
+
+    await db.commit()
+    try:
+        lead = await C.lead_for(db, email=to)
+        if lead:
+            await C.record_event(db, "email", lead_id=lead.id, registry_id=lead.registry_id or "", ref_id=f"sent:{message_id}", summary=f"Sent: {subject}"[:200])
+            await db.commit()
+    except Exception as err:
+        await db.rollback()
+        logger.warning("sent email %s not put on the timeline: %s", message_id, err)
+
+
+@router.get("/activity")
+async def email_activity(request: Request, since: Optional[str] = None, opens: bool = False, db: AsyncSession = Depends(get_db)):
+    """What people did with your emails since a moment (at most a day back): replies and visits to your site from an email,
+    and opens when asked for (opens are unreliable: some mail apps open every email). Newest first, at most 20."""
+    from datetime import timedelta
+
+    from app.models.models import SiteVisit
+
+    ctx = await authorize(request, db, "email:write", "leads")
+    now = datetime.utcnow()
+    try:
+        start = datetime.fromisoformat(str(since).rstrip("Z")) if since else now - timedelta(minutes=5)
+    except ValueError:
+        fail(422, "invalid_since", "since must be a date and time, like 2026-12-19T09:30:00Z.")
+    start = max(start.replace(tzinfo=None), now - timedelta(days=1))
+    if is_test(ctx):
+        return {"data": [], "now": now.isoformat() + "Z"}
+    out: List[Dict[str, Any]] = []
+    replies = (await db.execute(select(EmailMessage).where(EmailMessage.is_warmup.is_(False), EmailMessage.replied_at > start)
+                                .order_by(EmailMessage.replied_at.desc()).limit(20))).scalars().all()
+    for m in replies:
+        if m.reply_category == "ooo":
+            continue
+        out.append({"id": "reply:" + m.id, "kind": "reply", "at": m.replied_at.isoformat() + "Z", "email": m.recipient_email,
+                    "subject": m.subject or "", "detail": (m.reply_snippet or "")[:160], "category": m.reply_category or ""})
+    seen = set()
+    visits = (await db.execute(select(SiteVisit).where(SiteVisit.at > start, SiteVisit.email != "").order_by(SiteVisit.at.desc()).limit(50))).scalars().all()
+    for v in visits:
+        if v.email in seen:
+            continue
+        seen.add(v.email)
+        out.append({"id": "visit:" + v.id, "kind": "visit", "at": v.at.isoformat() + "Z", "email": v.email, "subject": v.title or v.url, "detail": v.url})
+    if opens:
+        opened = (await db.execute(select(EmailMessage).where(EmailMessage.is_warmup.is_(False), EmailMessage.last_opened_at > start,
+                                                              EmailMessage.status != "replied").order_by(EmailMessage.last_opened_at.desc()).limit(20))).scalars().all()
+        for m in opened:
+            out.append({"id": f"open:{m.id}:{m.open_count}", "kind": "open", "at": m.last_opened_at.isoformat() + "Z", "email": m.recipient_email,
+                        "subject": m.subject or "", "detail": ""})
+    out.sort(key=lambda e: e["at"], reverse=True)
+    return {"data": out[:20], "now": now.isoformat() + "Z"}
+
+
+@router.get("/scheduled")
+async def scheduled_list(request: Request, db: AsyncSession = Depends(get_db)):
+    """One-off emails waiting to be sent later, soonest first."""
+    from app.services import scheduled_sends as SS
+
+    ctx = await authorize(request, db, "email:approve", "leads")
+    if is_test(ctx):
+        return {"data": []}
+    rows = [SS.view(r) for r in await SS.waiting(db)]
+    return {"data": sorted(rows, key=lambda r: r["send_at"] or "")}
+
+
+@router.delete("/scheduled/{scheduled_id}")
+async def scheduled_cancel(scheduled_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Cancel an email that is waiting to be sent later. One already sent can't be cancelled."""
+    from app.services import scheduled_sends as SS
+
+    ctx = await authorize(request, db, "email:approve", "leads")
+    if is_test(ctx):
+        return {"ok": True}
+    row = await db.get(PublicObject, scheduled_id)
+    if row is None or row.kind != SS.KIND:
+        fail(404, "not_found", "That scheduled email isn't there.")
+    if (row.data or {}).get("status") != "waiting":
+        fail(409, "already_sent", "It has already been sent or stopped, so it can't be cancelled.")
+    row.data = {**(row.data or {}), "status": "cancelled"}
+    await db.commit()
+    return {"ok": True}
 
 
 @router.get("/mailboxes")

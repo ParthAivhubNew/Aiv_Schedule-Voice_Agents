@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { ChevronDown, Trash2, X } from "lucide-react";
+import { ChevronDown, Pencil, Trash2, X } from "lucide-react";
 import { TpsChip } from "../ListFilterBar";
 import { PhoneNumbers } from "../NumbersPanel";
 import { numberCounts } from "../phoneNumbers";
@@ -8,7 +8,7 @@ import { C } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { CheckDetails, DetailChecks, EndedBanner, LOCK_TIP, VERDICTS, useLocked } from "../CheckCompanies";
 import { LeadActivity } from "../LeadActivity";
-import { BottomBar, Collapsible, JourneyControl, ProfileTabs, TabPanel, useProfileTab } from "../ProfileLayout";
+import { BottomBar, Collapsible, JourneyControl, ProfileTabs, TabPanel, openNextOn, useProfileTab } from "../ProfileLayout";
 import { LatestNote, NotesTab, useNotes } from "../Notes";
 import { filledSummary } from "../profileState";
 import { niceName } from "../companyLogic";
@@ -42,9 +42,8 @@ function AccountFieldGrid({ fields, form, setForm, minWidth = 190, autoFocusFirs
 
 const PANEL_TABS = [
   { id: "summary", label: "Summary", tip: "The fit, who to contact, the best email and phone, and the next step" },
-  { id: "overview", label: "Overview", tip: "Contact details, whether they passed our checks, and the columns from your file" },
+  { id: "overview", label: "Overview", tip: "Contact details and where they came from, whether they passed our checks, the columns from your file, and editing or removing the company" },
   { id: "research", label: "Research", tip: "Look the company up on the web: fill in missing details, get a summary your AI uses, and see what was found" },
-  { id: "details", label: "Details", tip: "Change the saved name, phone, email and contact, or remove the company" },
   { id: "notes", label: "Notes", tip: "Notes your team wrote on this company. Everyone in your organisation sees them" },
   { id: "activity", label: "Activity", tip: "Call, email or book a meeting, set the stage, and see everything that has happened" },
 ];
@@ -56,8 +55,12 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
   // The old single notes field is no longer edited here: notes are a list now (Notes tab), and the old text shows there as "Earlier note".
   const [form, setForm] = useState(() => Object.fromEntries(ACCOUNT_FIELDS.map(([k]) => [k, live[k] || ""])));
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   const changed = ACCOUNT_FIELDS.some(([k]) => (form[k] || "") !== (live[k] || ""));
-  const [tab, setTab] = useProfileTab("account.v2", PANEL_TABS.map((t) => t.id), "summary");
+  const tabs = page ? PANEL_TABS : PANEL_TABS.filter((t) => t.id !== "research"); // Research is only on the full page
+  const [tab, setTab] = useProfileTab("account.v2", tabs.map((t) => t.id), "summary");
+  const goTab = (t) => { if (t !== "research" || page) { setTab(t); return; } openNextOn("account.v2", "research"); onOpenPage?.(live.id); };
   const summary = useCompanyProfile(live.business_record_id || "", tab === "summary");
   const notesApi = useNotes({ companyId: live.business_record_id || "", accountId: live.id });
   const tabBase = `acct-${live.id}`;
@@ -102,18 +105,43 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
           {page ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Go back to the list" onClick={onClose}>Back</button> : <button type="button" className="ui-icon-btn" aria-label="Close the company panel" title="Close the company panel" onClick={onClose}><X size={18} /></button>}
         </div>
         <ProfileTabs idBase={tabBase} label={`${live.name} sections`} value={tab} onChange={setTab} style={{ padding: "0 12px" }}
-          tabs={PANEL_TABS.map((t) => (t.id === "notes" ? { ...t, count: notesApi.notes.length || 0 } : t))} />
+          tabs={tabs.map((t) => (t.id === "notes" ? { ...t, count: notesApi.notes.length || 0 } : t))} />
         </div>
         <div style={{ padding: "4px 20px 20px", display: "flex", flexDirection: "column", gap: 0, flex: 1 }}>
           <TabPanel idBase={tabBase} id="summary" value={tab}>
-            <SummaryTab profile={summary.profile} account={live} loading={summary.loading} error={summary.error} onGoTab={setTab} companyId={live.business_record_id || ""} onPicked={summary.reload} />
+            <SummaryTab profile={summary.profile} account={live} loading={summary.loading} error={summary.error} onGoTab={goTab} companyId={live.business_record_id || ""} onPicked={summary.reload} />
           </TabPanel>
           <TabPanel idBase={tabBase} id="overview" value={tab}>
             <EndedBanner account={live} />
             {["problem", "not_found"].includes(live.verification?.verdict) ? <div style={{ paddingTop: 12 }}><CheckDetails account={live} /></div> : null}
             <Collapsible id="account:contact" defaultOpen title="Contact details"
-              summary={filledSummary([live.website, phoneFor(live)?.text, emailFor(live)?.text, contactFor(live)?.text, live.industry, live.region, live.address])}>
-              <FoundSummary account={live} store={store} />
+              summary={editing ? (changed ? "Changes not saved" : "Editing") : filledSummary([live.website, phoneFor(live)?.text, emailFor(live)?.text, contactFor(live)?.text, live.industry, live.region, live.address])}
+              right={editing ? null : <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Change the saved name, website, phone, email, contact, industry or town" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> Edit</button>}>
+              {editing ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingBottom: 12 }} data-edit-details>
+                  <div style={{ ...muted, fontSize: 12.5 }}>What you type here is kept: Research and Enrich only fill fields that are empty.</div>
+                  <AccountFieldGrid fields={ACCOUNT_FIELDS} form={form} setForm={setForm} minWidth={200} autoFocusFirst />
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!changed || !form.name.trim() || savingEdit}
+                      onClick={async () => { setSavingEdit(true); try { if (await store.update(live.id, form)) setEditing(false); } finally { setSavingEdit(false); } }}>{savingEdit ? "Saving…" : "Save changes"}</button>
+                    <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Put every field back to what is saved and stop editing"
+                      onClick={() => { setForm(Object.fromEntries(ACCOUNT_FIELDS.map(([k]) => [k, live[k] || ""]))); setConfirmRemove(false); setEditing(false); }}>Cancel</button>
+                    <span style={{ flex: 1 }} />
+                    {confirmRemove ? (
+                      <>
+                        <span style={{ ...muted, fontSize: 12.5 }}>Remove {live.name}?</span>
+                        <button title="Remove this company from all your lists for good" type="button" className="ui-btn ui-btn--danger ui-btn--sm" onClick={async () => { if (await store.remove(live.id)) onClose(); }}>Remove</button>
+                        <button title="Don't remove it" type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setConfirmRemove(false)}>Keep</button>
+                      </>
+                    ) : (
+                      <button title={inCheck ? LOCK_TIP : "Remove this company from your account. You will be asked to confirm"} type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ color: C.red }} disabled={inCheck} onClick={() => setConfirmRemove(true)}><Trash2 size={13} aria-hidden="true" /> Remove company</button>
+                    )}
+                  </div>
+                </div>
+              ) : <FoundSummary account={live} store={store} />}
+            </Collapsible>
+            <Collapsible id="account:numbers" defaultOpen title="Phone numbers" summary={(() => { const c = numberCounts([live]); return c.total ? `${c.checked} of ${c.total} checked for TPS and CTPS` : ""; })()}>
+              <PhoneNumbers account={live} onChecked={() => store.reload()} />
             </Collapsible>
             <Collapsible id="account:checks" title="Checks" summary={live.verification?.verdict ? (VERDICTS[live.verification.verdict]?.label || "Checked") : "Not checked yet"}>
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -134,7 +162,7 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
               </Collapsible>
             ) : null}
           </TabPanel>
-          <TabPanel idBase={tabBase} id="research" value={tab}>
+          {page ? <TabPanel idBase={tabBase} id="research" value={tab}>
             <Collapsible id="account:research" defaultOpen title="Research"
               summary={store.researching[live.id] ? "Running now" : live.researched_at ? `Researched ${new Date(live.researched_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "Not researched yet"}>
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -147,46 +175,19 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
                 ) : null}
               </div>
             </Collapsible>
-            <Collapsible id="account:numbers" defaultOpen title="Phone numbers" summary={(() => { const c = numberCounts([live]); return c.total ? `${c.checked} of ${c.total} checked for TPS and CTPS` : ""; })()}>
-              <PhoneNumbers account={live} onChecked={() => store.reload()} />
-            </Collapsible>
-          </TabPanel>
-          <TabPanel idBase={tabBase} id="details" value={tab}>
-            <Collapsible id="account:details" defaultOpen title="Details" summary={changed ? "Changes not saved" : filledSummary(ACCOUNT_FIELDS.map(([k]) => live[k]))}>
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <AccountFieldGrid fields={ACCOUNT_FIELDS} form={form} setForm={setForm} minWidth={200} />
-                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                  <button type="button" className="ui-btn ui-btn--ghost" disabled={!changed} title="Put every field back to what is saved"
-                    onClick={() => setForm(Object.fromEntries(ACCOUNT_FIELDS.map(([k]) => [k, live[k] || ""])))}>Reset</button>
-                  <span style={{ flex: 1 }} />
-                  {confirmRemove ? (
-                    <>
-                      <span style={{ ...muted, fontSize: 12.5 }}>Remove {live.name}?</span>
-                      <button title="Remove this company from all your lists for good" type="button" className="ui-btn ui-btn--danger" onClick={async () => { if (await store.remove(live.id)) onClose(); }}>Remove</button>
-                      <button title="Don't remove it" type="button" className="ui-btn ui-btn--ghost" onClick={() => setConfirmRemove(false)}>Keep</button>
-                    </>
-                  ) : (
-                    <button title={inCheck ? LOCK_TIP : "Remove this company from your account. You will be asked to confirm"} type="button" className="ui-btn ui-btn--ghost" disabled={inCheck} onClick={() => setConfirmRemove(true)}><Trash2 size={15} /> Remove</button>
-                  )}
-                </div>
-              </div>
-            </Collapsible>
-          </TabPanel>
+          </TabPanel> : null}
           <TabPanel idBase={tabBase} id="notes" value={tab} style={{ paddingTop: 12 }}>
             <NotesTab notesApi={notesApi} />
           </TabPanel>
           <TabPanel idBase={tabBase} id="activity" value={tab}>
             <Collapsible id="account:activity" defaultOpen title="Activity" summary={live.connection?.stage ? `Stage: ${String(live.connection.stage).replace(/_/g, " ")}` : ""}>
-              <LeadActivity account={live} store={store} onGoTab={setTab} find={{ text: "Use Find contact on the Research tab.", tab: "research" }} />
+              <LeadActivity account={live} store={store} onGoTab={setTab} find={page ? { text: "Use Research this company on the Research tab.", tab: "research" } : { text: "Open full profile and use Research there.", tab: "" }} />
             </Collapsible>
           </TabPanel>
         </div>
         <BottomBar note={notesApi.notes[0]} onOpenNotes={openNotes}
           journey={<JourneyControl companyId={live.business_record_id || ""} accountId={live.id} companyName={live.name} />}
-          actions={(
-            <button title={changed ? "Save the changes to this company" : "Nothing to save. Change a field on the Details tab first"} type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!changed || !form.name.trim()}
-              onClick={async () => { if (await store.update(live.id, form)) onClose(); }}>Save changes</button>
-          )} />
+          />
       </div>
     </div>
   );

@@ -23,10 +23,11 @@ import { originWords } from "./originLabels";
 import { WhereFrom } from "./WhereFrom";
 import { SearchedMark } from "./SearchedMark";
 import { onCompanyChanged } from "../../api/companySync";
+import { ResearchTab } from "./accounts/ResearchFindings";
 
-// The register-led tabs, plus the team's notes. Research and editable details live on the saved company's panel, not here.
-const PAGE_TABS = [...TABS.filter(([k]) => k !== "activity"), ["notes", "Notes"], ...TABS.filter(([k]) => k === "activity")];
-const TAB_TIPS = { overview: "Why now, in plain words, and who to speak to", people: "Directors, officers and owners on the register", filings: "Filing dates and previous names", notes: "Notes your team wrote on this company. Everyone in your organisation sees them", activity: "Call, email or book a meeting, set the stage, and see everything that has happened" };
+// The register-led tabs, then Research (only on full pages, never in a side panel), the team's notes and activity.
+const PAGE_TABS = [...TABS.filter(([k]) => k !== "activity"), ["research", "Research"], ["notes", "Notes"], ...TABS.filter(([k]) => k === "activity")];
+const TAB_TIPS = { research: "Look the company up on the web: fill in missing details, get a summary your AI uses, and see what was found", overview: "Why now, in plain words, and who to speak to", people: "Directors, officers and owners on the register", filings: "Filing dates and previous names", notes: "Notes your team wrote on this company. Everyone in your organisation sees them", activity: "Call, email or book a meeting, set the stage, and see everything that has happened" };
 
 const btn = (primary, disabled) => ({ ...baseBtn(primary, disabled), ...(primary ? { background: "var(--ui-accent)" } : {}), minHeight: 36 });
 const small = { fontSize: 12, color: C.slate };
@@ -428,6 +429,10 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
               </Collapsible>
             ) : null}
             <div style={{ ...small, padding: "10px 0" }}>Company figures such as turnover and profit are not shown yet.</div>
+          </TabPanel>
+
+          <TabPanel idBase={`company-${c.id}`} id="research" value={tab} style={{ ...card, padding: 14 }}>
+            <ResearchTab store={store} account={store.accounts?.find((a) => (c.lead_id && a.id === c.lead_id) || a.business_record_id === c.id) || null} companyId={c.id} onSave={c.saved ? null : save} />
           </TabPanel>
 
           <TabPanel idBase={`company-${c.id}`} id="notes" value={tab} style={{ ...card, padding: 14 }}>

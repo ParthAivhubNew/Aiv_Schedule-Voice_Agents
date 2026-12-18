@@ -1852,6 +1852,7 @@ class LeadAccount(Base):
     last_contact_at = Column(DateTime, nullable=True)
     next_action_at = Column(DateTime, nullable=True)  # a callback or follow-up the user or a call asked for
     next_action = Column(String, default="")
+    owner_id = Column(String, default="", index=True)  # the team member who looks after this lead; empty = nobody yet
     best_time = Column(String, default="")
     source_post_id = Column(String, nullable=True)  # the social post whose engagement produced this lead
     # Facts a call or meeting found, waiting for the user to accept or ignore:

@@ -42,6 +42,8 @@
       const u = new URL(url);
       if (!/(^|\.)linkedin\.com$/i.test(u.hostname)) return null;
       if (/^\/search\/results\/people\/?$/i.test(u.pathname)) return { kind: "search", url: u.href };
+      const sales = u.pathname.match(/^\/sales\/(lead|company)\/([^/?#]+)/i);
+      if (sales) return { kind: "sales_" + sales[1].toLowerCase(), url: "https://www.linkedin.com/sales/" + sales[1].toLowerCase() + "/" + sales[2] };
       const m = u.pathname.match(/^\/(in|company)\/([^/?#]+)/i);
       if (!m) return null;
       return { kind: m[1].toLowerCase() === "in" ? "person" : "company", url: "https://www.linkedin.com/" + m[1].toLowerCase() + "/" + m[2] };
@@ -160,10 +162,35 @@
     return people.length ? { kind: "search", url, people } : null;
   }
 
+  // Sales Navigator: its pages carry no public profile address in the page address. When the page links one, the person is read as a
+  // normal profile; otherwise only the name, title and company are handed over, and the panel shows the company.
+  function readSales(doc, page) {
+    const pickText = (sels) => clip(first(doc, sels, text), 160);
+    if (page.kind === "sales_company") {
+      const name = pickText(['[data-anonymize="company-name"]', "h1"]) || titleName(doc);
+      if (!name) return null;
+      let website = "";
+      for (const a of doc.querySelectorAll('a[href^="http"]')) {
+        try { const u = new URL(a.href); if (!/(^|\.)(linkedin|licdn)\.com$/i.test(u.hostname)) { website = u.origin; break; } } catch (e) { /* skip */ }
+      }
+      return { kind: "sales_company", url: page.url, name, website };
+    }
+    const name = pickText(['[data-anonymize="person-name"]', "h1"]) || titleName(doc);
+    if (!name) return null;
+    const title = pickText(['[data-anonymize="job-title"]']);
+    const company = cleanCompany(pickText(['[data-anonymize="company-name"]']));
+    const location = pickText(['[data-anonymize="location"]']);
+    const publicUrl = profileUrl(first(doc, ['a[href*="linkedin.com/in/"]', 'a[href^="/in/"]'], href));
+    const headline = [title, company].filter(Boolean).join(" at ");
+    if (publicUrl) return { kind: "person", url: publicUrl, name, headline, location, title, company_name: company, company_linkedin: "", from_sales: true };
+    return { kind: "sales_lead", url: page.url, name, headline, location, title, company_name: company };
+  }
+
   function readLinkedIn(doc, url, rules) {
     const page = pageKind(url);
     if (!page) return null;
     if (page.kind === "search") return readSearch(doc, page.url, (rules && rules.search) || FALLBACK.search);
+    if (page.kind === "sales_lead" || page.kind === "sales_company") return readSales(doc, page);
     const r = (rules && rules[page.kind]) || FALLBACK[page.kind];
     const pick = (field) => (r[field] && r[field].length ? r[field] : FALLBACK[page.kind][field]) || [];
     if (page.kind === "company") {
@@ -190,5 +217,5 @@
     };
   }
 
-  root.OutreachLinkedIn = { readLinkedIn, readSearch, profileUrl, pageKind, titleName, companyFromButton, sameName, titleOnly };
+  root.OutreachLinkedIn = { readLinkedIn, readSearch, readSales, profileUrl, pageKind, titleName, companyFromButton, sameName, titleOnly };
 })(typeof globalThis !== "undefined" ? globalThis : window);

@@ -6,6 +6,7 @@ from datetime import date, datetime
 import httpx
 import pytest
 from sqlalchemy.future import select
+from sqlalchemy import text
 
 pytestmark = [pytest.mark.db, pytest.mark.usefixtures("funded_house_org")]
 
@@ -423,8 +424,12 @@ async def _ready_box(db, status="warming", spf=True, dkim_skipped=True):
 async def test_one_email_can_go_now_even_from_a_mailbox_still_warming_up(db, admin_token, outbox):
     from app.services import credits as K
 
+    from app.models.models import ContactEvent, LeadAccount
+
     await _company(db, mailbox_status="warming", credits=100)
     await _ready_box(db)
+    db.add(LeadAccount(id="acc_jo", name="Bloggs Ltd", email="jo@bloggs.test"))
+    await db.commit()
     key = await _key(admin_token)
     async with _http(key) as c:
         r = await c.post("/v1/email/send", json={"to": "Jo@Bloggs.test", "subject": "Hello {{firstName}}", "body": "Hi {{firstName}} at {{company}},\n\nA quick note.\n\nThanks",
@@ -435,6 +440,8 @@ async def test_one_email_can_go_now_even_from_a_mailbox_still_warming_up(db, adm
     assert outbox[0]["List-Unsubscribe"]  # the unsubscribe link is always there
     db.expire_all()
     assert await K.wallet_balance(db, "leadgen") == 99
+    events = (await db.execute(select(ContactEvent).where(ContactEvent.lead_id == "acc_jo"))).scalars().all()
+    assert [(e.kind, e.summary) for e in events] == [("email", "Sent: Hello Jo")]  # on the lead's timeline, so a CRM it is sent to gets it too
 
 
 async def test_one_to_one_sending_keeps_its_safety_rules(db, admin_token, outbox, monkeypatch):
@@ -700,3 +707,70 @@ async def test_no_secret_leaves_in_any_mailbox_answer(db, admin_token, outbox, c
             seen.append(r.text)
     everything = " ".join(seen) + caplog.text
     assert "SECRET-CREDENTIALS-BLOB" not in everything and key not in everything and "credentials" not in everything.lower()
+
+
+async def test_an_email_sent_later_waits_then_goes_once_and_can_be_cancelled(db, admin_token, outbox):
+    from datetime import datetime, timedelta
+
+    from app.services import scheduled_sends as SS
+
+    await _company(db, mailbox_status="active", credits=100)
+    await _ready_box(db, status="active")
+    key = await _key(admin_token)
+    soon = (datetime.utcnow() + timedelta(hours=2)).isoformat() + "Z"
+    body = {"subject": "Hi", "body": "Hello {{firstName}}", "first_name": "Jo", "company": "Bloggs Ltd", "send_at": soon}
+    async with _http(key) as c:
+        first = await c.post("/v1/email/send", json={**body, "to": "jo@bloggs.test"})
+        second = await c.post("/v1/email/send", json={**body, "to": "sam@bloggs.test"})
+        too_far = await c.post("/v1/email/send", json={**body, "to": "al@bloggs.test", "send_at": (datetime.utcnow() + timedelta(days=40)).isoformat()})
+        assert first.status_code == 201 and first.json()["status"] == "scheduled", first.text
+        assert too_far.status_code == 422 and outbox == []
+        waiting = (await c.get("/v1/email/scheduled")).json()["data"]
+        assert {w["to"] for w in waiting} == {"jo@bloggs.test", "sam@bloggs.test"}
+        assert (await c.delete(f"/v1/email/scheduled/{second.json()['id']}")).status_code == 200
+        taken = (await c.post("/v1/email/send", json={**body, "to": "pat@bloggs.test"})).json()["id"]
+    assert await SS.send_due(db, now=datetime.utcnow()) == 0 and outbox == []
+    real_waiting = SS.waiting
+
+    async def another_worker_claims_one(session, limit=50):
+        rows = await real_waiting(session, limit)
+        await session.execute(text("UPDATE public_objects SET data = CAST(jsonb_set(CAST(data AS jsonb), '{status}', '\"sending\"') AS json) WHERE id = :id"), {"id": taken})
+        return rows
+
+    SS.waiting = another_worker_claims_one
+    try:
+        assert await SS.send_due(db, now=datetime.utcnow() + timedelta(hours=3)) == 1
+    finally:
+        SS.waiting = real_waiting
+    assert await SS.send_due(db, now=datetime.utcnow() + timedelta(hours=3)) == 0
+    assert len(outbox) == 1 and outbox[0]["To"] != "pat@bloggs.test"
+
+
+async def test_recent_activity_lists_replies_and_site_visits_and_opens_only_when_asked(db, admin_token):
+    from datetime import timedelta
+
+    from app.models.models import EmailMessage, SiteVisit
+
+    await _company(db, credits=0)
+    now = datetime.utcnow()
+    db.add_all([
+        EmailMessage(id="m_reply", mailbox_id="mb_1", recipient_email="jo@bloggs.test", subject="Hi", status="replied", replied_at=now - timedelta(minutes=2), reply_snippet="Yes please"),
+        EmailMessage(id="m_away", mailbox_id="mb_1", recipient_email="al@bloggs.test", subject="Hi", status="replied", replied_at=now - timedelta(minutes=2), reply_category="ooo"),
+        EmailMessage(id="m_old", mailbox_id="mb_1", recipient_email="old@bloggs.test", subject="Hi", status="replied", replied_at=now - timedelta(hours=3)),
+        EmailMessage(id="m_open", mailbox_id="mb_1", recipient_email="sam@bloggs.test", subject="Pricing", status="sent", open_count=2, last_opened_at=now - timedelta(minutes=1)),
+        SiteVisit(id="sv_1", email="pat@bloggs.test", url="https://acme.test/pricing", title="Pricing", at=now - timedelta(minutes=1)),
+        SiteVisit(id="sv_2", email="pat@bloggs.test", url="https://acme.test/", title="Home", at=now - timedelta(minutes=3)),
+        SiteVisit(id="sv_3", email="", url="https://acme.test/", title="Home", at=now - timedelta(minutes=1)),
+    ])
+    await db.commit()
+    since = (now - timedelta(minutes=10)).isoformat() + "Z"
+    async with _http(await _key(admin_token)) as c:
+        plain = await c.get("/v1/email/activity", params={"since": since})
+        with_opens = (await c.get("/v1/email/activity", params={"since": since, "opens": "true"})).json()["data"]
+        bad = await c.get("/v1/email/activity", params={"since": "yesterday"})
+    assert plain.status_code == 200, plain.text
+    got = plain.json()["data"]
+    assert [(e["kind"], e["email"]) for e in got] == [("visit", "pat@bloggs.test"), ("reply", "jo@bloggs.test")]  # one notice per visitor, no out-of-office
+    assert got[1]["detail"] == "Yes please" and got[0]["subject"] == "Pricing"
+    assert ("open", "sam@bloggs.test") in [(e["kind"], e["email"]) for e in with_opens]
+    assert bad.status_code == 422

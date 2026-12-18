@@ -70,8 +70,12 @@ DEFAULT_RATES: Dict[str, Dict[str, Any]] = {
     # A video clip costs the platform far more than a picture (roughly 0.3 to 3 USD), so it is priced on its own.
     "ai_video": {"label": "AI video clip", "unit": "clip", "credits": 20, "wallet": "scheduler", "charged": True},
     "lead_lookup": {"label": "Lead researched", "unit": "lead", "credits": 5, "wallet": "leadgen", "charged": True},
+    # Research that found a summary, talking points or offices but filled no missing phone, website, email or contact.
+    "lead_summary": {"label": "Company summary (research)", "unit": "lead", "credits": 2, "wallet": "leadgen", "charged": True},
     # A person's work email found by the email-finder chain, charged only when a verified one is found. Same price as a lead researched.
     "lead_email": {"label": "Email found", "unit": "email", "credits": 5, "wallet": "leadgen", "charged": True},
+    # A person's direct or mobile number from the licensed business data, charged only when one arrives.
+    "lead_phone": {"label": "Mobile number found", "unit": "number", "credits": 15, "wallet": "leadgen", "charged": True},
     # Same price as a web lookup on purpose: a found field costs 5 whichever step found it, so the client's price never depends on
     # which provider answered. The deep search costs us more per call than the web lookup, so a lower price lost money.
     "google_deep_search": {"label": "Deep web search", "unit": "search", "credits": 5, "wallet": "leadgen", "charged": True},
@@ -120,6 +124,7 @@ DEFAULT_UNIT_COSTS_USD_CENTS: Dict[str, float] = {
                                      # configured, left out above
     "number_check": 1.5,            # 5 Telnyx Number Lookups at $0.003 each
     "lead_phone_check": 1.5,        # the same lookups, charged to the Leads wallet
+    "lead_phone": 20.0,             # one licensed mobile reveal (about 20 US cents; check the supplier's invoice)
     "tps_check": 2.7,               # 5 screening checks at about 0.4p (0.53 US cents) each; edit if the vendor price changes
     "lead_tps_check": 2.7,          # the same checks, charged to the Leads wallet
     "lead_email_write": 1.0,        # five short AI writing calls

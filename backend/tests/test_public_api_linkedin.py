@@ -218,3 +218,129 @@ async def test_a_logged_call_shows_on_the_record_with_why_now_signals_and_simila
     assert bad.status_code == 422
     acts = (await db.execute(__import__("sqlalchemy").select(BusinessActivity))).scalars().all()
     assert [(a.kind, a.outcome, a.business_id) for a in acts] == [("call", "voicemail", "br_call")]
+
+
+async def test_a_reminder_a_deal_and_the_writing_kit_for_a_saved_lead(db, admin_token):
+    from app.models.models import Deal, EmailTemplate, LeadAccount
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    db.add(LeadAccount(id="acc_kit", name="ACME TOOLS LIMITED"))
+    db.add(EmailTemplate(id="tpl_kit", name="Intro", subject="Quick question", body_text="Hi {{firstName}}"))
+    await db.commit()
+    key = await _key(admin_token)
+    async with _http(key) as c:
+        run = lambda action, data: c.post("/v1/run", json={"plugin": "leads", "action": action, "data": data})
+        rem = await run("lead.followup", {"account_id": "acc_kit", "due_at": "2027-01-12T09:30:00Z", "what": "Chase the quote"})
+        deal = await run("deal.create", {"account_id": "acc_kit", "name": "Rebuild", "value": 4800, "stage": "interested", "close_date": "2027-02-28"})
+        kit = await run("email.kit", {"account_id": "acc_kit"})
+        missing = await run("lead.followup", {"account_id": "acc_none", "due_at": "2027-01-12T09:30:00Z"})
+    assert rem.status_code == 200, rem.text
+    assert deal.status_code == 201, deal.text
+    assert kit.status_code == 200 and [t["name"] for t in kit.json()["templates"]] == ["Intro"] and kit.json()["booking_link"].startswith("http") and kit.json()["crm"] == []
+    assert missing.status_code == 404
+    lead = await db.get(LeadAccount, "acc_kit")
+    await db.refresh(lead)
+    assert lead.next_action == "Chase the quote" and lead.next_action_at.year == 2027
+    deals = (await db.execute(__import__("sqlalchemy").select(Deal))).scalars().all()
+    assert [(d.name, d.lead_id) for d in deals] == [("Rebuild", "acc_kit")]
+
+
+async def test_a_mobile_is_asked_for_then_arrives_by_the_signed_hook_and_is_charged_once(db, admin_token, monkeypatch):
+    import httpx as _httpx
+
+    from app.main import app
+    from app.models.models import LinkedInPerson
+    from app.public_api import core
+    from app.services import apollo_pool
+    from app.services import credits as K
+
+    asked = []
+
+    async def fake_call(client, method, url, json=None, **kw):
+        asked.append(json)
+        return type("R", (), {"status_code": 200, "json": lambda self: {"person": {"id": "x"}}})()
+
+    monkeypatch.setattr(apollo_pool, "call", fake_call)
+    core._WINDOWS.clear()
+    db.add(LinkedInPerson(id="lp_mob", slug="mo-bile", url="https://www.linkedin.com/in/mo-bile", name="Mo Bile", first_name="Mo", last_name="Bile"))
+    await db.commit()
+    await K.add_credits(db, "leadgen", 50, source="grant")
+    await db.commit()
+    key = await _key(admin_token)
+    async with _http(key) as c:
+        first = (await c.post("/v1/run", json={"plugin": "leads", "action": "linkedin.person_phone", "id": "lp_mob"})).json()
+        again = (await c.post("/v1/run", json={"plugin": "leads", "action": "linkedin.person_phone", "id": "lp_mob"})).json()
+    assert first["pending"] and again["pending"] and len(asked) == 1 and asked[0]["reveal_phone_number"] is True
+    hook = asked[0]["webhook_url"]
+    path = hook[hook.index("/api/hooks/"):]
+    payload = {"people": [{"id": "x", "phone_numbers": [{"sanitized_number": "+447700900456", "type_cd": "mobile"}]}]}
+    async with _httpx.AsyncClient(transport=_httpx.ASGITransport(app=app), base_url="http://test") as anon:
+        assert (await anon.post(path, json=payload)).json()["kept"] is True
+        assert (await anon.post(path, json=payload)).json()["kept"] is True
+        assert (await anon.post("/api/hooks/person-phone/forged", json=payload)).status_code == 404
+    async with _http(key) as c:
+        done = (await c.post("/v1/run", json={"plugin": "leads", "action": "linkedin.person_phone", "id": "lp_mob"})).json()
+    assert done["found"] and done["phone"] == "+447700900456" and done["charged"] is False and len(asked) == 1
+
+
+async def test_similar_people_are_the_same_kind_of_role_at_similar_companies(db, admin_token):
+    from app.models.models import BusinessRecord, LeadAccount, LinkedInPerson
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    db.add(BusinessRecord(id="br_me", identity_hash="hme", name="AIRE ACCOUNTS LIMITED", status="Active", confidence_tier="verified_registry", sic_codes="|69201|", postcode="LS1 4AP"))
+    db.add(BusinessRecord(id="br_peer", identity_hash="hpeer", name="CALDER BOOKS LIMITED", status="Active", confidence_tier="verified_registry", sic_codes="|69201|", postcode="LS6 1AA",
+                          officers=[{"name": "DEE DIRECTOR", "role": "director"}, {"name": "SID SEC", "role": "secretary"}, {"name": "OLD GONE", "role": "director", "resigned_on": "2020-01-01"}]))
+    db.add(BusinessRecord(id="br_far", identity_hash="hfar", name="BRISTOL BOOKS LIMITED", status="Active", confidence_tier="verified_registry", sic_codes="|69201|", postcode="BS1 1AA"))
+    db.add(LinkedInPerson(slug="fin-dir", url="https://www.linkedin.com/in/fin-dir", name="Fay Finance", title="Finance Director", business_id="br_peer"))
+    db.add(LinkedInPerson(slug="ops-man", url="https://www.linkedin.com/in/ops-man", name="Oli Ops", title="Operations Manager", business_id="br_peer"))
+    db.add(LinkedInPerson(slug="far-fd", url="https://www.linkedin.com/in/far-fd", name="Far Away", title="Finance Director", business_id="br_far"))
+    db.add(LinkedInPerson(slug="gone", url="https://www.linkedin.com/in/gone", name="Hidden Person", title="Finance Director", business_id="br_peer", suppressed=True))
+    db.add(LeadAccount(id="acc_fay", name="CALDER BOOKS LIMITED", linkedin_url="https://www.linkedin.com/in/fin-dir/"))
+    await db.commit()
+    async with _http(await _key(admin_token)) as c:
+        run = lambda data: c.post("/v1/run", json={"plugin": "leads", "action": "people.similar", "data": data})
+        fd = await run({"company_id": "br_me", "title": "Head of Finance"})
+        bosses = (await run({"company_id": "br_me"})).json()["people"]
+    assert fd.status_code == 200, fd.text
+    got = fd.json()["people"]
+    assert [(p["name"], p["saved"], p["on_record"]) for p in got] == [("Fay Finance", True, False)]
+    assert got[0]["company_name"] == "CALDER BOOKS LIMITED"
+    assert [p["name"] for p in bosses] == ["Fay Finance", "DEE DIRECTOR"]  # no title: directors; not the secretary or anyone who resigned
+
+
+async def test_a_lead_gets_an_owner_and_follow_ups_can_be_listed_and_done(db, admin_token):
+    from datetime import datetime, timedelta
+
+    from sqlalchemy import select
+
+    from app.models.models import LeadAccount, Operator
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    team = (await db.execute(select(Operator).where(Operator.is_active.is_(True)))).scalars().all()
+    boss = team[0]
+    now = datetime.utcnow()
+    db.add_all([LeadAccount(id="acc_late", name="LATE LTD", next_action_at=now - timedelta(days=1), next_action="Call back"),
+                LeadAccount(id="acc_soon", name="SOON LTD", next_action_at=now + timedelta(days=3), next_action="Send quote"),
+                LeadAccount(id="acc_far", name="FAR LTD", next_action_at=now + timedelta(days=40)),
+                LeadAccount(id="acc_none", name="NONE LTD")])
+    await db.commit()
+    async with _http(await _key(admin_token)) as c:
+        run = lambda action, data, id=None: c.post("/v1/run", json={"plugin": "leads", "action": action, "data": data, "id": id})
+        owned = await run("lead.owner", {"account_id": "acc_late", "owner_id": boss.id})
+        stranger = await run("lead.owner", {"account_id": "acc_late", "owner_id": "op_not_here"})
+        week = (await run("followup.list", {"who": "everyone", "when": "week"})).json()["data"]
+        late = (await run("followup.list", {"who": "everyone", "when": "overdue"})).json()["data"]
+        done = await run("followup.done", {}, "acc_late")
+        after = (await run("followup.list", {"who": "everyone", "when": "all"})).json()["data"]
+        rec = (await run("lead.record", {"account_id": "acc_late"})).json()
+    assert owned.status_code == 200, owned.text
+    assert owned.json()["owner"]["id"] == boss.id and any(t["id"] == boss.id for t in owned.json()["team"])
+    assert stranger.status_code == 422
+    assert [(x["name"], x["overdue"]) for x in week] == [("LATE LTD", True), ("SOON LTD", False)]
+    assert week[0]["owner"] == (boss.name or boss.username) and [x["name"] for x in late] == ["LATE LTD"]
+    assert done.status_code == 200 and [x["name"] for x in after] == ["SOON LTD", "FAR LTD"]
+    assert rec["saved"]["owner"]["id"] == boss.id and rec["saved"]["next_action_at"] is None
+    assert any("Done: Call back" in a["summary"] for a in rec["activity"])

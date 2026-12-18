@@ -22,6 +22,10 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 async function readFor(tab) {
+  if (/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/sales\/(lead|company)\//i.test(String(tab.url || ""))) { // only the reader can read these
+    chrome.tabs.sendMessage(tab.id, { type: "linkedin-read-now" }).catch(() => {});
+    return;
+  }
   const onLinkedIn = linkedInKey(tab.url);
   if (onLinkedIn) {
     // Keep what the LinkedIn reader already handed over for this page, or ask it to read now (only our own build has a reader).
@@ -55,6 +59,18 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     chrome.storage.session.set({ page: { url: p.url, title: p.subject || p.email, site: "Gmail", heading: p.name || "", selection: "", mail: p, at: Date.now() } }).catch(() => {});
     return;
   }
+  if (msg.type === "calendar-page") {
+    chrome.storage.session.set({ page: { url: p.url, title: p.title || "Meeting", site: "Calendar", heading: p.title || "", selection: "", calendar: p, at: Date.now() } }).catch(() => {});
+    return;
+  }
+  if (msg.type === "crm-page") {
+    chrome.storage.session.set({ page: { url: p.url, title: p.name || p.email || "Record", site: p.crm || "CRM", heading: p.name || "", selection: "", crm: p, at: Date.now() } }).catch(() => {});
+    return;
+  }
   if (msg.type !== "linkedin-page") return;
   chrome.storage.session.set({ page: { url: p.url, title: p.name || "", site: "LinkedIn", heading: p.name || "", selection: "", linkedin: p, at: Date.now() } }).catch(() => {});
 });
+
+
+// Desktop notices live in notices.js, which only our own build has (it alone asks for the notifications permission).
+if (chrome.notifications) { try { importScripts("notices.js"); } catch (e) { /* not in this build */ } }

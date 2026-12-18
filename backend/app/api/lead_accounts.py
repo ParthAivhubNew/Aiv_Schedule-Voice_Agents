@@ -2845,7 +2845,7 @@ async def quick_check_account(account_id: str, db: AsyncSession = Depends(get_db
 @router.post("/accounts/{account_id}/deep-search")
 async def deep_search_account(account_id: str, db: AsyncSession = Depends(get_db)):
     """"Deep web search": one structured lookup against Google's places data (5 Leads credits
-    when it finds something -- shown to the user only as "Deep web search", never by vendor
+    only when it adds a missing phone or website -- shown to the user only as "Deep web search", never by vendor
     name). Checks our own shared store first, same as /research; whatever it finds is saved
     back to that store so the next lookup for this company is free."""
     row = await _account(db, account_id, enrich=True)
@@ -2867,6 +2867,7 @@ async def deep_search_account(account_id: str, db: AsyncSession = Depends(get_db
     from app.services import check_fixes as _CF
 
     srcs = confirmed.get("sources") or {}
+    had = (_phone(row.phone), (row.website or "").strip())
     row.phone = _phone(row.phone)
     if not row.phone and _phone(confirmed.get("phone")):
         row.phone = _phone(confirmed.get("phone"))
@@ -2884,7 +2885,8 @@ async def deep_search_account(account_id: str, db: AsyncSession = Depends(get_db
         pass
     row.updated_at = datetime.utcnow()
     await db.commit()
-    await _charge_deep_search(db, f"Deep web search: {row.name}")
+    if (not had[0] and row.phone) or (not had[1] and (row.website or "").strip()):  # charged only when it adds the missing phone or website
+        await _charge_deep_search(db, f"Deep web search: {row.name}")
     biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == row.business_record_id))).scalars().first() if row.business_record_id else None
     return await _with_tps(db, row, _out(row, biz))
 
@@ -2916,10 +2918,18 @@ async def research_account(account_id: str, db: AsyncSession = Depends(get_db)):
     await _apply_shared_record(db, row)
     found = await research_into(db, row)
     await db.commit()
-    if found:
+    if found == "filled":
         await _charge_leads(db, 1, f"Researched {row.name}")
+    elif found == "summary":
+        await _charge_leads(db, 1, f"Company summary: {row.name}", "lead_summary")
     biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.id == row.business_record_id))).scalars().first() if row.business_record_id else None
     return await _with_tps(db, row, _out(row, biz))
+
+
+def research_level(research: Dict[str, Any]) -> str:
+    """"filled" when the run filled a missing phone, website, email or contact (full price), else "summary" (the lower price)."""
+    useful = {"phone", "website", "email", "contact_name"}
+    return "filled" if any(f.get("field") in useful for f in (research or {}).get("filled") or []) else "summary"
 
 
 _UK_POSTCODE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b", re.I)
@@ -2945,15 +2955,16 @@ def _wrong_business(row: LeadAccount, data: Dict[str, Any]) -> bool:
     return bool(digits) and not digits.startswith(("0", "44"))
 
 
-async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = None) -> bool:
-    """The live web search itself: fills the account's empty fields and its research dossier. Returns
-    whether anything was found (the only case that is charged). Does not commit or charge; the caller does.
+async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = None) -> str:
+    """The live web search itself: fills the account's empty fields and its research dossier. Returns "filled" when it filled a
+    missing detail, "summary" when it found only a summary, talking points or offices, "" when nothing (each is priced differently,
+    see research_level). Does not commit or charge; the caller does.
     Raises HTTPException 502 when the search can't run. Used by Research and by the bulk Enrich run."""
     before = {f: (getattr(row, f, "") or "").strip() for f in QUALITY_FIELDS}
     if (row.verification or {}).get("verdict") == "problem":
-        return False  # the company has ended: whatever the web shows would be about a different business
+        return ""  # the company has ended: whatever the web shows would be about a different business
     if is_person_account(row):
-        return False  # a web search for a person's name finds other people and unrelated businesses
+        return ""  # a web search for a person's name finds other people and unrelated businesses
     try:
         data = await enrich_prospect_intelligence(name=row.contact_name or row.name, company=row.name,
                                                   domain=row.domain or row.website or None, person=row.contact_name or None,
@@ -2961,7 +2972,7 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
     except Exception:
         raise HTTPException(status_code=502, detail=f"Couldn't research {row.name} right now. Nothing was charged; try again in a minute.")
     if _wrong_business(row, data):
-        return False  # a UK company matched to a foreign listing or a booking site: use none of it
+        return ""  # a UK company matched to a foreign listing or a booking site: use none of it
     people = [{"name": _clean(p.get("name"), 120), "role": _clean(p.get("roleHint"), 120), "source": p.get("source") or ""}
               for p in (data.get("keyPeople") or []) if p.get("name")]
     # Each entry here is one real person with whatever was actually found right next to their name
@@ -2993,6 +3004,7 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
         "other_offices": (data.get("otherOffices") or [])[:8],
         "socials": data.get("socials") or {},
         "sources": [c for c in (data.get("citations") or [])][:8],
+        "site": {k: v for k, v in (data.get("siteSignals") or {}).items() if v},
     })
     email_contacts = row.research["email_contacts"]
     if not row.domain and data.get("domain") and site_check.plausible_site(row.name, data["domain"], strict=True):  # never a register or directory page
@@ -3024,6 +3036,14 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
     # What this run added to fields that were empty (the values the user gave are never in this list).
     row.research = {**row.research, "filled": [{"field": f, "value": (getattr(row, f, "") or "").strip()}
                                               for f in QUALITY_FIELDS if not before[f] and (getattr(row, f, "") or "").strip()]}
+    if found:
+        from app.services import research_extras
+
+        extra = await research_extras.talking_points(db, name=row.name, overview=row.research.get("overview") or "", site=row.research.get("site") or {},
+                                                     industry=row.industry or "", region=row.region or "")
+        if extra:
+            row.research = {**row.research, "talk": extra}
+    found = research_level(row.research) if found else ""
     if found and not row.business_record_id and row.name and row.postcode:
         # A saved company not yet linked to the register: the record we already hold for the same name at the same postcode (a CQC or
         # food-hygiene premises, say) is the one to link, not a new web-search record keyed by the website, which would have no postcode

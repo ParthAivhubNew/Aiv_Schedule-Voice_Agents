@@ -16,8 +16,13 @@ const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
 
 // ---------------------------------------------------------------- tabs
+const openNext = {};
+// The next page of this screen opens on tab t once, e.g. a side panel's "Find a contact" opening the full page on Research.
+export const openNextOn = (screen, t) => { openNext[screen] = t; };
+
 export function useProfileTab(screen, ids, fallback) {
-  const [tab, setTab] = useState(fallback); // a company always opens on its first tab (Summary), never on whichever tab was used last
+  const [tab, setTab] = useState(() => openNext[screen] || fallback); // otherwise a company always opens on its first tab, never on whichever tab was used last
+  useEffect(() => { delete openNext[screen]; }, [screen]);
   const choose = useCallback((t) => { setTab(t); writeTab(screen, t); }, [screen]);
   const shown = ids.includes(tab) ? tab : fallback;
   return [shown, choose];

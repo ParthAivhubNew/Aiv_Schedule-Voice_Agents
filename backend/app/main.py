@@ -105,6 +105,7 @@ from app.api.inbound_forms import public_router as inbound_public_router, router
 from app.api.site_visits import public_router as site_public_router, router as site_router
 from app.api.deals import router as deals_router
 from app.api.linkedin_signin import router as linkedin_signin_router
+from app.api.person_phone_hook import router as person_phone_hook_router
 from app.api.support import router as support_router, webhook_router as support_webhook_router
 from app.public_api.preview import router as preview_router
 from app.websockets.media_stream import router as media_stream_router
@@ -485,6 +486,33 @@ async def _demo_expiry_loop():
         except Exception as demo_err:
             logger.warning(f"[demo_orgs] expiry check failed: {demo_err}")
         await asyncio.sleep(3600)
+
+
+async def _scheduled_email_loop():
+    """Every minute, per organisation: send one-off emails whose "send later" time has come."""
+    from app.database import AsyncSessionLocal
+    from app.core.tenancy import org_scope
+    from app.core.orgs import active_org_ids
+    from app.services import scheduled_sends
+
+    while True:
+        try:
+            await asyncio.sleep(60)
+            for org_id in await active_org_ids():
+                try:
+                    with org_scope(org_id):
+                        async with AsyncSessionLocal() as db:
+                            sent = await scheduled_sends.send_due(db)
+                    if sent:
+                        logger.info(f"[Scheduled emails] {org_id}: sent {sent}.")
+                except asyncio.CancelledError:
+                    raise
+                except Exception as job_err:
+                    logger.warning(f"[Scheduled emails] {org_id} failed: {job_err}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as loop_err:
+            logger.warning(f"[Scheduled emails] Cycle failed: {loop_err}")
 
 
 async def _human_calls_loop():
@@ -1118,6 +1146,7 @@ async def lifespan(app: FastAPI):
     change_report_task = job("change_report", change_report_loop)
     call_schedule_task = job("call_schedule", _call_schedule_loop)
     human_calls_task = job("human_calls", _human_calls_loop)
+    scheduled_email_task = job("scheduled_emails", _scheduled_email_loop)
     from app.services.workflows import workflow_loop
     workflow_task = job("workflows", workflow_loop)
     fx_task = job("fx_rates", _fx_rates_loop)
@@ -1139,6 +1168,7 @@ async def lifespan(app: FastAPI):
     logo_task.cancel()
     call_schedule_task.cancel()
     human_calls_task.cancel()
+    scheduled_email_task.cancel()
     find_leads_warm_task.cancel()
     territory_task.cancel()
     contact_status_task.cancel()
@@ -1318,6 +1348,7 @@ app.include_router(inbound_public_router, prefix=settings.API_PREFIX)  # /api/f/
 app.include_router(site_router, prefix=settings.API_PREFIX)
 app.include_router(deals_router, prefix=settings.API_PREFIX)
 app.include_router(linkedin_signin_router, prefix=settings.API_PREFIX)
+app.include_router(person_phone_hook_router, prefix=settings.API_PREFIX)
 app.include_router(site_public_router, prefix=settings.API_PREFIX)  # /api/v/<key>: the website visitor snippet, no sign-in
 app.include_router(connected_router, prefix=settings.API_PREFIX)
 app.include_router(connected_home_router, prefix=settings.API_PREFIX)

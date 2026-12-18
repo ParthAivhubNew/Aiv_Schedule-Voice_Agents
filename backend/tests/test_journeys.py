@@ -790,3 +790,23 @@ def test_a_written_source_sentence_counts_as_saying_it():
     assert J.says_source("Hi.\n\nWe got your business contact details from Acme Data, a business data provider. Hello")
     assert J.says_source("Hi {{ source_line }}") and J.says_source("Your business is listed on Yell, which is where we found your contact details.")
     assert not J.says_source("Hi, I help firms like yours.")
+
+
+async def test_people_added_to_a_running_journey_can_start_on_a_later_day(client, db, mail):
+    from datetime import datetime
+
+    from app.models.models import EmailCampaign
+    from app.services import journeys as J
+
+    mb = await _ready(client, db)
+    j = await _journey(client, mb, [EMAIL])
+    await _people(client, j["id"], "first@client.com")
+    await _go(client, j["id"])
+    camp = await db.get(EmailCampaign, j["id"])
+    await db.refresh(camp)
+    later = datetime.utcnow() + timedelta(days=3)
+    await J.enrol(db, camp, [{"email": "dee@client.com", "company": "Dee Ltd"}], "org_default", start_at=later)
+    await J.enrol(db, camp, [{"email": "eve@client.com", "company": "Eve Ltd"}], "org_default")
+    await db.commit()
+    assert abs(((await _enr(db, j["id"], "dee@client.com")).next_action_at - later).total_seconds()) < 2
+    assert (await _enr(db, j["id"], "eve@client.com")).next_action_at < later - timedelta(days=2)

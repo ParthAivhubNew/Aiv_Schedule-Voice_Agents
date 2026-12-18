@@ -246,7 +246,11 @@ async def card(db: AsyncSession, person: LinkedInPerson) -> Dict[str, Any]:
         gone = DP.restricted_fields(biz)
         company = {"id": biz.id, "name": biz.name, "website": biz.website or "", "domain": biz.domain or "",
                    "phone": "" if "phone" in gone else (biz.phone or ""), "status": biz.status or "", "industry": biz.industry or "",
+                   "about": (biz.description or "")[:280], "size": biz.size_band or "", "founded": biz.incorporation_date or "",
+                   "registration_number": biz.registration_number or "", "address": "" if "address" in gone else (biz.address or ""),
                    "saved": {"id": saved.id, "stage": saved.stage or ""} if saved else None}
+    phone = got.get("phone")
+    asked = got.get("pending_phone")
     return {
         "id": person.id, "url": person.url, "name": person.name, "first_name": person.first_name, "last_name": person.last_name,
         "headline": person.headline, "title": person.title, "company_name": person.company_name, "company_linkedin": person.company_linkedin,
@@ -254,7 +258,89 @@ async def card(db: AsyncSession, person: LinkedInPerson) -> Dict[str, Any]:
         "email_missed": bool(missed and not email and missed.created_at and datetime.utcnow() - missed.created_at < MISS_RETRY),
         "seen_count": person.seen_count or 0, "last_seen": person.last_seen_at.isoformat() + "Z" if person.last_seen_at else "",
         "can_find_email": bool(person.first_name and person.last_name and (person.domain or person.company_name)),
+        "phone": phone.value if phone else "", "phone_kind": phone.status if phone else "",
+        "phone_pending": bool(asked and not phone and asked.created_at and datetime.utcnow() - asked.created_at < PHONE_WAIT),
+        "phone_missed": bool(got.get("missed_phone") and not phone),
     }
+
+
+PHONE_WAIT = timedelta(hours=6)  # how long a mobile request may stay unanswered before it can be asked again
+PHONE_KIND = "person_phone"
+
+
+async def find_phone(db: AsyncSession, person: LinkedInPerson, org_id: str, hook_base: str) -> Dict[str, Any]:
+    """Asks the licensed business data for the person's direct or mobile number. The answer comes back later to a signed web hook
+    (hook_base + token), so this returns pending; the credits are taken only when a number arrives."""
+    from app.public_api import links
+
+    if person.suppressed:
+        raise LinkedInError("This person can't be shown.")
+    got = await reveals_of(db, person.id)
+    if got.get("phone"):
+        return {"found": True, "phone": got["phone"].value, "kind": got["phone"].status, "charged": False}
+    missed = got.get("missed_phone")
+    if missed and missed.created_at and datetime.utcnow() - missed.created_at < MISS_RETRY:
+        return {"found": False, "detail": "No number was found for this person. We'll be able to look again after 30 days."}
+    asked = got.get("pending_phone")
+    if asked and asked.created_at and datetime.utcnow() - asked.created_at < PHONE_WAIT:
+        return {"found": False, "pending": True, "detail": "Asked. The number usually arrives within a few minutes: open the profile again to see it."}
+    from app.services.credits import can_start
+
+    ok, why = await can_start(db, "lead_phone")
+    if not ok:
+        return {"found": False, "error": "insufficient_credits", "detail": why}
+    import httpx
+
+    from app.services import apollo_pool
+
+    hook = hook_base.rstrip("/") + "/" + links.make_token(PHONE_KIND, person.id, org_id, ttl_s=3 * 86400)
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            res = await apollo_pool.call(client, "post", "https://api.apollo.io/api/v1/people/match",
+                                         json={"linkedin_url": person.url, "reveal_personal_emails": False, "reveal_phone_number": True, "webhook_url": hook},
+                                         headers={"Cache-Control": "no-cache"}, purpose="linkedin_phone", looked_for=person.name, found=lambda j: bool((j or {}).get("person")))
+    except Exception as err:
+        logger.warning("phone request failed: %s", err)
+        return {"found": False, "detail": "The number could not be asked for just now. Try again in a minute."}
+    if res is None or getattr(res, "status_code", 0) != 200:
+        return {"found": False, "detail": "The number could not be asked for just now. Try again in a minute."}
+    if asked is not None:
+        await db.delete(asked)
+    db.add(LinkedInPersonReveal(org_id=org_id, person_id=person.id, kind="pending_phone"))
+    await db.commit()
+    return {"found": False, "pending": True, "detail": "Asked. The number usually arrives within a few minutes: open the profile again to see it."}
+
+
+def _best_number(payload: Dict[str, Any]) -> tuple:
+    people = payload.get("people") or ([payload.get("person")] if payload.get("person") else [])
+    numbers = [n for p in people if isinstance(p, dict) for n in (p.get("phone_numbers") or []) if isinstance(n, dict)]
+    ranked = sorted(numbers, key=lambda n: {"mobile": 0, "direct_dial": 1}.get(str(n.get("type_cd") or n.get("type") or ""), 2))
+    for n in ranked:
+        value = str(n.get("sanitized_number") or n.get("raw_number") or "").strip()
+        if value:
+            return value[:40], str(n.get("type_cd") or n.get("type") or "")[:20]
+    return "", ""
+
+
+async def take_phone(db: AsyncSession, person_id: str, org_id: str, payload: Dict[str, Any]) -> bool:
+    """The licensed data's answer for one person: keeps the number for the organisation that asked and charges it once, or remembers
+    that none was found (asked again after 30 days). Returns whether a number was kept."""
+    from app.services.credits import charge
+
+    got = await reveals_of(db, person_id)
+    if got.get("phone"):
+        return True
+    if got.get("pending_phone"):
+        await db.delete(got["pending_phone"])
+    value, kind = _best_number(payload or {})
+    if not value:
+        db.add(LinkedInPersonReveal(org_id=org_id, person_id=person_id, kind="missed_phone"))
+        await db.commit()
+        return False
+    db.add(LinkedInPersonReveal(org_id=org_id, person_id=person_id, kind="phone", value=value, status=kind))
+    await charge(db, "lead_phone", 1, ref=person_id, note="Mobile number found", idem=f"lead_phone:{person_id}")
+    await db.commit()
+    return True
 
 
 async def _licensed_domain(db: AsyncSession, person: LinkedInPerson) -> str:

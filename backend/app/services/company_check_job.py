@@ -29,7 +29,7 @@ CHECK_TIMEOUT_S = 120  # one company never holds the whole run up longer than th
 POLL_SECONDS = 2.0
 SOCIAL_PER_COMPANY = 4  # LinkedIn, Facebook, X, Instagram
 _STEPS = (("registry", "check_registry", "Registry check"), ("deep", "google_deep_search", "Deep web search"),
-          ("email", "check_email", "Contact email check"), ("web", "lead_lookup", "Web research"),
+          ("email", "check_email", "Contact email check"), ("web", "lead_lookup", "Web research"), ("summary", "lead_summary", "Company summary"),
           ("phone", "lead_phone_check", "Phone check"), ("social", "lead_social", "Social pages"), ("tps", "lead_tps_check", "TPS/CTPS check"))
 PER_FIVE = ("phone", "tps")  # steps priced per 5 numbers
 TPS_SOURCE = "provero_tps"  # the TPS and CTPS screening source in the data sources list
@@ -362,7 +362,7 @@ async def start(db, accounts: List[Any], include_email: bool, include_web: bool 
     job_id = f"chk_{uuid.uuid4().hex[:12]}"
     held = []
     for step, item, label in _STEPS:
-        if est["max_credits"][step] > 0:
+        if est["max_credits"].get(step, 0) > 0:  # a summary-only research is covered by the web research held above
             qty = {"email": est["with_contact"], "web": est["web_rows"], "phone": est["phone_rows"] / 5, "social": est["social_pages"], "tps": est["tps_numbers"] / 5}.get(step, len(accounts))
             held.append({"item": item, "quantity": qty, "ref": f"{job_id}:{step}", "note": f"{label} (held for a company check)"})
     ok, why = await credit.hold(db, held)
@@ -534,8 +534,9 @@ async def _run(org: str, job_id: str, rows: List[Dict[str, Any]], ready: Dict[st
                     research_forced = "research" in ctx.force
                     if doc["options"].get("web") and (doc["options"].get("web_all") or research_forced or not row.get("researched")):
                         report(row, "Searching the web for people, phones and emails", "research")
-                        result.setdefault("spent", {})["web"] = await _web_research(row["id"], result)
-                        trail["research"] = {"state": "asked", "found": bool(result["spent"]["web"])}
+                        level = await _web_research(row["id"], result)
+                        result.setdefault("spent", {}).update({"web": 1 if level == "filled" else 0, "summary": 1 if level == "summary" else 0})
+                        trail["research"] = {"state": "asked", "found": bool(level)}
                         if research_forced and row.get("researched") and not doc["options"].get("web_all"):
                             trail["research"]["forced"] = True
                     elif doc["options"].get("web"):
@@ -613,9 +614,9 @@ def _phone_client():
     return TelnyxClient(platform_key())
 
 
-async def _web_research(account_id: str, result: Dict[str, Any]) -> int:
-    """The live web search for one company, as part of the same run. Returns 1 when it found something
-    (the only case that is charged), else 0. A failure here never fails the company's check."""
+async def _web_research(account_id: str, result: Dict[str, Any]) -> str:
+    """The live web search for one company, as part of the same run: "filled", "summary" or "" (see research_into).
+    A failure here never fails the company's check."""
     from app.api.lead_accounts import _apply_shared_record, research_into
     from app.database import AsyncSessionLocal
     from app.models.models import LeadAccount
@@ -624,7 +625,7 @@ async def _web_research(account_id: str, result: Dict[str, Any]) -> int:
         async with AsyncSessionLocal() as db:
             acc = (await db.execute(select(LeadAccount).where(LeadAccount.id == account_id))).scalars().first()
             if not acc:
-                return 0
+                return ""
             await _apply_shared_record(db, acc)
             before = {"phone": acc.phone or "", "email": acc.email or "", "website": acc.website or ""}
             found = await research_into(db, acc, by=result.get("checked_by", ""))
@@ -635,10 +636,10 @@ async def _web_research(account_id: str, result: Dict[str, Any]) -> int:
                     if now_value and now_value != before[fld]:
                         result.setdefault("findings", []).append({"field": fld, "value": now_value, "source": "Web research"})
             await db.commit()
-            return 1 if found else 0
+            return found
     except Exception as err:
         logger.warning(f"[company_check] web research failed for {account_id}: {err}")
-        return 0
+        return ""
 
 
 async def _find_socials(account_id: str, record_id: str) -> Tuple[int, Dict[str, Any]]:
@@ -733,7 +734,7 @@ async def _save_results(batch: List[tuple], snapshot: Optional[Dict[str, Dict[st
             if "web" in (batch_spent.get(acc_id) or {}):
                 result["web_searched"] = True  # the web was searched in this run: what the screen says when nothing came back
                 result["nothing_new"] = searched_nothing
-                if batch_spent[acc_id].get("web"):
+                if batch_spent[acc_id].get("web") or batch_spent[acc_id].get("summary"):
                     cc.add_live_signal(result, "web research")  # the web search found it: one more sign it is operating now
             # The person may have edited the company while it was being checked. What they typed is never overwritten: the check
             # keeps its result about the value it read, noted as such, and anything it would have filled in is offered, not applied.

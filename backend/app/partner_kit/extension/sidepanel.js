@@ -337,24 +337,34 @@
     for (const j of out.journeys || []) facts.append(fact("Journey", j.name + " · " + j.status, "", true));
     kids.push(facts);
     const slot = el("div", "co-slot");
-    let journey = null;
-    if (!out.opted_out) {
-      journey = button("co-primary", "Add to journey", "journey");
-      journey.setAttribute("aria-expanded", "false");
-      journey.addEventListener("click", () => {
-        const open = journey.getAttribute("aria-expanded") === "true";
-        journey.setAttribute("aria-expanded", open ? "false" : "true");
-        slot.replaceChildren(...(open ? [] : [journeyPanel({ name: (co && co.name) || (out.saved && out.saved.name) || "", email: out.email, saved: out.saved })]));
+    const who = { id: co ? co.id : "", name: (co && co.name) || (out.saved && out.saved.name) || "", email: out.email, contact: m.name || "", saved: out.saved || null, phone: co ? co.phone : "" };
+    const toggles = [];
+    const toggle = (b, build) => {
+      b.setAttribute("aria-expanded", "false");
+      b.addEventListener("click", () => {
+        const open = b.getAttribute("aria-expanded") === "true";
+        for (const x of toggles) x.setAttribute("aria-expanded", "false");
+        b.setAttribute("aria-expanded", String(!open));
+        slot.replaceChildren(...(open ? [] : [build(who)]));
       });
+      toggles.push(b);
+      return b;
+    };
+    let journey = null;
+    const squares = [];
+    if (!out.opted_out) {
+      journey = toggle(button("co-primary", "Add to journey", "journey"), journeyPanel);
+      if (cfg.tool) squares.push(toggle(square("Write an email", "email"), writePanel));
     }
-    let open = null;
+    if (cfg.tool && who.saved && who.saved.id) squares.push(toggle(square("Remind me", "clock"), reminderPanel));
     if (co) {
-      open = journey ? square("Open in Leads", "open") : button("co-primary", "Open in Leads", "open");
+      const open = journey ? square("Open in Leads", "open") : button("co-primary", "Open in Leads", "open");
       open.addEventListener("click", () => openFind(co.name));
+      squares.push(open);
     }
     const foot = el("p", "co-foot", co ? "Company matched from their email address." : "Their company isn't known from this address.");
     kids.push(foot, slot);
-    if (journey || open) kids.push(dock(journey, open));
+    if (journey || squares.length) kids.push(dock(journey, ...squares));
     fill(...kids);
   }
 
@@ -489,6 +499,7 @@
     };
     drawEmail();
     facts.append(emailRow);
+    if (cfg.tool) facts.append(phoneRow(pp));
     if (co) {
       const site = co.website || co.domain || "";
       for (const f of [
@@ -499,7 +510,7 @@
     kids.push(facts);
     const seen = pageDetails(li);
     if (seen) kids.push(seen);
-    if (cfg.tool && co) kids.push(recordBox(co));
+    if (cfg.tool && co) kids.push(recordBox(co, pp.title || li.headline || ""));
     const saved = co && co.saved;
     const save = button("co-primary", saved ? "In your leads" : "Save as lead", "lead");
     save.disabled = !!saved || !(co || pp.company_name);
@@ -548,6 +559,187 @@
     if (saved && saved.id) kids.push(listPicker(saved.id));
     kids.push(dock(save, ...squares));
     fill(...kids);
+  }
+
+  // The person's own direct or mobile number: asked for once, it arrives a few minutes later; credits only when one arrives.
+  function phoneRow(pp) {
+    const row = el("div", "fact");
+    const cell = el("dd");
+    const wrap = el("div", "fv");
+    wrap.append(el("dt", "", "Mobile"), cell);
+    row.append(icon("phone"), wrap);
+    const draw = () => {
+      cell.replaceChildren();
+      row.querySelector(".cp")?.remove();
+      if (pp.phone) {
+        const a = el("a", "", pp.phone);
+        a.href = "tel:" + pp.phone.replace(/\s+/g, "");
+        cell.append(a);
+        if (pp.phone_kind) cell.append(el("small", "co-meta", " " + pp.phone_kind.replace(/_/g, " ")));
+        row.append(copyButton("Mobile", pp.phone));
+      } else if (pp.phone_pending) {
+        cell.append(el("span", "co-meta", "Asked. It usually arrives within a few minutes."));
+      } else if (pp.phone_missed) {
+        cell.append("No number found");
+      } else {
+        const ask = el("button", "co-quiet", "Find mobile");
+        ask.type = "button";
+        ask.title = "Asks for their direct or mobile number. Credits are used only if one is found.";
+        ask.addEventListener("click", async () => {
+          ask.disabled = true; ask.textContent = "Asking";
+          try {
+            const r = await run("linkedin.person_phone", {}, pp.id);
+            if (r.found) { pp.phone = r.phone; pp.phone_kind = r.kind || ""; } else if (r.pending) pp.phone_pending = true; else { pp.phone_missed = true; }
+            draw();
+            if (!r.found && !r.pending && r.detail) cell.append(el("small", "co-msg", " " + r.detail));
+          } catch (e) { ask.disabled = false; ask.textContent = "Find mobile"; cell.append(el("p", "co-err", e.message || "Could not ask.")); }
+        });
+        cell.append(ask);
+      }
+    };
+    draw();
+    return row;
+  }
+
+  function reminderPanel(m) {
+    const box = el("div", "card co-panel write");
+    if (!(m.saved && m.saved.id)) { box.append(el("p", "co-msg", "Save it as a lead first, then set a reminder.")); return box; }
+    const what = field("What to do", "Follow up with " + (m.contact || m.name || "them"));
+    what.maxLength = 200;
+    const when = field("When", "", "datetime-local");
+    const d = new Date(Date.now() + 3 * 864e5); d.setHours(9, 30, 0, 0);
+    when.value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const go = el("button", "co-primary", "Set reminder");
+    go.type = "button";
+    const msg = el("p", "co-msg");
+    go.addEventListener("click", async () => {
+      if (!when.value) return when.focus();
+      go.disabled = true;
+      try {
+        await run("lead.followup", { account_id: m.saved.id, due_at: new Date(when.value).toISOString(), what: what.value.trim() });
+        msg.textContent = "Set. It shows as the lead's next action in Outreach."; toast("Reminder set");
+      } catch (e) { msg.textContent = e.message || "Could not set it."; go.disabled = false; }
+    });
+    box.append(what, when, go, msg);
+    return box;
+  }
+
+  function dealPanel(m) {
+    const box = el("div", "card co-panel write");
+    if (!(m.saved && m.saved.id)) { box.append(el("p", "co-msg", "Save it as a lead first, then open a deal.")); return box; }
+    const name = field("Deal name", (m.name || "New deal").slice(0, 160));
+    const value = field("Value (£)", "", "number");
+    value.min = "0";
+    const stage = el("select");
+    stage.setAttribute("aria-label", "Stage");
+    for (const [v, w] of [["interested", "Interested"], ["meeting", "Meeting booked"], ["won", "Won"], ["lost", "Lost"]]) { const o = el("option", "", w); o.value = v; stage.append(o); }
+    const close = field("Expected close date", "", "date");
+    const go = el("button", "co-primary", "Open deal");
+    go.type = "button";
+    const msg = el("p", "co-msg");
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      try {
+        await run("deal.create", { account_id: m.saved.id, name: name.value.trim(), value: Number(value.value || 0), stage: stage.value, close_date: close.value || undefined });
+        msg.textContent = "Opened. See it under Leads > Deals."; toast("Deal opened");
+      } catch (e) { msg.textContent = e.message || "Could not open it."; go.disabled = false; }
+    });
+    box.append(name, value, stage, close, go, msg);
+    return box;
+  }
+
+  // A meeting open in Calendar: who each outside guest is, with a note, a reminder or a deal for each, without leaving the calendar.
+  function showMeeting(cal) {
+    const guests = cal.guests || [];
+    hero(cal.title || "Meeting", cal.when || "Calendar", guests.length + (guests.length === 1 ? " guest" : " guests"), "");
+    document.getElementById("page-avatar").textContent = String(guests.length);
+    const kids = guests.map((g) => guestCard(g));
+    kids.push(el("p", "co-foot", "Only the meeting you have open is read: its title, time and guest addresses."));
+    fill(...kids);
+  }
+
+  function guestCard(g) {
+    const box = el("article", "card guest");
+    const head = el("div", "guest-head");
+    const who = el("div");
+    who.append(el("strong", "", g.name || g.email), el("small", "", g.email));
+    head.append(el("span", "avatar-s", initials(g.name || g.email)), who);
+    const body = el("div", "guest-body");
+    body.append(el("p", "co-meta", "Looking them up…"));
+    box.append(head, body);
+    run("email.sender", { email: g.email, name: g.name || "" }).then((out) => {
+      const co = out.company;
+      const m = { id: co ? co.id : "", name: (co && co.name) || (out.saved && out.saved.name) || "", email: g.email, contact: g.name || "",
+        saved: out.saved || (co && co.saved) || null, phone: co ? co.phone : "" };
+      const line = [co ? co.name : "", out.saved ? "in your leads" + (out.saved.stage ? " · " + out.saved.stage : "") : "not saved yet"].filter(Boolean).join(" · ");
+      const kids = [el("p", "co-meta", out.opted_out ? "Opted out: don't add them to campaigns." : line || "Their company isn't known from this address.")];
+      if ((out.journeys || []).length) kids.push(el("p", "co-meta", "Journey: " + out.journeys.map((j) => j.name).join(", ")));
+      const slot = el("div", "co-slot");
+      const row = el("div", "row guest-actions");
+      const btns = [];
+      const add = (word, build) => {
+        const b = el("button", "co-quiet", word);
+        b.type = "button";
+        b.setAttribute("aria-expanded", "false");
+        b.addEventListener("click", () => {
+          const open = b.getAttribute("aria-expanded") === "true";
+          for (const x of btns) x.setAttribute("aria-expanded", "false");
+          b.setAttribute("aria-expanded", String(!open));
+          slot.replaceChildren(...(open ? [] : [build(m)]));
+        });
+        btns.push(b);
+        row.append(b);
+      };
+      if (!m.saved && co) {
+        const save = el("button", "co-primary", "Save as lead");
+        save.type = "button";
+        save.addEventListener("click", async () => {
+          save.disabled = true;
+          try {
+            const r = await run("lead.add", { leads: [{ name: co.name, website: co.website || co.domain || "", phone: co.phone || "", email: g.email, contact_name: g.name || "" }] });
+            const got = (r.data || [])[0];
+            m.saved = { id: got ? got.id : "", stage: "" };
+            save.replaceWith(el("span", "co-meta", "Saved"));
+            afterSave(m.saved.id);
+            toast("Saved as lead");
+          } catch (e) { save.disabled = false; toast(e.message || "Could not save"); }
+        });
+        row.append(save);
+      }
+      if (co || m.saved) add("Note", (mm) => { const r = recordBox(mm); return r; });
+      add("Reminder", reminderPanel);
+      add("Deal", dealPanel);
+      if (!out.opted_out) add("Email", writePanel);
+      kids.push(row, slot);
+      body.replaceChildren(...kids);
+    }).catch((e) => body.replaceChildren(el("p", "co-err", e.message || "Could not look them up.")));
+    return box;
+  }
+
+  async function lookupSalesLead(li) {
+    const tip = el("div", "card co-note");
+    tip.append(el("p", "", li.name + (li.headline ? ", " + li.headline : "") + ". Sales Navigator doesn't show their public profile address here, so Outreach shows their company. Open their LinkedIn profile to save them as a person and find their email."));
+    if (!li.company_name) { pageForm.hidden = false; return fill(tip); }
+    if (!cardScreen) return;
+    const mine = ++cardSeq;
+    fill(el("div", "card co-note co-wait", "Looking up " + li.company_name));
+    try {
+      if (!(await signedInOr(() => lookupSalesLead(li)))) return;
+      const out = await run("company.lookup", { name: li.company_name });
+      if (mine !== cardSeq) return;
+      showMatches(out.matches || [], out.matched_by, 0);
+      card.prepend(tip);
+      hero(li.name, li.headline || li.company_name, "Sales Navigator", "");
+    } catch (e) { if (mine === cardSeq) note(e.message || "Could not look their company up."); }
+  }
+
+  async function lookupMeeting(cal) {
+    if (!cardScreen) return;
+    ++cardSeq;
+    pageForm.hidden = true;
+    fill(el("div", "card co-note co-wait", "Looking up your guests"));
+    if (!(await signedInOr(() => lookupMeeting(cal)))) return;
+    showMeeting(cal);
   }
 
   async function loadTasks(box, li) {
@@ -603,6 +795,43 @@
     }
     card.append(row);
     return card;
+  }
+
+  function ownerRow(saved) {
+    const row = el("div", "fact");
+    const wrap = el("div", "fv");
+    const dd = el("dd");
+    wrap.append(el("dt", "", "Looked after by"), dd);
+    row.append(icon("lead"), wrap);
+    const show = (owner) => {
+      dd.replaceChildren(owner && owner.name ? owner.name : "Nobody yet");
+      const change = el("button", "co-quiet small", owner ? "Change" : "Take it");
+      change.type = "button";
+      change.addEventListener("click", async () => {
+        if (!owner) {
+          change.disabled = true;
+          try { const r = await run("lead.owner", { account_id: saved.id, owner_id: "me" }); saved.owner = r.owner; show(r.owner); toast("It's yours"); }
+          catch (e) { change.disabled = false; toast(e.message || "Could not change it"); }
+          return;
+        }
+        change.disabled = true;
+        let team = [];
+        try { team = (await run("lead.owner", { account_id: saved.id, owner_id: owner.id })).team || []; } catch (e) { change.disabled = false; return toast(e.message || "Could not load your team"); }
+        const sel = el("select");
+        sel.setAttribute("aria-label", "Who looks after it");
+        sel.append(Object.assign(el("option", "", "Nobody"), { value: "" }));
+        for (const t of team) { const o = el("option", "", t.name); o.value = t.id; o.selected = t.id === owner.id; sel.append(o); }
+        sel.addEventListener("change", async () => {
+          sel.disabled = true;
+          try { const r = await run("lead.owner", { account_id: saved.id, owner_id: sel.value }); saved.owner = r.owner; show(r.owner); toast(r.owner ? "Now looked after by " + r.owner.name : "Nobody looks after it now"); }
+          catch (e) { sel.disabled = false; toast(e.message || "Could not change it"); }
+        });
+        dd.replaceChildren(sel);
+      });
+      dd.append(" ", change);
+    };
+    show(saved.owner);
+    return row;
   }
 
   function fact(label, value, href, plain, flagFor) {
@@ -681,6 +910,53 @@
     if (!isFinite(s)) return "";
     for (const [unit, n] of [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]]) if (Math.abs(s) >= n) return WHEN.format(Math.round(s / n), unit);
     return "just now";
+  }
+
+  function similarPeople(m, title) {
+    const role = String(title || "").split(/\s+at\s+|\s*[|·,]\s*/i)[0].trim();
+    const box = fold(role ? "People in a similar role" : "Directors at similar companies", undefined, false);
+    box.addEventListener("toggle", () => {
+      if (!box.open || box.dataset.loaded) return;
+      box.dataset.loaded = "1";
+      const wait = el("p", "co-foot", role ? "Finding people like a " + role + " at similar companies…" : "Finding directors at similar companies…");
+      box.append(wait);
+      run("people.similar", { company_id: m.id, title: role }).then((s) => {
+        const items = s.people || [];
+        if (!items.length) { wait.textContent = "Nobody like this known nearby yet."; return; }
+        const ul = el("ul", "plain people");
+        for (const p of items) {
+          const li = el("li");
+          const who = el("div");
+          who.append(el("strong", "", p.name), el("small", "", [p.title, p.company_name].filter(Boolean).join(" · ") + (p.on_record ? " · official register" : "")));
+          li.append(who);
+          if (p.id && !p.saved) {
+            const save = el("button", "co-quiet", "Save");
+            save.type = "button";
+            save.addEventListener("click", async () => {
+              save.disabled = true;
+              try { await run("linkedin.people_save", { ids: [p.id], list_name: "" }); save.replaceWith(el("small", "co-meta", "Saved")); toast("Saved as lead"); }
+              catch (e) { save.disabled = false; toast(e.message || "Could not save"); }
+            });
+            li.append(save);
+          } else if (p.saved) li.append(el("small", "co-meta", "In your leads"));
+          if (p.linkedin_url) {
+            const open = el("a", "co-quiet", "Profile");
+            open.href = p.linkedin_url;
+            open.target = "_blank";
+            open.rel = "noopener";
+            li.append(open);
+          } else {
+            const look = el("button", "co-quiet", "Company");
+            look.type = "button";
+            look.addEventListener("click", () => lookupByName(p.company_name));
+            li.append(look);
+          }
+          ul.append(li);
+        }
+        wait.replaceWith(ul);
+      }).catch((e) => { wait.textContent = e.message || "Could not find similar people."; });
+    });
+    return box;
   }
 
   function fold(title, count, open) {
@@ -771,11 +1047,12 @@
     return box;
   }
 
-  function recordBox(m) {
+  function recordBox(m, title) {
     const box = el("div", "co-record");
     if (!m || !(m.id || (m.saved && m.saved.id))) return box;
     box.append(el("div", "card co-note co-wait", "Loading your record"));
     run("lead.record", { company_id: m.id || "", account_id: (m.saved && m.saved.id) || "" }).then((r) => {
+      for (const k of ["lists", "journeys", "notes", "activity", "colleagues", "crm"]) r[k] = r[k] || [];
       const kids = [];
       if (r.fit || r.record) {
         const fit = el("div", "card fitline");
@@ -803,6 +1080,8 @@
         const stage = r.saved.stage.replace(/_/g, " ");
         rec.append(fact("Stage", stage.charAt(0).toUpperCase() + stage.slice(1), "", true));
         rec.append(fact("Lists", r.lists.length ? r.lists.map((l) => l.name).join(", ") : "Not in a list", "", true));
+        rec.append(ownerRow(r.saved));
+        if (r.saved.next_action_at) rec.append(fact("Next follow-up", (r.saved.next_action || "Follow up") + " · " + new Date(r.saved.next_action_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), "", true));
         if (r.journeys.length) rec.append(fact("Journey", r.journeys.map((j) => j.name + " · " + j.status).join(", "), "", true));
         const CHECK = { valid: "Checked, works", invalid: "Reported or checked as wrong", risky: "Might not work", unknown: "Not checked yet" };
         for (const [f, c] of Object.entries(r.checks || {})) {
@@ -813,7 +1092,23 @@
         }
         const all = button("co-quiet see-all", "See all in Outreach", "open");
         all.addEventListener("click", openApp);
-        kids.push(rec, all);
+        const more = el("div", "row rec-actions");
+        const moreSlot = el("div", "co-slot");
+        const mm = { ...m, saved: { id: r.saved.id, stage: r.saved.stage }, name: m.name || r.saved.name };
+        for (const [word, build] of [["Remind me", reminderPanel], ["Open a deal", dealPanel]]) {
+          const b = el("button", "co-quiet", word);
+          b.type = "button";
+          b.setAttribute("aria-expanded", "false");
+          b.addEventListener("click", () => {
+            const open = b.getAttribute("aria-expanded") === "true";
+            for (const x of more.children) x.setAttribute("aria-expanded", "false");
+            b.setAttribute("aria-expanded", String(!open));
+            moreSlot.replaceChildren(...(open ? [] : [build(mm)]));
+          });
+          more.append(b);
+        }
+        more.prepend(all);
+        kids.push(rec, more, moreSlot);
       }
       const notes = fold("Notes", r.notes.length, r.notes.length > 0);
       const list = el("ul", "plain");
@@ -907,6 +1202,7 @@
           }).catch((e) => { wait.textContent = e.message || "Could not find similar companies."; });
         });
         kids.push(sim);
+        kids.push(similarPeople(m, title));
       }
       if (r.saved && r.crm.length) {
         const row = el("div", "row crm");
@@ -1037,7 +1333,19 @@
     go.disabled = true;
     const msg = el("p", "co-msg", "Loading your journeys");
     msg.setAttribute("role", "status");
-    box.append(sel, email, go, msg);
+    const when = el("select");
+    when.setAttribute("aria-label", "When they start");
+    for (const [v, w] of [["now", "Start now"], ["later", "Start on a later day…"]]) { const o = el("option", "", w); o.value = v; when.append(o); }
+    const at = field("Start at", "", "datetime-local");
+    at.hidden = true;
+    const showWhen = () => {
+      when.hidden = status[sel.value] !== "running";
+      at.hidden = when.hidden || when.value !== "later";
+      if (!at.hidden && !at.value) { const d = new Date(Date.now() + 864e5); d.setHours(9, 0, 0, 0); at.value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
+    };
+    when.addEventListener("change", showWhen);
+    sel.addEventListener("change", showWhen);
+    box.append(sel, email, when, at, go, msg);
     const status = {};
     run("journey.list", {}).then((out) => {
       const list = out.journeys || [];
@@ -1045,13 +1353,15 @@
       for (const j of list) { const o = el("option", "", j.name + (j.status === "running" ? "" : " (" + j.status + ")")); o.value = j.id; sel.append(o); status[j.id] = j.status; }
       go.disabled = false;
       msg.textContent = "";
-    }).catch((e) => { msg.textContent = e.message || "Could not load your journeys."; sel.hidden = true; email.hidden = true; go.hidden = true; });
+      showWhen();
+    }).catch((e) => { msg.textContent = e.message || "Could not load your journeys."; sel.hidden = true; email.hidden = true; when.hidden = true; go.hidden = true; });
     go.addEventListener("click", async () => {
       go.disabled = true;
       msg.textContent = "Adding";
       try {
-        const out = await run("journey.add", { people: [{ email: email.value.trim(), company: m.name, lead_id: (m.saved && m.saved.id) || "" }] }, sel.value);
-        if (out.added) msg.textContent = status[sel.value] === "running" ? "Added. It starts with the journey's next step." : "Added. It starts when you start the journey.";
+        const later = !at.hidden && at.value ? new Date(at.value) : null;
+        const out = await run("journey.add", { people: [{ email: email.value.trim(), company: m.name, lead_id: (m.saved && m.saved.id) || "" }], start_at: later ? later.toISOString() : undefined }, sel.value);
+        if (out.added) msg.textContent = later ? "Added. They start on " + later.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + "." : status[sel.value] === "running" ? "Added. It starts with the journey's next step." : "Added. It starts when you start the journey.";
         else { const why = Object.keys(out.skipped || {}).find((k) => out.skipped[k]); msg.textContent = WHY[why] || "Nobody was added."; go.disabled = false; }
       } catch (e) { msg.textContent = e.message || "Could not add."; go.disabled = false; }
     });
@@ -1082,24 +1392,148 @@
       for (const b of boxes) { const o = el("option", "", "From " + b.email + " · " + (b.daily_cap - b.sent_today) + " left today"); o.value = b.id; from.append(o); }
       from.hidden = boxes.length < 2;
     }).catch(() => {});
+    const tools = el("div", "write-tools");
+    const tpl = el("select");
+    tpl.setAttribute("aria-label", "Start from a template");
+    tpl.append(Object.assign(el("option", "", "Start from a template"), { value: "" }));
+    tpl.hidden = true;
+    const book = el("button", "co-quiet", "Add my booking link");
+    book.type = "button";
+    book.hidden = true;
+    let templates = [];
+    const insertAt = (text, gap) => {
+      const at = body.selectionStart ?? body.value.length;
+      const add = (gap && at && !/\s$/.test(body.value.slice(0, at)) ? "\n\n" : "") + text;
+      body.value = body.value.slice(0, at) + add + body.value.slice(at);
+      body.focus();
+      body.selectionStart = body.selectionEnd = at + add.length;
+    };
+    const snip = el("select");
+    snip.setAttribute("aria-label", "Insert a snippet");
+    const snipEdit = el("div", "snips");
+    snipEdit.hidden = true;
+    const drawSnips = async () => {
+      const list = await snippets();
+      snip.replaceChildren(Object.assign(el("option", "", "Insert a snippet"), { value: "" }));
+      list.forEach((x, i) => { const o = el("option", "", x.name); o.value = String(i); snip.append(o); });
+      snip.append(Object.assign(el("option", "", list.length ? "Edit snippets…" : "Make a snippet…"), { value: "edit" }));
+      const rows = list.map((x, i) => {
+        const row = el("div", "snip");
+        const t = el("span");
+        t.append(el("strong", "", x.name), el("small", "", x.text.slice(0, 80)));
+        const del = el("button", "co-quiet", "Remove");
+        del.type = "button";
+        del.addEventListener("click", async () => { list.splice(i, 1); await saveSnippets(list); drawSnips(); });
+        row.append(t, del);
+        return row;
+      });
+      const name = field("Short name, e.g. Pricing line", "");
+      name.maxLength = 40;
+      const text = el("textarea", "co-input");
+      text.placeholder = "The text it puts in your email";
+      text.setAttribute("aria-label", "Snippet text");
+      text.maxLength = 2000;
+      text.rows = 3;
+      const add = el("button", "co-quiet", "Save snippet");
+      add.type = "button";
+      add.addEventListener("click", async () => {
+        if (!name.value.trim() || !text.value.trim()) return toast("Give it a name and some text");
+        list.push({ name: name.value.trim(), text: text.value });
+        await saveSnippets(list.slice(-30));
+        toast("Snippet saved");
+        drawSnips();
+      });
+      const done = el("button", "co-quiet", "Done");
+      done.type = "button";
+      done.addEventListener("click", () => { snipEdit.hidden = true; });
+      snipEdit.replaceChildren(el("h4", "", "Your snippets"), ...rows, name, text, add, done);
+    };
+    drawSnips();
+    snip.addEventListener("change", async () => {
+      const v = snip.value;
+      snip.value = "";
+      if (v === "edit") { snipEdit.hidden = false; return; }
+      const x = (await snippets())[Number(v)];
+      if (x) insertAt(x.text, false);
+    });
+    const logTo = el("div", "write-log");
+    run("email.kit", { account_id: (m.saved && m.saved.id) || "" }).then((k) => {
+      for (const c of (m.saved && m.saved.id && k.crm) || []) {
+        const row = el("label", "set-row");
+        const t = el("input");
+        t.type = "checkbox";
+        t.dataset.provider = c.provider;
+        row.append(t, el("span", "", "Also log it in " + c.name));
+        logTo.append(row);
+      }
+      templates = k.templates || [];
+      for (const t of templates) { const o = el("option", "", t.name); o.value = t.id; tpl.append(o); }
+      tpl.hidden = !templates.length;
+      if (k.booking_link) {
+        book.hidden = false;
+        book.addEventListener("click", () => insertAt("Pick a time that suits you: " + k.booking_link + "\n", true));
+      }
+    }).catch(() => {});
+    tpl.addEventListener("change", () => {
+      const t = templates.find((x) => x.id === tpl.value);
+      if (!t) return;
+      if (t.subject) subject.value = t.subject;
+      body.value = t.body;
+    });
+    tools.append(tpl, snip, book);
+    const timing = el("div", "write-when");
+    const when = el("select");
+    when.setAttribute("aria-label", "When to send");
+    for (const [v, w] of [["now", "Send now"], ["later", "Send later…"]]) { const o = el("option", "", w); o.value = v; when.append(o); }
+    const at = field("Send at", "", "datetime-local");
+    at.hidden = true;
+    when.addEventListener("change", () => {
+      at.hidden = when.value !== "later";
+      if (!at.hidden && !at.value) { const d = new Date(Date.now() + 864e5); d.setHours(9, 0, 0, 0); at.value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
+      go.textContent = when.value === "later" ? "Schedule" : "Send";
+    });
+    const nudge = el("select");
+    nudge.setAttribute("aria-label", "Remind me if there's no reply");
+    for (const [v, w] of [["", "No reminder"], ["2", "Remind me in 2 days"], ["4", "Remind me in 4 days"], ["7", "Remind me in a week"]]) { const o = el("option", "", w); o.value = v; nudge.append(o); }
+    nudge.hidden = !(m.saved && m.saved.id);
+    timing.append(when, at, nudge);
     const go = el("button", "co-primary", "Send");
     go.type = "button";
     const msg = el("p", "co-msg");
     msg.setAttribute("role", "status");
     go.addEventListener("click", async () => {
       if (!to.value.trim() || !subject.value.trim() || !body.value.trim()) { msg.textContent = "Fill in who it goes to, a subject and the message."; return; }
+      const later = when.value === "later" && at.value ? new Date(at.value) : null;
+      if (later && later < new Date()) { msg.textContent = "Pick a time in the future."; return; }
       go.disabled = true;
-      msg.textContent = "Sending";
+      msg.textContent = later ? "Scheduling" : "Sending";
       const first = (m.contact || "").split(" ")[0] || "";
       try {
-        await run("email.send", { to: to.value.trim(), subject: subject.value.trim(), body: body.value, first_name: first, company: m.name || "",
-          mailbox_id: from.value || undefined, to_is_a_person: tick.checked });
-        msg.textContent = "Sent. It shows on the lead's activity.";
-        toast("Email sent");
+        const out = await run("email.send", { to: to.value.trim(), subject: subject.value.trim(), body: body.value, first_name: first, company: m.name || "",
+          mailbox_id: from.value || undefined, to_is_a_person: tick.checked, send_at: later ? later.toISOString() : undefined });
+        const base = later ? new Date(out.send_at || later) : new Date();
+        if (nudge.value && m.saved && m.saved.id) {
+          await run("lead.followup", { account_id: m.saved.id, due_at: new Date(base.getTime() + Number(nudge.value) * 864e5).toISOString(), what: "No reply yet to: " + subject.value.trim() }).catch(() => {});
+        }
+        const logged = [];
+        for (const t of logTo.querySelectorAll("input:checked")) {
+          if (later) break;
+          await run("crm.push", { account_id: m.saved.id, provider: t.dataset.provider }).then((r) => logged.push(r.crm)).catch(() => {});
+        }
+        msg.textContent = later ? "Scheduled for " + base.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + ". Cancel it from the home screen." : "Sent. Opens and clicks are tracked on the lead." + (logged.length ? " Logged in " + logged.join(" and ") + "." : "");
+        toast(later ? "Email scheduled" : "Email sent");
       } catch (e) { msg.textContent = e.message || "Could not send it."; go.disabled = false; }
     });
-    box.append(from, to, subject, body, own, go, msg);
+    when.addEventListener("change", () => { logTo.hidden = when.value === "later"; });
+    box.append(from, to, tools, snipEdit, subject, body, own, timing, logTo, go, msg);
     return box;
+  }
+
+  async function snippets() {
+    return ((await chrome.storage.local.get("snippets").catch(() => ({}))) || {}).snippets || [];
+  }
+  async function saveSnippets(list) {
+    await chrome.storage.local.set({ snippets: list }).catch(() => toast("Could not save your snippets"));
   }
 
   function callPanel(m) {
@@ -1190,7 +1624,7 @@
   }
   function showPage(p) {
     if (cfg.tool) {
-      const focused = Boolean(p && p.url && (p.linkedin || p.mail)); // a person or email open: only its card, nothing below
+      const focused = Boolean(p && p.url && (p.linkedin || p.mail || p.calendar || p.crm)); // a person, email, meeting or CRM record open: only its card
       document.body.classList.toggle("card-only", focused);
       if (focused) homeBox.hidden = true; else showHome();
     }
@@ -1202,7 +1636,13 @@
     document.getElementById("page-avatar").textContent = (domain[0] || "?");
     if (cfg.linkedin && p.linkedin && p.linkedin.kind === "person") { pageName.value = ""; return lookupPerson(p.linkedin); }
     if (cfg.linkedin && p.mail) { pageName.value = ""; return lookupSender(p.mail); }
+    if (cfg.linkedin && p.calendar) { pageName.value = ""; return lookupMeeting(p.calendar); }
+    if (cfg.linkedin && p.crm && p.crm.email) { pageName.value = ""; return lookupSender({ email: p.crm.email, name: p.crm.name || "" }); }
+    if (cfg.linkedin && p.crm && p.crm.kind === "company" && p.crm.name) { pageName.value = p.crm.name; return lookupCompany({ url: p.crm.website || "", title: p.crm.name }, p.crm.name); }
+    if (cfg.linkedin && p.crm) { pageName.value = ""; pageForm.hidden = false; return note((p.crm.name || "This contact") + ": no email address shows on this record, so Outreach can't tell who they are. Type their company above to look it up."); }
     if (cfg.linkedin && p.linkedin && p.linkedin.kind === "search") { pageName.value = ""; return lookupSearch(p.linkedin); }
+    if (cfg.linkedin && p.linkedin && p.linkedin.kind === "sales_lead") { pageName.value = p.linkedin.company_name || ""; return lookupSalesLead(p.linkedin); }
+    if (cfg.linkedin && p.linkedin && p.linkedin.kind === "sales_company") { pageName.value = p.linkedin.name; return lookupCompany({ url: p.linkedin.website || "", title: p.linkedin.name }, p.linkedin.name); }
     if (cfg.linkedin && p.linkedin && p.linkedin.kind === "company") { pageName.value = p.linkedin.name || ""; return lookupLinkedInCompany(p, p.linkedin); }
     pageName.value = companyOf(p);
     if (!pageName.value) {
@@ -1224,6 +1664,57 @@
   // Our own build's home, when no person or email is open: find a saved lead, today's LinkedIn tasks and your newest leads.
   const homeBox = document.getElementById("home");
   let homeSeq = 0;
+  function followUps() {
+    const box = el("div", "followups");
+    const bar = el("div", "seg small");
+    const whenSel = el("select");
+    whenSel.setAttribute("aria-label", "Which follow-ups");
+    for (const [v, w] of [["week", "Due this week"], ["today", "Due today"], ["overdue", "Overdue"], ["all", "Any time"]]) { const o = el("option", "", w); o.value = v; whenSel.append(o); }
+    const list = el("div");
+    let who = "mine";
+    const btns = [["mine", "Mine"], ["everyone", "Everyone's"]].map(([v, w]) => {
+      const b = el("button", "", w);
+      b.type = "button";
+      b.setAttribute("aria-selected", String(v === who));
+      b.addEventListener("click", () => { who = v; for (const x of btns) x.setAttribute("aria-selected", String(x === b)); load(); });
+      return b;
+    });
+    bar.append(...btns);
+    const load = async () => {
+      list.replaceChildren(el("p", "empty", "Loading…"));
+      try {
+        const out = await run("followup.list", { who, when: whenSel.value });
+        const items = out.data || [];
+        if (!items.length && who === "mine" && !load.switched) { load.switched = true; who = "everyone"; for (const x of btns) x.setAttribute("aria-selected", String(x === btns[1])); return load(); }
+        if (!items.length) return list.replaceChildren(el("p", "empty", who === "mine" ? "Nothing for you here. Use Remind me on a lead to add one." : "No follow-ups due."));
+        list.replaceChildren(rows(items, (f) => {
+          const wrap = el("div", "mbox");
+          const t = el("span");
+          const due = new Date(f.due_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+          t.append(el("strong", "", f.name), el("small", "", f.next_action + " · " + due + (who === "everyone" && f.owner ? " · " + f.owner : "")));
+          const done = el("button", "co-quiet", "Done");
+          done.type = "button";
+          done.addEventListener("click", async () => {
+            done.disabled = true;
+            try { await run("followup.done", {}, f.account_id); wrap.replaceChildren(el("small", "co-meta", "Done: " + f.name)); toast("Marked done"); }
+            catch (e) { done.disabled = false; toast(e.message || "Could not mark it done"); }
+          });
+          const look = el("button", "co-quiet", "Open");
+          look.type = "button";
+          look.addEventListener("click", () => lookupByName(f.name));
+          wrap.append(el("span", f.overdue ? "dot warn" : "dot"), t, look, done);
+          return wrap;
+        }));
+      } catch (e) { list.replaceChildren(el("p", "empty", e.message || "Could not load your follow-ups.")); }
+    };
+    whenSel.addEventListener("change", load);
+    const head = el("div", "followbar");
+    head.append(bar, whenSel);
+    box.append(head, list);
+    load();
+    return box;
+  }
+
   function rows(items, draw) {
     const ul = el("ul", "card rows");
     for (const it of items) { const li = el("li"); li.append(draw(it)); ul.append(li); }
@@ -1276,14 +1767,14 @@
   async function launcherSettings() {
     const box = el("div", "card co-panel launcher-set");
     const draw = async () => {
-      const s = await chrome.storage.local.get(["launcherOff", "launcherHidden", "gmailOff", "defaultList"]).catch(() => ({}));
+      const s = await chrome.storage.local.get(["launcherOff", "launcherHidden", "gmailOff", "calendarOff", "defaultList", "notifyOff", "notifyOpens", "crmOff"]).catch(() => ({}));
       const hidden = s.launcherHidden || [];
-      const toggle = (on, text, key) => {
+      const toggle = (on, text, key, onMeansTrue) => {
         const row = el("label", "set-row");
         const tick = el("input");
         tick.type = "checkbox";
         tick.checked = on;
-        tick.addEventListener("change", async () => { await chrome.storage.local.set({ [key]: !tick.checked }); draw(); });
+        tick.addEventListener("change", async () => { await chrome.storage.local.set({ [key]: onMeansTrue ? tick.checked : !tick.checked }); draw(); });
         row.append(tick, el("span", "", text));
         return row;
       };
@@ -1301,7 +1792,12 @@
         toast(sel.value ? "New saves go to " + o.textContent : "New saves stay out of lists");
       });
       const kids = [el("h3", "", "Settings"), pick, toggle(!s.launcherOff, "Show the Outreach button on web pages", "launcherOff"),
-        toggle(!s.gmailOff, "Show who sent the email open in Gmail", "gmailOff")];
+        toggle(!s.gmailOff, "Show who sent the email open in Gmail", "gmailOff"), toggle(!s.calendarOff, "Show who the guests are in Calendar meetings", "calendarOff"),
+        toggle(!s.crmOff, "Show what Outreach holds on the record open in your CRM", "crmOff")];
+      if (chrome.notifications) {
+        kids.push(toggle(!s.notifyOff, "Tell me on my desktop when someone replies or visits my site from an email", "notifyOff"));
+        if (!s.notifyOff) kids.push(toggle(!!s.notifyOpens, "Also when they open an email (some mail apps open every email, so expect a few false ones)", "notifyOpens", true));
+      }
       const skip = el("form", "set-skip");
       const site = field("Leave a site alone, e.g. mybank.co.uk", "");
       const addSite = el("button", "co-quiet", "Add");
@@ -1378,10 +1874,31 @@
     const recentBox = el("div", "", "");
     const open = button("co-quiet open-app", "Open Outreach", "open");
     open.addEventListener("click", openApp);
+    const waitHead = el("h2", "", "Waiting to send");
+    const waitBox = el("div");
+    waitHead.hidden = true;
     const mailHead = el("h2", "", "Your mailboxes");
     const mailBox = el("div");
     mailHead.hidden = true;
-    homeBox.replaceChildren(form, results, el("h2", "", "Due today"), tasksBox, el("h2", "", "Recent leads"), recentBox, mailHead, mailBox, open, await launcherSettings());
+    homeBox.replaceChildren(form, results, el("h2", "", "Due today"), tasksBox, el("h2", "", "Follow-ups"), followUps(), el("h2", "", "Recent leads"), recentBox, waitHead, waitBox, mailHead, mailBox, open, await launcherSettings());
+    run("email.scheduled", {}).then((out) => {
+      if (mine !== homeSeq || !(out.data || []).length) return;
+      waitHead.hidden = false;
+      waitBox.replaceChildren(rows(out.data, (w) => {
+        const wrap = el("div", "mbox");
+        const t = el("span");
+        t.append(el("strong", "", w.subject || "(no subject)"), el("small", "", "To " + w.to + " · " + new Date(w.send_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })));
+        const stop = el("button", "co-quiet", "Cancel");
+        stop.type = "button";
+        stop.addEventListener("click", async () => {
+          stop.disabled = true;
+          try { await run("email.unschedule", {}, w.id); wrap.replaceChildren(el("small", "co-meta", "Cancelled: " + (w.subject || w.to))); toast("Cancelled"); }
+          catch (e) { stop.disabled = false; toast(e.message || "Could not cancel"); }
+        });
+        wrap.append(el("span", "dot"), t, stop);
+        return wrap;
+      }));
+    }).catch(() => {});
     run("mailbox.list", {}).then((out) => {
       if (mine !== homeSeq || !(out.data || []).length) return;
       mailHead.hidden = false;
@@ -1436,9 +1953,10 @@
     const reader = (chrome.runtime.getManifest().content_scripts || []).find((cs) => !cs.js.includes("launcher.js") && (cs.matches || []).some(fits));
     if (!reader) return readOtherPage(tab);
     const li = reader.js.includes("linkedin.js");
-    if (li && !/linkedin\.com\/(?:in|company|search\/results\/people)\//i.test(tab.url)) return;
+    const kind = li ? "linkedin" : reader.js.includes("calendar.js") ? "calendar" : reader.js.includes("crm.js") ? "crm" : "mail";
+    if (li && !/linkedin\.com\/(?:in|company|search\/results\/people|sales\/lead|sales\/company)\//i.test(tab.url)) return;
     try {
-      await chrome.tabs.sendMessage(tab.id, { type: li ? "linkedin-read-now" : "mail-read-now" });
+      await chrome.tabs.sendMessage(tab.id, { type: kind + "-read-now" });
     } catch (e) {
       if (!/receiving end does not exist/i.test(String(e && e.message))) return;
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: reader.js }).catch(() => {});
@@ -1451,6 +1969,9 @@
   }
 
   if (cfg.tool) { // our own build: a tool beside the pages you work on; the full app only ever opens in its own tab
+    const showFocus = (f) => { if (f && f.email && Date.now() - (f.at || 0) < 120000) { chrome.storage.session.remove("focus").catch(() => {}); lookupSender({ email: f.email, name: "" }); } };
+    chrome.storage.onChanged.addListener((changes, area) => { if (area === "session" && changes.focus) showFocus(changes.focus.newValue); });
+    setTimeout(() => chrome.storage.session.get("focus").then((s) => showFocus(s && s.focus)).catch(() => {}), 700); // after the open tab has been read
     const openBtn = document.getElementById("open-app");
     openBtn.hidden = false;
     openBtn.addEventListener("click", openApp);

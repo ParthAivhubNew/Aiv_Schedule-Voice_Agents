@@ -2056,3 +2056,13 @@ async def _deals_crm(conn: AsyncConnection) -> None:
 
 
 STEPS += [("2027_01_11_deals_crm", _deals_crm)]
+
+
+async def _lead_owner(conn: AsyncConnection) -> None:
+    """Who on the team looks after each saved lead (set from the browser extension). Existing leads have nobody."""
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text("ALTER TABLE lead_accounts ADD COLUMN IF NOT EXISTS owner_id VARCHAR DEFAULT ''"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_lead_accounts_owner_id ON lead_accounts (owner_id)"))
+
+
+STEPS += [("2027_01_12_lead_owner", _lead_owner)]

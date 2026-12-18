@@ -155,13 +155,15 @@ def test_only_our_own_extension_reads_linkedin_and_partners_never_get_it():
 
     own = K.own_extension_files(client_id="pk_own", host="https://app.example/")
     manifest = json.loads(own["manifest.json"])
-    assert manifest["host_permissions"] == ["https://www.linkedin.com/*", "https://mail.google.com/*", "http://*/*", "https://*/*"]  # all sites: the page button
-    assert [c["js"] for c in manifest["content_scripts"]] == [["linkedin_reader.js", "linkedin.js"], ["gmail.js"], ["launcher.js"]]
+    assert manifest["host_permissions"] == ["https://www.linkedin.com/*", "https://mail.google.com/*", "https://calendar.google.com/*", "http://*/*", "https://*/*"]  # all sites: the page button
+    assert [c["js"] for c in manifest["content_scripts"]] == [["linkedin_reader.js", "linkedin.js"], ["gmail.js"], ["calendar.js"], ["crm.js"], ["launcher.js"]]
     assert json.loads(own["config.json"]) == {**json.loads(own["config.json"]), "clientId": "pk_own", "host": "https://app.example", "linkedin": True}
     assert "sidepanel.js" in own and "icons/icon48.png" in own
     partner = zipfile.ZipFile(io.BytesIO(K.build_snippet(client_id="pk_p", host="https://app.example", company="Acme")))
     names = partner.namelist()
-    assert not any("linkedin" in n or "gmail" in n for n in names)
+    assert not any("linkedin" in n or "gmail" in n or "calendar" in n or "crm.js" in n or "notices.js" in n for n in names)
+    assert "notices.js" in own and "crm.js" in own
+    assert {"alarms", "notifications"} <= set(manifest["permissions"])  # desktop notices: our own build only
     pm = json.loads(partner.read("extension/manifest.json"))
     assert "host_permissions" not in pm and "content_scripts" not in pm and pm["key"] != manifest["key"]
     assert "linkedin" not in json.loads(partner.read("extension/config.json"))

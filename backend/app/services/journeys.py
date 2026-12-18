@@ -1017,7 +1017,8 @@ async def people_from_list(db: AsyncSession, list_id: str, how_many: int = 200) 
     return out
 
 
-async def enrol(db: AsyncSession, camp: EmailCampaign, people: List[Dict[str, Any]], org_id: str, *, dry_run: bool = False) -> Dict[str, Any]:
+async def enrol(db: AsyncSession, camp: EmailCampaign, people: List[Dict[str, Any]], org_id: str, *, dry_run: bool = False,
+                start_at: Optional[datetime] = None) -> Dict[str, Any]:
     """Adds people. Skips bad addresses, people already here, people on the do-not-email list, and (unless the journey allows it) people already
     in another running journey. With dry_run nothing is written: the same counts, for a confirmation."""
     from app.services.email_dispatcher import is_email_suppressed
@@ -1086,7 +1087,7 @@ async def enrol(db: AsyncSession, camp: EmailCampaign, people: List[Dict[str, An
         db.add(EmailEnrollment(id=eid, campaign_id=camp.id, prospect_id=p.get("prospect_id") or None, lead_id=lead_id, email=addr,
                                first_name=str(p.get("first_name") or "").strip()[:80], last_name=str(p.get("last_name") or "").strip()[:80],
                                company=str(p.get("company") or "").strip()[:160], current_step=1, current_step_key=(first.step_key or first.id) if first else "",
-                               status="active", next_action_at=now if running else None, variant=variant_for(eid) if varied else "a", vars=pvars or None))
+                               status="active", next_action_at=(max(now, start_at) if start_at else now) if running else None, variant=variant_for(eid) if varied else "a", vars=pvars or None))
     if not dry_run:
         await db.flush()
     return {"added": added, "skipped": skipped, "excluded": excluded[:200], "excluded_total": len(excluded), "plan": plan,
