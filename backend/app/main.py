@@ -803,6 +803,12 @@ async def lifespan(app: FastAPI):
     from app.core.platform import split_platform
     async with engine.begin() as conn:
         await split_platform(conn)
+    try:  # the built-in client our own browser extension signs people in with (services/partners.py); never stops start-up
+        from app.services.partners import ensure_first_party
+
+        await ensure_first_party()
+    except Exception as fp_err:
+        logger.warning(f"[partners] built-in extension client not made: {fp_err}")
     await resolve_signing_key()
     try:
         from app.services.agent_runs import mark_interrupted

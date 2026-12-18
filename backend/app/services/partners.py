@@ -230,6 +230,39 @@ async def start_partner(db: AsyncSession, owner_org_id: str, name: str, who: str
     return p
 
 
+# Our own extension signs people in with their normal Outreach account through the same popup, under this built-in client:
+# no partner name, no consent screen, no sign-up, and each person keeps their own role.
+FIRST_PARTY_CLIENT_ID = "pk_outreach_own"
+FIRST_PARTY_NAME = "Outreach browser extension"
+
+
+def is_first_party(partner: Optional[Partner]) -> bool:
+    return bool(partner is not None and partner.client_id == FIRST_PARTY_CLIENT_ID)
+
+
+async def ensure_first_party() -> None:
+    """The built-in client row, owned by the platform record. Made once at start-up; never shown in partner lists."""
+    from app.core.platform import platform_org_id
+    from app.core.tenancy import system_scope
+
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            row = (await db.execute(select(Partner).where(Partner.client_id == FIRST_PARTY_CLIENT_ID))).scalars().first()
+            if row is None:
+                owner = platform_org_id()
+                if (await db.execute(select(Partner).where(Partner.owner_org_id == owner))).scalars().first() is not None:
+                    logger.warning("[partners] built-in extension client not made: the platform record already owns a partner")
+                    return
+                db.add(Partner(owner_org_id=owner, client_id=FIRST_PARTY_CLIENT_ID, name=FIRST_PARTY_NAME, status="live",
+                               terms_version=TERMS_VERSION, terms_accepted_at=datetime.utcnow(), allowed_origins=[], return_urls=[],
+                               webhook_url="", webhook_secret="", welcome_credits=0, allow_admin_screens=False))
+            elif row.status != "live" or row.webhook_url or row.welcome_credits or row.allow_admin_screens:
+                row.status, row.webhook_url, row.welcome_credits, row.allow_admin_screens = "live", "", 0, False
+            else:
+                return
+            await db.commit()
+
+
 # ── Keys ────────────────────────────────────────────────────────────────────
 def expand_scopes(scopes: List[str]) -> List[str]:
     from app.api.developer_keys import BUNDLE_SCOPES, FREE_SCOPES

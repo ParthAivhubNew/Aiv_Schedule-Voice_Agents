@@ -62,7 +62,7 @@ def _application_json(a: PartnerApplication) -> Dict[str, Any]:
 
 
 async def _mine(db: AsyncSession, org_id: str) -> Optional[Partner]:
-    return (await db.execute(select(Partner).where(Partner.owner_org_id == org_id))).scalars().first()
+    return (await db.execute(select(Partner).where(Partner.owner_org_id == org_id, Partner.client_id != PT.FIRST_PARTY_CLIENT_ID))).scalars().first()
 
 
 async def _partner_or_404(db: AsyncSession, org_id: str) -> Partner:

@@ -346,7 +346,7 @@ class AuthMiddleware:
                 scope.setdefault("state", {})["api_key"] = v1
                 from app.core.tenancy import actor_scope, org_scope
 
-                with org_scope(v1["org_id"]), EM.partner_scope(v1["partner_id"]), actor_scope(v1.get("operator_id") or ""):
+                with org_scope(v1["org_id"]), EM.partner_scope(None if v1.get("first_party") else v1["partner_id"]), actor_scope(v1.get("operator_id") or ""):
                     return await self.app(scope, receive, send)
             if emb:
                 rel = api_path(path)
@@ -358,7 +358,7 @@ class AuthMiddleware:
                 scope.setdefault("state", {})["auth"] = emb
                 from app.core.tenancy import actor_scope, org_scope, scope_actor
 
-                with org_scope(emb["org_id"]), EM.partner_scope(emb["partner_id"]), actor_scope(emb.get("operator_id") or ""), scope_actor(emb.get("operator_id") or ""):
+                with org_scope(emb["org_id"]), EM.partner_scope(None if emb.get("first_party") else emb["partner_id"]), actor_scope(emb.get("operator_id") or ""), scope_actor(emb.get("operator_id") or ""):
                     return await self.app(scope, receive, send)
 
         claims = decode_token(token, "access") if token else None

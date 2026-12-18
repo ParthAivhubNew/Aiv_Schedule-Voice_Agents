@@ -264,7 +264,7 @@ async def exchange(request: Request, db: AsyncSession, data: Dict[str, Any]) -> 
         link = await db.get(PartnerLink, claims["sub"])
     if link is None or link.status != "active" or link.partner_id != partner.id or link.org_id != claims["org"]:
         fail(401, "code_expired", "That sign-in has expired. Click Connect again.")
-    token, expires_at = EM.mint(link.id, partner.id, link.org_id, claims["cmp"], claims["acc"])
+    token, expires_at = EM.mint(link.id, partner.id, link.org_id, claims["cmp"], claims["acc"], operator_id=claims.get("opr", ""))
     return {"token": token, "expires_at": expires_at, "component": claims["cmp"], "access": claims["acc"], "link_id": link.id}
 
 
@@ -277,7 +277,8 @@ async def refresh(request: Request, db: AsyncSession, data: Dict[str, Any]) -> D
         fail(401, "token_expired", "This session has ended. Click Connect again.")
     if ctx["component"] == "account":  # an admin session is never renewed by the page: it ends, and the person signs in again
         fail(401, "token_expired", "The Account screen ended. Click Connect and sign in again.")
-    token, expires_at = EM.mint(ctx["link_id"], partner.id, ctx["org_id"], ctx["component"], ctx["access"])
+    token, expires_at = EM.mint(ctx["link_id"], partner.id, ctx["org_id"], ctx["component"], ctx["access"],
+                                operator_id=ctx["operator_id"] if ctx.get("first_party") else "")
     return {"token": token, "expires_at": expires_at, "component": ctx["component"], "access": ctx["access"], "link_id": ctx["link_id"]}
 
 
@@ -286,4 +287,6 @@ HANDLERS = {"connect": connect, "exchange": exchange, "refresh": refresh, "signu
 
 
 async def handle(request: Request, db: AsyncSession, action: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    if str(data.get("client_id") or "").strip() == PT.FIRST_PARTY_CLIENT_ID and action not in ("connect", "exchange", "refresh"):
+        fail(403, "not_enabled", "Sign in through the Outreach extension.")
     return await HANDLERS[action](request, db, data)

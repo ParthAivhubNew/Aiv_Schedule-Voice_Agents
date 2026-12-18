@@ -49,7 +49,7 @@ import { MailboxesView, useOutreachData } from "./OutreachViews";
 import { Compose, MailView } from "./MailView";
 import { AccountPanel, AccountsView, AddAccountForm, useLeadAccounts } from "./AccountsViews";
 import { FindLeadsView } from "./FindLeadsView";
-import { AssistantButton, AssistantPanel, assistantHasChat } from "./AssistantPanel";
+import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "./AssistantPanel";
 import { WORKFLOWS_HEADER, workflowsOpenNow } from "../../workflows/openWorkflows";
 import { ListsView, useLeadLists } from "./Lists";
 import { DialogHost } from "./Dialogs";
@@ -244,7 +244,7 @@ export default function LeadGenerationPlugin({
   const [showAddModal, setShowAddModal] = useState(false);
   const [addToList, setAddToList] = useState(null); // the list that was open when "Add a row" was pressed: the new company goes into it
   const openAddForm = (list) => { setAddToList(list && list.id ? { id: list.id, name: list.name } : null); setShowAddModal(true); };
-  const [assistantOpen, setAssistantOpen] = useState(false); // the AI assistant panel beside the page
+  const [assistantOpen, setAssistantOpen] = usePanelOpen("leads"); // the AI assistant panel beside the page; stays open over a refresh
   const [journeyId, setJourneyId] = useState(""); // a journey to open on the Journeys page (from the chat)
   const [journeyList, setJourneyList] = useState(""); // a list to start a new journey with (from Lists)
   const startJourney = (listId) => { setWizard(null); setJourneyId(""); setJourneyList(listId || ""); setView("outreach"); };

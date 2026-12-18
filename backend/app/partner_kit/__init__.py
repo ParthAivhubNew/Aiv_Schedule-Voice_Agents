@@ -121,7 +121,7 @@ def build_snippet(*, client_id: str, host: str, company: str) -> bytes:
     return out.getvalue()
 
 
-def own_extension_files(*, client_id: str, host: str) -> Dict[str, bytes]:
+def own_extension_files(*, host: str, client_id: str = "pk_outreach_own") -> Dict[str, bytes]:
     """Our own Chrome extension (not given to partners): the partner panel plus the LinkedIn reader, with its own manifest and id.
     {path inside the extension folder: bytes}."""
     import json
@@ -143,7 +143,7 @@ def own_extension_files(*, client_id: str, host: str) -> Dict[str, bytes]:
     return files
 
 
-def build_own_extension(*, client_id: str, host: str) -> bytes:
+def build_own_extension(*, host: str, client_id: str = "pk_outreach_own") -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in own_extension_files(client_id=client_id, host=host).items():

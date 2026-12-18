@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, BarChart3, Route, BookOpen, Brain, Building2, CalendarClock, Check, ChevronRight, Clock, FileSpreadsheet, Globe, ListPlus, Mail, ArrowRight, Maximize2, Mic, PenLine, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Trash2, Users, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { AUTH_LOST_EVENT, SESSION_SET_EVENT, signedInId } from "../../api/authStore";
 import { Spinner } from "../../app/Loader";
 import { useSpeech } from "../../hooks/useSpeech";
-import { navigateHash } from "../../utils/route";
+import { navigateHash, onRouteChange } from "../../utils/route";
 import { PlanCard } from "../../agent/PlanCard";
 import { WorkflowCard } from "../../workflows/WorkflowCard";
 import { C, FONT_BODY } from "../../tokens";
@@ -52,6 +52,44 @@ const readNudgeOff = () => { try { return sessionStorage.getItem(NUDGE_KEY) === 
 // The chat belongs to the person who had it: when someone else signs in to this tab, or the sign-in is lost, every assistant starts
 // empty, and an answer still streaming for the last person is stopped (its run number moves on, so nothing it sends lands).
 const stores = {};
+const openKey = (plugin) => `aivhub_ai_open_${plugin}`;
+const chatKey = (plugin) => `aivhub_ai_chat_${plugin}`;
+const readSession = (key) => { try { return sessionStorage.getItem(key); } catch { return null; } };
+const writeSession = (key, value) => { try { if (value == null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value); } catch { /* not kept over a refresh */ } };
+
+// Whether the docked AI panel is open, kept for this tab so a refresh brings it back as it was.
+export function usePanelOpen(plugin, fallback = false) {
+  const [open, setOpen] = useState(() => { const v = readSession(openKey(plugin)); return v == null ? (typeof fallback === "function" ? fallback() : fallback) : v === "1"; });
+  useEffect(() => { writeSession(openKey(plugin), open ? "1" : "0"); }, [plugin, open]);
+  return [open, setOpen];
+}
+
+// The panel's header line sits exactly on the page header's bottom border, whatever that header holds (Find Leads puts its search bar there).
+function usePageHeadHeight(ref, active) {
+  const [h, setH] = useState(null);
+  useLayoutEffect(() => {
+    if (!active) return undefined;
+    let el = null;
+    let ro = null;
+    const sync = () => {
+      const now = document.querySelector("[data-wf-anchor]");
+      if (now !== el) {
+        ro?.disconnect();
+        el = now;
+        if (el && typeof ResizeObserver !== "undefined") { ro = new ResizeObserver(sync); ro.observe(el); }
+      }
+      const mine = ref.current?.getBoundingClientRect();
+      const v = el && mine ? Math.round(el.getBoundingClientRect().bottom - mine.top) : 0;
+      setH(v >= 40 && v <= 120 ? v : null);
+    };
+    sync();
+    const off = onRouteChange(() => requestAnimationFrame(sync));
+    window.addEventListener("resize", sync);
+    return () => { ro?.disconnect(); off(); window.removeEventListener("resize", sync); };
+  }, [ref, active]);
+  return h;
+}
+
 const freshChat = (run = 0) => ({ messages: [], busy: false, live: { status: "", steps: [], draft: "", log: emptyLog() }, acts: {}, suggest: [], filters: {}, chatId: `a_${Date.now()}`, run, turnState: {} });
 const storeFor = (id) => stores[id] || (stores[id] = { s: freshChat(), subs: new Set(), aborter: null }); // aborter stops the answer that is being streamed
 let chatOwner = signedInId();
@@ -63,8 +101,10 @@ export function forgetAssistantChats() {
     st.aborter?.abort();
     st.aborter = null;
     st.s = freshChat((st.s.run || 0) + 1);
+    st.restoreTried = true;
     st.subs.forEach((f) => f());
   });
+  Object.keys(PLUGINS).forEach((id) => { writeSession(chatKey(id), null); writeSession(openKey(id), null); writeSession(openKey(`global_${id}`), null); });
   sessionSubs.forEach((f) => f());
 }
 const onPersonChange = () => {
@@ -228,6 +268,14 @@ const css = `
 .as-me{align-self:flex-end;max-width:88%;background:var(--ui-sunken,#F1F3F8);border-radius:14px 14px 4px 14px;padding:9px 13px;white-space:pre-wrap;overflow-wrap:anywhere;animation:mo-rise .26s var(--mo-ease,ease) both}
 .as-bot{align-self:flex-start;max-width:100%;overflow-wrap:anywhere;line-height:1.5;animation:mo-rise .3s var(--mo-ease,ease) both}
 .as-card{margin-top:10px;border:1px solid var(--ui-line,#E3E6EF);border-radius:12px;padding:10px 12px;background:${C.surface};white-space:normal;animation:mo-rise .34s .08s var(--mo-ease,ease) both}
+.as-hrow{display:flex;align-items:center;gap:2px;padding-right:4px;border-radius:10px;transition:background-color .12s}
+.as-hrow:hover,.as-hrow:focus-within{background:var(--ui-sunken,#F1F3F8)}
+.as-hrow[data-on="true"]{background:var(--ui-accent-soft,#EEF2FF)}
+.as-hbtn{all:unset;box-sizing:border-box;cursor:pointer;flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:10px 8px 10px 10px;border-radius:10px;font-family:${FONT_BODY};font-size:13.5px;color:var(--ui-ink,#1F2430)}
+.as-hrow button:hover{box-shadow:none !important;transform:none !important}
+.as-hbtn:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:-2px}
+.as-htitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.as-hdate{flex:none;font-size:12px;color:var(--ui-muted,#6B7280)}
 .as-hit{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--ui-line-soft,#EEF0F5)}
 .as-steps{display:grid;grid-template-rows:0fr;transition:grid-template-rows .26s var(--mo-ease,ease);white-space:normal}
 .as-steps[data-open="true"]{grid-template-rows:1fr}
@@ -465,6 +513,16 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     setMemory([]);
     api.chatHistory(MEMORY_KEY).then((r) => setMemory((r?.chats || []).map((c) => ({ id: c.id, text: c.text || c.title })))).catch(() => {});
   }, [MEMORY_KEY, session]);
+  const headRef = useRef(null);
+  const headH = usePageHeadHeight(headRef, !page && open && render);
+  const openChatRef = useRef(null);
+  useEffect(() => { // after a refresh the chat that was on screen comes back
+    if (sh.restoreTried || !openChatRef.current) return;
+    sh.restoreTried = true;
+    let kept = null;
+    try { kept = JSON.parse(readSession(chatKey(cfg.id)) || "null"); } catch { kept = null; }
+    if (kept?.id && Array.isArray(kept.chat) && !sh.s.messages.length) openChatRef.current(kept, true);
+  });
   // someone else signed in: nothing the last person typed or opened stays on screen
   useEffect(() => { if (session) { setInput(""); setView("chat"); setHistory([]); setHistoryReady(false); setPreset(""); } }, [session]);
   useEffect(() => {
@@ -517,10 +575,12 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   const remember = (list) => {
     const first = list.find((m) => m.role === "user");
     if (!first) return;
-    api.saveChatHistory(HISTORY_KEY, {
+    const entry = {
       id: chatId.current, title: first.text.slice(0, 70), at: Date.now(), filters: filters.current,
       chat: list.map(savedMessage), acts: savedActs(sh.s.acts), state: turn.current || {},
-    }).then(() => { if (page) loadHistory(); }).catch(() => {});
+    };
+    api.saveChatHistory(HISTORY_KEY, entry).then(() => { if (page) loadHistory(); }).catch(() => {});
+    writeSession(chatKey(cfg.id), JSON.stringify(entry)); // a refresh brings this chat back at once, even before the save above lands
   };
   saveRef.current = () => remember(messages);
 
@@ -606,27 +666,29 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   const showMemory = () => say([memory.length ? "Here is what I remember. Use the Earlier chats clock, then Remembered, to remove any." : "I haven't been asked to remember anything yet. Use /remember followed by what to remember."]);
   const stop = () => { run.current += 1; sh.aborter?.abort(); setBusy(false); setLive({ status: "", steps: [], draft: "", log: emptyLog() }); if (searching.current) { searching.current = false; onSearch?.(null, { thinking: false }); } };
   // D-7: a new chat starts clean; the filters it had are offered back in the panel ("Keep filters"), never through a browser pop-up.
-  const fresh = () => { searching.current = false; const had = Object.keys(filters.current || {}).length > 0 ? filters.current : null; run.current += 1; sh.aborter?.abort(); setBusy(false); setSuggest([]); setMessages([]); setInput(""); setActs({}); filters.current = {}; turn.current = {}; listed.current = null; chatId.current = `a_${Date.now()}`; setPreset(""); setView("chat"); setKeepOffer(had); onSearch?.({}, { reset: true }); };
+  const fresh = () => { searching.current = false; const had = Object.keys(filters.current || {}).length > 0 ? filters.current : null; run.current += 1; sh.aborter?.abort(); setBusy(false); setSuggest([]); setMessages([]); setInput(""); setActs({}); filters.current = {}; turn.current = {}; listed.current = null; chatId.current = `a_${Date.now()}`; writeSession(chatKey(cfg.id), null); setPreset(""); setView("chat"); setKeepOffer(had); onSearch?.({}, { reset: true }); };
   const keepFilters = () => { const f = keepOffer; setKeepOffer(null); if (!f) return; filters.current = f; onSearch?.(f, {}); };
   const showHistory = () => {
     setView("history");
     setHistoryReady(false);
     api.chatHistory(HISTORY_KEY).then((r) => setHistory(r?.chats || [])).catch(() => setHistory([])).finally(() => setHistoryReady(true));
   };
-  const openChat = (h) => {
+  const openChat = (h, quiet = false) => {
     const back = restoreChat(h);
     run.current += 1; setBusy(false); setSuggest([]);
     savedDone.current = Object.keys(savedActs(back.acts)).sort().join(","); // what is restored is already saved
     setActs(back.acts);
     chatId.current = h.id; filters.current = back.filters; turn.current = back.state; listed.current = back.listed;
+    writeSession(chatKey(cfg.id), JSON.stringify(h));
     setMessages(back.messages);
     setView("chat");
     const shown = back.listed?.filters && Object.keys(back.listed.filters).length ? back.listed.filters : Object.keys(back.filters || {}).length ? back.filters : null;
-    if (shown) {
+    if (shown && !quiet) {
       onSearch?.(shown, { asked: back.listed?.asked || 0, total: back.listed?.total });
       say(["The filters and list are back, searched again just now: results may have changed since this chat. Updated today."]);
     }
   };
+  openChatRef.current = openChat;
   const forget = (id) => { setHistory((h) => h.filter((x) => x.id !== id)); api.deleteChatHistory(HISTORY_KEY, id).catch(() => {}); };
 
   const pick = (g) => {
@@ -820,7 +882,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
           </nav>
         ) : null}
         <div className="as-col">
-        {!page ? <div className="as-head">
+        {!page ? <div className="as-head" ref={headRef} style={headH ? { height: headH } : undefined}>
           <Sparkles size={16} aria-hidden="true" />
           <strong style={{ ...text, fontSize: 14, flex: 1 }}>{view === "history" ? "Earlier chats" : cfg.name}</strong>
           <button type="button" className="as-icon" title="Earlier chats" aria-label="Earlier chats" onClick={() => (view === "history" ? setView("chat") : showHistory())}><Clock size={16} /></button>
@@ -856,9 +918,11 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
           ) : null}
           {view === "history" ? (
             history.length ? history.map((h) => (
-              <div key={h.id} className="as-hit" style={{ alignItems: "center" }}>
-                <button type="button" className="ui-link" style={{ ...text, textAlign: "left", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} onClick={() => openChat(h)}>{h.title || "Chat"}</button>
-                <span style={muted}>{h.at ? new Date(h.at).toLocaleDateString([], { day: "numeric", month: "short" }) : ""}</span>
+              <div key={h.id} className="as-hrow" data-on={h.id === chatId.current}>
+                <button type="button" className="as-hbtn" title={h.title || "Chat"} onClick={() => openChat(h)}>
+                  <span className="as-htitle">{h.title || "Chat"}</span>
+                  <span className="as-hdate">{h.at ? new Date(h.at).toLocaleDateString([], { day: "numeric", month: "short" }) : ""}</span>
+                </button>
                 <button type="button" className="as-icon" title="Delete this chat" aria-label={`Delete ${h.title}`} onClick={() => forget(h.id)}><Trash2 size={14} /></button>
               </div>
             )) : historyReady ? <div style={muted}>No earlier chats yet.</div> : (

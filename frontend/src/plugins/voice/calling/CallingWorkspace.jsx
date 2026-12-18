@@ -75,7 +75,7 @@ import { CallListsView } from "./CallListsView";
 import { BulkActions, CallListSummary, ContactPanel, DetailsBar } from "./CallListTools";
 import { bulkCallPrompt, filterCalls, rowAsAccount, rowDetails } from "./callListLogic";
 import { PhoneTabBar, SidebarHead, SidebarMenu, headerTint, useSidebarCollapse } from "../../../hub/PluginShell";
-import { AssistantButton, AssistantPanel, assistantHasChat } from "../../leadgen/AssistantPanel";
+import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "../../leadgen/AssistantPanel";
 import { WORKFLOWS_HEADER, openWorkflows, useWorkflowsOpen, workflowsOpenNow } from "../../../workflows/openWorkflows";
 import { useRailTip } from "../../../hub/RailTip";
 import { openSupport } from "../../../hub/openSupport";
@@ -997,7 +997,7 @@ export function CallingWorkspace({
   const [logWho, setLogWho] = useState("all"); // all calls, only the AI's, or only the ones this person made themselves
   const [schedule, setSchedule] = useState([]);
   const [scheduleFocus, setScheduleFocus] = useState(""); // "list" opens booked list inside Schedule
-  const [assistantOpen, setAssistantOpen] = useState(false); // the AI assistant panel beside the page
+  const [assistantOpen, setAssistantOpen] = usePanelOpen("voice"); // the AI assistant panel beside the page; stays open over a refresh
   // Leaving the full-screen assistant for another page docks it in the right corner, so the chat carries on beside the page.
   const lastPage = useRef(page);
   useEffect(() => {

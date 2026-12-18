@@ -397,7 +397,7 @@ _CHAT_PLUGINS = ("leadgen", "voice", "leadgen_assistant", "leadgen_assistant_mem
                  "social_assistant", "social_assistant_memory")
 # What an assistant answer showed beside its words (the draft card, offers, pick-one). Kept so a reopened chat shows them again
 # instead of a reply that says "on screen" over nothing.
-_CARD_KEYS = ("view", "found", "proposals", "choices", "from", "steps")
+_CARD_KEYS = ("view", "found", "proposals", "choices", "from", "steps", "log", "plan", "tookMs", "sig")
 _CARDS_MAX = 150_000  # characters of JSON per answer; past that the cards are dropped and the answer is marked
 _EXTRA_MAX = 60_000
 
@@ -456,6 +456,8 @@ async def _save_chat(body: ChatIn, request: Request, db: AsyncSession, plugin: s
         msg["who" if "who" in m else "role"] = who
         if who != "user":
             msg.update(_cards(m))
+        elif m.get("display"):
+            msg["display"] = str(m["display"])[:300]
         msgs.append(msg)
     if not any((m.get("role") or m.get("who")) == "user" for m in msgs):
         return {"saved": False}

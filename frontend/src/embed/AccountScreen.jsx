@@ -44,7 +44,7 @@ export default function AccountScreen({ operator }) {
             <SubscriptionPage key={wallet} wallet={wallet} back="/" />
           </div>
         ) : null}
-        {tab === "keys" ? <DeveloperApiKeysModal inline open onClose={NOOP} /> : null}
+        {tab === "keys" ? <DeveloperApiKeysModal inline embedded open onClose={NOOP} /> : null}
       </div>
     </div>
   );

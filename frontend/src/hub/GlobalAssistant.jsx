@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { createPortal } from "react-dom";
-import { AssistantButton, AssistantPanel } from "../plugins/leadgen/AssistantPanel";
+import { AssistantButton, AssistantPanel, usePanelOpen } from "../plugins/leadgen/AssistantPanel";
 import { useLeadAccounts } from "../plugins/leadgen/AccountsViews";
 import { useLeadLists } from "../plugins/leadgen/Lists";
 import { useConnections } from "../hooks/useConnections";
@@ -43,8 +43,8 @@ function LeadsDock({ open, onClose }) {
 // plugin: which assistant the header button opens ("leads", "voice" or "social"): the one for the screen you are on.
 export function GlobalAssistant({ plugin = "leads" }) {
   const { plugins } = useConnections();
-  const [open, setOpen] = useState(false);
-  const [used, setUsed] = useState(false); // the panel's data loads only once it has been opened
+  const [open, setOpen] = usePanelOpen(`global_${plugin}`);
+  const [used, setUsed] = useState(open); // the panel's data loads only once it has been opened
   if (plugin === "leads" && !plugins.leads) return null;
   return (
     <>

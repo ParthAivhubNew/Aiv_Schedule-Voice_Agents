@@ -155,8 +155,8 @@ const formatScopePills = (scopes = []) => {
   return pills.length > 0 ? pills : ["Standard Access"];
 };
 
-// inline: drawn in the page instead of over it (the embedded Account screen); only the Keys and Webhooks tabs show there.
-export function DeveloperApiKeysModal({ open, onClose, inline = false }) {
+// inline: drawn in the page instead of over it; embedded: used inside the embedded Account screen where only Keys and Webhooks show.
+export function DeveloperApiKeysModal({ open, onClose, inline = false, embedded = false }) {
   const [toast, flash] = useFlash();
   const [activeTab, setActiveTab] = useState("keys"); // "keys" | "webhooks" | "playground" | "docs" | "partner"
   const [keys, setKeys] = useState([]);
@@ -419,7 +419,7 @@ export function DeveloperApiKeysModal({ open, onClose, inline = false }) {
 
   return (
     <div
-      className={inline ? "dev-inline" : undefined}
+      className={embedded ? "dev-inline" : undefined}
       style={{
         ...(inline
           ? { position: "static", height: "100%" }
@@ -431,7 +431,7 @@ export function DeveloperApiKeysModal({ open, onClose, inline = false }) {
       }}
       onClick={inline ? undefined : onClose}
     >
-      {inline ? <style>{`.dev-inline [data-tab="playground"],.dev-inline [data-tab="docs"],.dev-inline [data-tab="partner"]{display:none !important}`}</style> : null}
+      {embedded ? <style>{`.dev-inline [data-tab="playground"],.dev-inline [data-tab="docs"],.dev-inline [data-tab="partner"]{display:none !important}`}</style> : null}
       <div
         style={{
           backgroundColor: C.surface,

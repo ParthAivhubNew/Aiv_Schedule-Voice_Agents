@@ -92,10 +92,14 @@ def is_secret(token: str) -> bool:
     return (token or "").startswith(SECRET_PREFIX)
 
 
-def mint(link_id: str, partner_id: str, org_id: str, component: str, access: str = "full", ttl_s: int = TOKEN_TTL_S) -> Tuple[str, int]:
-    """(token, expires_at as a unix time)."""
+def mint(link_id: str, partner_id: str, org_id: str, component: str, access: str = "full", ttl_s: int = TOKEN_TTL_S,
+         operator_id: str = "") -> Tuple[str, int]:
+    """(token, expires_at as a unix time). `operator_id` names the person (our own extension), so the pass acts as them."""
     ttl = max(60, min(int(ttl_s or TOKEN_TTL_S), 3600))
-    token = _encode({"sub": link_id, "ptr": partner_id, "org": org_id, "cmp": component, "acc": access, "typ": TOKEN_TYPE}, ttl)
+    claims = {"sub": link_id, "ptr": partner_id, "org": org_id, "cmp": component, "acc": access, "typ": TOKEN_TYPE}
+    if operator_id:
+        claims["opr"] = operator_id
+    token = _encode(claims, ttl)
     return token, int(time.time()) + ttl
 
 
@@ -137,9 +141,12 @@ def mint_state(partner_id: str, component: str, access: str, origin: str, ret: s
     return token, int(time.time()) + CONNECT_TTL_S
 
 
-def mint_code(link_id: str, partner_id: str, org_id: str, component: str, access: str, origin: str) -> str:
-    return _encode({"sub": link_id, "ptr": partner_id, "org": org_id, "cmp": component, "acc": access, "pop": origin,
-                    "jti": secrets.token_hex(12), "typ": CODE_TYPE}, CODE_TTL_S)
+def mint_code(link_id: str, partner_id: str, org_id: str, component: str, access: str, origin: str, operator_id: str = "") -> str:
+    claims = {"sub": link_id, "ptr": partner_id, "org": org_id, "cmp": component, "acc": access, "pop": origin,
+              "jti": secrets.token_hex(12), "typ": CODE_TYPE}
+    if operator_id:
+        claims["opr"] = operator_id
+    return _encode(claims, CODE_TTL_S)
 
 
 def take_code(code: str, origin: str) -> Optional[Dict[str, Any]]:
@@ -200,6 +207,11 @@ def forget() -> None:
     _V1_CACHE.clear()
 
 
+def lower_of(perms: Dict[str, str], cap: Dict[str, str]) -> Dict[str, str]:
+    """Each section at the lower of the two levels."""
+    return {k: v if P.rank(v) <= P.rank(cap.get(k)) else (cap.get(k) or P.NONE) for k, v in perms.items()}
+
+
 def account_blocked(partner: Any, component: str) -> str:
     """A reason (text) when this partner may not use the Account screen, else "". Staff switch it on per partner in the admin portal."""
     if component == "account" and not getattr(partner, "allow_admin_screens", False):
@@ -251,6 +263,17 @@ async def _load(claims: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             if partner is None or partner.status == "suspended":
                 return None
             admin_perms = None
+            person = None
+            from app.services.partners import is_first_party
+
+            if is_first_party(partner) or claims.get("opr"):  # our own extension: one person's pass, never more than their own role
+                from app.core.accounts import effective_access, is_switched_off
+                from app.models.models import Operator
+
+                op = await db.get(Operator, claims["opr"]) if claims.get("opr") else None
+                if not is_first_party(partner) or op is None or op.org_id != link.org_id or op.is_active is False or await is_switched_off(db, op):
+                    return None
+                person = (op, (await effective_access(db, op))[1])
             if claims["cmp"] == "account":
                 # Admin power is never taken from the partner's page: the screen must be switched on for the partner, and the connected person must
                 # really be an admin of their own account right now (their roles are read again on every renewal).
@@ -281,6 +304,13 @@ async def _load(claims: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     perms.update({section: level for section in COMPONENTS[component][0]})
     if admin_perms is not None:
         perms = dict(admin_perms)
+    if person is not None:
+        op, own = person[0], person[1] or {}
+        return {
+            "type": "embed", "link_id": link.id, "partner_id": partner.id, "org_id": link.org_id, "component": component, "access": access,
+            "test": False, "operator_id": op.id, "username": op.username or op.id, "name": op.name or "", "email": "",
+            "is_admin": False, "perms": lower_of(perms, own), "own_perms": dict(own), "roles": [], "must_change_password": False, "first_party": True,
+        }
     return {
         "type": "embed", "link_id": link.id, "partner_id": partner.id, "org_id": link.org_id, "component": component, "access": access,
         "test": partner.status != "live", "operator_id": link.operator_id or "embed_client", "username": f"embed:{partner.client_id}",
@@ -316,7 +346,7 @@ async def v1_context(emb: Dict[str, Any], origin: str, method: str) -> Any:
     if not page:
         return "Call this from your web page. The browser did not say which page this is."
     now = time.time()
-    hit = _V1_CACHE.get((emb["link_id"], page))
+    hit = _V1_CACHE.get((emb["link_id"], page, emb.get("operator_id", "")))
     if hit and hit[0] > now:
         return hit[1]
     from sqlalchemy.future import select
@@ -353,7 +383,13 @@ async def v1_context(emb: Dict[str, Any], origin: str, method: str) -> Any:
                                   "leadgen": "full" if any(s.startswith(("leads:", "email:")) for s in scopes) else "none"},
                         "must_change_password": False,
                     }
-    _V1_CACHE[(emb["link_id"], page)] = (now + 5.0, out)
+    if isinstance(out, dict) and emb.get("first_party"):  # one person's pass: their id, and no more than their own role allows
+        perms = lower_of(out["perms"], emb.get("own_perms") or emb["perms"])
+        gone = tuple(p for section, p in (("calling", "voice:"), ("scheduler", "social:"), ("leadgen", "leads:"), ("leadgen", "email:"))
+                     if perms.get(section, P.NONE) == P.NONE)
+        out = {**out, "operator_id": emb["operator_id"], "first_party": True, "perms": perms,
+               "scopes": [s for s in out["scopes"] if not (gone and s.startswith(gone))]}
+    _V1_CACHE[(emb["link_id"], page, emb.get("operator_id", ""))] = (now + 5.0, out)
     if len(_V1_CACHE) > 2000:
         _V1_CACHE.clear()
     return out

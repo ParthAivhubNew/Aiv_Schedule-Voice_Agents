@@ -3,7 +3,7 @@ import { ProfileTabs } from "../../components/ProfileTabs";
 import { Loader } from "../../app/Loader";
 import { useBrand } from "../../brand/BrandContext";
 import { aiImagesOff, allowedChannels, networksLimited, RULE_NOTES } from "./socialRulesUi";
-import { AssistantButton, AssistantPanel, assistantHasChat } from "../leadgen/AssistantPanel";
+import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "../leadgen/AssistantPanel";
 import { WORKFLOWS_HEADER, openWorkflows, workflowsOpenNow } from "../../workflows/openWorkflows";
 import { createPortal } from "react-dom";
 import {
@@ -4005,7 +4005,7 @@ export function SocialWorkspace({
     ro.observe(hdr);
     return () => ro.disconnect();
   }, []);
-  const [assistantOpen, setAssistantOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth > 820 : true)); // the AI assistant panel beside the page
+  const [assistantOpen, setAssistantOpen] = usePanelOpen("social", () => (typeof window !== "undefined" ? window.innerWidth > 820 : true)); // the AI assistant panel beside the page; stays as it was over a refresh
   const [assistantSeed, setAssistantSeed] = useState(null);
   const openAiWithPrompt = (text) => {
     setAssistantSeed({ id: Date.now(), text });

@@ -136,19 +136,23 @@ async def connect_info(request: Request) -> Dict[str, Any]:
             partner = await db.get(Partner, claims["sub"])
     if partner is None or partner.status == "suspended":
         raise HTTPException(status_code=403, detail="This integration is paused.")
+    first = PT.is_first_party(partner)
     return {"partner": {"name": partner.name, "logoUrl": partner.logo_url or "", "accentColor": partner.accent_color or ""},
-            "component": claims["cmp"], "access": claims["acc"], "consentVersion": PT.CONSENT_VERSION, "test": partner.status != "live",
+            "firstParty": first,  # our own extension: a plain Outreach sign-in, no consent and no sign-up
+            "component": claims["cmp"], "access": claims["acc"], "consentVersion": PT.CONSENT_VERSION, "test": not first and partner.status != "live",
             "origin": claims.get("pop") or "",
             # the Account screen always asks for the password again: a remembered sign-in is never enough to change users, numbers, plans or keys
             "remembered": bool(claims["cmp"] != "account" and claims.get("pop") and EM.read_remember(request.cookies.get(EM.REMEMBER_COOKIE, "")))}
 
 
-def _guard(request: Request, claims: Dict[str, Any], body: ConnectBody) -> str:
+def _guard(request: Request, claims: Dict[str, Any], body: ConnectBody, first_party: bool = False) -> str:
     """Rate limit by address and by partner, and require consent. Returns the consent version."""
     ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
-    wait = check_rate(f"embedconnip:{ip}", True) or check_rate(f"embedconn:{claims['sub']}", False)
+    wait = check_rate(f"embedconnip:{ip}", True) or (None if first_party else check_rate(f"embedconn:{claims['sub']}", False))
     if wait:
         raise HTTPException(status_code=429, detail="Too many attempts. Try again shortly.", headers={"Retry-After": str(wait)})
+    if first_party:  # signing in to your own account: nothing is shared with anyone else, so there is nothing to agree to
+        return PT.CONSENT_VERSION
     try:
         return PT.check_consent({"consent": body.consent, "consent_version": body.consent_version})
     except PT.PartnerError as err:
@@ -180,15 +184,19 @@ def _remember(response: Response, request: Request, op) -> None:
 
 async def _finish(db, partner: Partner, claims: Dict[str, Any], op, version: str, created: bool,
                   response: Optional[Response] = None, request: Optional[Request] = None) -> Dict[str, Any]:
-    current = await PT.link_for(db, partner.id, op.org_id)
-    ext = _identity(claims, op, current)
-    taken = await _link_by_external(db, partner.id, ext)
-    if taken is not None and taken.org_id != op.org_id:
-        raise HTTPException(status_code=409, detail="This user is already linked to a different Outreach account. Disconnect it first.")
-    if current is not None and current.status == "active" and current.external_id and current.external_id != ext:
-        raise HTTPException(status_code=409, detail="This Outreach account is already connected to a different user of this app.")
+    first = PT.is_first_party(partner)
+    if not first:
+        current = await PT.link_for(db, partner.id, op.org_id)
+        ext = _identity(claims, op, current)
+        taken = await _link_by_external(db, partner.id, ext)
+        if taken is not None and taken.org_id != op.org_id:
+            raise HTTPException(status_code=409, detail="This user is already linked to a different Outreach account. Disconnect it first.")
+        if current is not None and current.status == "active" and current.external_id and current.external_id != ext:
+            raise HTTPException(status_code=409, detail="This Outreach account is already connected to a different user of this app.")
     link = await PT.connect(db, partner, op.org_id, op.id, version, created=created)
-    link.external_id = ext
+    if not first:  # our own extension: one link per account, and each pass names its own person
+        link.external_id = ext
+    person = op.id if first else ""
     link.last_login_at = datetime.utcnow()
     await db.commit()
     EM.forget()
@@ -200,8 +208,8 @@ async def _finish(db, partner: Partner, claims: Dict[str, Any], op, version: str
         if response is not None and request is not None:
             _remember(response, request, op)
         return {"ok": True, "verify_email": False, **_link_json(link), "origin": claims["pop"], "return_url": claims.get("ret", ""),
-                "code": EM.mint_code(link.id, partner.id, link.org_id, claims["cmp"], claims["acc"], claims["pop"])}
-    token, expires_at = EM.mint(link.id, partner.id, link.org_id, claims["cmp"], claims["acc"])
+                "code": EM.mint_code(link.id, partner.id, link.org_id, claims["cmp"], claims["acc"], claims["pop"], operator_id=person)}
+    token, expires_at = EM.mint(link.id, partner.id, link.org_id, claims["cmp"], claims["acc"], operator_id=person)
     return {"ok": True, "verify_email": False, **_link_json(link),
             "session": {"token": token, "expires_at": expires_at, "component": claims["cmp"], "access": claims["acc"]}}
 
@@ -211,14 +219,37 @@ async def connect_login(body: ConnectBody, request: Request, response: Response)
     from app.public_api import partner_auth as PA
 
     claims = _claims(request)
-    version = _guard(request, claims, body)
     async with AsyncSessionLocal() as db:
         partner = await _partner(db, claims)
-        try:
-            op = await PA.admin_operator(request, db, {"email": body.email, "password": body.password})
-        except ApiError as err:
-            raise HTTPException(status_code=err.status, detail={"message": err.message, "code": err.code}, headers=err.headers or None)
+        first = PT.is_first_party(partner)
+        version = _guard(request, claims, body, first_party=first)
+        if first:
+            op = await _own_user(request, db, body)
+        else:
+            try:
+                op = await PA.admin_operator(request, db, {"email": body.email, "password": body.password})
+            except ApiError as err:
+                raise HTTPException(status_code=err.status, detail={"message": err.message, "code": err.code}, headers=err.headers or None)
         return await _finish(db, partner, claims, op, version, created=False, response=response, request=request)
+
+
+async def _own_user(request: Request, db, body: ConnectBody):
+    """Our own extension: any active person of the account signs in as themselves, under the same rules as the sign-in page."""
+    from app.api import auth as A
+
+    try:
+        op = await A.check_credentials(db, body.email, body.password, request)
+        await A.assert_can_sign_in(db, op)
+        refused = await A.signin_refusal(db, op, "password")
+    except HTTPException:
+        await db.rollback()
+        raise
+    if refused:
+        raise HTTPException(status_code=403, detail={"message": refused, "code": "signin_method_off"})
+    if op.must_change_password:
+        raise HTTPException(status_code=403, detail={"message": "Sign in to Outreach once to choose a new password, then try again.",
+                                                     "code": "password_change_required"})
+    return op
 
 
 @router.post("/connect/signup")
@@ -227,9 +258,11 @@ async def connect_signup(body: ConnectBody, request: Request, response: Response
     from app.api import signup as S
 
     claims = _claims(request)
-    version = _guard(request, claims, body)
     async with AsyncSessionLocal() as db:
         partner = await _partner(db, claims)
+        if PT.is_first_party(partner):
+            raise HTTPException(status_code=403, detail="Create your Outreach account on the Outreach website first, then sign in here.")
+        version = _guard(request, claims, body)
         out = await S.register(db, request, company=body.company, name=body.name, email=body.email, password=body.password,
                                website=body.website, partner=partner)
         if out["verifyEmail"]:  # usable once the email link is followed; the person then connects again
@@ -256,28 +289,34 @@ async def connect_resume(body: ConnectBody, request: Request, response: Response
     seen = EM.read_remember(request.cookies.get(EM.REMEMBER_COOKIE, ""))
     if seen is None:
         raise HTTPException(status_code=401, detail="Sign in to continue.")
-    wait = check_rate(f"embedconnip:{_client_ip(request)}", True) or check_rate(f"embedconn:{claims['sub']}", False)
-    if wait:
-        raise HTTPException(status_code=429, detail="Too many attempts. Try again shortly.", headers={"Retry-After": str(wait)})
     from app.api import auth as A
     from app.core.accounts import effective_access
     from app.models.models import Operator
 
     async with AsyncSessionLocal() as db:
         partner = await _partner(db, claims)
+        first = PT.is_first_party(partner)
+        wait = check_rate(f"embedconnip:{_client_ip(request)}", True) or (None if first else check_rate(f"embedconn:{claims['sub']}", False))
+        if wait:
+            raise HTTPException(status_code=429, detail="Too many attempts. Try again shortly.", headers={"Retry-After": str(wait)})
         with system_scope():
             op = await db.get(Operator, seen["sub"])
             current = await PT.link_for(db, partner.id, op.org_id) if op is not None else None
-            is_admin = False
+            allowed = False
             if op is not None and op.org_id == seen["org"]:
                 try:
                     await A.assert_can_sign_in(db, op)
-                    is_admin = bool((await effective_access(db, op))[0])
+                    if first:  # our own extension: any active person, as themselves, if their company allows password sign-in
+                        allowed = not op.must_change_password and not await A.signin_refusal(db, op, "password")
+                    else:
+                        allowed = bool((await effective_access(db, op))[0])
                 except HTTPException:
-                    is_admin = False
-        if op is None or not is_admin:
+                    allowed = False
+        if op is None or not allowed:
             raise HTTPException(status_code=401, detail="Sign in to continue.")
-        if current is not None and current.status == "active":
+        if first:
+            version = PT.CONSENT_VERSION
+        elif current is not None and current.status == "active":
             version = current.consent_version or PT.CONSENT_VERSION
         else:
             try:

@@ -1821,7 +1821,7 @@ async def partners_overview(request: Request):
     _who(request)
     async with AsyncSessionLocal() as db:
         apps = (await db.execute(select(PartnerApplication).order_by(PartnerApplication.created_at.desc()).limit(200))).scalars().all()
-        partners = (await db.execute(select(Partner).order_by(Partner.created_at.desc()))).scalars().all()
+        partners = (await db.execute(select(Partner).where(Partner.client_id != PT.FIRST_PARTY_CLIENT_ID).order_by(Partner.created_at.desc()))).scalars().all()
         counts = {pid: (n or 0) for pid, n in (await db.execute(
             select(PartnerLink.partner_id, func.count()).where(PartnerLink.status == "active").group_by(PartnerLink.partner_id))).all()}
     return {
