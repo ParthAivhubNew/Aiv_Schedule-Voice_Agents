@@ -42,9 +42,11 @@ logger = logging.getLogger("lead_assistant")
 router = APIRouter(prefix="/leads/assistant", tags=["Leads"])
 
 MAX_ROUNDS = 4  # planning rounds per message: each round sees what the tools returned in the one before
-TURN_TIMEOUT_S = 15.0  # D-6: every search/reply stops cleanly at 15s with a clear message
+TURN_TIMEOUT_S = 300.0  # a safety ceiling only: a search runs until it has an answer (or a true 0); the person can press Stop
 SPARE_S = 6.0  # with less than this left, extra counts and further AI rounds are skipped: the search answers from what it has
-TIMEOUT_MESSAGE = "That search took longer than 15 seconds and was stopped. Try narrowing it by town, postcode or trade."
+HEARTBEAT_S = 10.0  # a quiet line on the stream while the database works, so no proxy closes it as idle
+SEARCH_DB_TIMEOUT = "120s"  # the longest business_records allows; it also lets counts run to the end instead of splitting their time
+TIMEOUT_MESSAGE = "That search ran for 5 minutes without an answer and was stopped. Try again, or narrow it by town, postcode or trade."
 TOP = 8
 MAX_LISTED = 200  # the most companies one answer can list: the chat shows a card, the Find Leads table shows the rows
 NAMES_IN_PROMPT = 25  # of those, how many names the model is shown (the rest are on screen, not in its prompt)
@@ -212,7 +214,7 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any], left: Callable[[],
     except ValueError as err:
         return {"needs": str(err), "filters": business_records.normalize_filters(args), "total": 0, "top": []}
     filters = business_records.normalize_filters(args)
-    tok = business_records.SEARCH_TIMEOUT.set("8s")
+    tok = business_records.SEARCH_TIMEOUT.set(SEARCH_DB_TIMEOUT)
     try:
         try:
             from app.services import search_resolve
@@ -286,7 +288,7 @@ async def _market(db: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
     t_start = time.monotonic()
     filters = business_records.normalize_filters(args)
     out: Dict[str, Any] = {"filters": filters}
-    tok = business_records.SEARCH_TIMEOUT.set("8s")
+    tok = business_records.SEARCH_TIMEOUT.set(SEARCH_DB_TIMEOUT)
     try:
         base = await business_records.search_filtered(db, filters, limit=1, exclude_ids=[], stats=True)
         pending = bool(base.get("total_pending"))
@@ -525,6 +527,13 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     if checked.changes:
         t.steps.append({"label": "Adjusted the search", "detail": "; ".join(checked.changes), "ms": _ms(t0)})
         t.notes.append("The search was adjusted by the system: " + "; ".join(checked.changes) + ". Mention this briefly.")
+    try:
+        planned = " · ".join(lead_filters.describe(business_records.normalize_filters(args))) or "all companies"
+    except Exception:
+        planned = ""
+    if planned:  # shown while the database works, so the person sees the query that was sent, not only a spinner
+        t.steps.append({"label": "Built the search", "detail": planned, "ms": _ms(t0)})
+        t.doing = f"Searching the register: {planned}"
     if count_only:
         m = await _market(db, args)
         t.filters = m["filters"]  # "save the top 10" after "how many plumbers in Manchester" means Manchester plumbers
@@ -840,7 +849,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     """One message, as it happens: status, tool, step and ui events, then one final event holding the whole reply.
     A failure the person must see arrives as an error event with its status code."""
     started = time.time()
-    deadline = time.monotonic() + TURN_TIMEOUT_S  # from the moment the message arrives, so the browser's wait is the same 15 seconds
+    deadline = time.monotonic() + TURN_TIMEOUT_S  # from the moment the message arrives
     lists = [{"id": str(x.get("id", "")), "name": str(x.get("name", ""))[:80], "count": x.get("count")} for x in body.lists[:60]]
     last = body.state if isinstance(body.state, dict) else {}
     refused = AE.screen_message(body.message)
@@ -905,13 +914,21 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     ait = AE.run_rounds(db=db, system=system, tools=tools, messages=messages, notes=turn.notes, run_tool=run_tool, steps=turn.steps,
                         scope="leadgen", label="leads", count_message=count, doing=_DOING, after_tool=after_tool, out=got,
                         progress=lambda: turn.doing, first=AE.retry_call(body.retry, tools)).__aiter__()
+    nxt: Optional[asyncio.Future] = None
     try:
         while True:
             rem = deadline - time.monotonic()
             if rem <= 0:
                 raise asyncio.TimeoutError
+            if nxt is None:
+                nxt = asyncio.ensure_future(ait.__anext__())
+            done, _ = await asyncio.wait({nxt}, timeout=min(rem, HEARTBEAT_S))
+            if not done:
+                yield {"type": "ping"}
+                continue
+            got_next, nxt = nxt, None
             try:
-                ev = await asyncio.wait_for(ait.__anext__(), timeout=rem)
+                ev = got_next.result()
             except StopAsyncIteration:
                 break
             yield ev
@@ -958,6 +975,9 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         reply = AE.FAILED_REPLY  # the search itself finished: it is answered from what it found, below
         for ev in after_tool():  # the Find Leads list still follows a search whose extra counts were cut off
             yield ev
+    finally:
+        if nxt is not None and not nxt.done():
+            nxt.cancel()  # stopped, timed out or the person left: the search stops too
     if not reply:
         reply = "I'm not sure what to do with that. Tell me who you want to find, for example “cafes in Leeds”."
     reply = AE.check_reply(reply, system)

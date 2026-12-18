@@ -416,6 +416,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   const [stage, setStage] = useState(0);
   const [stepsOpen, setStepsOpen] = useStepsOpen();
   const [elapsed, setElapsed] = useState(0);
+  const [liveShut, setLiveShut] = useState(false); // the person hid steps that had opened by themselves on a slow answer
   const [needsProfile, setNeedsProfile] = useState(false);
   const [gaps, setGaps] = useState([]); // what the business profile still lacks, for the "Customize your AI" banner
   const [nudgeOff, setNudgeOff] = useState(readNudgeOff);
@@ -474,7 +475,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     return () => clearTimeout(t);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!busy) { setElapsed(0); return undefined; }
+    if (!busy) { setElapsed(0); setLiveShut(false); return undefined; }
     setStage(0);
     setElapsed(0);
     const startedAt = Date.now();
@@ -540,8 +541,9 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     setLive({ status: "Thinking", steps: [], draft: "", log: emptyLog() });
     sh.aborter = new AbortController();
     let timedOut = false;
-    // A safety net only: the server stops itself at 15 seconds and still answers with what it found, so this must wait longer than that.
-    const timeoutId = cfg.leads ? setTimeout(() => { timedOut = true; sh.aborter?.abort(); }, 40000) : null;
+    let logNow = emptyLog();
+    // A safety net only: the server's own ceiling is 5 minutes and it still answers with what it found, so this must wait longer than that.
+    const timeoutId = cfg.leads ? setTimeout(() => { timedOut = true; sh.aborter?.abort(); }, 330000) : null;
     try {
       const body = cfg.leads
         ? { message: text, history: prior, filters: filters.current, lists: (lists || []).map((l) => ({ id: l.id, name: l.name, count: l.count })), memory: memory.map((m) => m.text), web_search: web, state: turn.current, listed: listed.current || null, ...(workspace ? { workspace: workspace() } : {}), ...(opts.retry ? { retry: opts.retry } : {}) }
@@ -549,7 +551,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
       await cfg.ask(body, (ev) => {
         if (mine !== run.current) return;
         if (ev.type === "tool" && (ev.name === "search_companies" || ev.name === "size_market") && !searching.current) { searching.current = true; onSearch?.(null, { thinking: true }); }
-        if (["narrate", "plan", "tool", "step", "act_done"].includes(ev.type)) setLive((l) => ({ ...l, log: applyLogEvent(l.log || emptyLog(), ev) }));
+        if (["narrate", "plan", "tool", "step", "act_done"].includes(ev.type)) { logNow = applyLogEvent(logNow, ev); setLive((l) => ({ ...l, log: logNow })); }
         if (ev.type === "status" || ev.type === "tool") setLive((l) => ({ ...l, status: ev.text }));
         else if (ev.type === "step") setLive((l) => ({ ...l, steps: [...l.steps, ev.step] }));
         else if (ev.type === "delta") setLive((l) => ({ ...l, draft: (l.draft || "") + (ev.text || "") }));
@@ -574,7 +576,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     if (searching.current) { searching.current = false; if (!res?.found?.filters) onSearch?.(null, { thinking: false }); } // no new list after all: the one on screen comes back
     let next;
     if (failure) {
-      next = [...asked, { id: `a${Date.now()}`, role: "assistant", error: true, retry: text, text: failure.message || "I couldn't reach the AI. Try again in a moment." }];
+      next = [...asked, { id: `a${Date.now()}`, role: "assistant", error: true, retry: text, text: failure.message || "I couldn't reach the AI. Try again in a moment.", ...(logNow.items.length ? { log: logNow.items, plan: logNow.plan } : {}) }];
     } else {
       if (res.found?.filters) filters.current = res.found.filters;
       else if (res.filters && Object.keys(res.filters).length) filters.current = res.filters;
@@ -971,14 +973,14 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                 </div>
               )))}
 
-              {busy && stepsOpen ? <LiveLog log={live.log} onShow={(o, check) => showMe(o, null, check)} /> : null}
+              {busy && (stepsOpen || (elapsed >= 4 && !liveShut)) ? <LiveLog log={live.log} onShow={(o, check) => showMe(o, null, check)} /> : null}
               {busy && live.draft ? (
                 <div className="as-bot" style={{ ...text, color: C.ink }}>
                   <RichText text={live.draft} />
                 </div>
               ) : null}
               {busy ? (
-                <StatusLine label={live.status || STAGES[stage]} elapsed={elapsed} log={live.log} open={stepsOpen} onToggle={setStepsOpen} onStop={stop} spinner={<Spinner size={14} />} />
+                <StatusLine label={live.status || STAGES[stage]} elapsed={elapsed} log={live.log} open={stepsOpen || (elapsed >= 4 && !liveShut)} onToggle={(v) => { setStepsOpen(v); if (!v) setLiveShut(true); }} onStop={stop} spinner={<Spinner size={14} />} />
               ) : null}
               <div ref={endRef} />
             </>

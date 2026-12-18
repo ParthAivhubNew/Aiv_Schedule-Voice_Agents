@@ -470,3 +470,26 @@ async def test_little_time_left_after_a_search_answers_without_more_ai_calls(db,
     monkeypatch.setattr(LA, "SPARE_S", 6.0)
     r = await _ask(db, "fb6", "cafes in Leeds")
     assert len(calls) == 1 and "2 companies" in r["reply"] and r["found"]["total"] == 2
+
+
+async def test_a_slow_search_keeps_going_and_the_stream_stays_alive(db, fakes, monkeypatch):
+    import asyncio
+    import json as _json
+
+    real = LA._run_search
+
+    async def slow(db, args, left=lambda: 60.0):
+        await asyncio.sleep(1.0)
+        return await real(db, args, left)
+
+    monkeypatch.setattr(LA, "_run_search", slow)
+    monkeypatch.setattr(LA, "HEARTBEAT_S", 0.2)
+    fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call("search_companies", sector=["restaurant"], towns=["Leeds"])]}
+    _, token = await make_user(db, "fb7", "Admin", org_id="org_fb7")
+    async with _client(token) as c:
+        r = await c.post("/api/leads/assistant/ask/stream", json={"message": "cafes in Leeds"})
+    evs = [_json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
+    kinds = [e["type"] for e in evs]
+    assert "ping" in kinds and kinds[-1] == "final" and evs[-1]["result"]["found"]["total"] == 2
+    built = [s for e in evs if e["type"] == "step" for s in [e["step"]] if s["label"] == "Built the search"]
+    assert built and "Leeds" in built[0]["detail"]
