@@ -5,7 +5,7 @@ import { adminApi } from "./adminApi";
 import { CallLog, LOG_PAGE_SIZE } from "./CallLog";
 import { Note, Pill, Table, btn, card, cell, fmt, input, mono, useAction, when } from "./ui";
 
-const TONE = { connected: "green", idle: "green", done: "green", running: "amber", connecting: "amber", waiting: "amber", reconnecting: "amber", restarting: "amber", error: "red" };
+const TONE = { connected: "green", idle: "green", done: "green", running: "amber", connecting: "amber", waiting: "amber", reconnecting: "amber", restarting: "amber", paused: "slate", error: "red" };
 const ACTIVE_STATUSES = new Set(["running", "connecting", "waiting", "reconnecting", "restarting"]);
 const KIND = {
   status_changed: "Status changed", name_changed: "Name changed", address_changed: "Office moved", new_company: "New company",
@@ -193,7 +193,11 @@ export function RegistryFeeds({ canEdit }) {
             <button type="button" style={btn(false)} onClick={() => start({ job: "accounts_all" }, "Reading every new Companies House accounts file (daily and monthly).")}>Load all new accounts files</button>
             <button type="button" style={btn(false)} onClick={() => start({ job: "accounts_coverage" }, "Working out employee figure coverage.")}>Work out coverage</button>
             <button type="button" style={btn(false, pscRunning)} disabled={pscRunning} onClick={() => start({ job: "psc" }, "Loading every company's owners from today's Companies House owners file (33 parts, about an hour).")}>
-              {pscRunning ? (pscProg.pct !== null ? `Loading owners… ${pscProg.pct}% (${pscProg.done}/${pscProg.parts})` : "Loading owners…") : "Load all owners (PSC file)"}
+              {pscRunning
+                ? (pscProg.pct !== null ? `Loading owners… ${pscProg.pct}% (${pscProg.done}/${pscProg.parts})` : "Loading owners…")
+                : (pscFeed.status === "paused" && pscProg.parts > 0 && pscProg.done < pscProg.parts
+                  ? `Resume owners load (${pscProg.done}/${pscProg.parts})`
+                  : "Load all owners (PSC file)")}
             </button>
             <label style={{ ...btn(false, pcProgress !== null), display: "inline-block", cursor: pcProgress !== null ? "default" : "pointer" }}>
               {pcProgress !== null ? `Uploading ${Math.round(pcProgress * 100)}%` : "Upload the postcode zip"}

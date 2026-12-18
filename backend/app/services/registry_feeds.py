@@ -93,6 +93,21 @@ async def patch_state(feed: str, **fields: Any) -> None:
         await _save_doc(STATE_DOC, doc)
 
 
+_ONE_OFF_JOBS = ("psc", "onspd", "accounts", "fca", "gazette")
+
+
+async def pause_orphaned_jobs() -> List[str]:
+    """Mark any one-off registry job left in an active state by a previous restart/crash as 'paused'."""
+    paused: List[str] = []
+    state = await get_state()
+    for feed in _ONE_OFF_JOBS:
+        entry = state.get(feed) or {}
+        if entry.get("status") in ("running", "connecting", "waiting", "reconnecting", "restarting"):
+            await patch_state(feed, status="paused", note="Paused on server restart — click to resume.")
+            paused.append(feed)
+    return paused
+
+
 # ---------- the companies we follow ----------
 
 _KNOWN: Dict[str, Tuple[str, str, str]] = {}  # company number -> (name, status, postcode)

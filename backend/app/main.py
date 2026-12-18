@@ -1105,6 +1105,14 @@ async def lifespan(app: FastAPI):
     contact_status_task = job("contact_status", contact_status_loop)  # the contact-status table: works its recalculation queue off
     from app.services.today_list import today_loop
     today_task = job("territory_today", today_loop)  # each morning's "Today" list of ten businesses per advisor
+    try:
+        from app.services import registry_feeds as RF
+
+        paused_feeds = await RF.pause_orphaned_jobs()
+        if paused_feeds:
+            logger.warning(f"[Startup Sweep] Paused orphaned registry job(s) from previous process: {paused_feeds}")
+    except Exception as sweep_err:
+        logger.warning(f"[Startup Sweep] Could not pause orphaned registry jobs: {sweep_err}")
     registry_feeds_task = job("registry_feeds", _registry_feeds_start)
     from app.services.change_report import monthly_loop as change_report_loop
     change_report_task = job("change_report", change_report_loop)
