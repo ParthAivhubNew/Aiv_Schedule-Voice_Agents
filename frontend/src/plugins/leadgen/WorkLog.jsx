@@ -96,7 +96,7 @@ function ActRow({ a, onShow, now }) {
       <div style={{ minWidth: 0 }}>
         <span className="wl-title">{v.title}</span>{a.arg ? <span className="wl-arg"> · {a.arg}</span> : null}
         {state === "now" && a.steps?.length ? (
-          <span className="wl-res">{a.steps.map((x) => x.label).join(" ✓ · ")} ✓ · {a.steps[a.steps.length - 1].label === "Built the search" ? "sent to the database, waiting for results" : "working"}</span>
+          <span className="wl-res">{a.steps.map((x) => x.label).join(" ✓ · ")} ✓ · {a.steps[a.steps.length - 1].label === "Built the search" ? "waiting for the database" : "working"}</span>
         ) : v.result || hasDetail || canShow || state === "stopped" ? (
           <span className={"wl-res" + (v.failed ? " wl-res--bad" : "")}>
             {state === "stopped" ? "Stopped before it finished" : v.result}

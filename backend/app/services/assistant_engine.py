@@ -290,12 +290,19 @@ def describe_args(args: Dict[str, Any]) -> str:
         elif isinstance(v, str):
             s = " ".join(v.split())
         elif isinstance(v, list):
-            s = ", ".join(" ".join(str(x).split()) for x in v[:3] if isinstance(x, (str, int)) and not isinstance(x, bool))
+            words = [" ".join(str(x).split()) for x in v if isinstance(x, (str, int)) and not isinstance(x, bool) and str(x).strip()]
+            words = [w for w in dict.fromkeys(words) if not any(w != o and w.lower() in o.lower() for o in words)]  # "procurement" is in "procurement manager"
+            kept = words[:1]
+            for w in words[1:]:
+                if len(", ".join(kept + [w])) > 30:
+                    break
+                kept.append(w)
+            s = ", ".join(kept) + (f" +{len(words) - len(kept)} more" if len(words) > len(kept) else "")
         else:
             continue
         s = re.sub(r"[\x00-\x1f\x7f]+", " ", s).strip()
         if s:
-            bits.append(s if len(s) <= 40 else s[:39] + "…")
+            bits.append(s if len(s) <= 40 else s[:39].rsplit(" ", 1)[0].rstrip(",") + "…")
         if len(bits) >= 3:
             break
     out = ", ".join(bits)

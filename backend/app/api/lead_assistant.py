@@ -533,7 +533,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         planned = ""
     if planned:  # shown while the database works, so the person sees the query that was sent, not only a spinner
         t.steps.append({"label": "Built the search", "detail": planned, "ms": _ms(t0)})
-        t.doing = f"Searching the register: {planned}"
+        t.doing = "Waiting for the database"
     if count_only:
         m = await _market(db, args)
         t.filters = m["filters"]  # "save the top 10" after "how many plumbers in Manchester" means Manchester plumbers

@@ -85,7 +85,8 @@ def test_a_retry_only_runs_a_tool_this_assistant_has():
 
 def test_an_action_is_described_in_plain_words_without_ids():
     assert AE.describe_args({"query": "cafes", "list_id": "L1", "token": "t", "days": 30, "web": True}) == "cafes, days 30"
-    assert AE.describe_args({"towns": ["Leeds", "York", "Hull", "Bath"]}) == "Leeds, York, Hull"
+    assert AE.describe_args({"towns": ["Leeds", "York", "Hull", "Bath"]}) == "Leeds, York, Hull, Bath"
+    assert AE.describe_args({"keyword": ["procurement", "procurement manager", "purchasing manager", "buyer"], "towns": ["Reading"]}) == "procurement manager +2 more, Reading"
     assert len(AE.describe_args({"brief": "x" * 200})) <= 40
 
 
