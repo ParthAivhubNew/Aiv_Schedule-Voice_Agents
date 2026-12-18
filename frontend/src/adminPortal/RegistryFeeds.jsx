@@ -5,11 +5,27 @@ import { adminApi } from "./adminApi";
 import { CallLog, LOG_PAGE_SIZE } from "./CallLog";
 import { Note, Pill, Table, btn, card, cell, fmt, input, mono, useAction, when } from "./ui";
 
-const TONE = { connected: "green", idle: "green", running: "amber", connecting: "amber", waiting: "amber", reconnecting: "amber", restarting: "amber", error: "red" };
+const TONE = { connected: "green", idle: "green", done: "green", running: "amber", connecting: "amber", waiting: "amber", reconnecting: "amber", restarting: "amber", error: "red" };
+const ACTIVE_STATUSES = new Set(["running", "connecting", "waiting", "reconnecting", "restarting"]);
 const KIND = {
   status_changed: "Status changed", name_changed: "Name changed", address_changed: "Office moved", new_company: "New company",
   officer_appointed: "Director appointed", officer_resigned: "Director resigned", gazette_notice: "Gazette notice",
 };
+
+export function feedProgress(f) {
+  const parts = Number(f?.parts || 0);
+  const done = Math.min(Number(f?.parts_done || 0), parts || 0);
+  const pct = parts > 0 ? Math.round((done / parts) * 100) : null;
+  return { parts, done, pct };
+}
+
+function ProgressBar({ pct, color = C.cobalt }) {
+  return (
+    <div style={{ width: "100%", height: 6, borderRadius: 99, background: "#e2e8f0", overflow: "hidden" }}>
+      <div style={{ width: `${Math.max(0, Math.min(100, pct || 0))}%`, height: "100%", borderRadius: 99, background: color, transition: "width 0.35s ease" }} />
+    </div>
+  );
+}
 
 // The free official registers that keep our companies current: keys, how each feed is doing, and the changes found, ten at a time.
 export function RegistryFeeds({ canEdit }) {
@@ -25,17 +41,28 @@ export function RegistryFeeds({ canEdit }) {
   const [accountsUrl, setAccountsUrl] = useState("");
   const [pcProgress, setPcProgress] = useState(null);
 
-  const load = useCallback(async () => {
-    setBusy(true);
-    setError("");
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setBusy(true);
+      setError("");
+    }
     try {
       setData(await adminApi.registryFeeds({ limit: LOG_PAGE_SIZE, offset, source }));
     } catch (err) {
-      setError(err.message);
+      if (!silent) setError(err.message);
     }
-    setBusy(false);
+    if (!silent) setBusy(false);
   }, [offset, source]);
   useEffect(() => { load(); }, [load]);
+
+  const activeFeeds = (data?.feeds || []).filter((f) => ACTIVE_STATUSES.has(f.status));
+  const hasRunning = activeFeeds.length > 0;
+  useEffect(() => {
+    if (!hasRunning) return undefined;
+    const id = setInterval(() => { load({ silent: true }); }, 4000);
+    return () => clearInterval(id);
+  }, [hasRunning, load]);
+
   const [msg, run] = useAction(load);
 
   const saveCh = async (e) => {
@@ -54,6 +81,10 @@ export function RegistryFeeds({ canEdit }) {
   };
   const start = (body, text) => run(() => adminApi.runRegistryJob(body), text);
 
+  const pscFeed = (data?.feeds || []).find((f) => f.id === "psc") || {};
+  const pscProg = feedProgress(pscFeed);
+  const pscRunning = ACTIVE_STATUSES.has(pscFeed.status);
+
   return (
     <div>
       <div style={{ fontSize: 12.5, color: C.slate, marginBottom: 8 }}>
@@ -62,17 +93,71 @@ export function RegistryFeeds({ canEdit }) {
       </div>
       <Note error={error || msg.error}>{error || msg.text}</Note>
 
+      {activeFeeds.length > 0 ? (
+        <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
+          {activeFeeds.map((f) => {
+            const { parts, done, pct } = feedProgress(f);
+            const readCount = f.seen ?? f.owners;
+            const keptCount = f.kept ?? f.updated;
+            return (
+              <div key={f.id} style={{ ...card, borderLeft: `3px solid ${C.amber || "#d97706"}`, background: "#fffbeb", display: "grid", gap: 6 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <Pill tone={TONE[f.status] || "amber"}>{f.status}</Pill>
+                    <strong style={{ fontSize: 13, color: C.textInk }}>{f.label}</strong>
+                    {f.snapshot ? <span style={{ ...mono, color: C.slate }}>({f.snapshot})</span> : null}
+                  </div>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: C.textInk }}>
+                    {pct !== null ? `${pct}% · ${done} / ${parts} parts` : "In progress…"}
+                  </div>
+                </div>
+                {pct !== null ? <ProgressBar pct={pct} color={C.amber || "#d97706"} /> : null}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", fontSize: 12, color: C.slate }}>
+                  <span>{f.note || "Working in the background…"}</span>
+                  <span>
+                    Read: <strong style={{ color: C.textInk }}>{fmt(readCount)}</strong>
+                    {" · "}
+                    Kept: <strong style={{ color: C.textInk }}>{fmt(keptCount)}</strong>
+                    {f.companies ? <>{" · "}Companies: <strong style={{ color: C.textInk }}>{fmt(f.companies)}</strong></> : null}
+                    {" · "}Auto-refreshing every 4s
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
       <Table head={["Feed", "State", "Last activity", "Read", "Kept", "Note"]} minWidth={760}>
-        {(data?.feeds || []).map((f) => (
-          <tr key={f.id}>
-            <td style={cell}>{f.label}</td>
-            <td style={cell}><Pill tone={TONE[f.status] || "slate"}>{f.status || "not started"}</Pill></td>
-            <td style={cell}>{when(f.last_event_at || f.last_run_at)}</td>
-            <td style={cell}>{fmt(f.seen)}</td>
-            <td style={cell}>{fmt(f.kept)}</td>
-            <td style={{ ...cell, color: f.error ? C.red || "#b42318" : C.slate }}>{f.error || ""}</td>
-          </tr>
-        ))}
+        {(data?.feeds || []).map((f) => {
+          const { parts, done, pct } = feedProgress(f);
+          const readCount = f.seen ?? f.owners;
+          const keptCount = f.kept ?? f.updated;
+          return (
+            <tr key={f.id}>
+              <td style={cell}>{f.label}</td>
+              <td style={cell}>
+                <Pill tone={TONE[f.status] || "slate"}>
+                  {pct !== null && ACTIVE_STATUSES.has(f.status) ? `${f.status} · ${pct}%` : (f.status || "not started")}
+                </Pill>
+              </td>
+              <td style={cell}>{when(f.last_event_at || f.last_run_at)}</td>
+              <td style={cell}>{fmt(readCount)}</td>
+              <td style={cell}>{fmt(keptCount)}</td>
+              <td style={{ ...cell, color: f.error ? C.red || "#b42318" : C.slate, minWidth: 200 }}>
+                {f.error ? f.error : parts > 0 ? (
+                  <div style={{ display: "grid", gap: 4 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ flex: "1 1 80px" }}><ProgressBar pct={pct} color={ACTIVE_STATUSES.has(f.status) ? (C.amber || "#d97706") : (C.green || "#15803d")} /></div>
+                      <span style={{ ...mono, color: C.textInk, whiteSpace: "nowrap" }}>{done}/{parts} ({pct}%)</span>
+                    </div>
+                    {f.note ? <div style={{ fontSize: 11.5, color: C.slate }}>{f.note}</div> : null}
+                  </div>
+                ) : (f.note || "")}
+              </td>
+            </tr>
+          );
+        })}
       </Table>
       <div style={{ fontSize: 12, color: C.slate, margin: "6px 0 0" }}>Postcodes loaded from the ONS directory: {fmt(data?.postcodes)}</div>
       {(() => {
@@ -107,7 +192,9 @@ export function RegistryFeeds({ canEdit }) {
             <button type="button" style={btn(false, !accountsUrl.trim())} disabled={!accountsUrl.trim()} onClick={() => start({ job: "accounts", url: accountsUrl.trim() }, "Accounts load started: employee numbers from filed accounts.")}>Load employee numbers from the link</button>
             <button type="button" style={btn(false)} onClick={() => start({ job: "accounts_all" }, "Reading every new Companies House accounts file (daily and monthly).")}>Load all new accounts files</button>
             <button type="button" style={btn(false)} onClick={() => start({ job: "accounts_coverage" }, "Working out employee figure coverage.")}>Work out coverage</button>
-            <button type="button" style={btn(false)} onClick={() => start({ job: "psc" }, "Loading every company's owners from today's Companies House owners file (33 parts, about an hour).")}>Load all owners (PSC file)</button>
+            <button type="button" style={btn(false, pscRunning)} disabled={pscRunning} onClick={() => start({ job: "psc" }, "Loading every company's owners from today's Companies House owners file (33 parts, about an hour).")}>
+              {pscRunning ? (pscProg.pct !== null ? `Loading owners… ${pscProg.pct}% (${pscProg.done}/${pscProg.parts})` : "Loading owners…") : "Load all owners (PSC file)"}
+            </button>
             <label style={{ ...btn(false, pcProgress !== null), display: "inline-block", cursor: pcProgress !== null ? "default" : "pointer" }}>
               {pcProgress !== null ? `Uploading ${Math.round(pcProgress * 100)}%` : "Upload the postcode zip"}
               <input type="file" accept=".zip,.csv" aria-label="Upload the ONS Postcode Directory file" disabled={pcProgress !== null} style={{ display: "none" }}
@@ -123,7 +210,7 @@ export function RegistryFeeds({ canEdit }) {
             <option value="">All feeds</option>
             {Object.entries(data?.bySource || {}).map(([k, n]) => <option key={k} value={k}>{k} ({fmt(n)})</option>)}
           </select>
-          <button type="button" style={btn(false, busy)} disabled={busy} onClick={load}><RefreshCw size={13} /> Refresh</button>
+          <button type="button" style={btn(false, busy)} disabled={busy} onClick={() => load()}><RefreshCw size={13} /> Refresh</button>
         </div>
         <Table head={["When", "Company", "Change", "From", "To", "Source"]} minWidth={820}>
           {(data?.events || []).map((e, i) => (
