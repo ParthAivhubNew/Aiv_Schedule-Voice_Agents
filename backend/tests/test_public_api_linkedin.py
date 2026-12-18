@@ -186,3 +186,35 @@ async def test_the_record_shows_notes_lists_colleagues_and_a_flag_lands_on_the_t
     lead = await db.get(LeadAccount, "acc_rec")
     await db.refresh(lead)
     assert lead.verification["phone"]["state"] == "invalid"
+
+
+async def test_a_logged_call_shows_on_the_record_with_why_now_signals_and_similar_companies(db, admin_token):
+    from app.models.models import BusinessActivity, BusinessRecord, LeadAccount, LinkedInPerson
+
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    db.add(BusinessRecord(id="br_call", identity_hash="hcall", name="LEEDS LOCKS LIMITED", status="Active", confidence_tier="verified_registry",
+                          sic_codes="|80200|", postcode="LS1 4AP", officers=[{"name": "ANN NEW", "role": "director", "appointed_on": "2026-12-01"}]))
+    db.add(BusinessRecord(id="br_twin", identity_hash="htwin", name="KIRKSTALL KEYS LIMITED", status="Active", confidence_tier="verified_registry",
+                          sic_codes="|80200|", postcode="LS5 3HP"))
+    db.add(LeadAccount(id="acc_call", name="LEEDS LOCKS LIMITED", business_record_id="br_call", linkedin_url="", phone="+441132000777"))
+    db.add(LinkedInPerson(slug="kay-roe", url="https://www.linkedin.com/in/kay-roe", name="Kay Roe", title="Owner", business_id="br_call"))
+    db.add(LeadAccount(id="acc_kay", name="LEEDS LOCKS LIMITED", linkedin_url="https://www.linkedin.com/in/kay-roe/"))
+    await db.commit()
+    key = await _key(admin_token)
+    async with _http(key) as c:
+        run = lambda action, data: c.post("/v1/run", json={"plugin": "leads", "action": action, "data": data})
+        logged = await run("lead.call_log", {"company_id": "br_call", "outcome": "voicemail", "note": "Try after 2pm"})
+        assert logged.status_code == 201, logged.text
+        rec = (await run("lead.record", {"company_id": "br_call"})).json()
+        similar = await run("company.similar", {"company_id": "br_call"})
+        bad = await run("lead.call_log", {"company_id": "br_call", "outcome": "sold"})
+    assert any("logged a call: Left voicemail. Try after 2pm" in a["summary"] for a in rec["activity"])
+    assert [(p["name"], p["saved"]) for p in rec["colleagues"]][:1] == [("Kay Roe", True)]
+    assert isinstance(rec["signals"], list) and rec["visits"] == []
+    assert similar.status_code == 200, similar.text
+    assert all(x["id"] != "br_call" for x in similar.json()["companies"])
+    assert bad.status_code == 422
+    acts = (await db.execute(__import__("sqlalchemy").select(BusinessActivity))).scalars().all()
+    assert [(a.kind, a.outcome, a.business_id) for a in acts] == [("call", "voicemail", "br_call")]

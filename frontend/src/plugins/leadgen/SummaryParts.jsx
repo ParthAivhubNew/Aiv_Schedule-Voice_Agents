@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Search } from "lucide-react";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { Spinner } from "../../app/Loader";
-import { creditWord, useLeadCredits } from "./CreditsChip";
 import { FitBadge } from "./FitParts";
 import { nextTarget, summaryRows } from "./summaryLogic";
 import { AccessNotice } from "./AccessNotice";
@@ -106,28 +104,6 @@ function PendingPick({ companyId, kind, options, onPicked }) {
 }
 
 // One button for finding a missing contact: our records, then the web, then a deep web search, then the check.
-export function FindContactButton({ store, account }) {
-  const credits = useLeadCredits();
-  const state = store.improving?.[account.id];
-  const busy = Boolean(store.researching?.[account.id]);
-  const rates = credits?.rates || {};
-  const most = (rates.lead_lookup?.credits || 0) + (rates.google_deep_search?.credits || 0);
-  const running = (state?.steps || []).find((st) => st.state === "run");
-  const ended = account.verification?.verdict === "problem";
-  const r = state?.done ? state.result : null;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
-      <button type="button" className="ui-btn ui-btn--secondary" disabled={busy || ended} onClick={() => store.improve(account.id, { again: Boolean(state?.done) })}
-        title="Tries our records first (free), then the web, then a deep web search if a phone or website is still missing, then checks what it found.">
-        {busy ? <Spinner size={14} /> : <Search size={14} />} {busy ? "Working…" : most ? `Find contact · up to ${creditWord(most)}, only charged if found` : "Find contact"}
-      </button>
-      {busy ? <div style={muted} role="status">{running ? running.label : "Starting"}…</div> : null}
-      {ended ? <div style={muted}>This company has ended, so we don't search for its contact details.</div> : null}
-      {r && !busy ? <div style={muted}>{r.added.length ? `Added ${r.added.map((k) => (k === "contact_name" ? "contact" : k)).join(", ")}. Nothing you already had was changed.` : r.problem ? `It stopped: ${r.problem}` : "We searched our records and the web and found nothing more. Nothing was charged."}</div> : null}
-    </div>
-  );
-}
-
 // profile: the server's company profile or null; account: the saved company or null; onGoTab switches the tab the next step points at.
 // A contact our register holds but has not opened yet. "Held" with a Reveal button, the same as the Find Leads table; opening is free.
 function HeldReveal({ kind, onReveal }) {

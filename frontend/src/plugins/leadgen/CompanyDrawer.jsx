@@ -9,7 +9,8 @@ import { legalTag, niceName } from "./companyLogic";
 import { GoogleView } from "./GoogleView";
 import { SearchedMark } from "./SearchedMark";
 import { checkedFinding, searchedLabel, searchedOf } from "./searchedLogic";
-import { FindContactButton, SummaryTab, useCompanyProfile } from "./SummaryParts";
+import { SummaryTab, useCompanyProfile } from "./SummaryParts";
+import { ResearchTab } from "./accounts/ResearchFindings";
 import { FitBadge } from "./FitParts";
 
 // The Find Leads profile drawer: the same tabs, folding sections and bottom bar as the saved company panel.
@@ -19,7 +20,7 @@ const muted = { fontFamily: FONT_BODY, fontSize: 12.5, color: C.slate, lineHeigh
 const TABS = [
   { id: "summary", label: "Summary", tip: "The fit, who to contact, the best email and phone, and the next step" },
   { id: "overview", label: "Overview", tip: "Contact details and the register's facts, with buttons to find a missing phone, email or website" },
-  { id: "research", label: "Research", tip: "Where to research this company and keep what is found" },
+  { id: "research", label: "Research", tip: "Look the company up on the web: fill in missing details, get a summary your AI uses, and see what was found" },
   { id: "notes", label: "Notes", tip: "Notes your team wrote on this company. Everyone in your organisation sees them" },
   { id: "activity", label: "Activity", tip: "Call, email or book a meeting, set the stage, and see everything that has happened" },
 ];
@@ -67,13 +68,10 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
           </TabPanel>
           <TabPanel idBase={base} id="research" value={tab}>
             <Collapsible id="drawer:research" defaultOpen title="Research" summary={searchedOf(openCo, saved)?.researched ? searchedLabel(searchedOf(openCo, saved)) : "Not researched yet"}>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 {!saved && checkedFinding(openCo, searchedOf(openCo, saved)) ? <div style={{ ...muted, color: C.textInk }}>{checkedFinding(openCo, searchedOf(openCo, saved))}</div> : null}
-                <div style={muted}>{saved ? "The research on this company, and the tools to improve it, are on its full page."
-                  : "Research is a deeper search for this company's contact details, people and news, kept with the company. It runs on saved companies: save it, then run it from here. Saving is free."}</div>
-                {!saved && onSave ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={onSave}>Save to research</button> : null}
-                {saved ? <FindContactButton store={store} account={saved} /> : null}
-                {onOpenPage ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="The full page: why now, people, research and contact details" onClick={onOpenPage}>Full summary</button> : null}
+                <ResearchTab store={store} account={saved} onSave={saved ? null : onSave} onGoOverview={() => setTab("overview")} />
+                {onOpenPage ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ alignSelf: "flex-start" }} title="The company's full page: why now, people and contact details" onClick={onOpenPage}>Open the full company page</button> : null}
               </div>
             </Collapsible>
           </TabPanel>

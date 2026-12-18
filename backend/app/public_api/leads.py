@@ -1113,14 +1113,15 @@ async def _record_company(db: AsyncSession, company_id: str, account_id: str):
     return company
 
 
-def _colleagues(b: Optional[BusinessRecord], seen: List[Any]) -> List[Dict[str, Any]]:
+def _colleagues(b: Optional[BusinessRecord], seen: List[Any], saved_urls: set) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for p in seen:
-        out.append({"name": p.name, "title": p.title or p.headline or "", "linkedin_url": p.url, "on_record": False})
+        out.append({"id": p.id, "name": p.name, "title": p.title or p.headline or "", "linkedin_url": p.url, "on_record": False,
+                    "saved": p.url.rstrip("/").lower() in saved_urls})
     known = {x["name"].lower() for x in out}
     for o in (b.officers or []) if b is not None else []:
         if isinstance(o, dict) and o.get("name") and not o.get("resigned_on") and str(o["name"]).lower() not in known:
-            out.append({"name": str(o["name"])[:120], "title": str(o.get("role") or "")[:80], "linkedin_url": "", "on_record": True})
+            out.append({"id": "", "name": str(o["name"])[:120], "title": str(o.get("role") or "")[:80], "linkedin_url": "", "on_record": True, "saved": False})
     return out[:25]
 
 
@@ -1158,13 +1159,23 @@ async def lead_record(request: Request, company_id: str = "", account_id: str = 
     seen = list((await db.execute(select(LinkedInPerson).where(LinkedInPerson.business_id == biz_id, LinkedInPerson.suppressed.is_(False))
                                   .order_by(LinkedInPerson.last_seen_at.desc()).limit(15))).scalars().all()) if biz_id else []
     crm = [{"provider": c["provider"], "name": c["name"]} for c in await CRM.status(db, current_org()) if c["connected"]]
+    urls = [p.url.rstrip("/") for p in seen]
+    saved_urls = {u.rstrip("/").lower() for (u,) in (await db.execute(select(LeadAccount.linkedin_url).where(LeadAccount.linkedin_url.in_(urls + [u + "/" for u in urls])))).all() if u} if urls else set()
+    from app.models.models import SiteVisit
+
+    visits = list((await db.execute(select(SiteVisit).where(SiteVisit.lead_id.in_(list(lead_ids))).order_by(SiteVisit.at.desc()).limit(5))).scalars().all()) if lead_ids else []
+    ver = (lead.verification or {}) if lead else {}
     return {
         "saved": {"id": lead.id, "name": lead.name, "stage": lead.stage or "new", "email": lead.email or "", "phone": lead.phone or ""} if lead else None,
         "lists": lists, "journeys": [{"id": j["id"], "name": j["name"], "status": j["person_status"]} for j in journeys],
         "fit": fit, "record": BR.profile_of(b.rank_score) if b is not None else "",
         "notes": [{k: n[k] for k in ("id", "text", "author_name", "created_at")} for n in notes],
         "activity": [{"kind": a["kind"], "summary": (a["summary"] or "")[:200], "at": a["at"]} for a in activity],
-        "colleagues": _colleagues(b, seen), "crm": crm,
+        "colleagues": _colleagues(b, seen, saved_urls), "crm": crm,
+        "signals": [{"label": x["label"], "detail": x.get("detail", "")} for x in FS.signals(b)][:5] if b is not None else [],
+        "visits": [{"url": v.url, "title": v.title or "", "at": v.at.isoformat() + "Z" if v.at else None} for v in visits],
+        "checks": {f: {"state": str((ver.get(f) or {}).get("state") or ""), "note": str((ver.get(f) or {}).get("note") or "")[:160]}
+                   for f in ("email", "phone") if isinstance(ver.get(f), dict)},
     }
 
 
@@ -1257,3 +1268,85 @@ async def lead_record_crm(body: RecordCrmIn, request: Request, db: AsyncSession 
         fail(400, "invalid_request", str(err))
     await db.commit()
     return {"sent": sent, "crm": CRM.NAMES[body.provider]}
+
+
+async def _store_company(db: AsyncSession, company_id: str) -> BusinessRecord:
+    b = await db.get(BusinessRecord, company_id[:64]) if company_id else None
+    if b is None:
+        fail(404, "not_found", "That company isn't in the company store.")
+    return b
+
+
+@router.get("/record/news")
+async def lead_record_news(request: Request, company_id: str = "", db: AsyncSession = Depends(get_db)):
+    """One recent news line about the company, only for companies that fit your ideal customer well (looked for at most once a week)."""
+    from app.services import company_news as CN, fit_score as FS, icp as ICP
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"headline": "", "simulated": True}
+    b = await _store_company(db, company_id)
+    icp = await ICP.context(db)
+    got = FS.fit(b, icp[0], FS.signals(b), FS.contacts_of(b), icp[1]) if icp else None
+    out = await CN.news_for(db, b, (got or {}).get("score"))
+    await db.commit()
+    return {k: out[k] for k in ("headline", "url", "source", "at", "skipped") if out.get(k) is not None}
+
+
+@router.get("/record/similar")
+async def lead_record_similar(request: Request, company_id: str = "", db: AsyncSession = Depends(get_db)):
+    """Up to six companies in the same main trade and postcode area, best records first. Free."""
+    from app.services import business_records as BR
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"companies": [], "simulated": True}
+    b = await _store_company(db, company_id)
+    sic = next((c for c in str(b.sic_codes or "").split("|") if c.strip()), "").strip()
+    if not sic:
+        return {"companies": []}
+    filters: Dict[str, Any] = {"sic_codes": [sic[:5]]}
+    area = re.match(r"[A-Za-z]{1,2}", str(b.postcode or "").strip())
+    if area:
+        filters["postcode_prefixes"] = [area.group(0).upper()]
+    try:
+        found = await BR.search_filtered(db, filters, limit=7, exclude_ids=[b.id], stats=False, broaden=False)
+    except ValueError:
+        return {"companies": []}
+    return {"companies": [{"id": r.id, "name": r.name, "industry": r.industry or "", "address": r.address or "", "website": r.website or r.domain or ""}
+                          for r in found["rows"] if r.id != b.id][:6]}
+
+
+class RecordCallIn(BaseModel):
+    company_id: str = Field("", max_length=64)
+    account_id: str = Field("", max_length=64)
+    outcome: Literal["no_answer", "voicemail", "interested", "not_now", "wrong_number", "do_not_contact"]
+    note: str = Field("", max_length=1000)
+
+
+@router.post("/record/call", status_code=201)
+async def lead_record_call(body: RecordCallIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Log a call you made yourself: what came of it and a note. It shows on the company's activity for the whole team."""
+    from app.api.lead_lists import _caller
+    from app.core.tenancy import current_org
+    from app.models.models import BusinessActivity
+    from app.services import connection_handlers as H, connections as C, territory as T
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"ok": True, "simulated": True}
+    company = await _record_company(db, body.company_id, body.account_id)
+    me = await _caller(db)
+    who = ((me["name"] or me["username"]) if me else "")[:120]
+    words = T.OUTCOMES[body.outcome][0]
+    note = body.note.strip()
+    if company.business_ids:
+        db.add(BusinessActivity(org_id=current_org(), business_id=sorted(company.business_ids)[0], kind="call", note=note, outcome=body.outcome,
+                                by_id=me["id"] if me else "", by_name=who, client_id=f"ext_{uuid.uuid4().hex[:16]}"))
+    for lead in company.leads[:3]:
+        await C.record_event(db, "call", lead_id=lead.id, registry_id=lead.registry_id or "",
+                             summary=(f"{who or 'Someone'} logged a call: {words}" + (f". {note}" if note else ""))[:500])
+        if body.outcome == "wrong_number" and lead.phone:
+            await H.mark_wrong_number(db, lead, lead.phone)
+    await db.commit()
+    return {"ok": True, "outcome": words}

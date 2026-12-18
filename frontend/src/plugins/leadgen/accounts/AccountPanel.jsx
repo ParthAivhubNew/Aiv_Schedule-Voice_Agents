@@ -12,18 +12,12 @@ import { BottomBar, Collapsible, JourneyControl, ProfileTabs, TabPanel, useProfi
 import { LatestNote, NotesTab, useNotes } from "../Notes";
 import { filledSummary } from "../profileState";
 import { niceName } from "../companyLogic";
-import { FindContactButton, SummaryTab, useCompanyProfile } from "../SummaryParts";
+import { SummaryTab, useCompanyProfile } from "../SummaryParts";
 import { Completeness, FoundSummary, SiteLink, TipsCard, muted, text } from "./accountParts";
 import { completenessOf } from "../listLogic";
-import { contactFor, emailFor, hasFindings, phoneFor, sourceWords, tipsFor } from "./accountsLogic";
-import { ResearchFindings } from "./ResearchFindings";
+import { contactFor, emailFor, phoneFor, sourceWords } from "./accountsLogic";
+import { ResearchTab } from "./ResearchFindings";
 import { chosenList, listChoices } from "./addTarget";
-
-function Dossier({ account, onGoOverview }) {
-  if (!account.researched_at) return <div style={muted}>Nothing researched yet. Use Find contact above and what is found appears here.</div>;
-  if (!hasFindings(account)) return <div style={muted}>The last research found nothing public about this company.</div>;
-  return <ResearchFindings research={account.research} researchedAt={account.researched_at} history={account.research_history || []} onGoOverview={onGoOverview} />;
-}
 
 // ---------------------------------------------------------------- the account panel
 // One canonical field list for both the create form (AddAccountForm) and the edit form here, so
@@ -49,7 +43,7 @@ function AccountFieldGrid({ fields, form, setForm, minWidth = 190, autoFocusFirs
 const PANEL_TABS = [
   { id: "summary", label: "Summary", tip: "The fit, who to contact, the best email and phone, and the next step" },
   { id: "overview", label: "Overview", tip: "Contact details, whether they passed our checks, and the columns from your file" },
-  { id: "research", label: "Research", tip: "Find a missing phone, email or contact, and read what we found about the company" },
+  { id: "research", label: "Research", tip: "Look the company up on the web: fill in missing details, get a summary your AI uses, and see what was found" },
   { id: "details", label: "Details", tip: "Change the saved name, phone, email and contact, or remove the company" },
   { id: "notes", label: "Notes", tip: "Notes your team wrote on this company. Everyone in your organisation sees them" },
   { id: "activity", label: "Activity", tip: "Call, email or book a meeting, set the stage, and see everything that has happened" },
@@ -141,9 +135,10 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
             ) : null}
           </TabPanel>
           <TabPanel idBase={tabBase} id="research" value={tab}>
-            <Collapsible id="account:improve" defaultOpen title="Find contact" summary={store.researching[live.id] ? "Running now" : tipsFor(live).length ? `${tipsFor(live).length} ${tipsFor(live).length === 1 ? "tip" : "tips"}` : ""}>
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <FindContactButton store={store} account={live} />
+            <Collapsible id="account:research" defaultOpen title="Research"
+              summary={store.researching[live.id] ? "Running now" : live.researched_at ? `Researched ${new Date(live.researched_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "Not researched yet"}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <ResearchTab store={store} account={live} onGoOverview={() => setTab("overview")} />
                 <TipsCard account={live} />
                 {store.researching[live.id] && store.researching[live.id] !== "improve" ? (
                   <SearchStatus title={store.researching[live.id] === "deep" ? `Deep web search on ${live.name}` : store.researching[live.id] === "quick" ? `Checking our records for ${live.name}` : `Looking up ${live.name}`}
@@ -154,10 +149,6 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
             </Collapsible>
             <Collapsible id="account:numbers" defaultOpen title="Phone numbers" summary={(() => { const c = numberCounts([live]); return c.total ? `${c.checked} of ${c.total} checked for TPS and CTPS` : ""; })()}>
               <PhoneNumbers account={live} onChecked={() => store.reload()} />
-            </Collapsible>
-            <Collapsible id="account:dossier" title="Research"
-              summary={live.researched_at ? `Researched ${new Date(live.researched_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "Not researched yet"}>
-              <Dossier account={live} onGoOverview={() => setTab("overview")} />
             </Collapsible>
           </TabPanel>
           <TabPanel idBase={tabBase} id="details" value={tab}>

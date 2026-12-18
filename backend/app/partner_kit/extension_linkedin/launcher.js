@@ -11,7 +11,7 @@
     const hidden = s.launcherHidden || [];
     let own = "";
     try { own = new URL(s.outreachHost || "").hostname.replace(/^www\./, ""); } catch (e) { /* not signed in yet */ }
-    if (s.launcherOff || hidden.includes(site) || (own && own === site)) return;
+    if (s.launcherOff || hidden.some((d) => site === d || site.endsWith("." + d)) || (own && own === site)) return;
     draw(s.launcherSpot || { side: "right", top: 40 });
   }).catch(() => {});
 

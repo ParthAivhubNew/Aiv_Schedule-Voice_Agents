@@ -515,7 +515,7 @@
       } catch (e) { save.disabled = false; label(save, "Save as lead"); foot.after(el("p", "co-err", e.message || "Could not save.")); }
     });
     const slot = el("div", "co-slot");
-    const asCompany = () => ({ name: co ? co.name : pp.company_name, email: pp.email || "", phone: co ? co.phone : "", saved: co && co.saved });
+    const asCompany = () => ({ name: co ? co.name : pp.company_name, email: pp.email || "", phone: co ? co.phone : "", saved: co && co.saved, contact: pp.name || li.name || "" });
     const squares = [];
     const toggle = (btn, build) => btn.addEventListener("click", () => {
       if (btn.getAttribute("aria-expanded") === "true") { btn.setAttribute("aria-expanded", "false"); slot.replaceChildren(); return; }
@@ -527,6 +527,12 @@
     journey.setAttribute("aria-expanded", "false");
     toggle(journey, journeyPanel);
     squares.push(journey);
+    if (cfg.tool) {
+      const write = square("Write an email", "email");
+      write.setAttribute("aria-expanded", "false");
+      toggle(write, writePanel);
+      squares.push(write);
+    }
     if (co && co.phone) {
       const call = square("Call company", "phone");
       call.setAttribute("aria-expanded", "false");
@@ -688,6 +694,83 @@
   }
 
   // What your team holds on this company (our own build): fit, record, notes, activity, the people there and your CRM.
+  async function lookupByName(name) {
+    const mine = ++cardSeq;
+    fill(el("div", "card co-note co-wait", "Looking " + name + " up"));
+    try {
+      const out = await run("company.lookup", { name });
+      if (mine === cardSeq) showMatches(out.matches || [], out.matched_by, 0);
+    } catch (e) { if (mine === cardSeq) note(e.message || "Could not look this company up."); }
+  }
+
+  // The people known at the company: tick the ones seen on LinkedIn and save them as leads in one go, optionally into a list.
+  function peopleFold(m, people) {
+    const fresh = people.filter((c) => c.id && !c.saved);
+    const box = fold("People at this company", people.length, false);
+    let only = fresh.length > 0;
+    const seg = el("div", "seg small");
+    const body = el("div");
+    const draw = () => {
+      seg.replaceChildren();
+      for (const [key, word] of [[true, "Not saved yet · " + fresh.length], [false, "Everyone · " + people.length]]) {
+        const b = el("button", "", word);
+        b.type = "button";
+        b.setAttribute("aria-selected", String(only === key));
+        b.addEventListener("click", () => { only = key; draw(); });
+        seg.append(b);
+      }
+      const shown = only ? fresh : people;
+      const ul = el("ul", "plain people");
+      const ticks = [];
+      for (const c of shown) {
+        const li = el("li");
+        const who = el("label", "pick");
+        if (c.id && !c.saved) {
+          const t = el("input");
+          t.type = "checkbox";
+          t.value = c.id;
+          t.setAttribute("aria-label", "Pick " + c.name);
+          ticks.push(t);
+          who.append(t);
+        }
+        const words = el("span");
+        words.append(el("strong", "", c.name), el("small", "", [c.title, c.saved ? "in your leads" : c.on_record ? "official register" : "seen on LinkedIn"].filter(Boolean).join(" · ")));
+        who.append(words);
+        const go = el("button", "co-quiet", c.linkedin_url ? "Profile" : "Find");
+        go.type = "button";
+        go.title = c.linkedin_url ? "Open their LinkedIn profile" : "Search LinkedIn for them";
+        go.addEventListener("click", () => chrome.tabs.create({ url: c.linkedin_url || "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(c.name + " " + (m.name || "")) }).catch(() => {}));
+        li.append(who, go);
+        ul.append(li);
+      }
+      const kids = [ul.childElementCount ? ul : el("p", "co-foot", "Everyone seen here is already in your leads.")];
+      if (ticks.length) {
+        const name = el("input", "co-input");
+        name.placeholder = "Put them in a list (optional)";
+        name.maxLength = 120;
+        const save = button("co-primary", "Save picked as leads", "lead");
+        save.addEventListener("click", async () => {
+          const ids = ticks.filter((t) => t.checked).map((t) => t.value);
+          if (!ids.length) return toast("Pick at least one person");
+          save.disabled = true;
+          try {
+            const r = await run("linkedin.people_save", { ids, list_name: name.value.trim() });
+            for (const c of people) if (ids.includes(c.id)) c.saved = true;
+            fresh.splice(0, fresh.length, ...fresh.filter((c) => !ids.includes(c.id)));
+            toast(r.added + " saved as leads");
+            draw();
+          } catch (e) { save.disabled = false; toast(e.message || "Could not save them"); }
+        });
+        kids.push(name, save);
+      }
+      kids.push(el("p", "co-foot", "Directors come from the official register. Open a profile to find someone's email."));
+      body.replaceChildren(...kids);
+    };
+    draw();
+    box.append(seg, body);
+    return box;
+  }
+
   function recordBox(m) {
     const box = el("div", "co-record");
     if (!m || !(m.id || (m.saved && m.saved.id))) return box;
@@ -704,12 +787,30 @@
         if (r.record) fit.append(el("small", "", (r.record === "full" ? "Full" : r.record === "partial" ? "Partial" : "Basic") + " record"));
         kids.push(fit);
       }
+      if ((r.signals || []).length || (r.visits || []).length) {
+        const chips = el("div", "chips");
+        chips.setAttribute("aria-label", "Why now");
+        for (const s of r.signals || []) { const c = el("span", "chip", s.label); c.title = s.detail || ""; chips.append(c); }
+        if ((r.visits || []).length) {
+          const c = el("span", "chip hot", "Visited your site " + ago(r.visits[0].at));
+          c.title = r.visits.map((v) => (v.title || v.url) + " · " + ago(v.at)).join("\n");
+          chips.append(c);
+        }
+        kids.push(chips);
+      }
       if (r.saved) {
         const rec = el("dl", "card facts co-facts");
         const stage = r.saved.stage.replace(/_/g, " ");
         rec.append(fact("Stage", stage.charAt(0).toUpperCase() + stage.slice(1), "", true));
         rec.append(fact("Lists", r.lists.length ? r.lists.map((l) => l.name).join(", ") : "Not in a list", "", true));
         if (r.journeys.length) rec.append(fact("Journey", r.journeys.map((j) => j.name + " · " + j.status).join(", "), "", true));
+        const CHECK = { valid: "Checked, works", invalid: "Reported or checked as wrong", risky: "Might not work", unknown: "Not checked yet" };
+        for (const [f, c] of Object.entries(r.checks || {})) {
+          if (!c.state) continue;
+          const row = fact(f === "phone" ? "Phone check" : "Email check", CHECK[c.state] || c.state, "", true);
+          if (c.note) row.title = c.note;
+          rec.append(row);
+        }
         const all = button("co-quiet see-all", "See all in Outreach", "open");
         all.addEventListener("click", openApp);
         kids.push(rec, all);
@@ -738,28 +839,74 @@
       });
       notes.append(list, text, add);
       kids.push(notes);
-      if (r.activity.length) {
-        const act = fold("Latest activity", r.activity.length, false);
-        const ul = el("ul", "plain");
-        for (const a of r.activity) { const li = el("li"); li.append(el("p", "", a.summary || a.kind), el("small", "", [a.kind, ago(a.at)].filter(Boolean).join(" · "))); ul.append(li); }
-        act.append(ul);
-        kids.push(act);
+      const act = fold("Activity", r.activity.length, false);
+      const actList = el("ul", "plain");
+      const actItem = (a) => { const li = el("li"); li.append(el("p", "", a.summary || a.kind), el("small", "", [a.kind, ago(a.at)].filter(Boolean).join(" · "))); return li; };
+      for (const a of r.activity) actList.append(actItem(a));
+      const callForm = el("div", "callform");
+      const outcome = el("select");
+      outcome.setAttribute("aria-label", "What came of the call");
+      for (const [v, w] of [["no_answer", "No answer"], ["voicemail", "Left voicemail"], ["interested", "Spoke: interested"], ["not_now", "Spoke: not now"], ["wrong_number", "Wrong number"], ["do_not_contact", "Asked not to be contacted"]]) {
+        const o = el("option", "", w); o.value = v; outcome.append(o);
       }
-      if (r.colleagues.length) {
-        const ppl = fold("People at this company", r.colleagues.length, false);
-        const ul = el("ul", "plain people");
-        for (const c of r.colleagues) {
-          const li = el("li");
-          const who = el("div");
-          who.append(el("strong", "", c.name), el("small", "", [c.title, c.on_record ? "on the official register" : "seen on LinkedIn"].filter(Boolean).join(" · ")));
-          const go = el("button", "co-quiet", c.linkedin_url ? "Open profile" : "Find on LinkedIn");
-          go.type = "button";
-          go.addEventListener("click", () => chrome.tabs.create({ url: c.linkedin_url || "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(c.name + " " + (m.name || "")) }).catch(() => {}));
-          li.append(who, go);
-          ul.append(li);
-        }
-        ppl.append(ul, el("p", "co-foot", "Open a profile to save that person, add them to a list or a journey."));
-        kids.push(ppl);
+      const callNote = field("Call note (optional)", "");
+      callNote.maxLength = 1000;
+      const logCall = el("button", "co-quiet", "Log my call");
+      logCall.type = "button";
+      logCall.addEventListener("click", async () => {
+        logCall.disabled = true;
+        try {
+          const out = await run("lead.call_log", { company_id: m.id || "", account_id: (m.saved && m.saved.id) || "", outcome: outcome.value, note: callNote.value });
+          actList.prepend(actItem({ kind: "call", summary: "You logged a call: " + out.outcome + (callNote.value.trim() ? ". " + callNote.value.trim() : ""), at: new Date().toISOString() }));
+          act.querySelector("summary small").textContent = String(actList.childElementCount);
+          callNote.value = "";
+          toast("Call logged");
+        } catch (e) { toast(e.message || "Could not log the call"); }
+        logCall.disabled = false;
+      });
+      callForm.append(el("small", "", "Called them yourself? Log it for the team"), outcome, callNote, logCall);
+      act.append(actList, callForm);
+      kids.push(act);
+      if (r.colleagues.length) kids.push(peopleFold(m, r.colleagues));
+      if (m.id) {
+        const news = fold("In the news", undefined, false);
+        news.addEventListener("toggle", () => {
+          if (!news.open || news.dataset.loaded) return;
+          news.dataset.loaded = "1";
+          const out = el("p", "co-foot", "Looking for recent news…");
+          news.append(out);
+          run("company.news", { company_id: m.id }).then((n) => {
+            if (n.headline) {
+              const a = el("a", "", n.headline); a.href = n.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+              out.replaceChildren(a, el("small", "", " " + [n.source, n.at ? ago(n.at) : ""].filter(Boolean).join(" · ")));
+            } else out.textContent = n.skipped === "low_fit" ? "News is looked up for companies that fit your ideal customer well." : "Nothing recent names this company.";
+          }).catch((e) => { out.textContent = e.message || "News could not be loaded."; });
+        });
+        kids.push(news);
+        const sim = fold("Similar companies", undefined, false);
+        sim.addEventListener("toggle", () => {
+          if (!sim.open || sim.dataset.loaded) return;
+          sim.dataset.loaded = "1";
+          const wait = el("p", "co-foot", "Finding companies like this…");
+          sim.append(wait);
+          run("company.similar", { company_id: m.id }).then((s) => {
+            const items = s.companies || [];
+            if (!items.length) { wait.textContent = "No similar companies nearby."; return; }
+            const ul = el("ul", "plain people");
+            for (const c of items) {
+              const li = el("li");
+              const who = el("div");
+              who.append(el("strong", "", c.name), el("small", "", [c.industry, c.address].filter(Boolean).join(" · ")));
+              const look = el("button", "co-quiet", "View");
+              look.type = "button";
+              look.addEventListener("click", () => lookupByName(c.name));
+              li.append(who, look);
+              ul.append(li);
+            }
+            wait.replaceWith(ul);
+          }).catch((e) => { wait.textContent = e.message || "Could not find similar companies."; });
+        });
+        kids.push(sim);
       }
       if (r.saved && r.crm.length) {
         const row = el("div", "row crm");
@@ -836,6 +983,12 @@
     journey.setAttribute("aria-expanded", "false");
     toggle(journey, journeyPanel);
     squares.push(journey);
+    if (cfg.tool) {
+      const write = square("Write an email", "email");
+      write.setAttribute("aria-expanded", "false");
+      toggle(write, writePanel);
+      squares.push(write);
+    }
     if (m.phone) {
       const call = square("Call", "phone");
       call.setAttribute("aria-expanded", "false");
@@ -905,6 +1058,50 @@
     return box;
   }
 
+  // A one-off email from your connected mailbox, sent through Outreach so it is logged on the lead.
+  function writePanel(m) {
+    const box = el("div", "card co-panel write");
+    const to = field("To", m.email || "", "email");
+    const subject = field("Subject", "");
+    subject.maxLength = 300;
+    const body = el("textarea", "co-input");
+    body.placeholder = "Write your message. {{firstName}} and {{company}} are filled in for you.";
+    body.setAttribute("aria-label", "Message");
+    body.rows = 6;
+    body.maxLength = 10000;
+    const own = el("label", "set-row");
+    const tick = el("input");
+    tick.type = "checkbox";
+    own.append(tick, el("span", "", "This is a person's own address (they agreed to hear from us)"));
+    const from = el("select");
+    from.setAttribute("aria-label", "Send from");
+    from.hidden = true;
+    run("mailbox.list", {}).then((out) => {
+      const boxes = (out.data || []).filter((b) => b.can_send);
+      if (!boxes.length) { msg.textContent = "Connect a mailbox in Outreach to send from here."; go.disabled = true; return; }
+      for (const b of boxes) { const o = el("option", "", "From " + b.email + " · " + (b.daily_cap - b.sent_today) + " left today"); o.value = b.id; from.append(o); }
+      from.hidden = boxes.length < 2;
+    }).catch(() => {});
+    const go = el("button", "co-primary", "Send");
+    go.type = "button";
+    const msg = el("p", "co-msg");
+    msg.setAttribute("role", "status");
+    go.addEventListener("click", async () => {
+      if (!to.value.trim() || !subject.value.trim() || !body.value.trim()) { msg.textContent = "Fill in who it goes to, a subject and the message."; return; }
+      go.disabled = true;
+      msg.textContent = "Sending";
+      const first = (m.contact || "").split(" ")[0] || "";
+      try {
+        await run("email.send", { to: to.value.trim(), subject: subject.value.trim(), body: body.value, first_name: first, company: m.name || "",
+          mailbox_id: from.value || undefined, to_is_a_person: tick.checked });
+        msg.textContent = "Sent. It shows on the lead's activity.";
+        toast("Email sent");
+      } catch (e) { msg.textContent = e.message || "Could not send it."; go.disabled = false; }
+    });
+    box.append(from, to, subject, body, own, go, msg);
+    return box;
+  }
+
   function callPanel(m) {
     const box = el("div", "card co-panel");
     box.append(el("p", "co-msg", "The AI assistant will call " + m.phone + " now. This is a real call and uses voice minutes."));
@@ -933,16 +1130,31 @@
     const add = el("button", "co-quiet", "Add to list");
     add.type = "button";
     add.disabled = true;
-    box.append(sel, add);
+    const fresh = field("New list name", "");
+    fresh.maxLength = 80;
+    fresh.hidden = true;
+    box.append(sel, fresh, add);
+    const NEW = "__new";
     run("list.list", {}).then((out) => {
-      const lists = out.lists || [];
-      if (!lists.length) { box.hidden = true; return; }
-      for (const l of lists) { const o = el("option", "", l.name || "Untitled list"); o.value = l.id; sel.append(o); }
+      for (const l of out.lists || []) { const o = el("option", "", l.name || "Untitled list"); o.value = l.id; sel.append(o); }
+      const o = el("option", "", "+ New list…");
+      o.value = NEW;
+      sel.append(o);
+      if (sel.options.length === 1) { fresh.hidden = false; add.textContent = "Make list"; }
       add.disabled = false;
     }).catch(() => { box.hidden = true; });
+    sel.addEventListener("change", () => { fresh.hidden = sel.value !== NEW; add.textContent = sel.value === NEW ? "Make list" : "Add to list"; if (!fresh.hidden) fresh.focus(); });
     add.addEventListener("click", async () => {
+      if (sel.value === NEW && !fresh.value.trim()) return fresh.focus();
       add.disabled = true;
-      try { await run("list.edit", { add: [leadId] }, sel.value); add.textContent = "Added"; toast("Added to list"); } catch (e) { add.disabled = false; add.textContent = "Could not add. Try again"; }
+      try {
+        if (sel.value === NEW) {
+          const out = await run("list.create", { name: fresh.value.trim(), ids: [leadId] });
+          const o = el("option", "", fresh.value.trim()); o.value = (out.list && out.list.id) || ""; sel.prepend(o);
+          sel.value = o.value; fresh.hidden = true; fresh.value = "";
+        } else await run("list.edit", { add: [leadId] }, sel.value);
+        add.textContent = "Added"; toast("Added to list");
+      } catch (e) { add.disabled = false; add.textContent = "Could not add. Try again"; }
     });
     return box;
   }
@@ -1035,6 +1247,31 @@
     b.addEventListener("click", () => { if (t.linkedin_url) chrome.tabs.create({ url: t.linkedin_url }).catch(() => {}); else openApp(); });
     return b;
   }
+  // A sending mailbox's health: whether it can send, today's use against its daily limit, and its sender records (SPF, DKIM).
+  function mailboxRow(b) {
+    const wrap = el("div", "mbox");
+    const s = el("span");
+    const good = b.can_send && b.spf === "ok" && b.dkim !== "missing";
+    s.append(el("strong", "", b.email), el("small", "", b.can_send ? b.sent_today + " of " + b.daily_cap + " sent today" : (b.reason || "Can't send right now")));
+    const recs = el("small", "", "SPF " + (b.spf === "ok" ? "✓" : "missing") + " · DKIM " + (b.dkim === "ok" ? "✓" : b.dkim));
+    s.append(recs);
+    const check = el("button", "co-quiet", "Check");
+    check.type = "button";
+    check.title = "Checks the mailbox's sender records again";
+    check.addEventListener("click", async () => {
+      check.disabled = true;
+      try {
+        const r = await run("mailbox.check_dns", {}, b.id);
+        const m = r.mailbox || r;
+        recs.textContent = "SPF " + (m.spf === "ok" ? "✓" : "missing") + " · DKIM " + (m.dkim === "ok" ? "✓" : m.dkim || "missing");
+        toast("Checked");
+      } catch (e) { toast(e.message || "Could not check it"); }
+      check.disabled = false;
+    });
+    wrap.append(el("span", "dot" + (good ? "" : " warn")), s, check);
+    return wrap;
+  }
+
   // The Outreach button on web pages: on or off everywhere, and the sites where it was hidden with ×.
   async function launcherSettings() {
     const box = el("div", "card co-panel launcher-set");
@@ -1065,14 +1302,38 @@
       });
       const kids = [el("h3", "", "Settings"), pick, toggle(!s.launcherOff, "Show the Outreach button on web pages", "launcherOff"),
         toggle(!s.gmailOff, "Show who sent the email open in Gmail", "gmailOff")];
+      const skip = el("form", "set-skip");
+      const site = field("Leave a site alone, e.g. mybank.co.uk", "");
+      const addSite = el("button", "co-quiet", "Add");
+      addSite.type = "submit";
+      skip.append(site, addSite);
+      skip.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const d = site.value.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "").split(/[/?#:]/)[0];
+        if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)) return toast("Type a site like example.com");
+        if (!hidden.includes(d)) await chrome.storage.local.set({ launcherHidden: [...hidden, d] });
+        draw();
+      });
+      kids.push(el("small", "set-label", "Sites Outreach leaves alone (no button, nothing read)"), skip);
       if (hidden.length) {
-        const again = el("button", "co-quiet", "Show it again");
-        again.type = "button";
-        again.addEventListener("click", async () => { await chrome.storage.local.set({ launcherHidden: [] }); draw(); });
-        const line = el("p", "set-note", "Hidden on " + hidden.length + (hidden.length === 1 ? " site: " : " sites: ") + hidden.slice(-3).join(", ") + (hidden.length > 3 ? "…" : ""));
-        kids.push(line, again);
+        const ul = el("ul", "sites");
+        for (const h of hidden) {
+          const li = el("li");
+          const x = el("button", "cp", "×");
+          x.type = "button";
+          x.setAttribute("aria-label", "Stop leaving " + h + " alone");
+          x.addEventListener("click", async () => { await chrome.storage.local.set({ launcherHidden: hidden.filter((v) => v !== h) }); draw(); });
+          li.append(el("span", "", h), x);
+          ul.append(li);
+        }
+        kids.push(ul);
       }
-      kids.push(el("p", "set-note", "Drag the button to move it along either edge. Press × on it to hide it on that site."));
+      const credits = el("p", "set-note");
+      run("wallet", {}, undefined, "account").then((w) => {
+        const parts = (w.wallets || []).map((x) => x.label + ": " + Math.max(0, Math.round(x.balance)) + (x.low ? " (running low)" : ""));
+        if (parts.length) credits.textContent = "Credits left · " + parts.join(" · ");
+      }).catch(() => {});
+      kids.push(credits, el("p", "set-note", "Drag the button to move it along either edge. Press × on it to hide it on that site."));
       box.replaceChildren(...kids);
     };
     await draw();
@@ -1117,7 +1378,15 @@
     const recentBox = el("div", "", "");
     const open = button("co-quiet open-app", "Open Outreach", "open");
     open.addEventListener("click", openApp);
-    homeBox.replaceChildren(form, results, el("h2", "", "Due today"), tasksBox, el("h2", "", "Recent leads"), recentBox, open, await launcherSettings());
+    const mailHead = el("h2", "", "Your mailboxes");
+    const mailBox = el("div");
+    mailHead.hidden = true;
+    homeBox.replaceChildren(form, results, el("h2", "", "Due today"), tasksBox, el("h2", "", "Recent leads"), recentBox, mailHead, mailBox, open, await launcherSettings());
+    run("mailbox.list", {}).then((out) => {
+      if (mine !== homeSeq || !(out.data || []).length) return;
+      mailHead.hidden = false;
+      mailBox.replaceChildren(rows(out.data, mailboxRow));
+    }).catch(() => {});
     tasksBox.append(el("p", "empty", "Loading…"));
     recentBox.append(el("p", "empty", "Loading…"));
     run("linkedin.tasks_due", {}).then((out) => {
@@ -1148,6 +1417,9 @@
   async function readOtherPage(tab) {
     if (!cfg.tool || !/^https?:\/\//i.test(tab.url)) return;
     try { if (new URL(tab.url).origin === new URL(host).origin) return; } catch (e) { return; }
+    const skipped = ((await chrome.storage.local.get("launcherHidden").catch(() => ({}))) || {}).launcherHidden || [];
+    const where = new URL(tab.url).hostname.replace(/^www\./, "");
+    if (skipped.some((d) => where === d || where.endsWith("." + d))) return; // a site the user asked us to leave alone
     const held = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
     if (held && held.url === tab.url.split("#")[0]) return;
     try {
