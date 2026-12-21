@@ -106,8 +106,9 @@
   let cardSeq = 0;
   let cardPage = null;
 
-  async function run(action, data, id, plugin) {
-    const token = await tokenFor(cardScreen);
+  async function run(action, data, id, plugin, again) {
+    let token = await tokenFor(cardScreen);
+    if (!token) { try { await signIn(cardScreen, false); token = await tokenFor(cardScreen); } catch (e) { /* asked for below */ } }
     if (!token) throw Object.assign(new Error("Sign in to see this company."), { signin: true });
     const res = await fetch(host + "/api/v1/run", {
       method: "POST",
@@ -115,7 +116,11 @@
       body: JSON.stringify({ plugin: plugin || "leads", action, id, data }),
     });
     const body = await res.json().catch(() => ({}));
-    if (res.status === 401) { delete tokens[cardScreen]; throw Object.assign(new Error("Sign in to see this company."), { signin: true }); }
+    if (res.status === 401) {
+      delete tokens[cardScreen];
+      if (!again) return run(action, data, id, plugin, true);
+      throw Object.assign(new Error("Sign in to see this company."), { signin: true });
+    }
     if (!res.ok) throw new Error((body.error && body.error.message) || body.message || "Outreach answered " + res.status + ".");
     return body;
   }
@@ -241,6 +246,7 @@
     logoSeq += 1;
     av.classList.remove("logo");
     av.textContent = initials(name);
+    ring(0, 0);
     document.getElementById("page-domain").textContent = name || "";
     document.getElementById("page-line").textContent = line || "";
     heroMatch.hidden = !pill;
@@ -362,6 +368,8 @@
       av.classList.add("logo");
     }
     const site = li.website || "";
+    const known = [site, li.phone, li.industry, li.size, li.overview || li.tagline, place, li.founded, li.specialties];
+    ring(known.filter(Boolean).length, known.length);
     const m = { id: "", name: li.name, website: site, domain: "", phone: li.phone || "", email: "", industry: li.industry || "",
       saved: savedId ? { id: savedId, stage: "" } : null };
     const kids = [];
@@ -419,6 +427,8 @@
       kids.push(more);
     }
     kids.push(peopleFold(m, []));
+    const where = { industry: li.industry || "", place };
+    if (where.industry) kids.push(similarCompanies(where), similarPeople(m, "", where));
     const news = el("div", "card co-note");
     const posts = el("a", "co-link", "See their posts and events on LinkedIn");
     posts.href = li.url.replace(/\/+$/, "") + "/posts/";
@@ -778,6 +788,8 @@
     const role = [pp.title, co ? co.name : pp.company_name].filter(Boolean).join(" · ") || li.headline || "";
     const place = String(pp.location || "").split(",").slice(0, 1).join("").trim();
     hero(pp.name || li.name || "", role, co ? (co.saved ? "In your leads" : "Matched") + (place ? " · " + place : "") : "From this page", co ? "" : "warn");
+    const known = [pp.email, pp.phone, pp.title || li.headline, co, pp.location || li.location, (li.experience || []).length, li.about];
+    ring(known.filter(Boolean).length, known.length);
     const taskBox = el("div", "co-tasks");
     const kids = [taskBox];
     if (cfg.tool) kids.unshift(switcher("person", null, () => companyTab(pp, li)));
@@ -1234,7 +1246,34 @@
     return "just now";
   }
 
-  function similarPeople(m, title) {
+  function similarCompanies(where) {
+    const sim = fold("Similar companies", undefined, false);
+    sim.addEventListener("toggle", () => {
+      if (!sim.open || sim.dataset.loaded) return;
+      sim.dataset.loaded = "1";
+      const wait = el("p", "co-foot co-wait small", "Finding companies like this");
+      sim.append(wait);
+      run("company.similar", where).then((s) => {
+        const items = s.companies || [];
+        if (!items.length) { wait.className = "co-foot"; wait.textContent = "No similar companies on file yet."; return; }
+        const ul = el("ul", "plain people");
+        for (const c of items) {
+          const li = el("li");
+          const who = el("div");
+          who.append(el("strong", "", c.name), el("small", "", [c.industry, c.address].filter(Boolean).join(" · ")));
+          const look = el("button", "co-quiet", "View");
+          look.type = "button";
+          look.addEventListener("click", () => lookupByName(c.name));
+          li.append(who, look);
+          ul.append(li);
+        }
+        wait.replaceWith(ul);
+      }).catch((e) => { wait.className = "co-foot"; wait.textContent = e.message || "Could not find similar companies."; });
+    });
+    return sim;
+  }
+
+  function similarPeople(m, title, where) {
     const role = String(title || "").split(/\s+at\s+|\s*[|·,]\s*/i)[0].trim();
     const box = fold(role ? "People in a similar role" : "Directors at similar companies", undefined, false);
     box.addEventListener("toggle", () => {
@@ -1242,7 +1281,7 @@
       box.dataset.loaded = "1";
       const wait = el("p", "co-foot co-wait small", role ? "Finding people like a " + role + " at similar companies" : "Finding directors at similar companies");
       box.append(wait);
-      run("people.similar", { company_id: m.id, title: role }).then((s) => {
+      run("people.similar", { company_id: m.id, title: role, ...where }).then((s) => {
         const items = s.people || [];
         if (!items.length) { wait.className = "co-foot"; wait.textContent = "Nobody like this known nearby yet."; return; }
         const ul = el("ul", "plain people");
@@ -1333,9 +1372,12 @@
     const body = el("div");
     const draw = () => {
       seg.replaceChildren();
-      for (const [key, word] of [[true, "Not saved yet · " + fresh.length], [false, "Everyone · " + people.length]]) {
+      seg.hidden = !people.length;
+      if (only && !fresh.length) only = false;
+      for (const [key, word, n] of [[true, "Not saved yet · " + fresh.length, fresh.length], [false, "Everyone · " + people.length, people.length]]) {
         const b = el("button", "", word);
         b.type = "button";
+        b.disabled = !n;
         b.setAttribute("aria-selected", String(only === key));
         b.addEventListener("click", () => { only = key; draw(); });
         seg.append(b);
@@ -1387,7 +1429,7 @@
         });
         kids.push(name, save);
       }
-      kids.push(el("p", "co-foot", "Directors come from the official register. Open a profile to find someone's email."));
+      if (people.some((c) => !c.linkedin_url)) kids.push(el("p", "co-foot", "Directors come from the official register. Open a profile to find someone's email."));
       const liPage = linkedInCompanyPage();
       if (liPage) {
         const tab = el("button", "co-quiet", "Add people from their LinkedIn People tab");
@@ -1403,6 +1445,48 @@
     return box;
   }
 
+  const PART_NAMES = { website: "Website", phone: "Phone", email: "Email", description: "What they do", directors: "Directors", research: "Web research" };
+  function recordTags(r, parts) {
+    const body = el("div", "rec-tags");
+    const kind = r.record === "full" || r.record === "partial" ? r.record : r.record ? "basic" : "";
+    if (kind) {
+      const scale = el("div", "rec-scale");
+      for (const [k, word, span] of [["basic", "Basic", "0-1"], ["partial", "Partial", "2-3"], ["full", "Full", "4-6"]]) {
+        const step = el("span", "rec-step" + (k === kind ? " on" : ""), word);
+        step.title = span + " of 6 details on file";
+        scale.append(step);
+      }
+      body.append(el("small", "rec-h", "Record"), scale);
+    }
+    if (parts.length) {
+      const have = el("ul", "rec-parts");
+      for (const [k, v] of parts) have.append(el("li", v ? "yes" : "no", (v ? "✓ " : "– ") + (PART_NAMES[k] || k)));
+      body.append(el("small", "rec-h", "On file · " + parts.filter(([, v]) => v).length + " of " + parts.length), have);
+    }
+    const tags = [];
+    if (r.saved) {
+      const stage = String(r.saved.stage || "new").replace(/_/g, " ");
+      tags.push(["Stage: " + stage.charAt(0).toUpperCase() + stage.slice(1), "stage"]);
+      if (r.saved.owner && r.saved.owner.name) tags.push(["Owner: " + r.saved.owner.name, ""]);
+    } else tags.push(["Not in your leads", "muted"]);
+    for (const l of r.lists || []) tags.push(["List: " + l.name, ""]);
+    for (const j of r.journeys || []) tags.push(["Journey: " + j.name + " · " + j.status, ""]);
+    if (r.fit) tags.push(["Fit " + r.fit.score, ""]);
+    for (const x of r.signals || []) tags.push([x.label, "hot"]);
+    const chips = el("div", "chips");
+    for (const [t, tone] of tags) chips.append(el("span", "chip" + (tone ? " " + tone : ""), t));
+    body.append(el("small", "rec-h", "Tags"), chips);
+    return body;
+  }
+
+  // The ring round the picture fills with how much Outreach can show about this company or person.
+  function ring(have, of) {
+    const av = document.getElementById("page-avatar");
+    const pct = of ? Math.round((Math.min(have, of) / of) * 100) : 0;
+    av.style.setProperty("--fill", String(pct));
+    av.title = of ? have + " of " + of + " details available here" : "";
+  }
+
   function recordBox(m, title) {
     const box = el("div", "co-record");
     if (!m || !(m.id || (m.saved && m.saved.id))) return box;
@@ -1410,8 +1494,11 @@
     run("lead.record", { company_id: m.id || "", account_id: (m.saved && m.saved.id) || "" }).then((r) => {
       for (const k of ["lists", "journeys", "notes", "activity", "colleagues", "crm"]) r[k] = r[k] || [];
       const kids = [];
+      const parts = Object.entries(r.filled || {});
+      if (parts.length) ring(parts.filter(([, v]) => v).length, parts.length);
       if (r.fit || r.record) {
-        const fit = el("div", "card fitline");
+        const wrap = el("details", "card rec-box");
+        const fit = el("summary", "fitline");
         if (r.fit) {
           const tone = r.fit.score >= 70 ? "" : r.fit.score >= 40 ? " warn" : " bad";
           fit.append(el("span", "score" + tone, String(r.fit.score)), el("span", "", "Fit with your ideal customer"));
@@ -1421,10 +1508,11 @@
           const kind = r.record === "full" || r.record === "partial" ? r.record : "basic";
           if (!r.fit) fit.append(el("span", "", "Details on file"));
           const tag = el("span", "rec-tier " + kind, kind.charAt(0).toUpperCase() + kind.slice(1) + (r.fit ? " record" : ""));
-          tag.title = { full: "Most contact details are on file", partial: "Some contact details are on file", basic: "Few contact details are on file yet" }[kind];
+          tag.title = "What is on file and the tags on this company";
           fit.append(tag);
         }
-        kids.push(fit);
+        wrap.append(fit, recordTags(r, parts));
+        kids.push(wrap);
       }
       if ((r.signals || []).length || (r.visits || []).length) {
         const chips = el("div", "chips");
@@ -1557,31 +1645,9 @@
           look(false);
         });
         kids.push(news);
-        const sim = fold("Similar companies", undefined, false);
-        sim.addEventListener("toggle", () => {
-          if (!sim.open || sim.dataset.loaded) return;
-          sim.dataset.loaded = "1";
-          const wait = el("p", "co-foot co-wait small", "Finding companies like this");
-          sim.append(wait);
-          run("company.similar", { company_id: m.id }).then((s) => {
-            const items = s.companies || [];
-            if (!items.length) { wait.className = "co-foot"; wait.textContent = "No similar companies nearby."; return; }
-            const ul = el("ul", "plain people");
-            for (const c of items) {
-              const li = el("li");
-              const who = el("div");
-              who.append(el("strong", "", c.name), el("small", "", [c.industry, c.address].filter(Boolean).join(" · ")));
-              const look = el("button", "co-quiet", "View");
-              look.type = "button";
-              look.addEventListener("click", () => lookupByName(c.name));
-              li.append(who, look);
-              ul.append(li);
-            }
-            wait.replaceWith(ul);
-          }).catch((e) => { wait.className = "co-foot"; wait.textContent = e.message || "Could not find similar companies."; });
-        });
+        const sim = similarCompanies({ company_id: m.id, industry: m.industry || "", place: m.address || "" });
         kids.push(sim);
-        kids.push(similarPeople(m, title));
+        kids.push(similarPeople(m, title, { industry: m.industry || "", place: m.address || "" }));
       }
       if (r.saved && r.crm.length) {
         const row = el("div", "row crm");

@@ -213,6 +213,7 @@ async def test_a_logged_call_shows_on_the_record_with_why_now_signals_and_simila
     assert any("logged a call: Left voicemail. Try after 2pm" in a["summary"] for a in rec["activity"])
     assert [(p["name"], p["saved"]) for p in rec["colleagues"]][:1] == [("Kay Roe", True)]
     assert isinstance(rec["signals"], list) and rec["visits"] == []
+    assert rec["filled"] == {"website": False, "phone": False, "email": False, "description": False, "directors": True, "research": False}
     assert similar.status_code == 200, similar.text
     assert all(x["id"] != "br_call" for x in similar.json()["companies"])
     assert bad.status_code == 422
@@ -308,6 +309,34 @@ async def test_similar_people_are_the_same_kind_of_role_at_similar_companies(db,
     assert [(p["name"], p["saved"], p["on_record"]) for p in got] == [("Fay Finance", True, False)]
     assert got[0]["company_name"] == "CALDER BOOKS LIMITED"
     assert [p["name"] for p in bosses] == ["Fay Finance", "DEE DIRECTOR"]  # no title: directors; not the secretary or anyone who resigned
+
+
+def test_linkedin_industry_becomes_trade_searches_most_exact_first():
+    from app.public_api.leads import town_of, trade_phrases
+
+    assert trade_phrases("Wholesale Building Materials") == ["Wholesale Building Materials", "Building Materials"]
+    assert trade_phrases("Construction") == ["Construction"]
+    assert trade_phrases("") == []
+    assert town_of("Hull, East Yorkshire") == "Hull"
+
+
+async def test_a_company_seen_only_on_linkedin_gets_similar_companies_and_their_directors_by_trade_and_town(db, admin_token):
+    from app.models.models import BusinessRecord
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    db.add(BusinessRecord(id="br_bm", identity_hash="hbm", name="HULL TIMBER LIMITED", status="Active", confidence_tier="verified_registry",
+                          industry="Building materials", region="Hull", postcode="HU1 1AA", officers=[{"name": "TIM BER", "role": "director"}]))
+    await db.commit()
+    async with _http(await _key(admin_token)) as c:
+        run = lambda action, data: c.post("/v1/run", json={"plugin": "leads", "action": action, "data": data})
+        cos = await run("company.similar", {"company_id": "", "industry": "Wholesale Building Materials", "place": "Hull, East Yorkshire"})
+        bosses = await run("people.similar", {"company_id": "", "industry": "Wholesale Building Materials", "place": "Hull, East Yorkshire"})
+        none = await run("company.similar", {"company_id": ""})
+    assert cos.status_code == 200, cos.text
+    assert [x["name"] for x in cos.json()["companies"]] == ["HULL TIMBER LIMITED"]
+    assert [p["name"] for p in bosses.json()["people"]] == ["TIM BER"]
+    assert none.json()["companies"] == []
 
 
 async def test_a_lead_gets_an_owner_and_follow_ups_can_be_listed_and_done(db, admin_token):

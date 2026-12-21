@@ -1226,7 +1226,7 @@ async def lead_record(request: Request, company_id: str = "", account_id: str = 
 
     ctx = await authorize(request, db, "leads:search", "leads")
     if is_test(ctx):
-        return {"saved": None, "lists": [], "journeys": [], "fit": None, "record": "", "notes": [], "activity": [], "colleagues": [], "crm": [], "simulated": True}
+        return {"saved": None, "lists": [], "journeys": [], "fit": None, "record": "", "filled": {}, "notes": [], "activity": [], "colleagues": [], "crm": [], "simulated": True}
     company = await _record_company(db, company_id, account_id)
     biz_id = sorted(company.business_ids)[0] if company.business_ids else ""
     b = await db.get(BusinessRecord, biz_id) if biz_id else None
@@ -1265,6 +1265,7 @@ async def lead_record(request: Request, company_id: str = "", account_id: str = 
                   "owner": owner, "next_action": lead.next_action or "", "next_action_at": lead.next_action_at.isoformat() + "Z" if lead.next_action_at else None} if lead else None,
         "lists": lists, "journeys": [{"id": j["id"], "name": j["name"], "status": j["person_status"]} for j in journeys],
         "fit": fit, "record": BR.profile_of(b.rank_score) if b is not None else "",
+        "filled": BR.filled_parts(b) if b is not None else {},
         "notes": [{k: n[k] for k in ("id", "text", "author_name", "created_at")} for n in notes],
         "activity": [{"kind": a["kind"], "summary": (a["summary"] or "")[:200], "at": a["at"]} for a in activity],
         "colleagues": _colleagues(b, seen, saved_urls), "crm": crm,
@@ -1391,31 +1392,60 @@ async def lead_record_news(request: Request, company_id: str = "", force: int = 
 
 
 @router.get("/record/similar")
-async def lead_record_similar(request: Request, company_id: str = "", db: AsyncSession = Depends(get_db)):
-    """Up to six companies in the same main trade and postcode area, best records first. Free."""
+async def lead_record_similar(request: Request, company_id: str = "", industry: str = "", place: str = "", db: AsyncSession = Depends(get_db)):
+    """Up to six companies in the same main trade and area, best records first. A company with no record (seen only on LinkedIn) is
+    matched by its industry words and town instead. Free."""
     ctx = await authorize(request, db, "leads:search", "leads")
     if is_test(ctx):
         return {"companies": [], "simulated": True}
-    b = await _store_company(db, company_id)
+    b = await _store_company(db, company_id) if company_id else None
     return {"companies": [{"id": r.id, "name": r.name, "industry": r.industry or "", "address": r.address or "", "website": r.website or r.domain or ""}
-                          for r in await _similar_rows(db, b, 6)]}
+                          for r in await _similar_rows(db, b, 6, industry, place)]}
 
 
-async def _similar_rows(db: AsyncSession, b: BusinessRecord, limit: int) -> List[BusinessRecord]:
+def trade_phrases(industry: str) -> List[str]:
+    """LinkedIn's industry as trade searches, most exact first: "Wholesale Building Materials" -> that, then "Building Materials"."""
+    words = re.findall(r"[A-Za-z][A-Za-z'&-]+", str(industry or ""))[:6]
+    words = [w for w in words if w.lower() not in ("and", "the", "of", "for", "&")]
+    return [" ".join(words[i:]) for i in range(len(words)) if len(words) - i >= (2 if len(words) > 1 else 1)][:3]
+
+
+def town_of(place: str) -> str:
+    return str(place or "").split(",")[0].strip()[:60]
+
+
+async def _similar_rows(db: AsyncSession, b: Optional[BusinessRecord], limit: int, industry: str = "", place: str = "") -> List[BusinessRecord]:
     from app.services import business_records as BR
 
-    sic = next((c for c in str(b.sic_codes or "").split("|") if c.strip()), "").strip()
-    if not sic:
-        return []
-    filters: Dict[str, Any] = {"sic_codes": [sic[:5]]}
-    area = re.match(r"[A-Za-z]{1,2}", str(b.postcode or "").strip())
-    if area:
-        filters["postcode_prefixes"] = [area.group(0).upper()]
-    try:
-        found = await BR.search_filtered(db, filters, limit=limit + 1, exclude_ids=[b.id], stats=False, broaden=False)
-    except ValueError:
-        return []
-    return [r for r in found["rows"] if r.id != b.id][:limit]
+    own = [b.id] if b is not None else []
+
+    async def search(filters: Dict[str, Any]) -> List[BusinessRecord]:
+        try:
+            found = await BR.search_filtered(db, filters, limit=limit + 1, exclude_ids=own or None, stats=False, broaden=False)
+        except ValueError:
+            return []
+        return [r for r in found["rows"] if r.id not in own][:limit]
+
+    sic = next((c for c in str(b.sic_codes or "").split("|") if c.strip()), "").strip() if b is not None else ""
+    area = re.match(r"[A-Za-z]{1,2}", str(b.postcode or "").strip()) if b is not None else None
+    if sic:
+        filters: Dict[str, Any] = {"sic_codes": [sic[:5]]}
+        if area:
+            filters["postcode_prefixes"] = [area.group(0).upper()]
+        return await search(filters)
+    town = town_of(place) or (str(b.region or "").strip()[:60] if b is not None else "")
+    for phrase in trade_phrases(industry or (b.industry if b is not None else "")):
+        where: List[Dict[str, Any]] = []
+        if area:
+            where.append({"postcode_prefixes": [area.group(0).upper()]})
+        if town:
+            where.append({"towns": [town]})
+        where.append({})
+        for at in where:
+            rows = await search({"sector": [phrase], **at})
+            if rows:
+                return rows
+    return []
 
 
 ROLE_AREAS = {"finance", "financial", "accounts", "operations", "sales", "marketing", "commercial", "people", "hr", "technology", "it", "digital",
@@ -1439,7 +1469,8 @@ def _role_match(title: str, areas: set, levels: set) -> int:
 
 
 @router.get("/record/similar-people")
-async def lead_record_similar_people(request: Request, company_id: str = "", title: str = "", db: AsyncSession = Depends(get_db)):
+async def lead_record_similar_people(request: Request, company_id: str = "", title: str = "", industry: str = "", place: str = "",
+                                     db: AsyncSession = Depends(get_db)):
     """People in a role like this one (by job title) at similar companies: same main trade and postcode area. Seen on LinkedIn first,
     then officers on the official register. With no title, the directors. Free."""
     from app.models.models import LinkedInPerson
@@ -1447,8 +1478,8 @@ async def lead_record_similar_people(request: Request, company_id: str = "", tit
     ctx = await authorize(request, db, "leads:search", "leads")
     if is_test(ctx):
         return {"people": [], "simulated": True}
-    b = await _store_company(db, company_id)
-    rows = await _similar_rows(db, b, 15)
+    b = await _store_company(db, company_id) if company_id else None
+    rows = await _similar_rows(db, b, 15, industry, place)
     if not rows:
         return {"people": []}
     by_id = {r.id: r for r in rows}

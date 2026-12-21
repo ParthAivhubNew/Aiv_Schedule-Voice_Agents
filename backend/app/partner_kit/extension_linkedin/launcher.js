@@ -25,10 +25,10 @@
       .b { width: 38px; height: 38px; display: grid; place-items: center; background: #152329; border: 0; cursor: grab; box-shadow: 0 6px 18px -6px rgba(0,0,0,.45); }
       .right .b { border-radius: 12px 0 0 12px; } .left .b { border-radius: 0 12px 12px 0; }
       .b:active { cursor: grabbing; }
-      .x { width: 18px; height: 18px; border-radius: 50%; border: 0; background: #fff; color: #152329; box-shadow: 0 2px 6px rgba(0,0,0,.25); cursor: pointer;
-           font: 700 12px/18px system-ui, sans-serif; padding: 0; opacity: 0; transition: opacity .15s; }
+      .x { position: absolute; top: -5px; left: -5px; z-index: 1; width: 14px; height: 14px; border-radius: 50%; border: 0; background: #fff; color: #152329;
+           box-shadow: 0 1px 4px rgba(0,0,0,.3); cursor: pointer; font: 700 10px/14px system-ui, sans-serif; padding: 0; opacity: 0; transition: opacity .15s; }
+      .left .x { left: auto; right: -5px; }
       .l:hover .x, .x:focus-visible { opacity: 1; }
-      .left { flex-direction: row-reverse; }
     </style>
     <div class="l"><button class="x" type="button" aria-label="Hide Outreach on this site" title="Hide on this site">×</button>
     <button class="b" type="button" aria-label="Open Outreach" title="Open Outreach (drag to move)">
