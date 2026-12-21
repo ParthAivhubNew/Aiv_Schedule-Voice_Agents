@@ -38,7 +38,7 @@ DEFAULT_RETRY_DELAY_MIN = 5
 FREQUENCIES = ("now", "once", "recurring")
 PATTERNS = ("daily", "weekly", "monthly", "dates")
 WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
-CHANNELS = ("linkedin", "x", "facebook", "instagram", "threads", "telegram")
+CHANNELS = ("linkedin", "x", "facebook", "instagram", "threads", "telegram", "reddit")
 OPEN_STATUSES = ("awaiting_approval", "rejected", "approval_missed")
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -106,6 +106,14 @@ def clean(payload: Dict[str, Any], today: date, existing: Optional[SocialSchedul
             channels.append(c)
     if not channels:
         raise ValueError("Pick at least one channel.")
+    channel_options: Dict[str, Any] = {}
+    if "reddit" in channels:
+        from app.services.social_publisher import valid_subreddit
+
+        sub = valid_subreddit(payload.get("subreddit"))
+        if not sub:
+            raise ValueError("Pick the subreddit to post in.")
+        channel_options["reddit"] = {"subreddit": sub}
     frequency = str(payload.get("frequency") or "recurring").lower()
     if frequency not in FREQUENCIES:
         raise ValueError("Frequency must be right now, once or recurring.")
@@ -117,6 +125,7 @@ def clean(payload: Dict[str, Any], today: date, existing: Optional[SocialSchedul
         "theme": name[:120],
         "focus": plan[:4000],
         "channels": channels,
+        "channel_options": channel_options,
         "frequency": frequency,
         "time": time_str if frequency != "now" else "00:00",
         "pattern": None,
@@ -271,6 +280,7 @@ def schedule_dict(s: SocialSchedule, first_day: date, post_counts: Optional[Dict
         "name": s.theme,
         "plan": s.focus or "",
         "channels": s.channels or [],
+        "subreddit": ((s.channel_options or {}).get("reddit") or {}).get("subreddit") or "",
         "frequency": s.frequency or "recurring",
         "pattern": s.pattern,
         "time": s.time or "10:00",
@@ -363,6 +373,7 @@ async def materialize(db: AsyncSession, s: SocialSchedule, today: date, tz: str,
             db.add(SocialPost(
                 id=pid, schedule_id=s.id, occurrence=d.isoformat(), asap=asap,
                 title=s.theme, copy="", channels=[ch], status="awaiting_approval",
+                channel_options={ch: dict((s.channel_options or {})[ch])} if ch in (s.channel_options or {}) else None,
                 time=now_clock if asap else (s.time or "10:00"),
                 theme=s.theme, due_at_ms=due, slot_date_ms=due, gen_state="queued",
             ))

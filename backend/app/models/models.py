@@ -564,6 +564,7 @@ class SocialSchedule(Base):
     result_emails = Column(JSON, default=list)  # empty: the organisation's approvers
     retry_count = Column(Integer, default=1)
     retry_delay_min = Column(Integer, default=5)
+    channel_options = Column(JSON, default=dict)  # per network, e.g. {"reddit": {"subreddit": "smallbusiness"}}
     status = Column(String, default="active")  # active | paused | ended
     ended_reason = Column(String, nullable=True)
     reminder_sent_at = Column(DateTime, nullable=True)

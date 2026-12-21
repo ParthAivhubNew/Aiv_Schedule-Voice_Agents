@@ -102,6 +102,7 @@ _SOCIAL_SCHEDULE_EXTRA_COLS = [
     ("result_emails", "JSON"),
     ("retry_count", "INTEGER"),
     ("retry_delay_min", "INTEGER"),
+    ("channel_options", "JSON"),
     ("status", "VARCHAR"),
     ("ended_reason", "VARCHAR"),
     ("reminder_sent_at", "TIMESTAMP"),
@@ -1104,16 +1105,17 @@ async def _apply_media(db: AsyncSession, post: SocialPost, raw: Any) -> None:
 
 
 def _clean_channel_options(raw: Any, current: Any) -> Dict[str, Any]:
-    from app.services.social_publisher import subreddit_name
+    from app.services.social_publisher import valid_subreddit
 
     out = dict(current or {}) if isinstance(current, dict) else {}
     if not isinstance(raw, dict):
         return out
     red = raw.get("reddit")
     if isinstance(red, dict):
-        sub = subreddit_name(red.get("subreddit"))
-        if sub and not re.match(r"^[A-Za-z0-9_]{2,21}$", sub):
-            raise HTTPException(status_code=400, detail="That subreddit name is not valid. Use the name after r/, for example smallbusiness.")
+        try:
+            sub = valid_subreddit(red.get("subreddit"))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         out["reddit"] = {"subreddit": sub, "flair": str(red.get("flair") or "").strip()[:64]}
     if isinstance(raw.get("_brand"), dict):  # this post's choice about the company's brand kit: only "off" is ever stored
         if raw["_brand"].get("off") is True:

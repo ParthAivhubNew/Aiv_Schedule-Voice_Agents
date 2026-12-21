@@ -17,6 +17,7 @@ const CHANNELS = [
   { id: "instagram", label: "Instagram" },
   { id: "threads", label: "Threads" },
   { id: "telegram", label: "Telegram" },
+  { id: "reddit", label: "Reddit" },
 ];
 export const DAY_NAMES = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
 export const WEEK_ORDER = {
@@ -37,6 +38,7 @@ function blankForm(today) {
     name: "",
     plan: "",
     channels: ["linkedin"],
+    subreddit: "",
     makeImage: true,
     frequency: "recurring",
     pattern: "weekly",
@@ -62,6 +64,7 @@ function formFromSchedule(s) {
     name: s.name || "",
     plan: s.plan || "",
     channels: s.channels || [],
+    subreddit: s.subreddit || "",
     makeImage: s.makeImage !== false,
     frequency: s.frequency || "recurring",
     pattern: s.pattern || "weekly",
@@ -86,6 +89,7 @@ function payloadOf(form) {
     name: form.name,
     plan: form.plan,
     channels: form.channels,
+    subreddit: (form.channels || []).includes("reddit") ? form.subreddit : "",
     makeImage: form.makeImage,
     frequency: form.frequency,
     pattern: form.pattern,
@@ -495,6 +499,15 @@ export function ScheduleWindow({ open, onClose, onChanged }) {
                     <Chips options={allowedChannels(CHANNELS, social)} value={form.channels} onChange={(v) => set({ channels: v })} />
                     {networksLimited(social) ? <div style={{ fontSize: 12, color: C.slate, marginTop: 4 }}>{RULE_NOTES.networks}</div> : null}
                   </Field>
+                  {(form.channels || []).includes("reddit") ? (
+                    <Field label="Subreddit" hint="The community the Reddit posts go to. Read its rules first: many remove posts from brands.">
+                      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        <span style={{ fontSize: 13, color: C.slate }}>r/</span>
+                        <input aria-label="Subreddit" placeholder="smallbusiness" value={form.subreddit}
+                          onChange={(e) => set({ subreddit: e.target.value.replace(/^\/?r\//i, "") })} style={{ ...input, flex: 1 }} />
+                      </div>
+                    </Field>
+                  ) : null}
                   <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: C.ink, cursor: "pointer" }}>
                     <input type="checkbox" checked={form.makeImage} onChange={(e) => set({ makeImage: e.target.checked })} />
                     Create an image for each post

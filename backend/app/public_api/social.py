@@ -25,7 +25,7 @@ from app.services import approval_mail
 logger = logging.getLogger("public_api.social")
 router = APIRouter(prefix="/social", tags=["Social posts"], route_class=V1Route)
 
-CHANNELS = ("linkedin", "x", "facebook", "instagram", "threads", "telegram")
+CHANNELS = ("linkedin", "x", "facebook", "instagram", "threads", "telegram", "reddit")
 COPY_COLUMN = {"linkedin": "linkedin_copy", "x": "x_copy", "facebook": "facebook_copy",
                "instagram": "instagram_copy", "threads": "threads_copy"}
 WRITING = ("queued", "writing", "imaging")
@@ -47,7 +47,8 @@ class ImageSpec(BaseModel):
 class CreatePostIn(BaseModel):
     prompt: str = Field(..., min_length=3, max_length=4000, description="What the post should be about")
     channels: List[str] = Field(default_factory=lambda: ["linkedin"], min_length=1, max_length=5,
-                                description="linkedin, x, facebook, instagram, threads")
+                                description="linkedin, x, facebook, instagram, threads, telegram, reddit")
+    subreddit: Optional[str] = Field(None, max_length=40, description="The community to post in, without r/. Needed when channels include reddit.")
     publish_at: Optional[datetime] = Field(None, description="When it goes live once approved. Leave out to post as soon as it is approved.")
     tone: Optional[str] = Field(None, max_length=60)
     image: ImageSpec = Field(default_factory=ImageSpec)
@@ -59,6 +60,7 @@ class EditPostIn(BaseModel):
     headline: Optional[str] = Field(None, max_length=300)
     caption: Optional[str] = Field(None, max_length=20000)
     channels: Optional[List[str]] = Field(None, min_length=1, max_length=5)
+    subreddit: Optional[str] = Field(None, max_length=40, description="The community to post in, without r/ (reddit posts)")
     publish_at: Optional[datetime] = None
     image: Optional[ImageSpec] = None
     regenerate: Optional[Literal["text", "image", "both"]] = Field(None, description="Have the AI write it again")
@@ -91,6 +93,22 @@ def _clean_channels(raw: List[str]) -> List[str]:
         if ch not in out:
             out.append(ch)
     return out
+
+
+def _reddit_options(channels: List[str], raw: Optional[str], current: Any = None) -> Optional[Dict[str, Any]]:
+    """The post's channel options with its subreddit, or fail when a reddit post has none."""
+    from app.services.social_publisher import valid_subreddit
+
+    opts = dict(current) if isinstance(current, dict) else {}
+    if raw is not None:
+        try:
+            sub = valid_subreddit(raw)
+        except ValueError as err:
+            fail(422, "invalid_subreddit", str(err))
+        opts["reddit"] = {**(opts.get("reddit") or {}), "subreddit": sub}
+    if "reddit" in channels and not ((opts.get("reddit") or {}).get("subreddit")):
+        fail(422, "subreddit_required", "Posts to reddit need a subreddit: send subreddit, for example \"smallbusiness\".")
+    return opts or None
 
 
 def _local_parts(when: datetime, tz: str) -> Dict[str, str]:
@@ -164,6 +182,7 @@ def view(p: SocialPost, org_id: str, status: Optional[str] = None) -> Dict[str, 
         "id": p.id,
         "status": st,
         "channels": channels,
+        "subreddit": ((p.channel_options or {}).get("reddit") or {}).get("subreddit") or None,
         "headline": p.title if (p.copy or "").strip() else None,
         "caption": p.copy or "",
         "per_channel": [{"channel": c, "caption": (getattr(p, COPY_COLUMN.get(c, ""), None) or "").strip() or (p.copy or "")}
@@ -191,7 +210,8 @@ def sandbox_view(o: PublicObject, org_id: str) -> Dict[str, Any]:
         d["published_at"] = _iso_ms(_now_ms())
         d["results"] = [{"channel": c, "ok": True, "url": f"https://example.com/test/{o.id}/{c}", "error": None} for c in d["channels"]]
     return {
-        "id": o.id, "status": d["status"], "channels": d["channels"], "headline": d["headline"], "caption": d["caption"],
+        "id": o.id, "status": d["status"], "channels": d["channels"], "subreddit": d.get("subreddit"),
+        "headline": d["headline"], "caption": d["caption"],
         "per_channel": [{"channel": c, "caption": d["caption"]} for c in d["channels"]], "hashtags": [],
         "image_url": d.get("image_url"), "publish_at": _iso_ms(d.get("publish_at_ms")),
         "publish_when_approved": not d.get("publish_at_ms"), "approved_by": d.get("approved_by"),
@@ -261,6 +281,7 @@ async def create_post(db: AsyncSession, request: Request, ctx: Dict[str, Any], b
     from app.services.org_settings import org_timezone
 
     channels = _clean_channels(body.channels)
+    options = _reddit_options(channels, body.subreddit)
     tz = await org_timezone(db)
     due = _due_ms(body.publish_at, tz) if body.publish_at else None
     if due is not None and due < _now_ms() - 60_000:
@@ -274,7 +295,8 @@ async def create_post(db: AsyncSession, request: Request, ctx: Dict[str, Any], b
     if is_test(ctx):
         caption = body.caption or f"[Test post] {body.prompt.strip()[:300]}"
         o = PublicObject(id=f"{SANDBOX_PREFIX}{uuid.uuid4().hex[:10]}", kind="sandbox_post", data={
-            "status": "needs_approval", "channels": channels, "headline": body.prompt.strip()[:80], "caption": caption,
+            "status": "needs_approval", "channels": channels, "subreddit": ((options or {}).get("reddit") or {}).get("subreddit"),
+            "headline": body.prompt.strip()[:80], "caption": caption,
             "image_url": None if body.image.mode == "none" else (body.image.url if body.image.mode == "url" else SANDBOX_IMAGE),
             "publish_at_ms": due, "created_at": datetime.utcnow().isoformat() + "Z"})
         db.add(o)
@@ -307,6 +329,7 @@ async def create_post(db: AsyncSession, request: Request, ctx: Dict[str, Any], b
         theme="General", tone=(body.tone or "Professional"), source="api", asap=due is None,
         image_url=None, image_prompt=(body.image.instruction or None) if draws else None,
         adapt_per_channel=len(channels) > 1, gen_state="queued" if (writes_text or draws) else None,
+        channel_options=options,
     )
     if body.image.mode == "url":
         post.image_url = _check_image_url(body.image.url or "")
@@ -350,6 +373,8 @@ async def edit_post(db: AsyncSession, request: Request, ctx: Dict[str, Any], pos
         post.asap = False
     if body.channels is not None:
         post.channels = _clean_channels(body.channels)
+    if body.channels is not None or body.subreddit is not None:
+        post.channel_options = _reddit_options(list(post.channels or []), body.subreddit, post.channel_options)
     if payload:
         await S.edit_post(post.id, payload, request, db)  # the app's own edit: versions, re-approval, locks
     else:
@@ -516,6 +541,9 @@ async def edit(post_id: str, body: EditPostIn, request: Request, db: AsyncSessio
             d["caption"] = f"[Test rewrite] {body.instruction or d['caption']}"[:400]
         if body.channels is not None:
             d["channels"] = _clean_channels(body.channels)
+        if body.channels is not None or body.subreddit is not None:
+            current = {"reddit": {"subreddit": d["subreddit"]}} if d.get("subreddit") else None
+            d["subreddit"] = ((_reddit_options(d["channels"], body.subreddit, current) or {}).get("reddit") or {}).get("subreddit")
         if body.publish_at is not None:
             d["publish_at_ms"] = body.publish_at.timestamp() * 1000
         if body.image is not None:
@@ -607,8 +635,9 @@ async def channel_connect(body: ChannelConnectIn, request: Request, db: AsyncSes
 
     ctx = await authorize(request, db, "social:write", "social")
     provider = normalize_platform(body.provider)
-    if provider not in CHANNELS:
-        fail(422, "unknown_provider", f"Use one of: {', '.join(CHANNELS)}.")
+    connectable = [p for p, _ in CHANNEL_PROVIDERS]
+    if provider not in connectable:
+        fail(422, "unknown_provider", f"Use one of: {', '.join(connectable)}.")
     partner = await _partner_of(db, ctx)
     if not partner:
         fail(403, "partner_only", "Connecting a network from your own page is for keys issued through the partner program.")
@@ -929,6 +958,7 @@ class PlanPostIn(BaseModel):
     date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$", description="YYYY-MM-DD, in your company's time zone")
     time: str = Field("09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     channel: str
+    subreddit: Optional[str] = Field(None, max_length=40, description="Needed when channel is reddit")
     headline: str = Field(..., min_length=1, max_length=300)
     angle: str = Field("", max_length=1500, description="What the post says")
 
@@ -978,7 +1008,8 @@ async def plan_apply(body: PlanApplyIn, request: Request, db: AsyncSession = Dep
             continue
         try:
             created.append(await create_post(db, request, ctx, CreatePostIn(
-                prompt=f"{p.headline}. {p.angle}".strip(". ")[:4000], channels=[p.channel], publish_at=when, tone=body.tone, approvers=body.approvers)))
+                prompt=f"{p.headline}. {p.angle}".strip(". ")[:4000], channels=[p.channel], subreddit=p.subreddit, publish_at=when,
+                tone=body.tone, approvers=body.approvers)))
         except ApiError as err:
             await db.rollback()
             failed.append({"headline": p.headline, "error": {"code": err.code, "message": err.message}})

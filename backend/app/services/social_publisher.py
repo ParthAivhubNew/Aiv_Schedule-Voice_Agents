@@ -1168,6 +1168,17 @@ def subreddit_name(raw: Any) -> str:
     return re.sub(r"^/?r/", "", str(raw or "").strip(), flags=re.I).strip("/ ")
 
 
+SUBREDDIT_ERROR = "That subreddit name is not valid. Use the name after r/, for example smallbusiness."
+
+
+def valid_subreddit(raw: Any) -> str:
+    """The subreddit name without r/, or "" when none was given. Raises ValueError when it can't be a subreddit."""
+    sub = subreddit_name(raw)
+    if sub and not re.match(r"^[A-Za-z0-9_]{2,21}$", sub):
+        raise ValueError(SUBREDDIT_ERROR)
+    return sub
+
+
 async def _test_reddit(account, token: str) -> Dict[str, Any]:
     async with httpx.AsyncClient(timeout=20.0) as client:
         res = await client.get(f"{REDDIT_API}/api/v1/me", headers=_reddit_headers(token))
