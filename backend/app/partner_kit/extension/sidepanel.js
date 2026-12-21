@@ -211,19 +211,29 @@
     return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || "?").slice(0, 2)).toUpperCase();
   }
   const heroMatch = document.getElementById("page-match");
+  // Our own logo (from the company's website, through Outreach) first. On the company's LinkedIn page, LinkedIn's own logo when we have
+  // none: shown from the open page only, never sent or kept, and never for a company that asked us to remove its logo.
   async function showLogo(companyId) {
     const mine = logoSeq;
     if (!companyId) return;
-    try {
-      const out = await run("company.logo", {}, companyId);
-      if (mine !== logoSeq || !/^data:image\//.test((out && out.image) || "")) return;
+    const li = linkedInCompanyPage();
+    const draw = (src, ok) => {
+      if (mine !== logoSeq || !ok.test(src || "")) return;
       const img = el("img");
-      img.src = out.image;
+      img.src = src;
       img.alt = "";
+      img.referrerPolicy = "no-referrer";
       const av = document.getElementById("page-avatar");
+      const letters = av.textContent;
+      img.addEventListener("error", () => { if (mine === logoSeq) { av.classList.remove("logo"); av.textContent = letters; } });
       av.replaceChildren(img);
       av.classList.add("logo");
-    } catch (e) { /* no logo: the initials stay */ }
+    };
+    let out = null;
+    try { out = await run("company.logo", { website: (li && li.website) || "" }, companyId); } catch (e) { /* not reachable: the page's logo below */ }
+    if (out && out.blocked) return;
+    if (out && out.image) return draw(out.image, /^data:image\//);
+    if (li && li.logo) draw(li.logo, /^https:\/\/([a-z0-9-]+\.)*licdn\.com\//i);
   }
   let logoSeq = 0;
   function hero(name, line, pill, tone) {
@@ -325,10 +335,58 @@
       const out = await run("linkedin.company", { url: li.url, name: li.name || "", website: li.website || "" });
       if (mine !== cardSeq) return;
       if ((out.matches || []).length) return showMatches(out.matches, out.matched_by === "linkedin" ? "domain" : out.matched_by, 0);
-      lookupCompany(p, li.name || "");
+      const byName = li.name ? await run("company.lookup", { domain: li.website || "", name: li.name }).catch(() => ({})) : {};
+      if (mine !== cardSeq) return;
+      if ((byName.matches || []).length) return showMatches(byName.matches, byName.matched_by, 0);
+      showLinkedInOnly(li);
     } catch (e) {
       if (mine === cardSeq) note(e.message || "Could not look this company up.");
     }
+  }
+
+  // A company Outreach has no record of: what its LinkedIn page shows, so the person still sees it, and one click saves it as a lead.
+  function showLinkedInOnly(li) {
+    hero(li.name || "This company", [li.industry, li.location].filter(Boolean).join(" · "), "From its LinkedIn page", "warn");
+    if (li.logo) {
+      const img = el("img");
+      img.src = li.logo;
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      const av = document.getElementById("page-avatar");
+      const letters = av.textContent;
+      img.addEventListener("error", () => { av.classList.remove("logo"); av.textContent = letters; });
+      av.replaceChildren(img);
+      av.classList.add("logo");
+    }
+    const kids = [];
+    if (li.tagline) kids.push(el("p", "co-tenure", li.tagline));
+    const facts = el("dl", "card facts co-facts");
+    const site = li.website || "";
+    for (const f of [
+      fact("Industry", li.industry),
+      fact("Location", li.location),
+      fact("Size", li.size ? li.size + " employees" : ""),
+      fact("Followers", li.followers),
+      fact("Website", site.replace(/^https?:\/\//i, "").replace(/\/$/, ""), /^https?:\/\//i.test(site) ? site : (site ? "https://" + site : "")),
+      fact("LinkedIn", "Company page", li.url),
+    ]) if (f) facts.append(f);
+    kids.push(facts);
+    const msg = el("p", "co-foot", "Outreach has no record of this company yet. These details are from its LinkedIn page.");
+    const save = button("co-primary", "Save as lead", "lead");
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      label(save, "Saving");
+      try {
+        await run("lead.add", { leads: [{ name: li.name, website: site, industry: li.industry || "", region: li.location || "", notes: "From LinkedIn: " + li.url }] });
+        label(save, "In your leads");
+        toast("Saved as lead");
+      } catch (e) { save.disabled = false; label(save, "Save as lead"); msg.after(el("p", "co-err", e.message || "Could not save.")); }
+    });
+    const find = el("button", "co-quiet", "Search in Leads");
+    find.type = "button";
+    find.addEventListener("click", () => openFind(li.name || ""));
+    kids.push(msg, dock(save, find));
+    fill(...kids);
   }
 
   async function lookupPerson(li) {
@@ -1410,19 +1468,18 @@
         news.addEventListener("toggle", () => {
           if (!news.open || news.dataset.loaded) return;
           news.dataset.loaded = "1";
-          const events = (linkedInCompanyPage() || {}).events || [];
-          if (events.length) {
-            const ul = el("ul", "plain news-events");
-            for (const ev of events) {
-              const li = el("li");
-              const a = el("a", "", ev.title); a.href = ev.url; a.target = "_blank"; a.rel = "noopener noreferrer";
-              li.append(a, el("small", "", " " + [ev.when, "event on their LinkedIn page"].filter(Boolean).join(" · ")));
-              ul.append(li);
-            }
-            news.append(ul);
-          }
           const out = el("p", "co-foot", "Looking for recent news…");
           news.append(out);
+          const liPage = linkedInCompanyPage();
+          if (liPage) { // what Outreach holds comes first; their own LinkedIn posts and events are one click away
+            const base = liPage.url.replace(/\/+$/, "");
+            const go = el("a", "co-link news-li", "See their posts and events on LinkedIn");
+            go.href = base + "/posts/";
+            go.target = "_blank";
+            go.rel = "noopener noreferrer";
+            const count = (liPage.events || []).length;
+            news.append(go, ...(count ? [el("small", "co-meta", " " + count + (count === 1 ? " event" : " events") + " listed there")] : []));
+          }
           const look = (force) => run("company.news", { company_id: m.id, force: force ? 1 : 0 }).then((n) => {
             if (n.headline) {
               const a = el("a", "", n.headline); a.href = n.url; a.target = "_blank"; a.rel = "noopener noreferrer";
@@ -1882,7 +1939,17 @@
     const host = (() => { try { return new URL(p.url).hostname.replace(/^www\./, ""); } catch (e) { return ""; } })();
     return (p.site || parts[parts.length > 1 ? parts.length - 1 : 0] || host).slice(0, 120);
   }
+  // A LinkedIn company page that reached us only as a plain page (its reader had not answered yet): still treated as that company.
+  function asLinkedIn(p) {
+    if (!cfg.linkedin || !p || !p.url || p.linkedin || p.mail || p.crm || p.calendar) return p;
+    const m = /^https:\/\/(?:[a-z]+\.)?linkedin\.com\/company\/([^/?#]+)/i.exec(p.url);
+    if (!m) return p;
+    const name = String(p.heading || p.title || "").replace(/^\(\d+\+?\)\s*/, "").split(/\s*[:|]\s+/)[0].trim();
+    return name ? { ...p, linkedin: { kind: "company", url: "https://www.linkedin.com/company/" + m[1], name, website: "" } } : p;
+  }
+
   function showPage(p) {
+    p = asLinkedIn(p);
     if (cfg.tool) {
       const focused = Boolean(p && p.url && (p.linkedin || p.mail || p.calendar || p.crm)); // a person, email, meeting or CRM record open: only its card
       document.body.classList.toggle("card-only", focused);

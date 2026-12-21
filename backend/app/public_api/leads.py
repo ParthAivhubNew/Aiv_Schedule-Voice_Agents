@@ -625,20 +625,32 @@ async def company_contacts_get(company_id: str, body: CompanyContactsIn, request
 
 
 @router.get("/companies/{company_id}/logo")
-async def company_logo_get(company_id: str, request: Request, db: AsyncSession = Depends(get_db)):
-    """The company's logo as a small image (`image`, a data: address), or "" when it has none or the company asked us to remove it.
-    Read from the company's own website by our server, like the logos in Leads. Free."""
+async def company_logo_get(company_id: str, request: Request, website: str = "", db: AsyncSession = Depends(get_db)):
+    """The company's logo as a small image (`image`, a data: address), read from its own website by our server like the logos in Leads.
+    `website` (for example the one its LinkedIn page shows) is used when the record has none. `blocked: true` when the company asked us
+    to remove its logo: show no logo from anywhere. Free."""
     import base64
 
     from app.api.lead_accounts import company_logo
+    from app.services import lead_filters, logos
 
     ctx = await authorize(request, db, "leads:search", "leads")
     if is_test(ctx):
         return {"image": "", "simulated": True}
-    res = await _app_call(company_logo(company_id, db))
-    if res.status_code != 200 or not res.body:
+    res = await _app_call(company_logo(company_id, db))  # also refuses a company outside this person's areas
+    b = await _store_company(db, company_id)
+    card = lead_filters.card(b)
+    own = card["website"] or card["web_website"] or ""
+    other = (website or "").strip()[:300]
+    for site in (own, other):
+        if site and await logos.is_blocked(db, site):
+            return {"image": "", "blocked": True}
+    got = (res.body, res.media_type) if res.status_code == 200 and res.body else None
+    if got is None and other and not own:
+        got = await logos.logo_for(other)
+    if not got:
         return {"image": ""}
-    return {"image": f"data:{res.media_type};base64,{base64.b64encode(res.body).decode()}"}
+    return {"image": f"data:{got[1]};base64,{base64.b64encode(got[0]).decode()}"}
 
 
 def site_domain(value: str) -> str:

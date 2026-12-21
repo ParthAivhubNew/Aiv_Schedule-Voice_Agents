@@ -37,8 +37,13 @@
     if (msg && msg.type === "linkedin-read-now" && globalThis.OutreachLinkedIn.pageKind(location.href)) readWhenShown(location.href, 4, true);
   });
 
-  // LinkedIn changes pages without reloading, so the address is checked each second.
+  // LinkedIn changes pages without reloading, so the address is checked each second. A list of people (search, a company's People tab)
+  // grows as you scroll, so it is read again every few seconds; it is only sent on when more people are shown.
   setInterval(check, 1000);
+  setInterval(() => {
+    const kind = (globalThis.OutreachLinkedIn.pageKind(location.href) || {}).kind;
+    if (kind === "company_people" || kind === "search") readWhenShown(location.href, 0);
+  }, 4000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { lastUrl = ""; check(); } });
   check();
 })();

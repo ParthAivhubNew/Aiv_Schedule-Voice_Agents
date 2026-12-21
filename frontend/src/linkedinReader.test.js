@@ -121,3 +121,61 @@ describe("a company's LinkedIn People tab and events", () => {
     expect(R.readLinkedIn(page("x", { "main h1": [node("Acme")] }), "https://www.linkedin.com/company/acme/", null).events).toBeUndefined();
   });
 });
+
+describe("a company page's logo", () => {
+  it("keeps LinkedIn's own logo address, and nothing from anywhere else", () => {
+    const logo = (src) => page("Acme | LinkedIn", { "main h1": [node("Acme")], "main img.org-top-card-primary-content__logo": [node("", { src })] });
+    expect(R.readLinkedIn(logo("https://media.licdn.com/dms/image/abc/company-logo_200_200/0"), "https://www.linkedin.com/company/acme/", null).logo)
+      .toBe("https://media.licdn.com/dms/image/abc/company-logo_200_200/0");
+    expect(R.readLinkedIn(logo("https://evil.example/x.png"), "https://www.linkedin.com/company/acme/", null).logo).toBeUndefined();
+    expect(R.readLinkedIn(logo("data:image/gif;base64,R0lGOD"), "https://www.linkedin.com/company/acme/", null).logo).toBeUndefined();
+  });
+});
+
+describe("reading without LinkedIn's class names", () => {
+  const link = (href, opts = {}) => ({
+    innerText: opts.text || "", textContent: opts.text || "",
+    getAttribute: (k) => ({ href, "aria-label": opts.label || null }[k] ?? null),
+    querySelector: (sel) => (sel === "span[aria-hidden='true']" && opts.hidden ? node(opts.hidden) : sel === "img[alt]" && opts.alt ? node("", { alt: opts.alt }) : null),
+    closest: (sel) => (sel.startsWith("header") ? (opts.inNav ? {} : null) : opts.card ? { innerText: opts.card } : null),
+  });
+
+  it("finds everyone linked on a company's People tab, with a headline from their card", () => {
+    const doc = page("AIVHUB LTD: People | LinkedIn", {
+      "main h1": [node("AIVHUB LTD")],
+      "a[href*='/in/']": [
+        link("/in/me-myself/", { text: "Me", inNav: true }),
+        link("/in/ritika-g/", { alt: "Ritika Gupta", card: "Ritika Gupta\n· 1st\nSoftware Associate at AIVHUB LTD\nMessage" }),
+        link("/in/ritika-g/", { hidden: "Ritika Gupta" }),
+        link("https://www.linkedin.com/in/harsh-s?x=1", { text: "View Harshvardhan Singh’s profile", card: "Harshvardhan Singh\nAspiring Software Engineer\nConnect" }),
+      ],
+    });
+    const got = R.readLinkedIn(doc, "https://www.linkedin.com/company/aivhub/people/", null);
+    expect(got.people.map((p) => [p.name, p.url, p.headline, p.company_name])).toEqual([
+      ["Ritika Gupta", "https://www.linkedin.com/in/ritika-g", "Software Associate at AIVHUB LTD", "AIVHUB LTD"],
+      ["Harshvardhan Singh", "https://www.linkedin.com/in/harsh-s", "Aspiring Software Engineer", "AIVHUB LTD"],
+    ]);
+  });
+
+  it("finds the company's logo by LinkedIn's logo address, preferring the one named after the company", () => {
+    const img = (src, alt) => node("", { src, alt });
+    const doc = page("AIVHUB LTD | LinkedIn", {
+      "main h1": [node("AIVHUB LTD")],
+      "main img[src*='company-logo'], img[src*='company-logo']": [
+        img("https://media.licdn.com/dms/image/other/company-logo_100_100/0", "Rishabh Software"),
+        img("https://media.licdn.com/dms/image/aiv/company-logo_200_200/0", "AIVHUB LTD logo"),
+      ],
+    });
+    expect(R.readLinkedIn(doc, "https://www.linkedin.com/company/aivhub/", null).logo).toBe("https://media.licdn.com/dms/image/aiv/company-logo_200_200/0");
+  });
+});
+
+describe("a company page's top card", () => {
+  it("reads the industry, place, followers, size and tagline shown under the name", () => {
+    const h1 = node("MKM Building Supplies");
+    h1.closest = () => ({ innerText: "MKM Building Supplies\nThe UK's leading independent builders merchant.\nBuilding Materials · Hull · 51K followers · 1K-5K employees\nFollow\nMessage" });
+    const got = R.readLinkedIn(page("MKM | LinkedIn", { "main h1": [h1] }), "https://www.linkedin.com/company/mkm-building-supplies/", null);
+    expect(got).toMatchObject({ name: "MKM Building Supplies", industry: "Building Materials", location: "Hull", followers: "51K followers", size: "1K-5K",
+      tagline: "The UK's leading independent builders merchant." });
+  });
+});

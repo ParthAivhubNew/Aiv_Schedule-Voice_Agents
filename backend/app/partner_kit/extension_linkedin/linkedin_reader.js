@@ -11,7 +11,10 @@
       company_link: ["main section a[href*='/company/']"],
       title_from_experience: [],
     },
-    company: { name: ["main h1", "h1"], website: ["a[data-test-id='about-us__website']"] },
+    company: {
+      name: ["main h1", "h1"], website: ["a[data-test-id='about-us__website']"],
+      logo: ["main img.org-top-card-primary-content__logo", "main .org-top-card-primary-content__logo-container img", "main img[class*='org-top-card'][class*='logo']"],
+    },
     search: {
       item: ["li.reusable-search__result-container", "[data-view-name='search-entity-result-universal-template']"],
       link: ["a[href*='/in/']"],
@@ -20,7 +23,7 @@
       location: [".entity-result__secondary-subtitle"],
     },
     company_people: {
-      item: ["li.org-people-profile-card__profile-card-spacing", ".org-people-profile-card", "main li"],
+      item: ["li.org-people-profile-card__profile-card-spacing", ".org-people-profile-card"],
       link: ["a[href*='/in/']"],
       name: [".artdeco-entity-lockup__title", ".org-people-profile-card__profile-title", "a[href*='/in/'] span[aria-hidden='true']", "a[href*='/in/']"],
       headline: [".artdeco-entity-lockup__subtitle", ".lt-line-clamp--multi-line"],
@@ -213,13 +216,87 @@
     return { kind: "sales_lead", url: page.url, name, headline, location, title, company_name: company };
   }
 
+  function linkedInImage(src) {
+    try {
+      const u = new URL(String(src || ""));
+      return u.protocol === "https:" && /(^|\.)licdn\.com$/i.test(u.hostname) ? u.href : "";
+    } catch (e) { return ""; }
+  }
+
   // A company's People tab: the people LinkedIn lists as working there, read like a search page, each with the company's name.
   function readCompanyPeople(doc, page, rules) {
     const company = clip(first(doc, ["main h1", "h1"], text) || titleName(doc).replace(/:\s*people$/i, ""), 160);
-    const got = readSearch(doc, page.url, (rules && rules.company_people) || FALLBACK.company_people, FALLBACK.company_people);
+    const got = readSearch(doc, page.url, (rules && rules.company_people) || FALLBACK.company_people, FALLBACK.company_people)
+      || anyPeople(doc, page.url);
     if (!got) return null;
     for (const p of got.people) p.company_name = company;
     return { ...got, company };
+  }
+
+  // Every profile linked on the page, read without relying on LinkedIn's class names: the name from the link (or its picture's alt
+  // text), the headline from the first other line of its card. The site's own menus are left out.
+  const NOT_HEADLINE = /^(·\s*)?(1st|2nd|3rd\+?|out of network)$|^(connect|message|follow|following|pending|view .*profile|.*degree connection.*)$/i;
+  function anyPeople(doc, url) {
+    let links = [];
+    try { links = doc.querySelectorAll("a[href*='/in/']"); } catch (e) { return null; }
+    const found = new Map();
+    for (const a of links) {
+      if (a.closest && a.closest("header, nav, #global-nav, .global-nav")) continue;
+      const link = profileUrl(href(a));
+      if (!link) continue;
+      const key = link.toLowerCase();
+      const hidden = a.querySelector ? a.querySelector("span[aria-hidden='true']") : null;
+      const said = /view\s+(.+?)[’']s\s+profile/i.exec(String(a.innerText || a.textContent || "") + " " + String(a.getAttribute("aria-label") || ""));
+      const pic = a.querySelector ? a.querySelector("img[alt]") : null;
+      const name = clip((hidden && text(hidden)) || (said && said[1]) || String(a.innerText || "").split("\n").map((l) => l.trim()).find((l) => l && !NOT_HEADLINE.test(l))
+        || (pic && pic.getAttribute("alt")) || "", 120);
+      const had = found.get(key) || { url: link, name: "", headline: "", location: "" };
+      if (name && !/^linkedin member$/i.test(name) && name.length > had.name.length && name.split(" ").length <= 8) had.name = name;
+      if (!had.headline) {
+        const card = (a.closest && a.closest("li, .artdeco-card, article")) || null;
+        const lines = card ? String(card.innerText || "").split("\n").map((l) => l.trim()).filter(Boolean) : [];
+        had.headline = clip(lines.find((l) => l !== had.name && l !== name && !NOT_HEADLINE.test(l) && l.length > 3 && !sameName(l, had.name || name)) || "", 220);
+      }
+      found.set(key, had);
+    }
+    const people = [...found.values()].filter((p) => p.name).slice(0, SEARCH_MAX);
+    return people.length ? { kind: "search", url, people } : null;
+  }
+
+  // The line under a company's name ("Building Materials · Hull · 51K followers · 1K-5K employees") and its tagline, as shown.
+  function topCard(doc, name) {
+    let h1 = null;
+    try { h1 = doc.querySelectorAll("main h1")[0] || null; } catch (e) { return {}; }
+    const box = h1 && h1.closest ? h1.closest("section") : null;
+    const lines = box ? String(box.innerText || "").split("\n").map((l) => l.trim()).filter(Boolean) : [];
+    const facts = lines.find((l) => /\bfollowers\b/i.test(l) && l.includes("·")) || "";
+    const parts = facts.split("·").map((x) => x.trim()).filter(Boolean);
+    const size = parts.find((x) => /employees/i.test(x)) || "";
+    const followers = parts.find((x) => /followers/i.test(x)) || "";
+    const rest = parts.filter((x) => x !== size && x !== followers);
+    const at = lines.indexOf(name);
+    const next = at >= 0 ? lines[at + 1] || "" : "";
+    const tagline = next && next !== facts && !/^(follow|following|message|visit website)$/i.test(next) ? next : "";
+    return { industry: clip(rest[0], 120), location: clip(rest[1], 120), followers: clip(followers, 40), size: clip(size.replace(/\s*employees?/i, ""), 40), tagline: clip(tagline, 200) };
+  }
+
+  // The company's own logo on its page: LinkedIn serves company logos from licdn.com with "company-logo" in the address. The first one
+  // whose picture is labelled with the company's name, else the first in the page (the top card comes before the side lists).
+  function companyLogo(doc, name, selectors) {
+    const own = linkedInImage(first(doc, selectors, (n) => n.getAttribute("src")));
+    if (own) return own;
+    let imgs = [];
+    try { imgs = doc.querySelectorAll("main img[src*='company-logo'], img[src*='company-logo']"); } catch (e) { return ""; }
+    const want = String(name || "").toLowerCase().replace(/\b(ltd|limited|plc|llp)\b/g, "").trim();
+    let firstOne = "";
+    for (const img of imgs) {
+      const src = linkedInImage(img.getAttribute("src"));
+      if (!src) continue;
+      firstOne = firstOne || src;
+      const alt = String(img.getAttribute("alt") || "").toLowerCase();
+      if (want && alt.includes(want)) return src;
+    }
+    return firstOne;
   }
 
   // The events a company page lists (title, when, link), as shown. Only what is on the open page; nothing is clicked.
@@ -255,6 +332,9 @@
       const out = { kind: "company", url: page.url, name: clip(name, 160), website: clip(first(doc, pick("website"), href), 300) };
       const events = readEvents(doc);
       if (events.length) out.events = events;
+      const logo = companyLogo(doc, name, pick("logo"));
+      for (const [k, v] of Object.entries(topCard(doc, clip(name, 160)))) if (v) out[k] = v;
+      if (logo) out.logo = logo; // shown in the panel only while this page is open; never sent to Outreach or kept
       return out;
     }
     const heading = first(doc, pick("name"), text);

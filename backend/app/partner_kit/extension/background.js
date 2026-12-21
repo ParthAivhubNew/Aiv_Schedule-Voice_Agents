@@ -32,6 +32,11 @@ async function readFor(tab) {
     const held = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
     if (held && held.linkedin && linkedInKey(held.linkedin.url) === onLinkedIn) return;
     chrome.tabs.sendMessage(tab.id, { type: "linkedin-read-now" }).catch(() => {});
+    for (let i = 0; i < 8; i++) { // the reader waits for the page to draw: give it up to 4 seconds before reading only the title
+      await new Promise((r) => setTimeout(r, 500));
+      const got = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
+      if (got && got.linkedin && linkedInKey(got.linkedin.url) === onLinkedIn) return;
+    }
   }
   const heldMail = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
   if (heldMail && heldMail.mail && heldMail.mail.url === tab.url) return; // keep the sender the mail reader handed over
