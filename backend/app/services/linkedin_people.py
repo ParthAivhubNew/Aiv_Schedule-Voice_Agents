@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import BusinessRecord, CompanyContactPoint, LeadAccount, LinkedInPerson, LinkedInPersonReveal
@@ -67,6 +67,55 @@ def split_name(name: str) -> Tuple[str, str]:
     if len(words) < 2:
         return (words[0] if words else ""), ""
     return words[0], words[-1]
+
+
+_HONORIFICS = {"mr", "mrs", "ms", "miss", "mx", "dr", "sir", "dame", "prof", "lord", "lady", "rev"}
+_COMPANY_ENDINGS = {"ltd", "limited", "plc", "llp", "lp", "inc", "llc", "co", "uk", "the", "group", "holdings"}
+
+
+def _nice(word: str) -> str:
+    if not word or not (word.isupper() or word.islower()):
+        return word
+    return "-".join(p[:1].upper() + p[1:].lower() for p in word.split("-"))
+
+
+def register_name(name: str) -> Tuple[str, str]:
+    """(first, last) in normal case from a register name ("MEHTA, Hemantkumar Bhupatrai" -> Hemantkumar, Mehta) or a plain one."""
+    raw = re.sub(r"\([^)]*\)", " ", name or "")
+    if "," in raw:
+        last, rest = raw.split(",", 1)
+        firsts = [w for w in rest.split() if w.strip(".") and w.lower().strip(".") not in _HONORIFICS]
+        first, last = (firsts[0] if firsts else ""), " ".join(last.split())
+    else:
+        words = [w for w in raw.split() if w.lower().strip(".") not in _HONORIFICS]
+        first, last = split_name(" ".join(words))
+    return _nice(first.strip(".")), _nice(last)
+
+
+def same_full_name(a: str, b: str) -> bool:
+    """The same first and last name, whichever way round each is written (register style or as on LinkedIn)."""
+    fa, la = register_name(a)
+    fb, lb = register_name(b)
+    return bool(fa and la) and fa.lower() == fb.lower() and la.lower() == lb.lower()
+
+
+def linkedin_search_url(first: str, last: str, company: str) -> str:
+    """A LinkedIn people search for one person: their first and last name and the company's main words, no register clutter."""
+    from urllib.parse import quote
+
+    words = [w for w in re.findall(r"[A-Za-z0-9&'-]+", company or "") if w.lower() not in _COMPANY_ENDINGS][:3]
+    words = [_nice(w) for w in words]
+    return "https://www.linkedin.com/search/results/people/?keywords=" + quote(" ".join([first, last, *words]).strip())
+
+
+async def find_known(db: AsyncSession, name: str, business_id: str) -> Optional[LinkedInPerson]:
+    """Someone at this company whose LinkedIn profile we already hold, by first and last name."""
+    first, last = register_name(name)
+    if not first or not last or not business_id:
+        return None
+    rows = (await db.execute(select(LinkedInPerson).where(LinkedInPerson.business_id == business_id, LinkedInPerson.suppressed.is_(False),
+                                                          func.lower(LinkedInPerson.last_name) == last.lower()).limit(20))).scalars().all()
+    return next((p for p in rows if (p.first_name or "").lower() == first.lower()), None)
 
 
 def clean_read(data: Dict[str, Any]) -> Dict[str, str]:
@@ -558,7 +607,7 @@ async def record_search(db: AsyncSession, people: List[Dict[str, Any]], org_id: 
             continue
         seen = await card(db, person)
         company = seen.get("company") or {}
-        out.append({"id": person.id, "name": person.name, "headline": person.headline, "title": person.title, "location": person.location,
+        out.append({"id": person.id, "url": person.url, "name": person.name, "headline": person.headline, "title": person.title, "location": person.location,
                     "company_name": company.get("name") or person.company_name, "company_known": bool(company.get("id")),
                     "saved": bool(company.get("saved")), "email": seen.get("email") or ""})
     return out

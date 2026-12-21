@@ -19,7 +19,15 @@
       headline: [".entity-result__primary-subtitle"],
       location: [".entity-result__secondary-subtitle"],
     },
+    company_people: {
+      item: ["li.org-people-profile-card__profile-card-spacing", ".org-people-profile-card", "main li"],
+      link: ["a[href*='/in/']"],
+      name: [".artdeco-entity-lockup__title", ".org-people-profile-card__profile-title", "a[href*='/in/'] span[aria-hidden='true']", "a[href*='/in/']"],
+      headline: [".artdeco-entity-lockup__subtitle", ".lt-line-clamp--multi-line"],
+      location: [],
+    },
   };
+  const EVENTS_MAX = 3;
   const SEARCH_MAX = 25;
   const clip = (v, n) => String(v || "").replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -42,6 +50,8 @@
       const u = new URL(url);
       if (!/(^|\.)linkedin\.com$/i.test(u.hostname)) return null;
       if (/^\/search\/results\/people\/?$/i.test(u.pathname)) return { kind: "search", url: u.href };
+      const staff = u.pathname.match(/^\/company\/([^/?#]+)\/people\/?$/i);
+      if (staff) return { kind: "company_people", url: "https://www.linkedin.com/company/" + staff[1] + "/people/" };
       const sales = u.pathname.match(/^\/sales\/(lead|company)\/([^/?#]+)/i);
       if (sales) return { kind: "sales_" + sales[1].toLowerCase(), url: "https://www.linkedin.com/sales/" + sales[1].toLowerCase() + "/" + sales[2] };
       const m = u.pathname.match(/^\/(in|company)\/([^/?#]+)/i);
@@ -157,8 +167,9 @@
 
   // The people listed on a search results page, as shown: name, profile address, headline and place. Results with no profile address
   // (LinkedIn hides some as "LinkedIn Member") are left out.
-  function readSearch(doc, url, r) {
-    const pick = (field) => (r[field] && r[field].length ? r[field] : FALLBACK.search[field]) || [];
+  function readSearch(doc, url, r, fallback) {
+    const base = fallback || FALLBACK.search;
+    const pick = (field) => (r[field] && r[field].length ? r[field] : base[field]) || [];
     const people = [];
     const seen = new Set();
     for (const sel of pick("item")) {
@@ -202,17 +213,49 @@
     return { kind: "sales_lead", url: page.url, name, headline, location, title, company_name: company };
   }
 
+  // A company's People tab: the people LinkedIn lists as working there, read like a search page, each with the company's name.
+  function readCompanyPeople(doc, page, rules) {
+    const company = clip(first(doc, ["main h1", "h1"], text) || titleName(doc).replace(/:\s*people$/i, ""), 160);
+    const got = readSearch(doc, page.url, (rules && rules.company_people) || FALLBACK.company_people, FALLBACK.company_people);
+    if (!got) return null;
+    for (const p of got.people) p.company_name = company;
+    return { ...got, company };
+  }
+
+  // The events a company page lists (title, when, link), as shown. Only what is on the open page; nothing is clicked.
+  function readEvents(doc) {
+    const out = [];
+    const seen = new Set();
+    let links = [];
+    try { links = doc.querySelectorAll("main a[href*='/events/']"); } catch (e) { return out; }
+    for (const a of links) {
+      const url = absolute(href(a)).split("?")[0];
+      const title = clip(text(a), 200);
+      if (!url || !title || seen.has(url)) continue;
+      seen.add(url);
+      const card = (a.closest && a.closest("li, article, .artdeco-card")) || null;
+      const when = card ? (String(card.innerText || "").split("\n").map((l) => l.trim()).find((l) => /\b(mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\b.*\d/i.test(l) && l !== title) || "") : "";
+      out.push({ title, when: clip(when, 80), url });
+      if (out.length >= EVENTS_MAX) break;
+    }
+    return out;
+  }
+
   function readLinkedIn(doc, url, rules) {
     const page = pageKind(url);
     if (!page) return null;
     if (page.kind === "search") return readSearch(doc, page.url, (rules && rules.search) || FALLBACK.search);
+    if (page.kind === "company_people") return readCompanyPeople(doc, page, rules);
     if (page.kind === "sales_lead" || page.kind === "sales_company") return readSales(doc, page);
     const r = (rules && rules[page.kind]) || FALLBACK[page.kind];
     const pick = (field) => (r[field] && r[field].length ? r[field] : FALLBACK[page.kind][field]) || [];
     if (page.kind === "company") {
       const name = first(doc, pick("name"), text) || titleName(doc);
       if (!name) return null;
-      return { kind: "company", url: page.url, name: clip(name, 160), website: clip(first(doc, pick("website"), href), 300) };
+      const out = { kind: "company", url: page.url, name: clip(name, 160), website: clip(first(doc, pick("website"), href), 300) };
+      const events = readEvents(doc);
+      if (events.length) out.events = events;
+      return out;
     }
     const heading = first(doc, pick("name"), text);
     const fromTitle = titleName(doc);
@@ -233,5 +276,5 @@
     };
   }
 
-  root.OutreachLinkedIn = { readLinkedIn, readSearch, readSales, profileUrl, pageKind, titleName, companyFromButton, sameName, titleOnly };
+  root.OutreachLinkedIn = { readLinkedIn, readSearch, readCompanyPeople, readEvents, readSales, profileUrl, pageKind, titleName, companyFromButton, sameName, titleOnly };
 })(typeof globalThis !== "undefined" ? globalThis : window);

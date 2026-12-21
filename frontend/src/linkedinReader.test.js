@@ -22,7 +22,7 @@ describe("the LinkedIn reader", () => {
     });
     expect(R.readLinkedIn(doc, "https://www.linkedin.com/in/ann-lee/details/", null)).toEqual({
       kind: "person", url: "https://www.linkedin.com/in/ann-lee", name: "Ann Lee", mismatch: false, headline: "Operations Director at Bright Cafe",
-      location: "Leeds, England, United Kingdom", title: "", company_name: "Bright Cafe Ltd", company_linkedin: "https://www.linkedin.com/company/bright-cafe/",
+      location: "Leeds, England, United Kingdom", title: "", company_name: "Bright Cafe Ltd", company_linkedin: "https://www.linkedin.com/company/bright-cafe/", about: "", experience: [], education: [],
     });
   });
 
@@ -85,5 +85,39 @@ describe("the LinkedIn reader", () => {
     expect(got.mismatch).toBe(true);
     expect(R.titleOnly(doc, got)).toEqual({ kind: "person", url: "https://www.linkedin.com/in/bob-ray", name: "Bob Ray", headline: "", location: "", title: "", company_name: "", company_linkedin: "" });
     expect(R.readLinkedIn(page("LinkedIn", { "main h1": [node("Ann Lee")] }), "https://www.linkedin.com/in/ann", null).mismatch).toBe(false);
+  });
+});
+
+describe("a company's LinkedIn People tab and events", () => {
+  const card = (name, url, headline) => {
+    const link = node(name, { href: url });
+    return { querySelectorAll: (sel) => ({ "a[href*='/in/']": [link], ".artdeco-entity-lockup__title": [node(name)], ".artdeco-entity-lockup__subtitle": [node(headline)] }[sel] || []) };
+  };
+
+  it("reads everyone listed on the People tab, each with the company's name", () => {
+    const doc = page("AIVHUB LTD: People | LinkedIn", {
+      "main h1": [node("AIVHUB LTD")],
+      "li.org-people-profile-card__profile-card-spacing": [
+        card("Ritika Gupta", "/in/ritika-g/", "Software Associate"),
+        card("Parth B", "https://www.linkedin.com/in/parth-b?mini=1", "Engineer"),
+        card("LinkedIn Member", "/in/hidden/", ""),
+      ],
+    });
+    const got = R.readLinkedIn(doc, "https://www.linkedin.com/company/aivhub/people/?viewAsMember=true", null);
+    expect(got.kind).toBe("search");
+    expect(got.company).toBe("AIVHUB LTD");
+    expect(got.people.map((p) => [p.name, p.url, p.headline, p.company_name])).toEqual([
+      ["Ritika Gupta", "https://www.linkedin.com/in/ritika-g", "Software Associate", "AIVHUB LTD"],
+      ["Parth B", "https://www.linkedin.com/in/parth-b", "Engineer", "AIVHUB LTD"],
+    ]);
+  });
+
+  it("lists the events shown on a company page, and adds nothing when there are none", () => {
+    const ev = node("Live Dashboard Demos", { href: "/events/12345/?trk=x" });
+    ev.closest = () => ({ innerText: "Fri, Oct 22, 3:30 AM - 6:30 AM\nLive Dashboard Demos\n3 interested" });
+    const doc = page("AIVHUB LTD | LinkedIn", { "main h1": [node("AIVHUB LTD")], "main a[href*='/events/']": [ev] });
+    const got = R.readLinkedIn(doc, "https://www.linkedin.com/company/aivhub/", null);
+    expect(got.events).toEqual([{ title: "Live Dashboard Demos", when: "Fri, Oct 22, 3:30 AM - 6:30 AM", url: "https://www.linkedin.com/events/12345/" }]);
+    expect(R.readLinkedIn(page("x", { "main h1": [node("Acme")] }), "https://www.linkedin.com/company/acme/", null).events).toBeUndefined();
   });
 });

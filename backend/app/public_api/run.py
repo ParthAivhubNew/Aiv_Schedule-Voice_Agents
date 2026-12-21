@@ -58,6 +58,8 @@ ACTIONS: Dict[str, Dict[str, Tuple[str, str, bool]]] = {
         "journey.list": ("GET", "/leads/journeys", False),
         "journey.add": ("POST", "/leads/journeys/{id}/people", True),
         "company.contacts": ("POST", "/leads/companies/{id}/contacts", True),
+        "company.logo": ("GET", "/leads/companies/{id}/logo", True),
+        "person.find": ("POST", "/leads/people/find", False),
         "email.find": ("POST", "/leads/email-find", False),
         "linkedin.person": ("POST", "/leads/linkedin/people", False),
         "linkedin.person_email": ("POST", "/leads/linkedin/people/{id}/email", True),

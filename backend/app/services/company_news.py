@@ -31,14 +31,15 @@ def _about(biz: Any, row: Dict[str, Any]) -> bool:
     return bool(words) and all(w in blob for w in words[:3])
 
 
-async def news_for(db: Any, biz: Any, fit_score: Optional[int], now: Optional[datetime] = None) -> Dict[str, Any]:
-    """{skipped: "low_fit"} below MIN_FIT, else {headline, url, source, at, cached}; headline is "" when nothing recent names the company."""
+async def news_for(db: Any, biz: Any, fit_score: Optional[int], now: Optional[datetime] = None, force: bool = False) -> Dict[str, Any]:
+    """{skipped: "low_fit"} below MIN_FIT unless forced (the person asked), else {headline, url, source, at, cached}; headline is ""
+    when nothing recent names the company. A news line kept from the last week is shown whatever the fit."""
     now = now or datetime.utcnow()
-    if fit_score is None or fit_score < MIN_FIT:
-        return {"skipped": "low_fit"}
     cached = (biz.raw_data or {}).get("news")
     if _fresh(cached, now):
         return {**cached, "cached": True}
+    if not force and (fit_score is None or fit_score < MIN_FIT):
+        return {"skipped": "low_fit"}
     from urllib.parse import urlparse
 
     from app.services import enrichment_service as ES

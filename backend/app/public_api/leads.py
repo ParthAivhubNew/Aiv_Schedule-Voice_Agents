@@ -624,6 +624,23 @@ async def company_contacts_get(company_id: str, body: CompanyContactsIn, request
     return await _app_call(company_contacts(company_id, ContactsIn(include_web=body.include_web), db))
 
 
+@router.get("/companies/{company_id}/logo")
+async def company_logo_get(company_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """The company's logo as a small image (`image`, a data: address), or "" when it has none or the company asked us to remove it.
+    Read from the company's own website by our server, like the logos in Leads. Free."""
+    import base64
+
+    from app.api.lead_accounts import company_logo
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"image": "", "simulated": True}
+    res = await _app_call(company_logo(company_id, db))
+    if res.status_code != 200 or not res.body:
+        return {"image": ""}
+    return {"image": f"data:{res.media_type};base64,{base64.b64encode(res.body).decode()}"}
+
+
 def site_domain(value: str) -> str:
     """example.com from a web address of any shape (scheme, www, path, port)."""
     v = re.sub(r"^[a-z][a-z0-9+.-]*://", "", (value or "").strip().lower())
@@ -1148,11 +1165,41 @@ def _colleagues(b: Optional[BusinessRecord], seen: List[Any], saved_urls: set) -
     for p in seen:
         out.append({"id": p.id, "name": p.name, "title": p.title or p.headline or "", "linkedin_url": p.url, "on_record": False,
                     "saved": p.url.rstrip("/").lower() in saved_urls})
-    known = {x["name"].lower() for x in out}
+    from app.services.linkedin_people import same_full_name
+
     for o in (b.officers or []) if b is not None else []:
-        if isinstance(o, dict) and o.get("name") and not o.get("resigned_on") and str(o["name"]).lower() not in known:
-            out.append({"id": "", "name": str(o["name"])[:120], "title": str(o.get("role") or "")[:80], "linkedin_url": "", "on_record": True, "saved": False})
+        if not (isinstance(o, dict) and o.get("name") and not o.get("resigned_on")):
+            continue
+        role = str(o.get("role") or "")[:80]
+        twin = next((x for x in out if same_full_name(x["name"], str(o["name"]))), None)
+        if twin is not None:  # one person: their LinkedIn row (or first register row) carries every register role
+            twin["register_roles"] = [*twin.get("register_roles", []), *([role] if role and role not in twin.get("register_roles", []) else [])]
+            twin["on_record"] = True
+            continue
+        out.append({"id": "", "name": str(o["name"])[:120], "title": role, "linkedin_url": "", "on_record": True, "saved": False,
+                    "register_roles": [role] if role else []})
     return out[:25]
+
+
+class PersonFindIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=200, description="The person's name, as on the official register or as written")
+    company_id: str = Field(..., max_length=64, description="The `id` of their company in the company store")
+
+
+@router.post("/people/find")
+async def person_find(body: PersonFindIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Someone at a company, from what Outreach already holds: their card when their LinkedIn profile is known, otherwise a clean
+    LinkedIn search (first and last name and the company's main words) to find them with. Free."""
+    from app.services import linkedin_people as LP
+
+    ctx = await authorize(request, db, "leads:search", "leads")
+    if is_test(ctx):
+        return {"person": None, "first_name": "", "last_name": "", "search_url": "", "simulated": True}
+    b = await _store_company(db, body.company_id)
+    first, last = LP.register_name(body.name)
+    known = await LP.find_known(db, body.name, b.id)
+    return {"person": await LP.card(db, known) if known else None, "first_name": first, "last_name": last, "company_name": b.name,
+            "search_url": LP.linkedin_search_url(first, last, b.name) if first else ""}
 
 
 @router.get("/record")
@@ -1315,8 +1362,9 @@ async def _store_company(db: AsyncSession, company_id: str) -> BusinessRecord:
 
 
 @router.get("/record/news")
-async def lead_record_news(request: Request, company_id: str = "", db: AsyncSession = Depends(get_db)):
-    """One recent news line about the company, only for companies that fit your ideal customer well (looked for at most once a week)."""
+async def lead_record_news(request: Request, company_id: str = "", force: int = 0, db: AsyncSession = Depends(get_db)):
+    """One recent news line about the company (looked for at most once a week). Looked for by itself only for companies that fit your
+    ideal customer well; `force=1` looks for any company when the person asks."""
     from app.services import company_news as CN, fit_score as FS, icp as ICP
 
     ctx = await authorize(request, db, "leads:search", "leads")
@@ -1325,7 +1373,7 @@ async def lead_record_news(request: Request, company_id: str = "", db: AsyncSess
     b = await _store_company(db, company_id)
     icp = await ICP.context(db)
     got = FS.fit(b, icp[0], FS.signals(b), FS.contacts_of(b), icp[1]) if icp else None
-    out = await CN.news_for(db, b, (got or {}).get("score"))
+    out = await CN.news_for(db, b, (got or {}).get("score"), force=bool(force))
     await db.commit()
     return {k: out[k] for k in ("headline", "url", "source", "at", "skipped") if out.get(k) is not None}
 

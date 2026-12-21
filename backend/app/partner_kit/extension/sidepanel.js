@@ -211,8 +211,26 @@
     return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || "?").slice(0, 2)).toUpperCase();
   }
   const heroMatch = document.getElementById("page-match");
+  async function showLogo(companyId) {
+    const mine = logoSeq;
+    if (!companyId) return;
+    try {
+      const out = await run("company.logo", {}, companyId);
+      if (mine !== logoSeq || !/^data:image\//.test((out && out.image) || "")) return;
+      const img = el("img");
+      img.src = out.image;
+      img.alt = "";
+      const av = document.getElementById("page-avatar");
+      av.replaceChildren(img);
+      av.classList.add("logo");
+    } catch (e) { /* no logo: the initials stay */ }
+  }
+  let logoSeq = 0;
   function hero(name, line, pill, tone) {
-    document.getElementById("page-avatar").textContent = initials(name);
+    const av = document.getElementById("page-avatar");
+    logoSeq += 1;
+    av.classList.remove("logo");
+    av.textContent = initials(name);
     document.getElementById("page-domain").textContent = name || "";
     document.getElementById("page-line").textContent = line || "";
     heroMatch.hidden = !pill;
@@ -406,7 +424,7 @@
       if (!(await signedInOr(() => lookupSearch(li)))) return;
       keepRules();
       const out = await run("linkedin.search", { url: li.url, people: li.people });
-      if (mine === cardSeq) showSearch(out.people || []);
+      if (mine === cardSeq) showSearch(out.people || [], li.company || "");
     } catch (e) {
       if (mine !== cardSeq) return;
       const b = el("button", "co-quiet", "Try again");
@@ -416,14 +434,63 @@
     }
   }
 
-  function showSearch(people) {
+  // "Find" on someone with no LinkedIn profile yet: who we are looking for, kept while they search LinkedIn (15 minutes).
+  const FIND_FOR = 15 * 60 * 1000;
+  const nameWords = (v) => String(v || "").split(",")[0].toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter(Boolean);
+  function sameName(a, b) {
+    const x = nameWords(a), y = nameWords(b);
+    return x.length > 1 && y.length > 1 && x[0] === y[0] && x[x.length - 1] === y[y.length - 1];
+  }
+  async function lookingFor() {
+    const f = ((await chrome.storage.session.get("lookingFor").catch(() => ({}))) || {}).lookingFor;
+    return f && Date.now() - (f.at || 0) < FIND_FOR ? f : null;
+  }
+  const openHere = (url) => chrome.tabs.query({ active: true, currentWindow: true })
+    .then(([t]) => (t ? chrome.tabs.update(t.id, { url }) : chrome.tabs.create({ url }))).catch(() => {});
+
+  async function findPerson(c, m, btn, row) {
+    if (c.linkedin_url) return chrome.tabs.create({ url: c.linkedin_url }).catch(() => {});
+    btn.disabled = true;
+    btn.textContent = "Looking";
+    try {
+      const out = await run("person.find", { name: c.name, company_id: m.id });
+      const roles = (c.register_roles && c.register_roles.length) ? c.register_roles : (c.on_record && c.title ? [c.title] : []);
+      if (out.person && out.person.url) {
+        const pp = out.person;
+        return showPerson(pp, { kind: "person", url: pp.url, name: pp.name, headline: pp.headline, location: pp.location, title: pp.title,
+          company_name: pp.company_name, register_roles: roles });
+      }
+      row.querySelector(".find-note")?.remove();
+      const who = [out.first_name, out.last_name].filter(Boolean).join(" ") || c.name;
+      const box = el("div", "find-note");
+      box.append(el("p", "", who + " isn't in Outreach yet."));
+      if (out.search_url) {
+        const go = el("button", "co-quiet", "Search LinkedIn for " + (out.first_name || "them"));
+        go.type = "button";
+        go.addEventListener("click", async () => {
+          await chrome.storage.session.set({ lookingFor: { first: out.first_name, last: out.last_name, company: out.company_name || m.name || "", roles, at: Date.now() } }).catch(() => {});
+          openHere(out.search_url);
+        });
+        box.append(go, el("small", "", "We search their first and last name with the company, then point out the right person here."));
+      }
+      row.append(box);
+    } catch (e) {
+      toast(e.message || "Could not look them up");
+    }
+    btn.disabled = false;
+    btn.textContent = "Find";
+  }
+
+  function showSearch(people, company) {
     const ready = people.filter((pp) => !pp.saved && pp.company_name).length;
-    hero(people.length + (people.length === 1 ? " person" : " people") + " on this page", "LinkedIn search", ready + " ready to save", ready ? "" : "warn");
+    hero(people.length + (people.length === 1 ? " person" : " people") + " on this page", company ? company + " · People on LinkedIn" : "LinkedIn search", ready + " ready to save", ready ? "" : "warn");
     document.getElementById("page-avatar").textContent = String(people.length);
     const rows = el("div", "card co-search");
     const boxes = [];
+    const rowOf = new Map();
     for (const pp of people) {
       const row = el("label", "co-search-row");
+      rowOf.set(pp, row);
       const box = el("input");
       box.type = "checkbox";
       box.value = pp.id;
@@ -457,6 +524,30 @@
     });
     const foot = el("p", "co-foot", "Only what this page shows is read. People with no known company can't be saved yet: open their profile to match them.");
     fill(rows, listName, msg, foot, dock(save));
+    lookingFor().then((f) => {
+      if (!f || !rows.isConnected) return;
+      const full = f.first + " " + f.last;
+      const hits = people.filter((pp) => sameName(pp.name, full));
+      const banner = el("div", "card co-note find-banner");
+      if (!hits.length) {
+        banner.append(el("p", "", "No one named " + full + " on this page. Check the spelling, or open " + (f.company || "the company") + "'s People tab on LinkedIn."));
+        return rows.before(banner);
+      }
+      banner.append(el("p", "", hits.length === 1 ? "This is likely " + full + (f.company ? " of " + f.company : "") + ". Open their profile to see their details here."
+        : hits.length + " people here are called " + full + ". The one at " + (f.company || "their company") + " is the right one."));
+      rows.before(banner);
+      for (const pp of hits.slice().reverse()) {
+        const row = rowOf.get(pp);
+        row.classList.add("best");
+        if (pp.url) {
+          const open = el("button", "co-quiet", "Open profile");
+          open.type = "button";
+          open.addEventListener("click", (ev) => { ev.preventDefault(); openHere(pp.url); });
+          row.append(open);
+        }
+        rows.prepend(row);
+      }
+    });
   }
 
   // Everything useful the reader picked up from the profile you have open, as shown there (text only).
@@ -533,6 +624,34 @@
     } catch (e) { if (mine === cardSeq) none(e.message || "Could not look " + name + " up."); }
   }
 
+  // A short summary of the person from what we hold and what their profile shows: role and time there, place, register roles, email.
+  function glance(pp, li, co, place) {
+    const box = el("div", "card co-glance");
+    const text = el("p");
+    box.append(text);
+    const company = co ? co.name : pp.company_name || li.company_name || "";
+    const role = pp.title || String(li.headline || "").split(/\s+(?:at|@)\s+|\s+\|\s+/)[0];
+    const stay = tenure(li, company).replace(/ at .*$/, "");
+    const draw = (roles) => {
+      const parts = [];
+      const lead = [role && company ? role + " at " + company : role || company, stay ? "for " + stay : "", place ? "based in " + place : ""].filter(Boolean).join(", ");
+      if (lead) parts.push(lead.charAt(0).toUpperCase() + lead.slice(1) + ".");
+      if (roles && roles.length) parts.push("On the official register as " + roles.join(" and ") + ".");
+      parts.push(pp.email ? "Work email on file." : pp.email_missed ? "No work email found yet." : pp.can_find_email ? "Their work email can be looked up." : "");
+      if (co && co.saved) parts.push("Their company is in your leads.");
+      text.textContent = parts.filter(Boolean).join(" ") || "Open their profile on LinkedIn to see more.";
+    };
+    draw(li.register_roles);
+    if (!(li.register_roles && li.register_roles.length)) {
+      lookingFor().then((f) => {
+        if (!f || !sameName(pp.name || li.name, f.first + " " + f.last)) return;
+        draw(f.roles);
+        chrome.storage.session.remove("lookingFor").catch(() => {});
+      });
+    }
+    return box;
+  }
+
   function showPerson(pp, li) {
     const co = pp.company || null;
     const role = [pp.title, co ? co.name : pp.company_name].filter(Boolean).join(" · ") || li.headline || "";
@@ -541,8 +660,7 @@
     const taskBox = el("div", "co-tasks");
     const kids = [taskBox];
     if (cfg.tool) kids.unshift(switcher("person", null, () => companyTab(pp, li)));
-    const stay = tenure(li, co ? co.name : pp.company_name);
-    if (stay) kids.push(el("p", "co-tenure", stay));
+    kids.push(glance(pp, li, co, place));
     loadTasks(taskBox, li);
     const facts = el("dl", "card facts co-facts");
     const emailRow = el("div", "fact");
@@ -1063,7 +1181,30 @@
   }
 
   // The people known at the company: tick the ones seen on LinkedIn and save them as leads in one go, optionally into a list.
-  function peopleFold(m, people) {
+  // One row per person: the register lists someone once per role (director, secretary), so those rows are joined.
+  function mergePeople(list) {
+    const out = [];
+    const byName = new Map();
+    for (const c of list) {
+      const key = String(c.name || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      const had = key ? byName.get(key) : null;
+      if (had && !had.id && !c.id) {
+        if (c.title && !had.title.split(", ").includes(c.title)) had.title = [had.title, c.title].filter(Boolean).join(", ");
+        continue;
+      }
+      const copy = { ...c, title: c.title || "" };
+      if (key && !had) byName.set(key, copy);
+      out.push(copy);
+    }
+    return out;
+  }
+  function linkedInCompanyPage() {
+    const li = cardPage && cardPage.linkedin;
+    return li && li.kind === "company" ? li : null;
+  }
+
+  function peopleFold(m, list) {
+    const people = mergePeople(list);
     const fresh = people.filter((c) => c.id && !c.saved);
     const box = fold("People at this company", people.length, false);
     let only = fresh.length > 0;
@@ -1093,16 +1234,19 @@
           who.append(t);
         }
         const words = el("span");
-        words.append(el("strong", "", c.name), el("small", "", [c.title, c.saved ? "in your leads" : c.on_record ? "official register" : "seen on LinkedIn"].filter(Boolean).join(" · ")));
+        const roles = (c.register_roles || []).join(", ");
+        const line = c.linkedin_url ? [c.title, c.saved ? "in your leads" : "seen on LinkedIn", roles ? "register: " + roles : ""]
+          : [roles || c.title, c.saved ? "in your leads" : "official register"];
+        words.append(el("strong", "", c.name), el("small", "", line.filter(Boolean).join(" · ")));
         who.append(words);
         const go = el("button", "co-quiet", c.linkedin_url ? "Profile" : "Find");
         go.type = "button";
-        go.title = c.linkedin_url ? "Open their LinkedIn profile" : "Search LinkedIn for them";
-        go.addEventListener("click", () => chrome.tabs.create({ url: c.linkedin_url || "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(c.name + " " + (m.name || "")) }).catch(() => {}));
+        go.title = c.linkedin_url ? "Open their LinkedIn profile" : "Look them up in Outreach first, then on LinkedIn";
+        go.addEventListener("click", () => findPerson(c, m, go, li));
         li.append(who, go);
         ul.append(li);
       }
-      const kids = [ul.childElementCount ? ul : el("p", "co-foot", "Everyone seen here is already in your leads.")];
+      const kids = [ul.childElementCount ? ul : el("p", "co-foot", people.length ? "Everyone seen here is already in your leads." : "No one at this company is on file yet.")];
       if (ticks.length) {
         const name = el("input", "co-input");
         name.placeholder = "Put them in a list (optional)";
@@ -1123,6 +1267,14 @@
         kids.push(name, save);
       }
       kids.push(el("p", "co-foot", "Directors come from the official register. Open a profile to find someone's email."));
+      const liPage = linkedInCompanyPage();
+      if (liPage) {
+        const tab = el("button", "co-quiet", "Add people from their LinkedIn People tab");
+        tab.type = "button";
+        tab.title = "Opens the company's People tab. Everyone LinkedIn lists there shows here, ready to save.";
+        tab.addEventListener("click", () => chrome.tabs.create({ url: liPage.url.replace(/\/+$/, "") + "/people/" }).catch(() => {}));
+        kids.push(tab);
+      }
       body.replaceChildren(...kids);
     };
     draw();
@@ -1144,7 +1296,13 @@
           fit.append(el("span", "score" + tone, String(r.fit.score)), el("span", "", "Fit with your ideal customer"));
           if (r.fit.reasons.length) fit.title = r.fit.reasons.join("\n");
         }
-        if (r.record) fit.append(el("small", "", (r.record === "full" ? "Full" : r.record === "partial" ? "Partial" : "Basic") + " record"));
+        if (r.record) {
+          const kind = r.record === "full" || r.record === "partial" ? r.record : "basic";
+          if (!r.fit) fit.append(el("span", "", "Details on file"));
+          const tag = el("span", "rec-tier " + kind, kind.charAt(0).toUpperCase() + kind.slice(1) + (r.fit ? " record" : ""));
+          tag.title = { full: "Most contact details are on file", partial: "Some contact details are on file", basic: "Few contact details are on file yet" }[kind];
+          fit.append(tag);
+        }
         kids.push(fit);
       }
       if ((r.signals || []).length || (r.visits || []).length) {
@@ -1246,20 +1404,37 @@
       callForm.append(el("small", "", "Called them yourself? Log it for the team"), outcome, callNote, logCall);
       act.append(actList, callForm);
       kids.push(act);
-      if (r.colleagues.length) kids.push(peopleFold(m, r.colleagues));
+      if (r.colleagues.length || linkedInCompanyPage()) kids.push(peopleFold(m, r.colleagues));
       if (m.id) {
         const news = fold("In the news", undefined, false);
         news.addEventListener("toggle", () => {
           if (!news.open || news.dataset.loaded) return;
           news.dataset.loaded = "1";
+          const events = (linkedInCompanyPage() || {}).events || [];
+          if (events.length) {
+            const ul = el("ul", "plain news-events");
+            for (const ev of events) {
+              const li = el("li");
+              const a = el("a", "", ev.title); a.href = ev.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+              li.append(a, el("small", "", " " + [ev.when, "event on their LinkedIn page"].filter(Boolean).join(" · ")));
+              ul.append(li);
+            }
+            news.append(ul);
+          }
           const out = el("p", "co-foot", "Looking for recent news…");
           news.append(out);
-          run("company.news", { company_id: m.id }).then((n) => {
+          const look = (force) => run("company.news", { company_id: m.id, force: force ? 1 : 0 }).then((n) => {
             if (n.headline) {
               const a = el("a", "", n.headline); a.href = n.url; a.target = "_blank"; a.rel = "noopener noreferrer";
               out.replaceChildren(a, el("small", "", " " + [n.source, n.at ? ago(n.at) : ""].filter(Boolean).join(" · ")));
-            } else out.textContent = n.skipped === "low_fit" ? "News is looked up for companies that fit your ideal customer well." : "Nothing recent names this company.";
+            } else if (n.skipped === "low_fit") {
+              const b = el("button", "co-quiet", "Look for news");
+              b.type = "button";
+              b.addEventListener("click", () => { out.textContent = "Looking for recent news…"; look(true); });
+              out.replaceChildren(el("span", "", "News is looked up by itself for companies that fit your ideal customer well. "), b);
+            } else out.textContent = "Nothing recent names this company on the web.";
           }).catch((e) => { out.textContent = e.message || "News could not be loaded."; });
+          look(false);
         });
         kids.push(news);
         const sim = fold("Similar companies", undefined, false);
@@ -1318,6 +1493,7 @@
     const meta = [m.industry, m.address].filter(Boolean).join(" · ");
     const inactive = m.status && !/^active$/i.test(m.status);
     hero(m.name, meta, m.status || (by === "name" ? "Matched by name" : "Matched by web address"), inactive ? "warn" : (by === "name" && !m.status ? "warn" : ""));
+    showLogo(m.id);
     const facts = el("dl", "card facts co-facts");
     const site = m.website || m.domain || "";
     const flagFor = cfg.tool && m.saved && m.saved.id;

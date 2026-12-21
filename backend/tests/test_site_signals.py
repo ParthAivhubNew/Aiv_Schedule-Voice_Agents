@@ -102,3 +102,25 @@ async def test_company_news_skips_low_fit(monkeypatch):
     biz.raw_data["news"]["at"] = (datetime.utcnow() - timedelta(days=8)).isoformat() + "Z"
     await CN.news_for(Db(), biz, 82)
     assert len(calls) == 2
+
+
+async def test_company_news_is_looked_for_any_company_when_asked(monkeypatch):
+    from app.services import company_news as CN
+    from app.services import enrichment_service as ES
+
+    calls = []
+
+    async def fake_search(query, **kw):
+        calls.append(query)
+        return [{"title": "Oak Dental wins award", "snippet": "", "url": "https://news.example/oak"}]
+
+    class Db:
+        async def flush(self):
+            pass
+
+    monkeypatch.setattr(ES, "search_tavily", fake_search)
+    biz = SimpleNamespace(name="Oak Dental Ltd", region="", raw_data=None)
+    got = await CN.news_for(Db(), biz, None, force=True)
+    assert got["headline"] == "Oak Dental wins award" and len(calls) == 1
+    kept = await CN.news_for(Db(), biz, None)  # once found, the line is shown for the week whatever the fit
+    assert kept["cached"] is True and len(calls) == 1

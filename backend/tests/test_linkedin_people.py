@@ -391,3 +391,37 @@ async def test_a_saved_contact_who_moved_company_is_told_to_each_organisation_th
         async with AsyncSessionLocal() as s:
             notes = (await s.execute(__import__("sqlalchemy").select(Notification))).scalars().all()
     assert len(notes) == 1 and "now works at Harbour Foods" in notes[0].text and notes[0].link == {"app": "leads", "id": "la_jc_a"}
+
+
+def test_register_names_are_read_first_name_first():
+    from app.services import linkedin_people as LP
+
+    assert LP.register_name("MEHTA, Hemantkumar Bhupatrai") == ("Hemantkumar", "Mehta")
+    assert LP.register_name("SMITH-JONES, Dr Anne Marie") == ("Anne", "Smith-Jones")
+    assert LP.register_name("Hemantkumar Mehta") == ("Hemantkumar", "Mehta")
+    assert LP.same_full_name("MEHTA, Hemantkumar Bhupatrai", "Hemantkumar Mehta")
+    assert not LP.same_full_name("MEHTA, Jitendrakumar Bhupatrai", "Hemantkumar Mehta")
+
+
+def test_the_linkedin_search_is_name_and_company_words_only():
+    from app.services import linkedin_people as LP
+
+    assert LP.linkedin_search_url("Hemantkumar", "Mehta", "AIVHUB LTD") == "https://www.linkedin.com/search/results/people/?keywords=Hemantkumar%20Mehta%20Aivhub"
+    assert LP.linkedin_search_url("Ann", "Lee", "BRIGHT CAFE HOLDINGS LIMITED").endswith("keywords=Ann%20Lee%20Bright%20Cafe")
+
+
+def test_a_register_person_is_one_row_with_every_role_and_joins_their_linkedin_row():
+    from types import SimpleNamespace
+
+    from app.public_api.leads import _colleagues
+
+    biz = SimpleNamespace(officers=[{"name": "MEHTA, Hemantkumar Bhupatrai", "role": "secretary"},
+                                    {"name": "MEHTA, Hemantkumar Bhupatrai", "role": "director"},
+                                    {"name": "MEHTA, Jitendrakumar Bhupatrai", "role": "director"},
+                                    {"name": "OLD, Person", "role": "director", "resigned_on": "2020-01-01"}])
+    seen = [SimpleNamespace(id="lp1", name="Jitendrakumar Mehta", title="Founder", headline="", url="https://www.linkedin.com/in/jm")]
+    rows = _colleagues(biz, seen, set())
+    assert [(r["name"], r.get("register_roles")) for r in rows] == [
+        ("Jitendrakumar Mehta", ["director"]),
+        ("MEHTA, Hemantkumar Bhupatrai", ["secretary", "director"]),
+    ]
