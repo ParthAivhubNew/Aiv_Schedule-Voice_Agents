@@ -120,6 +120,36 @@ async def test_a_read_person_is_shared_but_a_found_email_belongs_to_one_organisa
 
 
 @pytest.mark.db
+async def test_a_trading_name_still_finds_the_company_by_the_found_email_or_the_saved_lead(db):
+    from app.core.tenancy import org_scope
+    from app.database import AsyncSessionLocal
+    from app.models.models import BusinessRecord, LeadAccount, LinkedInPersonReveal
+
+    LP._ORG_READS.clear()
+    db.add(BusinessRecord(id="br_li9", identity_hash="hli9", name="NORTHWIND LTD", registration_number="00445799", status="Active",
+                          confidence_tier="verified_registry", domain="northwind.co.uk", website="https://northwind.co.uk"))
+    await db.commit()
+    read = {"url": "https://www.linkedin.com/in/maya-dee", "name": "Maya Dee", "headline": "Engineer at Northern Wind Analytics",
+            "company_name": "Northern Wind Analytics"}
+    with org_scope("org_a"):
+        async with AsyncSessionLocal() as s:
+            person = await LP.record_read(s, read, "org_a")
+            assert (await LP.card(s, person))["company"] is None
+            s.add(LinkedInPersonReveal(org_id="org_a", person_id=person.id, kind="email", value="maya@northwind.co.uk", status="verified"))
+            await s.commit()
+            mine = await LP.card(s, person)
+            assert mine["company"]["id"] == "br_li9" and person.business_id is None
+    with org_scope("org_b"):
+        async with AsyncSessionLocal() as s:
+            person = await LP.record_read(s, read, "org_b")
+            assert (await LP.card(s, person))["company"] is None
+            s.add(LeadAccount(id="la_li9", org_id="org_b", name="Northern Wind Analytics", linkedin_url=read["url"], stage="new"))
+            await s.commit()
+            theirs = await LP.card(s, person)
+    assert theirs["company"]["id"] == "" and theirs["company"]["saved"]["id"] == "la_li9"
+
+
+@pytest.mark.db
 async def test_nobody_found_is_remembered_for_the_organisation_and_not_charged(db, monkeypatch):
     from app.core.tenancy import org_scope
     from app.database import AsyncSessionLocal

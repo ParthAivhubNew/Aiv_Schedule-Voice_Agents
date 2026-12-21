@@ -164,6 +164,7 @@ class Incoming:
     bounce_status: str = ""  # e.g. 5.1.1 (5.x.x = permanent)
     bounced_message_id: str = ""
     is_receipt: bool = False  # a read receipt (MDN): not a bounce and not a reply
+    auth_results: str = ""  # the receiving server's Authentication-Results line (the top one), lower case
 
 
 _ID = re.compile(r"<[^<>\s]+>")
@@ -222,6 +223,7 @@ def parse_message(raw: bytes, uid: int = 0) -> Incoming:
     inc.in_reply_to = " ".join(_ID.findall(msg.get("In-Reply-To", "") or ""))
     inc.references = _ID.findall(msg.get("References", "") or "")
     inc.warmup_id = (msg.get(WARMUP_HEADER) or "").strip()
+    inc.auth_results = " ".join(str(msg.get("Authentication-Results") or "").split()).lower()
     auto = (msg.get("Auto-Submitted") or "").lower()
     inc.auto_submitted = bool(auto and auto != "no") or bool(msg.get("X-Autoreply") or msg.get("X-Autorespond"))
     inc.text = _text_of(msg)

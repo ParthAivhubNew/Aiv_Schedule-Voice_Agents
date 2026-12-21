@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { C } from "../tokens";
 import { adminApi } from "./adminApi";
-import { Note, Pill, btn, card, heading, input, useAction, useLoad } from "./ui";
+import { Note, Pill, btn, card, cell, heading, input, th, useAction, useLoad, when } from "./ui";
 
 const n = (v) => Number(v || 0).toLocaleString("en-GB");
 const STATE_TEXT = { running: "Running", paused: "Paused", stopped: "Stopped" };
@@ -57,6 +57,48 @@ export function CompanyLogos({ canEdit }) {
               Night only (00:00 to 07:00 server time)
             </label>
           </div>
+        )}
+      </div>
+      <LogoTakedowns canEdit={canEdit} />
+    </>
+  );
+}
+
+// Logos taken down by email (services/logo_takedown.py). Nothing is entered here; Unblock only undoes a mistake.
+function LogoTakedowns({ canEdit }) {
+  const [data, err, reload] = useLoad(adminApi.blockedLogos);
+  const [msg, run] = useAction(reload);
+  const rows = (data && data.blocked) || [];
+  return (
+    <>
+      <div style={heading}>Logo takedowns</div>
+      <div style={{ ...card, display: "grid", gap: 12 }}>
+        <div style={{ fontSize: 12.5, color: C.slate, maxWidth: 680 }}>
+          A company that emails the platform mailbox asking for its logo to be removed is handled automatically. When the email comes from an address at the company's own website, the logo stops showing at once (sub-sites included), the copy on this server is deleted, and the sender gets a confirmation. Anyone else is asked to write from the company's own address.
+        </div>
+        <Note error>{err}</Note>
+        <Note error={msg.error}>{msg.text}</Note>
+        {rows.length === 0 ? (
+          <div style={{ fontSize: 12.5, color: C.slate }}>No logos have been taken down.</div>
+        ) : (
+          <table style={{ borderCollapse: "collapse", width: "100%" }}>
+            <thead><tr><th style={th}>Website</th><th style={th}>Request</th><th style={th}>Taken down</th><th style={th}>Requested by</th>{canEdit && <th style={th} />}</tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.host}>
+                  <td style={cell}>{r.host}</td>
+                  <td style={cell}>{r.reason || "—"}</td>
+                  <td style={cell}>{when(r.blocked_at)}</td>
+                  <td style={cell}>{r.blocked_by || "—"}</td>
+                  {canEdit && (
+                    <td style={{ ...cell, textAlign: "right" }}>
+                      <button type="button" style={btn(false)} onClick={() => run(() => adminApi.unblockLogo(r.host), `${r.host} unblocked. Its logo is fetched again.`)}>Unblock</button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </div>
     </>

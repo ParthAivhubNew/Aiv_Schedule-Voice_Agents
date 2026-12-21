@@ -177,6 +177,43 @@ def _paths(host: str) -> Tuple[Path, Path, Path]:
     return LOGO_DIR / f"{key}.bin", LOGO_DIR / f"{key}.type", LOGO_DIR / f"{key}.none"
 
 
+BLOCKED = "blocked"
+
+
+def _covering(host: str) -> List[str]:
+    """The host and every parent a block on it could be kept under: shop.acme.co.uk -> shop.acme.co.uk, acme.co.uk, co.uk."""
+    parts = host.split(".")
+    return [".".join(parts[i:]) for i in range(len(parts) - 1)]
+
+
+async def blocked_hosts(db, hosts: List[str]) -> set:
+    """The hosts whose logo must not be shown: the host itself, or a parent of it, was taken down at the company's request."""
+    from sqlalchemy import select
+
+    from app.models.models import LogoHost
+
+    want = {h: _covering(h) for h in hosts if h}
+    keys = {k for ks in want.values() for k in ks}
+    if not keys:
+        return set()
+    hit = set((await db.execute(select(LogoHost.host).where(LogoHost.host.in_(keys), LogoHost.status == BLOCKED))).scalars().all())
+    return {h for h, ks in want.items() if hit.intersection(ks)}
+
+
+async def is_blocked(db, site: str) -> bool:
+    host = host_of(site)
+    return bool(host) and bool(await blocked_hosts(db, [host]))
+
+
+def forget(host: str) -> None:
+    """Delete the logo kept on disk for this host, so nothing of a taken-down logo stays on our server."""
+    for path in _paths(host):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _fresh(path: Path, ttl: int) -> bool:
     try:
         return time.time() - path.stat().st_mtime < ttl

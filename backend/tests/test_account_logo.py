@@ -52,3 +52,30 @@ async def test_logo_is_refused_outside_the_persons_areas(db, monkeypatch):
     async with _client(limited) as c:
         r = await c.get(f"/api/leads/accounts/{made[0]['id']}/logo")
         assert r.status_code == 403
+
+
+async def test_a_blocked_logo_is_never_shown_or_fetched(db, monkeypatch):
+    from app.services import logo_job as LJ
+    from app.services import logos
+
+    seen = []
+
+    async def fake(site):
+        seen.append(site)
+        return (b"\x89PNG-fake", "image/png")
+
+    monkeypatch.setattr(logos, "logo_for", fake)
+    _, token = await make_user(db, "logo5", "Admin", org_id="org_logo5")
+    async with _client(token) as c:
+        made = (await c.post("/api/leads/accounts", json={"accounts": [{"name": "Takedown Ltd", "website": "https://shop.takedown.example"}]})).json()["accounts"]
+        url = f"/api/leads/accounts/{made[0]['id']}/logo"
+        assert (await c.get(url)).status_code == 200
+        row = await LJ.block(db, "https://www.takedown.example/", "Asked by email", "staff@test")
+        await db.commit()
+        assert row["host"] == "takedown.example"
+        assert (await c.get(url)).status_code == 204  # the parent's block covers the sub-site
+        assert [b["host"] for b in await LJ.blocked_list(db)] == ["takedown.example"]
+        assert await LJ.unblock(db, "takedown.example") is True
+        await db.commit()
+        assert (await c.get(url)).status_code == 200
+    assert seen == ["https://shop.takedown.example", "https://shop.takedown.example"]

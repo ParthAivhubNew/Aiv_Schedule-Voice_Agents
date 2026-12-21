@@ -480,7 +480,13 @@ async def platform_partner(now: Optional[datetime] = None) -> int:
             await _put_doc(db, PLATFORM_STATE_KEY, {"email": saved["email"], "last_uid": newest})
             await db.commit()
     await _suppress_system_bounces(messages, saved["email"])
-    warm = [m for m in messages if m.warmup_id and m.from_addr != saved["email"]]
+    try:
+        from app.services import logo_takedown
+
+        await logo_takedown.process(messages, saved)
+    except Exception as err:  # a takedown failure must never stop warm-up or bounce handling
+        logger.warning(f"[Email] logo takedown emails not handled: {err}")
+    warm =[m for m in messages if m.warmup_id and m.from_addr != saved["email"]]
     await T.rescue_warmup(settings, [m.uid for m in warm])
     replies = 0
     for m in warm:

@@ -107,23 +107,39 @@
     }
     return out;
   }
-  function fromLayout(doc, name) {
+  // The name on the page: the heading, or (in layouts with no h1) the first small element whose text is the name from the tab title.
+  function nameNode(doc, name) {
     const h1 = doc.querySelector("main h1") || doc.querySelector("h1");
-    let box = h1;
-    for (let i = 0; box && i < 7 && box.parentElement; i++) { box = box.parentElement; if (box.tagName === "SECTION") break; }
+    if (h1 || !name) return h1;
+    const root = doc.querySelector("main") || doc.body;
+    for (const n of root.querySelectorAll("h1, h2, h3, p, span, a, div")) {
+      const t = clip(n.textContent, 160);
+      if (n.childElementCount <= 3 && t.length <= name.length + 3 && sameName(t, name)) return n;
+    }
+    return null;
+  }
+
+  function fromLayout(doc, name) {
+    let box = nameNode(doc, name);
+    for (let i = 0; box && i < 10 && box.parentElement; i++) {
+      box = box.parentElement;
+      if (box.tagName === "SECTION" || /contact info/i.test(box.innerText || box.textContent || "")) break; // the top card
+    }
     const top = box ? lines(box) : [];
     const at = top.findIndex((l) => sameName(l, name));
-    const after = top.slice(at + 1).filter((l) => !NOISE.test(l) && !sameName(l, name) && !/^\d+\+?\s+(connections|followers)/i.test(l));
+    const after = top.slice(at + 1).filter((l) => !NOISE.test(l) && !sameName(l, name) && !/^\d+\+?\s+(connections|followers)/i.test(l) && !/mutual connection/i.test(l));
     const contact = top.findIndex((l) => /contact info/i.test(l));
     let location = contact > 0 ? clip(top[contact].replace(/·?\s*contact info/i, "").replace(/·\s*$/, ""), 120) : "";
     if (!location && contact > 0) location = clip(top[contact - 1], 120);
-    const headline = after.find((l) => l !== location && !/contact info/i.test(l)) || "";
+    if (!/\p{L}/u.test(location)) location = "";
     const companyNode = box && box.querySelector("[aria-label^='Current company'], a[href*='/company/']");
     let company = companyNode ? companyFromButton(companyNode.getAttribute("aria-label")) || clip(companyNode.innerText || companyNode.textContent, 160) : "";
+    const usable = after.filter((l) => l !== location && !/contact info/i.test(l) && l !== company);
+    const headline = usable.find((l) => /\s(at|@)\s|\||\s·\s/i.test(l) || l.length >= 25) || usable[0] || ""; // a headline, not a short company label
     const exp = entries(section(doc, "Experience"), 3).map((e) => ({ title: e.lines[0], company: cleanCompany(e.lines[1]), when: e.lines[2] || "", link: e.link }));
     const edu = entries(section(doc, "Education"), 2).map((e) => ({ school: e.lines[0], detail: e.lines[1] || "", link: e.link }));
     const aboutSec = section(doc, "About");
-    const about = aboutSec ? clip(lines(aboutSec).filter((l) => !/^about/i.test(l)).join(" ").replace(/…?\s*see more$/i, ""), 600) : "";
+    const about = aboutSec ? clip(lines(aboutSec).filter((l) => !/^about/i.test(l)).join(" ").replace(/…?\s*see more$/i, ""), 2000) : "";
     if (!company && exp[0]) company = exp[0].company;
     if (!company) { const m = headline.match(/\bat\s+(.+)$/i); if (m) company = m[1]; }
     return { headline: clip(headline, 220), location, company: cleanCompany(company), experience: exp, education: edu, about,

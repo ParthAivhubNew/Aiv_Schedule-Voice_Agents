@@ -133,8 +133,31 @@ button { cursor: pointer; }
 
 .co-note { display: grid; justify-items: start; gap: 10px; padding: 14px; }
 .co-note p { margin: 0; color: var(--tx); }
-.co-wait { display: flex; align-items: center; gap: 10px; color: var(--mut); }
-.co-wait::before { content: ""; width: 14px; height: 14px; border: 2px solid var(--ln); border-top-color: var(--em); border-radius: 50%; animation: spin .8s linear infinite; }
+.co-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 44px 16px; text-align: center; color: var(--tx); }
+.card.co-wait:not(.small) { min-height: 52vh; background: none; border: 0; box-shadow: none; }
+.card.co-wait.small { justify-items: start; }
+.co-wait.small { flex-direction: row; justify-content: flex-start; gap: 10px; padding: 10px 12px; color: var(--mut); text-align: left; }
+.ld-orb { display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 50%; background: var(--soft); animation: ld-pulse 2s ease-out infinite; }
+.co-wait.small .ld-orb { width: auto; height: auto; background: none; animation: none; }
+.ld-ring { width: 34px; height: 34px; flex: none; color: var(--em); animation: ld-turn 1.1s linear infinite; transform-origin: 50% 50%; }
+.co-wait.small .ld-ring, #loading .ld-ring { width: 16px; height: 16px; }
+.ld-ring-track { stroke: currentColor; opacity: .16; }
+.ld-ring-arc { stroke: currentColor; stroke-dasharray: 14 60; animation: ld-arc 1.4s ease-in-out infinite; }
+.ld-label { font: 600 13.5px Inter, sans-serif; }
+.co-wait.small .ld-label { font-weight: 500; font-size: 13px; }
+.ld-label::after { content: "."; display: inline-block; width: 1.5em; text-align: left; animation: ld-dots 1.52s steps(1) infinite; }
+@keyframes ld-dots { 0% { content: "."; } 25% { content: ".."; } 50% { content: "..."; } 75% { content: "...."; } }
+@keyframes ld-turn { to { transform: rotate(360deg); } }
+@keyframes ld-arc { 0% { stroke-dasharray: 4 70; } 50% { stroke-dasharray: 40 40; } 100% { stroke-dasharray: 4 70; } }
+@keyframes ld-pulse { 0% { box-shadow: 0 0 0 0 rgba(4, 120, 87, .28); } 70%, 100% { box-shadow: 0 0 0 16px rgba(4, 120, 87, 0); } }
+.co-signin { flex: 1 1 auto; min-height: calc(100vh - 120px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px 22px; text-align: center; }
+.co-signin .si-mark { display: inline-flex; align-items: center; justify-content: center; width: 72px; height: 72px; border-radius: 22px; background: var(--card); box-shadow: var(--shadow); margin-bottom: 6px; }
+.co-signin .si-mark img { width: 44px; height: 44px; }
+.co-signin h2, .home .co-signin h2 { margin: 0; font: 700 19px var(--head); letter-spacing: -.2px; text-transform: none; color: var(--tx); }
+.co-signin p { margin: 0; max-width: 280px; color: var(--mut); font-size: 13.5px; line-height: 1.5; }
+.co-signin .co-primary { margin-top: 8px; min-width: 200px; min-height: 42px; justify-content: center; }
+.co-signin small { max-width: 260px; color: var(--mut); font-size: 11.5px; line-height: 1.45; }
+.co-signin .co-err:empty { display: none; }
 
 #stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--card); }
 #frame { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; background: var(--card); }
@@ -193,7 +216,6 @@ body.tool #tabs, body.tool #stage { display: none; }
 .co-seen ul { margin: 3px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .co-seen li strong { display: block; font-weight: 600; font-size: 13px; }
 .co-seen li span { color: var(--mut); font-size: 12px; }
-body.tool .bar .logo { display: none; }
 .launcher-set { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .launcher-set .set-row { display: flex; gap: 9px; align-items: center; font-size: 13px; font-weight: 500; cursor: pointer; }
 .launcher-set .set-row input { accent-color: var(--em); width: 16px; height: 16px; }
@@ -295,3 +317,8 @@ body.tool .bar .logo { display: none; }
 .followbar select { flex: 1; width: auto; height: 34px; color: var(--tx); font: inherit; font-size: 13px; }
 .fv .co-quiet.small { min-height: 26px; padding: 0 8px; font-size: 12px; width: auto; }
 .fv dd select { min-height: 30px; }
+.co-tenure { margin: -4px 4px 0; color: var(--mut); font-size: 12.5px; }
+.co-seen p.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.co-link { align-self: flex-start; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--em); font: 600 12.5px var(--head); cursor: pointer; }
+.co-empty { color: var(--mut); font-size: 12.5px; }
+.co-h { margin-top: 6px; }

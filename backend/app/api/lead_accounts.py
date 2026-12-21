@@ -1090,7 +1090,7 @@ async def company_logo(company_id: str, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Not found.")
     card = lead_filters.card(biz)
     site = card["website"] or card["web_website"]
-    got = await logos.logo_for(site) if site else None
+    got = await logos.logo_for(site) if site and not await logos.is_blocked(db, site) else None
     if not got:
         return Response(status_code=204)  # no logo is an ordinary answer, not an error
     return Response(content=got[0], media_type=got[1], headers={"Cache-Control": "private, max-age=86400"})
@@ -1105,7 +1105,7 @@ async def account_logo(account_id: str, db: AsyncSession = Depends(get_db)):
 
     row = await _account(db, account_id, enrich=True)  # a company outside this person's areas is refused
     site = (row.website or row.domain or "").strip()
-    got = await logos.logo_for(site) if site else None
+    got = await logos.logo_for(site) if site and not await logos.is_blocked(db, site) else None
     if not got:
         return Response(status_code=204)  # no logo is an ordinary answer, not an error
     return Response(content=got[0], media_type=got[1], headers={"Cache-Control": "private, max-age=86400"})

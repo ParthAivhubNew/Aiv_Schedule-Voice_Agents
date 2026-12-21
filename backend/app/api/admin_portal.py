@@ -1708,6 +1708,31 @@ async def logos_control(body: Dict[str, Any], request: Request):
             return await LJ.stats(db)
 
 
+@router.get("/logos/blocked")
+async def logos_blocked(request: Request):
+    from app.core.tenancy import system_scope
+    from app.services import logo_job as LJ
+
+    _who(request)
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            return {"blocked": await LJ.blocked_list(db)}
+
+
+@router.delete("/logos/blocked/{host}")
+async def logos_unblock(host: str, request: Request):
+    from app.core.tenancy import system_scope
+    from app.services import logo_job as LJ
+
+    _admin_only(request)
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            if not await LJ.unblock(db, host):
+                raise HTTPException(status_code=404, detail="That website is not blocked.")
+            await db.commit()
+            return {"ok": True}
+
+
 # ── Platform mailbox (system email + warmup partner) ────────────────────────
 @router.get("/platform-mailbox")
 async def get_platform_mailbox(request: Request):

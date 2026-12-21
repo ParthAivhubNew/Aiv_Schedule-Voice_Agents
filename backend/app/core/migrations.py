@@ -2066,3 +2066,14 @@ async def _lead_owner(conn: AsyncConnection) -> None:
 
 
 STEPS += [("2027_01_12_lead_owner", _lead_owner)]
+
+
+async def _logo_takedowns(conn: AsyncConnection) -> None:
+    """A company can ask us to stop showing its logo: the host is kept as "blocked", with why, when and by whom."""
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text("ALTER TABLE logo_hosts ADD COLUMN IF NOT EXISTS blocked_reason VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE logo_hosts ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMP"))
+    await conn.execute(text("ALTER TABLE logo_hosts ADD COLUMN IF NOT EXISTS blocked_by VARCHAR DEFAULT ''"))
+
+
+STEPS += [("2027_01_13_logo_takedowns", _logo_takedowns)]

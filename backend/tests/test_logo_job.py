@@ -62,3 +62,8 @@ def test_a_broken_address_has_no_host_and_never_stops_the_walk():
     row = ("id1", "Acme Ltd", "http://[acme.co.uk", "", None)
     assert LJ.sites_of(row) == []
     assert LJ.sites_of(("id2", "Acme Ltd", "https://acme.co.uk", "", None)) == ["acme.co.uk"]
+
+
+def test_a_block_on_a_site_covers_its_sub_sites():
+    assert L._covering("shop.acme.co.uk") == ["shop.acme.co.uk", "acme.co.uk", "co.uk"]
+    assert L._covering("acme.com") == ["acme.com"]

@@ -3326,5 +3326,8 @@ class LogoHost(Base):
     attempts = Column(Integer, default=0)
     next_try_at = Column(DateTime, nullable=True)
     fetched_at = Column(DateTime, nullable=True)
+    blocked_reason = Column(String, default="")  # status "blocked": the company asked us to stop showing its logo
+    blocked_at = Column(DateTime, nullable=True)
+    blocked_by = Column(String, default="")
 
     __table_args__ = (Index("ix_logo_hosts_status", "status"), Index("ix_logo_hosts_next_try", "next_try_at"))

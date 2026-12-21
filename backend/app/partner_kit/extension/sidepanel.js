@@ -32,7 +32,9 @@
 
   async function signIn(screen, interactive) {
     const start = await api("connect", { component: screen, return_url: chrome.identity.getRedirectURL("cb") });
-    const done = await chrome.identity.launchWebAuthFlow({ url: host + "/embed/connect?state=" + encodeURIComponent(start.state), interactive });
+    // Chrome otherwise gives up on a silent sign-in as soon as the page loads, before the page can use the remembered sign-in
+    const done = await chrome.identity.launchWebAuthFlow({ url: host + "/embed/connect?state=" + encodeURIComponent(start.state), interactive,
+      abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 10000 });
     const hash = new URLSearchParams(new URL(done).hash.replace(/^#/, ""));
     const code = hash.get("outreach_code") || hash.get("code");
     if (!code) throw new Error("Sign-in did not finish.");
@@ -118,11 +120,41 @@
     return body;
   }
 
+  const RING = '<svg class="ld-ring" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="ld-ring-track" cx="12" cy="12" r="9" stroke-width="3"/><circle class="ld-ring-arc" cx="12" cy="12" r="9" stroke-width="3" stroke-linecap="round"/></svg>';
   function el(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
     if (text !== undefined) n.textContent = text;
+    if (cls && /(^|\s)co-wait(\s|$)/.test(cls)) { // the app's loading look: a turning ring and growing dots
+      const orb = document.createElement("span");
+      orb.className = "ld-orb";
+      orb.innerHTML = RING;
+      const label = document.createElement("span");
+      label.className = "ld-label";
+      label.textContent = String(text || "Loading").replace(/[\s.…]+$/, "");
+      n.replaceChildren(orb, label);
+      n.setAttribute("role", "status");
+    }
     return n;
+  }
+  function signInCard(text, done) {
+    const box = el("div", "co-signin");
+    const mark = el("span", "si-mark");
+    const img = el("img");
+    img.src = "icons/icon128.png";
+    img.alt = "";
+    mark.append(img);
+    const b = el("button", "co-primary", "Sign in");
+    b.type = "button";
+    const err = el("p", "co-err");
+    err.setAttribute("role", "alert");
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      err.textContent = "";
+      try { await signIn(cardScreen, true); done(); } catch (e) { b.disabled = false; err.textContent = e.message || "Could not sign in."; }
+    });
+    box.append(mark, el("h2", "", "Sign in to Outreach"), el("p", "", text), b, err, el("small", "", "You sign in on Outreach's own page. Your password never passes through this panel."));
+    return box;
   }
   const ICONS = {
     email: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
@@ -259,10 +291,7 @@
   async function signedInOr(retry) {
     if (await tokenFor(cardScreen)) return true;
     try { await signIn(cardScreen, false); return true; } catch (e) { /* asked for below */ }
-    const b = el("button", "co-primary", "Sign in");
-    b.type = "button";
-    b.addEventListener("click", async () => { try { await signIn(cardScreen, true); retry(); } catch (err) { note(err.message || "Could not sign in."); } });
-    note("Sign in to see who this is.", b);
+    fill(signInCard("Sign in to see who this is, what your team knows about them, and what to do next.", retry));
     return false;
   }
 
@@ -437,7 +466,7 @@
     box.append(el("h3", "", "From their profile"));
     const row = (label, value) => { if (!value) return; const d = el("div", "seen-row"); d.append(el("small", "", label), el("p", "", value)); box.append(d); };
     row("Headline", li.headline);
-    row("Location", li.location);
+    if (/\p{L}/u.test(li.location || "")) row("Location", li.location);
     const exp = (li.experience || []).filter((e) => e && e.title);
     if (exp.length) {
       const d = el("div", "seen-row");
@@ -449,18 +478,71 @@
     }
     const edu = (li.education || []).filter((e) => e && e.school);
     if (edu.length) row("Education", edu.map((e) => [e.school, e.detail].filter(Boolean).join(", ")).join("; "));
-    row("About", li.about);
+    if (li.about) {
+      const d = el("div", "seen-row");
+      const p = el("p", "clamp", li.about);
+      d.append(el("small", "", "About"), p);
+      if (li.about.length > 220) {
+        const more = el("button", "co-link", "Show more");
+        more.type = "button";
+        more.addEventListener("click", () => { const open = p.classList.toggle("clamp"); more.textContent = open ? "Show more" : "Show less"; });
+        d.append(more);
+      }
+      box.append(d);
+    }
     return box.childElementCount > 1 ? box : null;
+  }
+
+  function tenure(li, company) {
+    const now = ((li && li.experience) || []).find((e) => e && /present|now/i.test(e.when || ""));
+    if (!now) return "";
+    const y = /(\d+)\s*yrs?/i.exec(now.when), mo = /(\d+)\s*mos?/i.exec(now.when);
+    const span = [y ? y[1] + (y[1] === "1" ? " year" : " years") : "", mo ? mo[1] + (mo[1] === "1" ? " month" : " months") : ""].filter(Boolean).join(" ");
+    const where = now.company || company;
+    return span && where ? span + " at " + where : "";
+  }
+
+  // The company tab on a person's profile: their matched company, or a look-up by the company name the profile shows.
+  async function companyTab(pp, li) {
+    const back = () => showPerson(pp, li);
+    const co = pp.company;
+    if (co && co.id) return showMatches([co], "domain", 0, back);
+    const name = (co && co.name) || pp.company_name || li.company_name || "";
+    const host = String(pp.email || "").split("@")[1] || "";
+    const domain = /^(gmail|outlook|hotmail|live|yahoo|icloud|me|aol|proton|protonmail)\./i.test(host) ? "" : host;
+    const mine = ++cardSeq;
+    hero(name || "Their company", "", "", "");
+    const none = (text) => {
+      const box = el("div", "card co-note");
+      const find = el("button", "co-quiet", "Search in Leads");
+      find.type = "button";
+      find.addEventListener("click", () => openFind(name));
+      const other = el("button", "co-quiet", "Search another name");
+      other.type = "button";
+      other.addEventListener("click", () => { pageName.value = name; pageForm.hidden = false; pageName.focus(); });
+      box.append(el("p", "", text), find, other);
+      fill(switcher("company", back, null), box);
+    };
+    if (!name && !domain) return none("Their profile doesn't name a current company.");
+    fill(switcher("company", back, null), el("div", "card co-note co-wait", "Looking " + (name || "their company") + " up"));
+    try {
+      const out = await run("company.lookup", { domain, name });
+      if (mine !== cardSeq) return;
+      if ((out.matches || []).length) return showMatches(out.matches, out.matched_by, 0, back);
+      none(name + " isn't in Outreach yet.");
+    } catch (e) { if (mine === cardSeq) none(e.message || "Could not look " + name + " up."); }
   }
 
   function showPerson(pp, li) {
     const co = pp.company || null;
     const role = [pp.title, co ? co.name : pp.company_name].filter(Boolean).join(" · ") || li.headline || "";
     const place = String(pp.location || "").split(",").slice(0, 1).join("").trim();
-    hero(pp.name || li.name || "", role, co ? "Matched" + (place ? " · " + place : "") : "From this page", co ? "" : "warn");
+    hero(pp.name || li.name || "", role, co ? (co.saved ? "In your leads" : "Matched") + (place ? " · " + place : "") : "From this page", co ? "" : "warn");
     const taskBox = el("div", "co-tasks");
     const kids = [taskBox];
-    if (cfg.tool && co) kids.unshift(switcher("person", null, () => showMatches([co], "domain", 0, () => showPerson(pp, li))));
+    if (cfg.tool) kids.unshift(switcher("person", null, () => companyTab(pp, li)));
+    const stay = tenure(li, co ? co.name : pp.company_name);
+    if (stay) kids.push(el("p", "co-tenure", stay));
     loadTasks(taskBox, li);
     const facts = el("dl", "card facts co-facts");
     const emailRow = el("div", "fact");
@@ -498,6 +580,7 @@
       }
     };
     drawEmail();
+    kids.push(el("h2", "co-h", "Contact"));
     facts.append(emailRow);
     if (cfg.tool) facts.append(phoneRow(pp));
     if (co) {
@@ -918,11 +1001,11 @@
     box.addEventListener("toggle", () => {
       if (!box.open || box.dataset.loaded) return;
       box.dataset.loaded = "1";
-      const wait = el("p", "co-foot", role ? "Finding people like a " + role + " at similar companies…" : "Finding directors at similar companies…");
+      const wait = el("p", "co-foot co-wait small", role ? "Finding people like a " + role + " at similar companies" : "Finding directors at similar companies");
       box.append(wait);
       run("people.similar", { company_id: m.id, title: role }).then((s) => {
         const items = s.people || [];
-        if (!items.length) { wait.textContent = "Nobody like this known nearby yet."; return; }
+        if (!items.length) { wait.className = "co-foot"; wait.textContent = "Nobody like this known nearby yet."; return; }
         const ul = el("ul", "plain people");
         for (const p of items) {
           const li = el("li");
@@ -954,7 +1037,7 @@
           ul.append(li);
         }
         wait.replaceWith(ul);
-      }).catch((e) => { wait.textContent = e.message || "Could not find similar people."; });
+      }).catch((e) => { wait.className = "co-foot"; wait.textContent = e.message || "Could not find similar people."; });
     });
     return box;
   }
@@ -1050,7 +1133,7 @@
   function recordBox(m, title) {
     const box = el("div", "co-record");
     if (!m || !(m.id || (m.saved && m.saved.id))) return box;
-    box.append(el("div", "card co-note co-wait", "Loading your record"));
+    box.append(el("div", "card co-wait small", "Loading your record"));
     run("lead.record", { company_id: m.id || "", account_id: (m.saved && m.saved.id) || "" }).then((r) => {
       for (const k of ["lists", "journeys", "notes", "activity", "colleagues", "crm"]) r[k] = r[k] || [];
       const kids = [];
@@ -1108,8 +1191,9 @@
           more.append(b);
         }
         more.prepend(all);
-        kids.push(rec, more, moreSlot);
-      }
+        kids.push(el("h2", "co-h", "Your record"), rec, more, moreSlot);
+      } else kids.push(el("h2", "co-h", "Your record"), el("p", "card co-note co-empty", "Not in your leads yet. Save it to give it an owner, a stage and follow-ups."));
+      kids.push(el("h2", "co-h", "Notes, activity and more"));
       const notes = fold("Notes", r.notes.length, r.notes.length > 0);
       const list = el("ul", "plain");
       const noteItem = (n) => { const li = el("li"); li.append(el("p", "", n.text), el("small", "", [n.author_name, ago(n.created_at)].filter(Boolean).join(" · "))); return li; };
@@ -1182,11 +1266,11 @@
         sim.addEventListener("toggle", () => {
           if (!sim.open || sim.dataset.loaded) return;
           sim.dataset.loaded = "1";
-          const wait = el("p", "co-foot", "Finding companies like this…");
+          const wait = el("p", "co-foot co-wait small", "Finding companies like this");
           sim.append(wait);
           run("company.similar", { company_id: m.id }).then((s) => {
             const items = s.companies || [];
-            if (!items.length) { wait.textContent = "No similar companies nearby."; return; }
+            if (!items.length) { wait.className = "co-foot"; wait.textContent = "No similar companies nearby."; return; }
             const ul = el("ul", "plain people");
             for (const c of items) {
               const li = el("li");
@@ -1199,7 +1283,7 @@
               ul.append(li);
             }
             wait.replaceWith(ul);
-          }).catch((e) => { wait.textContent = e.message || "Could not find similar companies."; });
+          }).catch((e) => { wait.className = "co-foot"; wait.textContent = e.message || "Could not find similar companies."; });
         });
         kids.push(sim);
         kids.push(similarPeople(m, title));
@@ -1681,7 +1765,7 @@
     });
     bar.append(...btns);
     const load = async () => {
-      list.replaceChildren(el("p", "empty", "Loading…"));
+      list.replaceChildren(el("p", "empty co-wait small", "Loading"));
       try {
         const out = await run("followup.list", { who, when: whenSel.value });
         const items = out.data || [];
@@ -1842,13 +1926,7 @@
     if (!(await tokenFor(cardScreen))) { try { await signIn(cardScreen, false); } catch (e) { /* asked for below */ } }
     if (mine !== homeSeq) return;
     if (!(await tokenFor(cardScreen))) {
-      const b = el("button", "co-primary", "Sign in");
-      b.type = "button";
-      b.addEventListener("click", async () => { try { await signIn(cardScreen, true); showHome(); } catch (err) { msg.textContent = err.message || "Could not sign in."; } });
-      const box = el("div", "card co-note");
-      const msg = el("p", "", "Sign in with your Outreach account to use it on the pages you open.");
-      box.append(msg, b);
-      return homeBox.replaceChildren(box);
+      return homeBox.replaceChildren(signInCard("Use your Outreach account to see leads, emails and tasks on the pages you work on.", showHome));
     }
     const form = el("form");
     const input = el("input");
@@ -1863,7 +1941,7 @@
       e.preventDefault();
       const q = input.value.trim();
       if (!q) return results.replaceChildren();
-      results.replaceChildren(el("p", "empty", "Searching…"));
+      results.replaceChildren(el("p", "empty co-wait small", "Searching"));
       try {
         const out = await run("lead.list", { q, limit: 8 });
         const items = out.data || out.items || [];
@@ -1904,8 +1982,8 @@
       mailHead.hidden = false;
       mailBox.replaceChildren(rows(out.data, mailboxRow));
     }).catch(() => {});
-    tasksBox.append(el("p", "empty", "Loading…"));
-    recentBox.append(el("p", "empty", "Loading…"));
+    tasksBox.append(el("p", "empty co-wait small", "Loading"));
+    recentBox.append(el("p", "empty co-wait small", "Loading"));
     run("linkedin.tasks_due", {}).then((out) => {
       if (mine !== homeSeq) return;
       const items = out.tasks || [];

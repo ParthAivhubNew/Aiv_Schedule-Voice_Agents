@@ -179,6 +179,8 @@ async def resolve_company(db: AsyncSession, person: LinkedInPerson) -> Optional[
             biz = await _by_name(db, name)
             if biz is not None:
                 break
+    if biz is None and person.domain:
+        biz = await by_domain(db, person.domain)
     if biz is not None:
         from app.services import enrichment_service as ES
 
@@ -219,6 +221,40 @@ async def _by_name(db: AsyncSession, name: str) -> Optional[BusinessRecord]:
     return next((b for b in found["rows"] if names_fit(name, b.name)), None)
 
 
+def work_domain(email: str) -> str:
+    from app.services.inbound_forms import FREE_EMAIL
+
+    domain = (email or "").rsplit("@", 1)[-1].strip().lower() if "@" in (email or "") else ""
+    return "" if not domain or domain in FREE_EMAIL else domain
+
+
+async def by_domain(db: AsyncSession, domain: str) -> Optional[BusinessRecord]:
+    domain = (domain or "").strip().lower().removeprefix("www.")
+    if not domain:
+        return None
+    return (await db.execute(select(BusinessRecord).where(BusinessRecord.domain.in_([domain, "www." + domain]))
+                             .order_by(BusinessRecord.rank_score.desc().nullslast()).limit(1))).scalars().first()
+
+
+async def saved_for(db: AsyncSession, person: LinkedInPerson, biz: Optional[BusinessRecord], email: str) -> Optional[LeadAccount]:
+    """This organisation's saved lead for the person: by their company record, then their profile address, their email, or their company's domain."""
+    if biz is not None:
+        row = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id).limit(1))).scalars().first()
+        if row is not None:
+            return row
+    tries = [LeadAccount.linkedin_url == person.url] if person.url else []
+    if email:
+        tries.append(LeadAccount.email == email)
+    domain = (biz.domain if biz is not None else "") or person.domain or work_domain(email)
+    if domain:
+        tries.append(LeadAccount.domain == domain.lower().removeprefix("www."))
+    for cond in tries:
+        row = (await db.execute(select(LeadAccount).where(cond).limit(1))).scalars().first()
+        if row is not None:
+            return row
+    return None
+
+
 async def reveals_of(db: AsyncSession, person_id: str) -> Dict[str, LinkedInPersonReveal]:
     rows = (await db.execute(select(LinkedInPersonReveal).where(LinkedInPersonReveal.person_id == person_id))).scalars().all()
     return {r.kind: r for r in rows}
@@ -230,16 +266,22 @@ async def card(db: AsyncSession, person: LinkedInPerson) -> Dict[str, Any]:
         return {"id": person.id, "suppressed": True}
     from app.services import org_rules
 
-    biz = await resolve_company(db, person)
-    if biz is not None and biz.id in await org_rules.excluded_record_ids(db, [biz.id]):
-        biz = None  # the organisation's exclusion list holds here too
-    saved = None
-    if biz is not None:
-        saved = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id))).scalars().first()
     got = await reveals_of(db, person.id)
     email = got.get("email")
     missed = got.get("missed_email")
+    biz = await resolve_company(db, person)
+    if biz is None and email is not None:
+        biz = await by_domain(db, work_domain(email.value))  # this organisation's found email; not kept on the shared person
+    excluded = biz is not None and biz.id in await org_rules.excluded_record_ids(db, [biz.id])
+    if excluded:
+        biz = None  # the organisation's exclusion list holds here too
+    saved = None if excluded else await saved_for(db, person, biz, email.value if email else "")
     company = None
+    if biz is None and saved is not None:
+        company = {"id": "", "name": saved.name, "website": saved.website or "", "domain": saved.domain or "", "phone": saved.phone or "",
+                   "status": "", "industry": saved.industry or "", "about": "", "size": "", "founded": "",
+                   "registration_number": saved.registration_number or "", "address": saved.address or "",
+                   "saved": {"id": saved.id, "stage": saved.stage or ""}}
     if biz is not None:
         from app.services import data_policy as DP
 

@@ -103,6 +103,34 @@ async def seed_chunk(db, after: str = "", size: int = SEED_CHUNK) -> Dict[str, A
     return {"last": rows[-1][0] if rows else after, "scanned": len(rows), "added": added, "done": len(rows) < size}
 
 
+# ── Takedowns: a company asked us to stop showing its logo ─────────────────
+async def block(db, site: str, reason: str, by: str) -> Dict[str, Any]:
+    """Stop showing a website's logo (and its sub-sites'), and delete the copy kept on this server. Blocking again updates the reason."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    host = logos.host_of(site)
+    if not host:
+        raise ValueError("Enter the company's website, for example acme.co.uk.")
+    values = {"status": logos.BLOCKED, "next_try_at": None, "blocked_reason": str(reason or "").strip()[:300],
+              "blocked_at": datetime.utcnow(), "blocked_by": str(by or "")[:200]}
+    await db.execute(insert(LogoHost).values(host=host, attempts=0, **values).on_conflict_do_update(index_elements=["host"], set_=values))
+    logos.forget(host)
+    return {"host": host, "reason": values["blocked_reason"], "blocked_at": values["blocked_at"].isoformat(), "blocked_by": values["blocked_by"]}
+
+
+async def unblock(db, host: str) -> bool:
+    """Show the logo again: the host goes back in the queue to be read afresh."""
+    res = await db.execute(update(LogoHost).where(LogoHost.host == logos.host_of(host), LogoHost.status == logos.BLOCKED).values(
+        status="waiting", next_try_at=None, blocked_reason="", blocked_at=None, blocked_by=""))
+    return bool(res.rowcount)
+
+
+async def blocked_list(db) -> List[Dict[str, Any]]:
+    rows = (await db.execute(select(LogoHost).where(LogoHost.status == logos.BLOCKED).order_by(LogoHost.blocked_at.desc()))).scalars().all()
+    return [{"host": r.host, "reason": r.blocked_reason or "", "blocked_at": r.blocked_at.isoformat() if r.blocked_at else "",
+             "blocked_by": r.blocked_by or ""} for r in rows]
+
+
 # ── Fetching ────────────────────────────────────────────────────────────────
 async def claim(db, n: int, now: datetime) -> List[str]:
     """Take up to n due hosts (waiting, or past their next date) and lease them, so nobody else takes them and a crash gives them back."""
@@ -130,7 +158,10 @@ async def fetch_batch(db, n: int, now: datetime) -> Dict[str, int]:
     hosts = await claim(db, n, now)
     if not hosts:
         return {"taken": 0, "found": 0, "none": 0}
-    found = await asyncio.gather(*(fetch_one(h) for h in hosts))
+    stopped = await logos.blocked_hosts(db, hosts)  # a site under a taken-down parent (shop.acme.co.uk under acme.co.uk) is never read
+    todo = [h for h in hosts if h not in stopped]
+    got = dict(zip(todo, await asyncio.gather(*(fetch_one(h) for h in todo))))
+    found = [got.get(h, False) for h in hosts]
     done = datetime.utcnow()
     for host, ok in zip(hosts, found):
         await db.execute(update(LogoHost).where(LogoHost.host == host).values(
@@ -150,10 +181,10 @@ async def release_stale(db, now: datetime) -> int:
 async def stats(db) -> Dict[str, Any]:
     counts = dict((await db.execute(select(LogoHost.status, func.count()).group_by(LogoHost.status))).all())
     ctl = await control(db)
-    total = sum(counts.values())
+    total = sum(v for k, v in counts.items() if k != logos.BLOCKED)
     done = counts.get("found", 0) + counts.get("none", 0)
     return {**ctl, "waiting": counts.get("waiting", 0), "working": counts.get("working", 0), "found": counts.get("found", 0),
-            "none": counts.get("none", 0), "total": total, "percent": round(100 * done / total, 1) if total else 0.0}
+            "none": counts.get("none", 0), "blocked": counts.get(logos.BLOCKED, 0), "total": total, "percent": round(100 * done / total, 1) if total else 0.0}
 
 
 def active_now(ctl: Dict[str, Any], hour: int) -> bool:
