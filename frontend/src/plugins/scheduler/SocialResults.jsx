@@ -11,7 +11,7 @@ import { StatTile } from "../../app/ui";
 // Overview (what needs the user today) and Insights (how published posts did). Every number shown
 // comes from the networks; a figure a network does not share is left out, never shown as zero.
 
-const TITLES = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit" };
+const TITLES = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit", telegram: "Telegram" };
 const title = (id) => TITLES[String(id || "").toLowerCase()] || id || "";
 const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString());
 // Network errors often arrive as raw JSON; show a plain sentence and keep the detail in the tooltip.

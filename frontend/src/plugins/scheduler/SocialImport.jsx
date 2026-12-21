@@ -15,7 +15,7 @@ const btn = {
   border: `1px solid ${C.border}`, background: C.surface, color: C.ink, fontWeight: 600, fontSize: 12.5, cursor: "pointer", fontFamily: FONT_BODY,
 };
 const primary = { ...btn, background: C.ink, color: C.onAccent, borderColor: C.ink };
-const TITLES = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit" };
+const TITLES = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit", telegram: "Telegram" };
 
 const COLUMNS = [
   ["date", "Publish date, e.g. 2026-11-03 or 03/11/2026 (day first)."],

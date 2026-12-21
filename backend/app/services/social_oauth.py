@@ -24,6 +24,8 @@ from app.services.social_publisher import normalize_platform, test_account
 logger = logging.getLogger("social_oauth")
 
 PLATFORMS = ("linkedin", "x", "facebook", "instagram", "threads", "reddit")
+# Networks with a shared app saved in the owner portal. Telegram is a bot (username + token), not a sign-in.
+APP_PLATFORMS = PLATFORMS + ("telegram",)
 
 # Meta only accepts scopes added to your app's Use Case(s) with status "Ready for testing".
 # See: https://developers.facebook.com/docs/permissions/
@@ -97,6 +99,7 @@ ENV_KEYS = {
     "instagram": ("FACEBOOK_OAUTH_CLIENT_ID", "FACEBOOK_OAUTH_CLIENT_SECRET"),
     "threads": ("THREADS_OAUTH_CLIENT_ID", "THREADS_OAUTH_CLIENT_SECRET"),
     "reddit": ("REDDIT_OAUTH_CLIENT_ID", "REDDIT_OAUTH_CLIENT_SECRET"),
+    "telegram": ("TELEGRAM_BOT_USERNAME", "TELEGRAM_BOT_TOKEN"),
 }
 
 

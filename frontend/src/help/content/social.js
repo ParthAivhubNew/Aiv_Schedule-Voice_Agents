@@ -4,14 +4,14 @@ export const socialDoc = {
   id: "social",
   path: "/help/social",
   title: "Social",
-  summary: "Plan posts in a chat, check them on a calendar, approve them, and publish to LinkedIn, X, Facebook, Instagram, Threads and Reddit.",
+  summary: "Plan posts in a chat, check them on a calendar, approve them, and publish to LinkedIn, X, Facebook, Instagram, Threads, Reddit and Telegram.",
   sections: [
     {
       id: "what-social-is-for",
       heading: "What Social is for",
       blocks: [
         p("Social is the app where you plan, write, approve and publish posts. You tell the “AI Assistant” what you want to post about and when. It proposes an outline. You confirm the outline, and then the captions and pictures are written. Every post waits for your approval before it goes out."),
-        p("Social can post to six networks: LinkedIn, X, Facebook, Instagram, Threads and Reddit. Posts go out at their set time even when you have closed the browser."),
+        p("Social can post to seven networks: LinkedIn, X, Facebook, Instagram, Threads, Reddit and Telegram channels. Posts go out at their set time even when you have closed the browser."),
         p("The menu on the left has these pages."),
         {
           type: "table",
@@ -71,7 +71,7 @@ export const socialDoc = {
           type: "callout",
           tone: "note",
           title: "Character and picture limits",
-          text: "Each network has its own limit. The most text: X 280 characters, Threads 500, Instagram 2,200, LinkedIn 3,000, Facebook 63,206, Reddit 40,000. The most pictures or videos in one post: X 4, Instagram 10, Threads 20, Facebook 10, LinkedIn 9, Reddit 20. Social checks these before it publishes.",
+          text: "Each network has its own limit. The most text: X 280 characters, Threads 500, Instagram 2,200, LinkedIn 3,000, Facebook 63,206, Reddit 40,000, Telegram 4,096. The most pictures or videos in one post: X 4, Instagram 10, Threads 20, Facebook 10, LinkedIn 9, Reddit 20, Telegram 10. Social checks these before it publishes.",
         },
       ],
     },

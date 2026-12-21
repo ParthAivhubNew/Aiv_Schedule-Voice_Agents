@@ -204,12 +204,15 @@ CHANNEL_RULES = {
     "instagram": "Instagram: caption of 80-150 words. The first line must stop the scroll (it shows before 'more'). Short lines with blank lines between. Emojis only if they suit the brand voice. End with 8-15 specific hashtags. The image carries the post, so the image brief matters most. Put the finished caption (with hashtags) in channel_text.",
     "facebook": "Facebook: conversational, 60-120 words, like talking to a local customer or peer. End with a question or a clear next step. 0-3 hashtags. Put the finished post in channel_text.",
     "threads": "Threads: one short, conversational take under 450 characters. At most 1 hashtag. Put the finished post in channel_text.",
+    "telegram": "Telegram channel: a clear update for people who chose to follow, 60-180 words. A short first line that says what it is about, "
+                "then short paragraphs. Plain text only (no Markdown symbols), at most 2 emojis and 0-2 hashtags. If there is a picture "
+                "keep it under 1,000 characters so it fits under the picture. Put the finished post in channel_text.",
     "reddit": "Reddit: write as a member of the community, not as a brand. Plain, honest and useful: share a specific experience, "
               "numbers or a lesson, or ask a real question; 80-250 words; short paragraphs (Markdown is fine). No hashtags, no emojis, "
               "no sales lines and no link unless supplied. The headline is the Reddit title (under 300 characters): a real question "
               "or a specific statement, never clickbait. Put the finished post body in channel_text.",
 }
-CHANNEL_LIMITS = {"x": 280, "threads": 500, "instagram": 2200, "facebook": 5000, "reddit": 40000}
+CHANNEL_LIMITS = {"x": 280, "threads": 500, "instagram": 2200, "facebook": 5000, "reddit": 40000, "telegram": 4096}
 
 
 def norm_channel(channel: Any) -> str:

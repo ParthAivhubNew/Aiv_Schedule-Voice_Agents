@@ -21,7 +21,7 @@ HREF = {"leads": "#/leadgen/outreach", "voice": "#/voice/schedule", "social": "#
 MEETING_STATUS = {"upcoming": "Upcoming", "needs_outcome": "Needs an outcome", "converted": "Done", "not_fit": "Not a fit"}
 POST_STATUS = {"draft": "Draft", "awaiting_approval": "Needs approval", "needs_approval": "Needs approval", "approved": "Approved", "scheduled": "Scheduled",
                "publishing": "Going out now", "published": "Published", "failed": "Failed to publish"}
-CHANNEL = {"linkedin": "LinkedIn", "x": "X", "facebook": "Facebook", "instagram": "Instagram", "threads": "Threads", "reddit": "Reddit"}
+CHANNEL = {"linkedin": "LinkedIn", "x": "X", "facebook": "Facebook", "instagram": "Instagram", "threads": "Threads", "reddit": "Reddit", "telegram": "Telegram"}
 FORMAT = {"video": "Video meeting", "phone": "Phone call", "in_person": "In-person meeting"}
 
 

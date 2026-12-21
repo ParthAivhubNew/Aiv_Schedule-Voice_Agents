@@ -1,4 +1,4 @@
-"""Publish approved social posts to connected LinkedIn, X, Facebook, Instagram, Threads and Reddit accounts."""
+"""Publish approved social posts to connected LinkedIn, X, Facebook, Instagram, Threads, Reddit and Telegram accounts."""
 from __future__ import annotations
 
 import base64
@@ -260,6 +260,9 @@ async def test_account(account) -> Dict[str, Any]:
             return await _test_threads(account, token)
         if platform == "reddit":
             return await _test_reddit(account, token)
+        if platform == "telegram":
+            from app.services import social_telegram
+            return await social_telegram.test(account, token)
         return {"ok": False, "error": f"Unknown platform: {platform}"}
     except Exception as e:
         logger.warning(f"Account test failed ({platform}): {e}")
@@ -380,11 +383,12 @@ async def _test_threads(account, token: str) -> Dict[str, Any]:
 
 # Longest text each network accepts in one post. Longer text is refused before publishing
 # (see channel_issues) instead of being cut off without the user knowing.
-TEXT_LIMITS = {"x": 280, "threads": 500, "instagram": 2200, "linkedin": 3000, "facebook": 63206, "reddit": 40000}
+TEXT_LIMITS = {"x": 280, "threads": 500, "instagram": 2200, "linkedin": 3000, "facebook": 63206, "reddit": 40000,
+               "telegram": 4096}
 REDDIT_TITLE_LIMIT = 300
 NEEDS_IMAGE = ("instagram",)
 TITLES = {"linkedin": "LinkedIn", "x": "X", "facebook": "Facebook", "instagram": "Instagram", "threads": "Threads",
-          "reddit": "Reddit"}
+          "reddit": "Reddit", "telegram": "Telegram"}
 
 # What each network takes in one post. "items": pictures and videos together (a carousel);
 # otherwise separate caps for pictures and videos. Video lengths are in seconds.
@@ -395,6 +399,7 @@ MEDIA_RULES: Dict[str, Dict[str, Any]] = {
     "facebook": {"images": 10, "videos": 1, "mix": False, "video_max_s": 4 * 3600},
     "linkedin": {"images": 9, "videos": 1, "mix": False, "video_max_s": 1800},
     "reddit": {"images": 20, "videos": 0, "mix": False},
+    "telegram": {"items": 10, "mix": True},
 }
 
 
@@ -536,6 +541,9 @@ async def publish_to_account(account, text: str, image_url: Optional[str] = None
             res = await _publish_threads(account, token, text, items)
         elif platform == "reddit":
             res = await _publish_reddit(account, token, text, items, title, options or {})
+        elif platform == "telegram":
+            from app.services import social_telegram
+            res = await social_telegram.publish(account, token, text, items)
         else:
             return {"ok": False, "platform": platform, "error": f"Unsupported platform {platform}"}
     except Exception as e:
@@ -567,6 +575,9 @@ async def _post_first_comment(account, token: str, platform: str, res: Dict[str,
             )
         elif platform == "x":
             return await _publish_x(account, token, text[:280], [], reply_to=remote)
+        elif platform == "telegram":
+            from app.services import social_telegram
+            return await social_telegram.publish(account, token, text, [], reply_to=remote)
         elif platform == "threads":
             uid = (account.account_id or "").strip()
             c = await client.post(f"https://graph.threads.net/v1.0/{uid}/threads",

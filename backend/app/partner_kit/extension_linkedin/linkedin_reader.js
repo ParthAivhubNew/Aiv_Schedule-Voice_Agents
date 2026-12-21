@@ -264,11 +264,36 @@
   }
 
   // The line under a company's name ("Building Materials · Hull · 51K followers · 1K-5K employees") and its tagline, as shown.
+  const COMPANY_TAB = /:\s*(home|about|people|posts|jobs|life|events|overview|insights|videos)\s*$/i;
+  function pageLines(doc, limit, whole) {
+    let h1 = null, main = null, body = null;
+    try { h1 = doc.querySelectorAll("main h1")[0] || doc.querySelectorAll("h1")[0] || null; } catch (e) { /* none */ }
+    const box = !whole && h1 && h1.closest ? h1.closest("section") : null;
+    try { main = doc.querySelectorAll("main")[0] || null; body = doc.body || null; } catch (e) { /* none */ }
+    const src = (box && box.innerText) || (main && main.innerText) || (body && body.innerText) || "";
+    return String(src).slice(0, limit || 20000).split("\n").map((l) => l.trim()).filter(Boolean);
+  }
+
+  // The About tab's facts as LinkedIn lists them (Website, Phone, Industry, Company size, Headquarters, Founded, Specialties) and the
+  // Overview text, read from the words on the page so a class-name change does not break it.
+  const ABOUT_KEYS = { website: "website", phone: "phone", industry: "industry", "company size": "size", headquarters: "headquarters", founded: "founded", specialties: "specialties", type: "company_type" };
+  function aboutFacts(doc) {
+    const lines = pageLines(doc, 40000, true);
+    const out = {};
+    for (let i = 0; i < lines.length - 1; i++) {
+      const key = ABOUT_KEYS[lines[i].toLowerCase()];
+      if (key && !out[key]) out[key] = clip(lines[i + 1], key === "specialties" ? 400 : 160);
+    }
+    if (out.size) out.size = out.size.replace(/\s*employees?.*$/i, "");
+    if (out.phone) out.phone = out.phone.replace(/\s*phone number is verified.*$/i, "");
+    if (out.website && !/^https?:\/\//i.test(out.website)) out.website = /\./.test(out.website) ? "https://" + out.website.replace(/\s.*$/, "") : "";
+    const ov = lines.findIndex((l) => /^overview$/i.test(l));
+    if (ov >= 0 && lines[ov + 1] && lines[ov + 1].length > 40) out.overview = clip(lines[ov + 1], 1200);
+    return out;
+  }
+
   function topCard(doc, name) {
-    let h1 = null;
-    try { h1 = doc.querySelectorAll("main h1")[0] || null; } catch (e) { return {}; }
-    const box = h1 && h1.closest ? h1.closest("section") : null;
-    const lines = box ? String(box.innerText || "").split("\n").map((l) => l.trim()).filter(Boolean) : [];
+    const lines = pageLines(doc, 6000);
     const facts = lines.find((l) => /\bfollowers\b/i.test(l) && l.includes("·")) || "";
     const parts = facts.split("·").map((x) => x.trim()).filter(Boolean);
     const size = parts.find((x) => /employees/i.test(x)) || "";
@@ -327,13 +352,16 @@
     const r = (rules && rules[page.kind]) || FALLBACK[page.kind];
     const pick = (field) => (r[field] && r[field].length ? r[field] : FALLBACK[page.kind][field]) || [];
     if (page.kind === "company") {
-      const name = first(doc, pick("name"), text) || titleName(doc);
+      const name = clip(first(doc, pick("name"), text) || titleName(doc).replace(COMPANY_TAB, ""), 160);
       if (!name) return null;
-      const out = { kind: "company", url: page.url, name: clip(name, 160), website: clip(first(doc, pick("website"), href), 300) };
+      const about = aboutFacts(doc);
+      const out = { kind: "company", url: page.url, name, website: clip(first(doc, pick("website"), href), 300) || about.website || "" };
+      delete about.website;
+      for (const [k, v] of Object.entries(about)) if (v) out[k] = v;
       const events = readEvents(doc);
       if (events.length) out.events = events;
       const logo = companyLogo(doc, name, pick("logo"));
-      for (const [k, v] of Object.entries(topCard(doc, clip(name, 160)))) if (v) out[k] = v;
+      for (const [k, v] of Object.entries(topCard(doc, name))) if (v && !out[k]) out[k] = v;
       if (logo) out.logo = logo; // shown in the panel only while this page is open; never sent to Outreach or kept
       return out;
     }

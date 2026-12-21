@@ -191,6 +191,8 @@ async def read_post_numbers(account, platform: str, remote: str) -> Dict[str, Op
     token = account_access_token(account)
     if not token:
         raise NotShared("This channel is not connected.")
+    if platform == "telegram":
+        raise NotShared("Telegram does not share post views with apps. Follower numbers are on the account.")
     async with httpx.AsyncClient(timeout=20.0) as client:
         if platform == "facebook":
             return await _facebook(client, token, remote)
@@ -213,6 +215,9 @@ async def read_followers(account) -> Optional[int]:
     remote = (account.account_id or "").strip()
     if not token or not remote:
         return None
+    if plat == "telegram":
+        from app.services import social_telegram
+        return await social_telegram.followers(account, token)
     async with httpx.AsyncClient(timeout=20.0) as client:
         if plat == "reddit":
             res = await client.get(f"{REDDIT_API}/api/v1/me", headers=_reddit_headers(token))

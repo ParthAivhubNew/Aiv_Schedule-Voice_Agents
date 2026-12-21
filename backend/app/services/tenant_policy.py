@@ -40,7 +40,7 @@ from sqlalchemy import func, or_, select
 logger = logging.getLogger(__name__)
 
 SOURCES = ("google", "apollo", "search_engines")
-NETWORKS = ("linkedin", "x", "facebook", "instagram", "threads", "reddit")  # services/social_publisher.TITLES
+NETWORKS = ("linkedin", "x", "facebook", "instagram", "threads", "reddit", "telegram")  # services/social_publisher.TITLES
 _TTL = 60.0
 _RULES_TTL = 10.0  # an organisation with its own exclusion rows re-reads them this often, so another server sees an edit quickly
 _MAX_EXTRA = 300

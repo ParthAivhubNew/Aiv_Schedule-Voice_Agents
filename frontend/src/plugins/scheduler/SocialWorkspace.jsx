@@ -90,6 +90,7 @@ const CHANNELS = [
   { id: "instagram", label: "Instagram", color: "#E4405F", soft: "#FDECEE", mark: "Ig" },
   { id: "threads", label: "Threads", color: "#000000", soft: "#F4F4F5", mark: "@" },
   { id: "reddit", label: "Reddit", color: "#D93A00", soft: "#FFF0E8", mark: "r/" },
+  { id: "telegram", label: "Telegram", color: "#229ED9", soft: "#E8F5FC", mark: "tg" },
 ];
 
 function useElementWidth() {
@@ -2735,8 +2736,11 @@ function SimpleAccountsPage({
   extras,
   onExtrasChange,
   onOpenTheme,
+  onAccountsChanged,
 }) {
   const { social } = useBrand();
+  const [telegramOpen, setTelegramOpen] = useState(false);
+  const connect = (id) => (id === "telegram" ? setTelegramOpen(true) : onConnect(id));
   // Whether each network's shared app (Client ID/Secret) is set up -- read-only here. Staff set
   // that up once for the whole platform from the owner portal's Social OAuth Apps screen;
   // regular organisations only ever see this yes/no status, never the credentials themselves.
@@ -2754,7 +2758,7 @@ function SimpleAccountsPage({
 
   const displayName = (a) => {
     const h = String((a && a.handle) || "").trim();
-    const lab = String((a && a.label) || "").replace(/^(LinkedIn|X|Facebook|Instagram|Threads|Reddit)\s*[·•-]\s*/i, "").trim();
+    const lab = String((a && a.label) || "").replace(/^(LinkedIn|X|Facebook|Instagram|Threads|Reddit|Telegram)\s*[·•-]\s*/i, "").trim();
     return h || lab;
   };
 
@@ -2827,7 +2831,7 @@ function SimpleAccountsPage({
                           {!live ? (
                             <button
                               type="button"
-                              onClick={() => onConnect(ch.id)}
+                              onClick={() => connect(ch.id)}
                               disabled={connecting === ch.id}
                               style={{ ...priBtn, height: 30, padding: "0 10px", fontSize: 11, background: ch.color }}
                             >
@@ -2842,7 +2846,7 @@ function SimpleAccountsPage({
                     })}
                     <button
                       type="button"
-                      onClick={() => onConnect(ch.id)}
+                      onClick={() => connect(ch.id)}
                       disabled={connecting === ch.id}
                       style={{ ...priBtn, width: "100%", justifyContent: "center", background: ch.color }}
                     >
@@ -2852,7 +2856,7 @@ function SimpleAccountsPage({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => onConnect(ch.id)}
+                    onClick={() => connect(ch.id)}
                     disabled={connecting === ch.id}
                     style={{ ...priBtn, width: "100%", justifyContent: "center", background: ch.color }}
                   >
@@ -2863,6 +2867,13 @@ function SimpleAccountsPage({
             );
           })}
         </div>
+
+        {telegramOpen ? (
+          <TelegramConnect
+            onClose={() => setTelegramOpen(false)}
+            onConnected={() => { setTelegramOpen(false); showToast("Telegram channel connected."); if (onAccountsChanged) onAccountsChanged(); }}
+          />
+        ) : null}
 
         <PictureSettings showToast={showToast} onOpenTheme={onOpenTheme} />
 
@@ -2878,6 +2889,69 @@ function SimpleAccountsPage({
         />
 
       </div>
+    </div>
+  );
+}
+
+function TelegramConnect({ onClose, onConnected }) {
+  const [setup, setSetup] = useState(null);
+  const [channel, setChannel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api.getTelegramSetup().then(setSetup).catch((e) => setError(e.message || "Could not load the Telegram setup."));
+  }, []);
+
+  const verify = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.connectTelegram(channel.trim());
+      if (res && res.ok) onConnected();
+      else setError((res && res.error) || "Could not connect this channel.");
+    } catch (e) {
+      setError(e.message || "Could not connect this channel.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const bot = setup && setup.botUsername ? "@" + setup.botUsername : "our bot";
+  const step = { fontSize: 12.5, color: C.ink, lineHeight: 1.5, marginBottom: 6 };
+  return (
+    <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 18, marginBottom: 22 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>Connect a Telegram channel</div>
+        <button type="button" onClick={onClose} style={{ ...secBtn, height: 28, padding: "0 10px", fontSize: 11 }}>Close</button>
+      </div>
+      {setup && !setup.configured ? (
+        <div style={{ fontSize: 12.5, color: C.slate }}>Telegram is not set up on this platform yet. Ask your administrator.</div>
+      ) : (
+        <>
+          <div style={step}>1. In Telegram, open your channel, go to Administrators, and add <b>{bot}</b> with permission to post messages.</div>
+          <div style={step}>
+            2. Put this code anywhere in the channel description and save: <b style={{ fontFamily: "monospace" }}>{setup ? setup.code : "…"}</b>.
+            It proves the channel is yours; you can remove it after connecting.
+          </div>
+          <div style={step}>3. Type the channel's @username or t.me link (private channels: its numeric ID) and click Verify.</div>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <input
+              aria-label="Telegram channel"
+              placeholder="@yourchannel"
+              value={channel}
+              onChange={(e) => setChannel(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && channel.trim() && !busy) verify(); }}
+              style={{ flex: 1, height: 36, border: `1px solid ${C.border}`, borderRadius: 8, padding: "0 10px", fontSize: 13 }}
+            />
+            <button type="button" onClick={verify} disabled={!channel.trim() || busy || !setup}
+              style={{ ...priBtn, height: 36, background: "#229ED9" }}>
+              {busy ? "Checking…" : "Verify"}
+            </button>
+          </div>
+          {error ? <div style={{ fontSize: 12, color: C.warning, marginTop: 8, lineHeight: 1.45 }}>{error}</div> : null}
+        </>
+      )}
     </div>
   );
 }
@@ -4290,6 +4364,7 @@ export function SocialWorkspace({
             accounts={accounts}
             connecting={connecting}
             onConnect={connectOauth}
+            onAccountsChanged={() => refreshAccounts()}
             onDisconnect={disconnectAccount}
             showToast={showToast}
             profile={profile}

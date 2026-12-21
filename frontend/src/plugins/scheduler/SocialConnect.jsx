@@ -18,6 +18,7 @@ const ENGAGER_CAP = 500; // the most the server lists per post, and the most one
 const NETWORKS = {
   linkedin: ["LinkedIn", "#0A66C2", "#E8F1FA"], x: ["X", "#111827", "#EFEFEF"], facebook: ["Facebook", "#1877F2", "#E7F0FE"],
   instagram: ["Instagram", "#C13584", "#FDECF5"], threads: ["Threads", "#000000", "#F4F4F5"], reddit: ["Reddit", "#D93A00", "#FFF0E8"],
+  telegram: ["Telegram", "#229ED9", "#E8F5FC"],
 };
 
 const text = { fontFamily: FONT_BODY };

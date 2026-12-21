@@ -209,7 +209,7 @@ _WANTS_VIDEO = re.compile(
     r"|\b(?:video|reel)\s+(?:post|ad|version)\b|\bshort\s+(?:video|clip|reel)\b|\banimated\s+(?:post|clip|video)\b",
     re.I,
 )
-_CHANNEL_SHAPE = {"instagram": "9:16", "threads": "9:16", "tiktok": "9:16", "linkedin": "16:9", "x": "16:9", "facebook": "16:9"}
+_CHANNEL_SHAPE = {"instagram": "9:16", "threads": "9:16", "telegram": "16:9", "tiktok": "9:16", "linkedin": "16:9", "x": "16:9", "facebook": "16:9"}
 
 
 def wants_video(text: str) -> bool:

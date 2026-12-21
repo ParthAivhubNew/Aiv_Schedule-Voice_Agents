@@ -157,7 +157,7 @@ async def _default_channel(db: AsyncSession) -> str:
     from app.models.models import SocialAccount
 
     have = [str(a.platform or "").lower() for a in (await db.execute(select(SocialAccount).where(SocialAccount.status == "connected"))).scalars().all()]
-    for pref in ("linkedin", "facebook", "instagram", "x", "threads"):
+    for pref in ("linkedin", "facebook", "instagram", "x", "threads", "telegram"):
         if pref in have:
             return pref
     return have[0] if have else "linkedin"

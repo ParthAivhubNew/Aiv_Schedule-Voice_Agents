@@ -38,7 +38,7 @@ DEFAULT_RETRY_DELAY_MIN = 5
 FREQUENCIES = ("now", "once", "recurring")
 PATTERNS = ("daily", "weekly", "monthly", "dates")
 WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
-CHANNELS = ("linkedin", "x", "facebook", "instagram", "threads")
+CHANNELS = ("linkedin", "x", "facebook", "instagram", "threads", "telegram")
 OPEN_STATUSES = ("awaiting_approval", "rejected", "approval_missed")
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")

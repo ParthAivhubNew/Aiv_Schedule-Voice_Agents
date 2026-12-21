@@ -16,6 +16,7 @@ const CHANNELS = [
   { id: "facebook", label: "Facebook" },
   { id: "instagram", label: "Instagram" },
   { id: "threads", label: "Threads" },
+  { id: "telegram", label: "Telegram" },
 ];
 export const DAY_NAMES = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
 export const WEEK_ORDER = {

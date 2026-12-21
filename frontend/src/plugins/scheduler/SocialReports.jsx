@@ -19,7 +19,7 @@ const btn = {
 const primary = { ...btn, background: C.ink, color: C.onAccent, borderColor: C.ink };
 const field = { width: "100%", height: 34, borderRadius: 8, border: `1px solid ${C.border}`, padding: "0 10px", fontFamily: FONT_BODY, fontSize: 13, boxSizing: "border-box", background: C.surface, marginTop: 4 };
 const label = { display: "block", fontSize: 11.5, fontWeight: 700, color: C.slate, marginTop: 12 };
-const CHANNELS = [["linkedin", "LinkedIn"], ["x", "X"], ["facebook", "Facebook"], ["instagram", "Instagram"], ["threads", "Threads"], ["reddit", "Reddit"]];
+const CHANNELS = [["linkedin", "LinkedIn"], ["x", "X"], ["facebook", "Facebook"], ["instagram", "Instagram"], ["threads", "Threads"], ["reddit", "Reddit"], ["telegram", "Telegram"]];
 const FREQ = { none: "Sent when you press Send", weekly: "Every Monday at 08:00", monthly: "On the 1st of each month at 08:00" };
 const EMPTY = { name: "", days: 30, channels: [], recipients: "", frequency: "none", intro: "" };
 

@@ -50,6 +50,19 @@ async function readFor(tab) {
   await chrome.storage.session.set({ page: page ? { ...page, at: Date.now() } : null });
 }
 
+// A company's Home and About tabs each show part of its details: kept together while you move between them.
+async function keepLinkedIn(p) {
+  let page = p;
+  if (p.kind === "company") {
+    const held = (((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page || {}).linkedin;
+    if (held && held.kind === "company" && held.url === p.url) {
+      page = { ...held };
+      for (const [k, v] of Object.entries(p)) if (v && !(Array.isArray(v) && !v.length)) page[k] = v;
+    }
+  }
+  chrome.storage.session.set({ page: { url: page.url, title: page.name || "", site: "LinkedIn", heading: page.name || "", selection: "", linkedin: page, at: Date.now() } }).catch(() => {});
+}
+
 // Our own extension's LinkedIn reader (extension_linkedin/linkedin.js) hands over the profile or company page you opened. The partner
 // build has no such reader, so nothing arrives there.
 chrome.runtime.onMessage.addListener((msg, sender) => {
@@ -73,7 +86,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     return;
   }
   if (msg.type !== "linkedin-page") return;
-  chrome.storage.session.set({ page: { url: p.url, title: p.name || "", site: "LinkedIn", heading: p.name || "", selection: "", linkedin: p, at: Date.now() } }).catch(() => {});
+  keepLinkedIn(p);
 });
 
 

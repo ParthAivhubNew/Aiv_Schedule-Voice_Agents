@@ -344,9 +344,12 @@
     }
   }
 
-  // A company Outreach has no record of: what its LinkedIn page shows, so the person still sees it, and one click saves it as a lead.
+  // Unknown company: its LinkedIn Home and About facts, laid out like a known company.
+  const savedFromLinkedIn = {};
   function showLinkedInOnly(li) {
-    hero(li.name || "This company", [li.industry, li.location].filter(Boolean).join(" · "), "From its LinkedIn page", "warn");
+    const savedId = savedFromLinkedIn[li.url] || "";
+    const place = li.headquarters || li.location || "";
+    hero(li.name || "This company", [li.industry, place].filter(Boolean).join(" · "), savedId ? "In your leads" : "From its LinkedIn page", savedId ? "" : "warn");
     if (li.logo) {
       const img = el("img");
       img.src = li.logo;
@@ -358,34 +361,94 @@
       av.replaceChildren(img);
       av.classList.add("logo");
     }
-    const kids = [];
-    if (li.tagline) kids.push(el("p", "co-tenure", li.tagline));
-    const facts = el("dl", "card facts co-facts");
     const site = li.website || "";
+    const m = { id: "", name: li.name, website: site, domain: "", phone: li.phone || "", email: "", industry: li.industry || "",
+      saved: savedId ? { id: savedId, stage: "" } : null };
+    const kids = [];
+
+    const top = el("div", "card co-panel li-top");
+    if (!savedId) {
+      top.append(el("p", "co-msg", "Outreach has no record of this company yet. Save it to work on it like any other lead."));
+      const save = button("co-primary", "Save as lead", "lead");
+      save.addEventListener("click", async () => {
+        save.disabled = true;
+        label(save, "Saving");
+        try {
+          const out = await run("lead.add", { leads: [{ name: li.name, website: site, phone: li.phone || "", industry: li.industry || "", region: place,
+            notes: ["From LinkedIn: " + li.url, li.overview || li.tagline || ""].filter(Boolean).join("\n") }] });
+          const rows = out.data || [];
+          const row = rows.find((x) => String(x.name || "").toLowerCase() === String(li.name || "").toLowerCase()) || rows[0];
+          savedFromLinkedIn[li.url] = (row && row.id) || "saved";
+          toast("Saved as lead");
+          if (row && row.id) afterSave(row.id);
+          showLinkedInOnly(li);
+        } catch (e) { save.disabled = false; label(save, "Save as lead"); top.append(el("p", "co-err", e.message || "Could not save.")); }
+      });
+      top.append(save);
+    } else {
+      top.append(el("p", "co-msg", "Saved to your leads from its LinkedIn page."));
+    }
+    kids.push(top);
+    if (savedId && savedId !== "saved") kids.push(listPicker(savedId));
+
+    const facts = el("dl", "card facts co-facts");
     for (const f of [
-      fact("Industry", li.industry),
-      fact("Location", li.location),
-      fact("Size", li.size ? li.size + " employees" : ""),
-      fact("Followers", li.followers),
+      fact("Phone", li.phone, li.phone ? "tel:" + li.phone.replace(/\s+/g, "") : ""),
       fact("Website", site.replace(/^https?:\/\//i, "").replace(/\/$/, ""), /^https?:\/\//i.test(site) ? site : (site ? "https://" + site : "")),
       fact("LinkedIn", "Company page", li.url),
     ]) if (f) facts.append(f);
     kids.push(facts);
-    const msg = el("p", "co-foot", "Outreach has no record of this company yet. These details are from its LinkedIn page.");
-    const save = button("co-primary", "Save as lead", "lead");
-    save.addEventListener("click", async () => {
-      save.disabled = true;
-      label(save, "Saving");
-      try {
-        await run("lead.add", { leads: [{ name: li.name, website: site, industry: li.industry || "", region: li.location || "", notes: "From LinkedIn: " + li.url }] });
-        label(save, "In your leads");
-        toast("Saved as lead");
-      } catch (e) { save.disabled = false; label(save, "Save as lead"); msg.after(el("p", "co-err", e.message || "Could not save.")); }
-    });
+
+    const about = el("section", "card co-panel co-seen");
+    about.append(el("h3", "", "About the company"));
+    const row = (k, v) => { if (!v) return; const d = el("div", "seen-row"); d.append(el("small", "", k), el("p", "", v)); about.append(d); };
+    row("About", li.overview || li.tagline);
+    row("Industry", li.industry);
+    row("Size", li.size ? li.size + " employees" : "");
+    row("Headquarters", place);
+    row("Founded", li.founded);
+    row("Type", li.company_type);
+    row("Specialties", li.specialties);
+    row("Followers on LinkedIn", li.followers);
+    if (about.childElementCount > 1) kids.push(about);
+    if (!site || !li.phone) {
+      const more = el("button", "co-quiet", "Read their About tab for website and phone");
+      more.type = "button";
+      more.title = "Opens the company's About tab on LinkedIn; its details then show here.";
+      more.addEventListener("click", () => openHere(li.url.replace(/\/+$/, "") + "/about/"));
+      kids.push(more);
+    }
+    kids.push(peopleFold(m, []));
+    const news = el("div", "card co-note");
+    const posts = el("a", "co-link", "See their posts and events on LinkedIn");
+    posts.href = li.url.replace(/\/+$/, "") + "/posts/";
+    posts.target = "_blank";
+    posts.rel = "noopener noreferrer";
+    news.append(posts);
+    kids.push(news);
+
+    const squares = [];
+    const slot = el("div", "co-slot");
+    if (savedId) {
+      const toggle = (btn, build) => btn.addEventListener("click", () => {
+        if (btn.getAttribute("aria-expanded") === "true") { btn.setAttribute("aria-expanded", "false"); slot.replaceChildren(); return; }
+        for (const x of squares) x.setAttribute("aria-expanded", "false");
+        btn.setAttribute("aria-expanded", "true");
+        slot.replaceChildren(build(m));
+      });
+      const journey = square("Add to journey", "journey");
+      journey.setAttribute("aria-expanded", "false");
+      toggle(journey, journeyPanel);
+      squares.push(journey);
+      const write = square("Write an email", "email");
+      write.setAttribute("aria-expanded", "false");
+      toggle(write, writePanel);
+      squares.push(write);
+    }
     const find = el("button", "co-quiet", "Search in Leads");
     find.type = "button";
     find.addEventListener("click", () => openFind(li.name || ""));
-    kids.push(msg, dock(save, find));
+    kids.push(slot, dock(find, ...squares));
     fill(...kids);
   }
 

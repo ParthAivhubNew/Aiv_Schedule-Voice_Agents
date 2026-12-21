@@ -498,7 +498,7 @@ SOCIAL = Spec(
         tool("open_screen", "USE to take the person to a Social screen.", {"screen": {"type": "string", "enum": list(SOCIAL_SCREENS)}}, ["screen"]),
         tool("post_details", "USE to read one post: its text, status, channels, date and results. Free.", {"query": {"type": "string", "description": "a few words from the post"}}, ["query"]),
         tool("write_caption", "USE to write a draft post in the company's own voice when the person wants to see wording before planning. Nothing is saved or scheduled.",
-             {"brief": {"type": "string"}, "channel": {"type": "string", "enum": ["linkedin", "x", "facebook", "instagram", "threads"]}}, ["brief"]),
+             {"brief": {"type": "string"}, "channel": {"type": "string", "enum": ["linkedin", "x", "facebook", "instagram", "threads", "telegram"]}}, ["brief"]),
     ],
     handlers={"post_details": _post_details, "write_caption": _write_caption, "post_overview": _post_overview, "post_results": _post_results, "my_accounts": _my_accounts, "show_credits": lambda t, a: _show_credits("scheduler", "Social", t, a),
               "plan_posts": _plan_posts, "open_screen": _open_screen(SOCIAL_SCREENS, "scheduler")},

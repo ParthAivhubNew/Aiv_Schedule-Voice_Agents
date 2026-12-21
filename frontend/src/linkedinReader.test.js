@@ -178,4 +178,11 @@ describe("a company page's top card", () => {
     expect(got).toMatchObject({ name: "MKM Building Supplies", industry: "Building Materials", location: "Hull", followers: "51K followers", size: "1K-5K",
       tagline: "The UK's leading independent builders merchant." });
   });
+
+  it("reads the About tab's website, phone, founded, headquarters and overview from the page's words, and drops the tab from the name", () => {
+    const main = { innerText: "Overview\nMKM is the UK's largest independent builders merchant with over 100 branches.\nWebsite\nmkmbs.co.uk\nPhone\n01482 000000 Phone number is verified\nIndustry\nBuilding Materials\nCompany size\n1,001-5,000 employees\nHeadquarters\nHull, East Yorkshire\nFounded\n1995\nSpecialties\nTimber, Plumbing" };
+    const got = R.readLinkedIn(page("MKM Building Supplies: About | LinkedIn", { main: [main] }), "https://www.linkedin.com/company/mkm-building-supplies/about/", null);
+    expect(got).toMatchObject({ name: "MKM Building Supplies", website: "https://mkmbs.co.uk", phone: "01482 000000", industry: "Building Materials", size: "1,001-5,000",
+      headquarters: "Hull, East Yorkshire", founded: "1995", specialties: "Timber, Plumbing", overview: "MKM is the UK's largest independent builders merchant with over 100 branches." });
+  });
 });

@@ -25,7 +25,7 @@ from app.services import approval_mail
 logger = logging.getLogger("public_api.social")
 router = APIRouter(prefix="/social", tags=["Social posts"], route_class=V1Route)
 
-CHANNELS = ("linkedin", "x", "facebook", "instagram", "threads")
+CHANNELS = ("linkedin", "x", "facebook", "instagram", "threads", "telegram")
 COPY_COLUMN = {"linkedin": "linkedin_copy", "x": "x_copy", "facebook": "facebook_copy",
                "instagram": "instagram_copy", "threads": "threads_copy"}
 WRITING = ("queued", "writing", "imaging")

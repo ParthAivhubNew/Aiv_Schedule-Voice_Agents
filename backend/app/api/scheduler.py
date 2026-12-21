@@ -29,7 +29,7 @@ from app.services.social_publisher import (
     normalize_platform,
 )
 from app.services.social_oauth import (
-    PLATFORMS as OAUTH_PLATFORMS,
+    APP_PLATFORMS as OAUTH_PLATFORMS,
     get_oauth_app,
     public_app_dict,
     start_oauth,
@@ -1405,6 +1405,51 @@ async def list_oauth_apps(db: AsyncSession = Depends(get_db)):
     return {"apps": out, "platforms": list(OAUTH_PLATFORMS)}
 
 
+@router.get("/telegram/setup")
+async def telegram_setup(db: AsyncSession = Depends(get_db)):
+    from app.core.tenancy import current_org
+    from app.services.social_telegram import connect_code
+
+    app = await get_oauth_app(db, "telegram")
+    return {"configured": bool(app.get("configured")), "botUsername": (app.get("clientId") or "").lstrip("@"),
+            "code": connect_code(current_org())}
+
+
+async def _telegram_chat_taken(chat_id: str, org_id: str) -> bool:
+    """A channel connects to one organisation only, so another one can't post into it with the shared bot."""
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+
+    with system_scope():
+        async with AsyncSessionLocal() as s:
+            rows = (await s.execute(select(SocialAccount.org_id).where(SocialAccount.platform == "telegram",
+                                                                       SocialAccount.account_id == chat_id))).all()
+    return any(r[0] and r[0] != org_id for r in rows)
+
+
+@router.post("/telegram/connect")
+async def telegram_connect(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+    from app.core.tenancy import current_org
+    from app.services import social_telegram
+    from app.services.social_oauth import upsert_oauth_account
+
+    app = await get_oauth_app(db, "telegram")
+    token = app.get("clientSecret") or ""
+    if not app.get("configured") or not token:
+        return {"ok": False, "error": "Telegram is not set up on this platform yet."}
+    org = current_org()
+    res = await social_telegram.verify_channel(token, str(payload.get("channel") or ""), social_telegram.connect_code(org))
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error")}
+    fields = social_telegram.account_fields(res["chat"], res["bot"])
+    if await _telegram_chat_taken(fields["account_id"], org):
+        return {"ok": False, "error": "This channel is already connected to another account. Ask its owner to disconnect it first."}
+    acc = await upsert_oauth_account(db, {"ok": True, "platform": "telegram", "access_token": token,
+                                          **fields, "extra": {**fields["extra"], "authType": "bot"}})
+    await db.commit()
+    return {"ok": True, "account": account_public_dict(acc)}
+
+
 @router.get("/oauth/{platform}/start")
 async def oauth_start(platform: str, frontend: Optional[str] = None, db: AsyncSession = Depends(get_db)):
     res = await start_oauth(db, platform, frontend_url=frontend or "")
@@ -1460,6 +1505,45 @@ async def oauth_callback(
         frontend=result.get("frontend") or "",
     )
     return HTMLResponse(html)
+
+
+async def _meta_callback(platform: str, request: Request, erase: bool) -> Dict[str, Any]:
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+    from app.services import social_deauth
+    from app.services.social_oauth import get_oauth_app
+
+    plat = normalize_platform(platform)
+    if plat not in social_deauth.MATCH:
+        raise HTTPException(status_code=404, detail="Not found")
+    form = await request.form()
+    with system_scope():
+        async with AsyncSessionLocal() as s:
+            app = await get_oauth_app(s, plat)
+    done = await social_deauth.handle(plat, str(form.get("signed_request") or ""), app.get("clientSecret") or "", erase)
+    if done is None:
+        raise HTTPException(status_code=400, detail="Bad signature")
+    return done
+
+
+@router.post("/oauth/{platform}/deauthorize")
+async def oauth_deauthorize(platform: str, request: Request):
+    await _meta_callback(platform, request, erase=False)
+    return {"status": "ok"}
+
+
+@router.post("/oauth/{platform}/data-deletion")
+async def oauth_data_deletion(platform: str, request: Request):
+    done = await _meta_callback(platform, request, erase=True)
+    url = f"{_public_base(request)}/api/scheduler/oauth/{normalize_platform(platform)}/deletion-status?code={done['code']}"
+    return {"url": url, "confirmation_code": done["code"]}
+
+
+@router.get("/oauth/{platform}/deletion-status")
+async def oauth_deletion_status(platform: str, code: str = ""):
+    from app.services.social_deauth import deletion_status_html
+
+    return HTMLResponse(deletion_status_html(code))
 
 
 @router.delete("/accounts/{account_id}")

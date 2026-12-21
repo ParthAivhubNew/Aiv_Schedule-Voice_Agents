@@ -1020,12 +1020,12 @@ async def list_social_oauth_apps(request: Request):
     """The one shared developer-app registration per social network (Client ID/Secret/Config
     ID) that every organisation's "Connect LinkedIn/Facebook/..." button relies on -- staff
     only. Secrets are never returned, only a hint and whether one is saved."""
-    from app.services.social_oauth import PLATFORMS, default_redirect_uri, get_oauth_app, public_app_dict
+    from app.services.social_oauth import APP_PLATFORMS, PLATFORMS, default_redirect_uri, get_oauth_app, public_app_dict
 
     _who(request)
     async with AsyncSessionLocal() as db:
-        apps = [public_app_dict(await get_oauth_app(db, plat)) for plat in PLATFORMS]
-    return {"apps": apps, "platforms": list(PLATFORMS),
+        apps = [public_app_dict(await get_oauth_app(db, plat)) for plat in APP_PLATFORMS]
+    return {"apps": apps, "platforms": list(APP_PLATFORMS),
             "defaultCallback": {p: default_redirect_uri(p) for p in PLATFORMS}}
 
 
@@ -1038,12 +1038,20 @@ class SocialOAuthAppBody(BaseModel):
 
 @router.put("/social-oauth-apps/{platform}")
 async def put_social_oauth_app(platform: str, body: SocialOAuthAppBody, request: Request):
-    from app.services.social_oauth import PLATFORMS, normalize_platform, public_app_dict, save_oauth_app
+    from app.services.social_oauth import APP_PLATFORMS, normalize_platform, public_app_dict, save_oauth_app
 
     _admin_only(request)
     plat = normalize_platform(platform)
-    if plat not in PLATFORMS:
+    if plat not in APP_PLATFORMS:
         raise HTTPException(status_code=400, detail="Unsupported platform.")
+    if plat == "telegram":
+        from app.services import social_telegram
+
+        try:
+            me = await social_telegram.call(body.clientSecret.strip(), "getMe")
+        except social_telegram.TelegramError as e:
+            raise HTTPException(status_code=400, detail=f"Telegram did not accept this bot token. {e}")
+        body.clientId = me.get("username") or body.clientId
     async with AsyncSessionLocal() as db:
         app_row = await save_oauth_app(db, plat, body.clientId, body.clientSecret, body.redirectUri, config_id=body.configId)
     return {"app": public_app_dict(app_row)}

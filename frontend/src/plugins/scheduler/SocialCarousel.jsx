@@ -11,6 +11,7 @@ const NETWORKS = {
   instagram: { label: "Instagram", color: "#E4405F", mark: "Ig" },
   threads: { label: "Threads", color: "#000000", mark: "@" },
   reddit: { label: "Reddit", color: "#D93A00", mark: "r/" },
+  telegram: { label: "Telegram", color: "#229ED9", mark: "tg" },
 };
 const ORDER = Object.keys(NETWORKS);
 

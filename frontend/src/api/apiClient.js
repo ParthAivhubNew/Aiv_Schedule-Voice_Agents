@@ -790,6 +790,8 @@ export const api = {
   deleteSocialAccount: (id) => apiRequest(`/scheduler/accounts/${id}`, { method: 'DELETE' }),
   publishPost: (postId, payload) => apiRequest(`/scheduler/posts/${postId}/publish`, { method: 'POST', body: payload || {} }),
   getSocialOauthApps: () => apiRequest('/scheduler/oauth/apps'),
+  getTelegramSetup: () => apiRequest('/scheduler/telegram/setup'),
+  connectTelegram: (channel) => apiRequest('/scheduler/telegram/connect', { method: 'POST', body: { channel } }),
   startSocialOauth: (platform, frontend) => apiRequest(`/scheduler/oauth/${platform}/start${frontend ? `?frontend=${encodeURIComponent(frontend)}` : ''}`),
 
   // Dedicated Process Logs (Multi-Subsystem)

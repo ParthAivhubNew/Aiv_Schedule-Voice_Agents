@@ -377,7 +377,7 @@ function MeetingApps({ canEdit }) {
   );
 }
 
-const OAUTH_LABELS = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit" };
+const OAUTH_LABELS = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit", telegram: "Telegram" };
 
 // The one shared developer-app registration (Client ID/Secret) behind every organisation's
 // "Connect LinkedIn/Facebook/..." button -- staff-only. Organisations only ever see whether
@@ -393,8 +393,8 @@ function SocialOAuthApps({ canEdit }) {
   const appFor = (p) => (data.apps || []).find((a) => a.platform === p) || {};
 
   const save = (platform) => run(() => {
-    if (!draft.clientId.trim() || !draft.clientSecret.trim()) {
-      throw new Error("Client ID and Client Secret are both required.");
+    if (platform === "telegram" ? !draft.clientSecret.trim() : !draft.clientId.trim() || !draft.clientSecret.trim()) {
+      throw new Error(platform === "telegram" ? "Paste the bot token from @BotFather." : "Client ID and Client Secret are both required.");
     }
     return adminApi.saveSocialOauthApp(platform, {
       clientId: draft.clientId.trim(),
@@ -415,18 +415,33 @@ function SocialOAuthApps({ canEdit }) {
         const app = appFor(p);
         const isOpen = open === p;
         const isFacebook = p === "facebook";
+        const isTelegram = p === "telegram";
+        const callback = (data.defaultCallback || {})[p] || app.callbackUrl || "";
         return (
           <div key={p} style={{ ...card, display: "grid", gap: 8 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
               <div style={{ fontWeight: 700 }}>{OAUTH_LABELS[p] || p}{isFacebook ? " (also powers Instagram)" : ""}</div>
               {app.configured ? <Pill tone="green">Configured{app.clientIdHint ? `: ${app.clientIdHint}` : ""}</Pill> : <Pill>Not set up</Pill>}
             </div>
-            <div style={mono}>Callback URL: {(data.defaultCallback || {})[p] || app.callbackUrl || ""}</div>
+            {isTelegram ? (
+              <div style={{ fontSize: 12, color: C.slate }}>A bot from @BotFather. Customers add it as an admin of their channel; no callback URL is needed.</div>
+            ) : (
+              <div style={mono}>Callback URL: {callback}</div>
+            )}
+            {p === "threads" && callback ? (
+              <div style={mono}>
+                Uninstall callback: {callback.replace(/\/callback$/, "/deauthorize")}<br />
+                Delete callback: {callback.replace(/\/callback$/, "/data-deletion")}
+              </div>
+            ) : null}
             {canEdit && (isOpen ? (
               <div style={{ display: "grid", gap: 6, maxWidth: 420 }}>
-                <input aria-label={`${p} client id`} placeholder="Client ID" value={draft.clientId}
-                  onChange={(e) => setDraft({ ...draft, clientId: e.target.value })} style={input} />
-                <input aria-label={`${p} client secret`} type="password" placeholder={app.hasSecret ? "New secret (empty = keep saved one)" : "Client secret"}
+                {!isTelegram && (
+                  <input aria-label={`${p} client id`} placeholder="Client ID" value={draft.clientId}
+                    onChange={(e) => setDraft({ ...draft, clientId: e.target.value })} style={input} />
+                )}
+                <input aria-label={`${p} client secret`} type="password"
+                  placeholder={isTelegram ? "Bot token from @BotFather" : app.hasSecret ? "New secret (empty = keep saved one)" : "Client secret"}
                   value={draft.clientSecret} onChange={(e) => setDraft({ ...draft, clientSecret: e.target.value })} style={input} />
                 {isFacebook && (
                   <input aria-label="Facebook Login for Business Configuration ID" placeholder="Facebook Login for Business -- Configuration ID (optional)"
