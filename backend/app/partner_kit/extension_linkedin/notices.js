@@ -53,7 +53,8 @@ chrome.windows.getLastFocused().then((w) => { if (w && lastWindow === null) last
 function openFromNotice(id) {
   if (!String(id).startsWith("o|")) return;
   // sidePanel.open must be called before anything is awaited, while Chrome still counts the click
-  const opened = lastWindow !== null ? chrome.sidePanel.open({ windowId: lastWindow }) : Promise.reject(new Error("no window"));
+  const tabId = activeIn.get(lastWindow);
+  const opened = tabId ? openPanel({ id: tabId, url: "" }) : lastWindow !== null ? chrome.sidePanel.open({ windowId: lastWindow }) : Promise.reject(new Error("no window"));
   chrome.notifications.clear(id);
   const email = String(id).split("|")[1] || "";
   if (email) chrome.storage.session.set({ focus: { email, at: Date.now() } }).catch(() => {});

@@ -209,6 +209,7 @@ body.tool #tabs, body.tool #stage { display: none; }
 .home .rows strong { font-weight: 600; }
 .home .rows small { display: block; color: var(--mut); font-size: 12px; margin-top: 1px; }
 .home .rows .due { flex: none; color: var(--warn-tx); font-size: 12px; font-weight: 600; }
+.home-hint { margin: 0 2px; color: var(--mut); font-size: 13px; line-height: 1.45; }
 .home .empty { margin: 0; padding: 12px; color: var(--mut); font-size: 13px; }
 .home .open-app { width: 100%; }
 .co-seen { padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; }

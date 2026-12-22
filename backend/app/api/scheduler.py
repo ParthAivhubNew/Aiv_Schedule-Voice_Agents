@@ -1307,33 +1307,37 @@ async def delete_schedule(schedule_id: str, db: AsyncSession = Depends(get_db)):
 @router.get("/schedule-extend", response_class=HTMLResponse)
 async def schedule_extend_page(t: str = "", db: AsyncSession = Depends(get_db)):
     """Page behind the link in the "schedule ends soon" email. Viewing never changes anything."""
-    return HTMLResponse(await approval_mail.extend_page(db, t))
+    async with approval_mail.link_session(db, t) as odb:
+        return HTMLResponse(await approval_mail.extend_page(odb, t))
 
 
 @router.post("/schedule-extend", response_class=HTMLResponse)
 async def schedule_extend_submit(request: Request, db: AsyncSession = Depends(get_db)):
     form = await request.form()
     token = str(form.get("t") or "")
-    notice = await approval_mail.extend_action(db, token)
-    return HTMLResponse(await approval_mail.extend_page(db, token, notice=notice))
+    async with approval_mail.link_session(db, token) as odb:
+        notice = await approval_mail.extend_action(odb, token)
+        return HTMLResponse(await approval_mail.extend_page(odb, token, notice=notice))
 
 
 @router.get("/review", response_class=HTMLResponse)
 async def review_page(t: str = "", db: AsyncSession = Depends(get_db)):
     """Page behind the link in the approval email. Viewing never changes anything."""
-    tz = await org_timezone(db)
-    return HTMLResponse(await approval_mail.review_page(db, t, lambda p: _due_ms(p, tz)))
+    async with approval_mail.link_session(db, t) as odb:
+        tz = await org_timezone(odb)
+        return HTMLResponse(await approval_mail.review_page(odb, t, lambda p: _due_ms(p, tz)))
 
 
 @router.post("/review", response_class=HTMLResponse)
 async def review_submit(request: Request, db: AsyncSession = Depends(get_db)):
     form = await request.form()
     token = str(form.get("t") or "")
-    notice = await approval_mail.review_action(
-        db, token, str(form.get("action") or ""), str(form.get("post") or ""), str(form.get("note") or "")
-    )
-    tz = await org_timezone(db)
-    return HTMLResponse(await approval_mail.review_page(db, token, lambda p: _due_ms(p, tz), notice=notice))
+    async with approval_mail.link_session(db, token) as odb:
+        notice = await approval_mail.review_action(
+            odb, token, str(form.get("action") or ""), str(form.get("post") or ""), str(form.get("note") or "")
+        )
+        tz = await org_timezone(odb)
+        return HTMLResponse(await approval_mail.review_page(odb, token, lambda p: _due_ms(p, tz), notice=notice))
 
 
 @router.get("/approval/status")

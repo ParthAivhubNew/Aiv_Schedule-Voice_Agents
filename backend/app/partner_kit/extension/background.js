@@ -1,14 +1,10 @@
 // Clicking the Outreach button opens the side panel and, in the same click, reads a few facts about the page you are on
 // (its address, title, site name, main heading and any text you selected). Chrome allows that for this click and this page only:
 // the extension has no standing access to any site. Nothing is read until you click, and nothing leaves your browser from here.
-function readPage() {
-  const meta = (n) => (document.querySelector(`meta[property="${n}"],meta[name="${n}"]`) || {}).content || "";
-  const clip = (v, n) => String(v || "").replace(/\s+/g, " ").trim().slice(0, n);
-  return {
-    url: location.href.split("#")[0], title: clip(document.title, 200), site: clip(meta("og:site_name"), 120),
-    heading: clip((document.querySelector("h1") || {}).innerText, 200), selection: clip(String(getSelection() || ""), 300),
-  };
-}
+importScripts("page_kind.js");
+const OWN = Boolean(chrome.runtime.getManifest().content_scripts); // only our own build has page readers
+if (OWN) importScripts("page_hosts.js", "panel_tabs.js");
+const showPanel = (tab) => (OWN ? openPanel(tab) : chrome.sidePanel.open({ tabId: tab.id }).catch(() => {}));
 
 function linkedInKey(url) {
   if (/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/search\/results\/people\//i.test(String(url || ""))) return String(url).toLowerCase();
@@ -17,7 +13,7 @@ function linkedInKey(url) {
 }
 
 chrome.action.onClicked.addListener((tab) => {
-  chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  showPanel(tab);
   readFor(tab);
 });
 
@@ -40,9 +36,11 @@ async function readFor(tab) {
   }
   const heldMail = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
   if (heldMail && heldMail.mail && heldMail.mail.url === tab.url) return; // keep the sender the mail reader handed over
+  const kind = OutreachPage.kind(tab.url || "");
+  if (OWN && !onLinkedIn && ["mail", "calendar", "crm", "linkedin"].includes(kind)) return; // the panel asks that page's own reader
   let page = null;
   try {
-    const [out] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPage });
+    const [out] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["page_facts.js"] });
     page = out && out.result ? out.result : null;
   } catch (e) { /* a page the browser keeps private (settings, the web store): nothing to read */ }
   const now = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
@@ -67,7 +65,7 @@ async function keepLinkedIn(p) {
 // build has no such reader, so nothing arrives there.
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg && msg.type === "open-panel" && sender.id === chrome.runtime.id && sender.tab) { // the Outreach button on the page (our own build)
-    chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {});
+    showPanel(sender.tab);
     readFor(sender.tab);
     return;
   }

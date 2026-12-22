@@ -102,6 +102,27 @@ async def test_a_page_name_only_matches_a_company_of_that_whole_name(db, admin_t
     assert elsewhere.json()["matches"] == []  # that company has another website
 
 
+async def test_a_social_site_is_never_the_company_and_a_page_number_finds_one(db, admin_token):
+    from app.models.models import BusinessRecord
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    db.add(BusinessRecord(id="br_yt", identity_hash="hyt", name="YOUTUBE LTD", status="Active", confidence_tier="verified_registry"))
+    db.add(BusinessRecord(id="br_yp", identity_hash="hyp", name="DAVES VIDEOS LIMITED", status="Active", confidence_tier="verified_registry", domain="youtube.com"))
+    db.add(BusinessRecord(id="br_nr", identity_hash="hnr", name="HARBOUR TRADING LIMITED", registration_number="00445796", status="Active", confidence_tier="verified_registry"))
+    await db.commit()
+    async with _http(await _key(admin_token)) as c:
+        run = lambda action, data: c.post("/v1/run", json={"plugin": "leads", "action": action, "data": data})
+        tube = await run("company.lookup", {"domain": "www.youtube.com", "name": "YouTube"})
+        numbered = await run("company.lookup", {"domain": "harbourcafe.co.uk", "number": "445796"})
+        on_directory = await run("company.lookup", {"domain": "yell.com", "number": "00445796"})
+        mail = await run("email.sender", {"email": "noreply@youtube.com"})
+    assert tube.status_code == 200 and tube.json()["matches"] == []
+    assert numbered.json()["matched_by"] == "number" and numbered.json()["matches"][0]["id"] == "br_nr"
+    assert on_directory.status_code == 200 and on_directory.json()["matches"] == []
+    assert mail.json()["company"] is None
+
+
 async def test_a_gmail_sender_is_matched_by_domain_but_never_by_free_mail(db, admin_token):
     from app.models.models import BusinessRecord, LeadAccount
     from app.public_api import core

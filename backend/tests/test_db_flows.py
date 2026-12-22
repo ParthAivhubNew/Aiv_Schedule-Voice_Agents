@@ -66,6 +66,36 @@ async def test_live_posts_cannot_be_edited(client, db):
 
 # ── Approval ────────────────────────────────────────────────────────────────
 
+async def test_mail_links_open_for_a_company_that_is_not_the_default_one(anon, db):
+    from app.core.tenancy import org_scope
+    from app.database import AsyncSessionLocal
+    from app.models.models import Organization, SocialEmail, SocialPost, SocialSchedule
+    from app.services import approval_mail
+
+    db.add(Organization(id="org_b", name="B", slug="b"))
+    await db.commit()
+    stamp = datetime.utcnow().replace(microsecond=0)
+    with org_scope("org_b"):
+        async with AsyncSessionLocal() as odb:
+            odb.add(SocialPost(id="b1", title="B post", copy="Words", channels=["linkedin"], status="awaiting_approval",
+                               slot_date_ms=(time.time() + 86400) * 1000, due_at_ms=(time.time() + 86400) * 1000, approval_requested_at=stamp))
+            odb.add(SocialEmail(id="apr_b", post_id="b1", subject="Approve",
+                                post_data={"kind": "approval", "postIds": ["b1"], "requestedAt": stamp.isoformat()}))
+            odb.add(SocialSchedule(id="sch_b", theme="B schedule", focus="F", channels=["linkedin"], time="09:00", end_date="2027-01-31"))
+            await odb.commit()
+    expires = int(time.time()) + 3600
+    token = approval_mail.sign({"r": "apr_b", "m": "boss@b.test", "x": expires})
+    page = await anon.get("/api/scheduler/review", params={"t": token})
+    assert "B post" in page.text and "no longer valid" not in page.text
+    done = await anon.post("/api/scheduler/review", data={"t": token, "post": "b1", "action": "approve"})
+    assert "Approved 1 post" in done.text
+    assert "no longer valid" in (await anon.get("/api/scheduler/review", params={"t": token + "x"})).text
+
+    keep = approval_mail.sign({"s": "sch_b", "e": "2027-01-31", "m": "boss@b.test", "x": expires})
+    assert "B schedule" in (await anon.get("/api/scheduler/schedule-extend", params={"t": keep})).text
+    assert "Done. It now runs until" in (await anon.post("/api/scheduler/schedule-extend", data={"t": keep})).text
+
+
 async def test_approval_email_link_and_stale_browser(client, db, sent_mail):
     from app.services import approval_mail
     from app.api.scheduler import _due_ms

@@ -685,12 +685,13 @@ def _company_card(b: BusinessRecord, saved: Optional[LeadAccount]) -> Dict[str, 
 
 
 @router.get("/lookup")
-async def company_lookup(request: Request, domain: str = "", name: str = "", loose: int = 0, db: AsyncSession = Depends(get_db)):
+async def company_lookup(request: Request, domain: str = "", name: str = "", number: str = "", loose: int = 0, db: AsyncSession = Depends(get_db)):
     """The company behind a web page: by its web address first, then by name. A name must be the company's whole name (legal ending
-    aside) and the company must not have another website; `loose=1` (a name typed by hand) also allows names that contain it. Free, from
+    aside) and the company must not have another website; `number` is the UK company number the page shows, tried between the two; `loose=1` (a name typed by hand) also allows names that contain it. Free, from
     what the platform already holds (nothing is searched on the web and no credits are used). `saved` says whether it is already one of
     your leads."""
     from app.services import business_records as BR
+    from app.services.site_check import is_listing_host
 
     ctx = await authorize(request, db, "leads:search", "leads")
     d, n = site_domain(domain), " ".join((name or "").split())[:120]
@@ -700,10 +701,18 @@ async def company_lookup(request: Request, domain: str = "", name: str = "", loo
         return {"matches": [], "matched_by": "", "simulated": True}
     rows: List[BusinessRecord] = []
     matched_by = ""
+    if d and is_listing_host(d) and not d.endswith((".nhs.uk", ".gov.uk")):  # a social, search or directory site is never the company itself
+        if not loose and re.sub(r"[^a-z0-9]", "", n.lower()) in d.split("."):
+            n = ""
+        d = number = ""
     if d:
         rows = list((await db.execute(select(BusinessRecord).where(BusinessRecord.domain.in_([d, "www." + d]))
                                       .order_by(BusinessRecord.rank_score.desc().nullslast()).limit(3))).scalars().all())
         matched_by = "domain" if rows else ""
+    reg = number.strip().upper().zfill(8)
+    if not rows and re.fullmatch(r"[A-Z]{2}\d{6}|\d{8}", reg) and reg.strip("0"):
+        rows = list((await db.execute(select(BusinessRecord).where(BusinessRecord.registration_number == reg).limit(1))).scalars().all())
+        matched_by = "number" if rows else ""
     if not rows and len(n) >= 2:
         try:
             found = await BR.search_filtered(db, {"name_contains": n}, limit=3 if loose else 12, stats=False, broaden=False, apply_policy=False)  # a named-company lookup
@@ -737,6 +746,7 @@ async def email_sender(body: SenderIn, request: Request, db: AsyncSession = Depe
     from app.services import optouts as OO
     from app.services import org_rules
     from app.services.inbound_forms import FREE_EMAIL
+    from app.services.site_check import is_listing_host
 
     ctx = await authorize(request, db, "leads:search", "leads")
     addr = body.email.strip().lower()
@@ -746,7 +756,8 @@ async def email_sender(body: SenderIn, request: Request, db: AsyncSession = Depe
         return {"email": addr, "company": None, "saved": None, "journeys": [], "opted_out": False, "simulated": True}
     domain = addr.split("@", 1)[1]
     biz = None
-    if domain not in FREE_EMAIL:
+    own_domain = domain not in FREE_EMAIL and (domain.endswith((".nhs.uk", ".gov.uk")) or not is_listing_host(domain))
+    if own_domain:
         biz = (await db.execute(select(BusinessRecord).where(BusinessRecord.domain.in_([domain, "www." + domain]))
                                 .order_by(BusinessRecord.rank_score.desc().nullslast()).limit(1))).scalars().first()
         if biz is not None and await org_rules.excluded_record_ids(db, [biz.id]):
@@ -754,7 +765,7 @@ async def email_sender(body: SenderIn, request: Request, db: AsyncSession = Depe
     saved = (await db.execute(select(LeadAccount).where(LeadAccount.email == addr).limit(1))).scalars().first()
     if saved is None and biz is not None:
         saved = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id).limit(1))).scalars().first()
-    if saved is None and domain not in FREE_EMAIL:
+    if saved is None and own_domain:
         saved = (await db.execute(select(LeadAccount).where(LeadAccount.domain == domain).limit(1))).scalars().first()
     rows = (await db.execute(select(EmailEnrollment, EmailCampaign.name).join(EmailCampaign, EmailCampaign.id == EmailEnrollment.campaign_id)
                              .where(EmailEnrollment.email == addr).order_by(EmailEnrollment.created_at.desc()).limit(5))).all()

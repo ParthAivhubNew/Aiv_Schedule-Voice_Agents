@@ -5,6 +5,7 @@
   const LABELS = { leadgen: "Leads", leads: "Leads", campaigns: "Campaigns", mail: "Mail", voice: "Voice", social: "Social" };
   const cfg = await (await fetch(chrome.runtime.getURL("config.json"))).json();
   const host = String(cfg.host || "").replace(/\/+$/, "");
+  if (cfg.linkedin) await import(chrome.runtime.getURL("page_hosts.js"));
   if (cfg.tool) { document.body.classList.add("tool"); chrome.storage.local.set({ outreachHost: host }).catch(() => {}); } // the page button stays off our own app
   const frame = document.getElementById("frame");
   const connectBox = document.getElementById("connect");
@@ -346,10 +347,10 @@
     const mine = ++cardSeq;
     pageForm.hidden = false;
     fill(el("div", "card co-note co-wait", "Looking this company up"));
-    const domain = (() => { try { return new URL(p.url).hostname; } catch (e) { return ""; } })();
+    const domain = typed || OutreachPage.kind(p.url) !== "site" ? "" : OutreachPage.hostOf(p.url);
     try {
       if (!(await tokenFor(cardScreen))) { try { await signIn(cardScreen, false); } catch (e) { /* asked for below */ } }
-      const out = await run("company.lookup", { domain, name: name || "", loose: typed ? 1 : 0 });
+      const out = await run("company.lookup", { domain, name: name || "", number: (!typed && p.number) || "", loose: typed ? 1 : 0 });
       if (mine !== cardSeq) return;
       showMatches(out.matches || [], out.matched_by, 0);
     } catch (e) {
@@ -1805,14 +1806,14 @@
     if (!matches.length) {
       const b = el("button", "co-quiet", "Search in Leads");
       b.type = "button";
-      b.addEventListener("click", () => openFind(pageName.value.trim() || (cardPage && companyOf(cardPage)) || ""));
+      b.addEventListener("click", () => openFind(pageName.value.trim() || (cardPage && (companyOf(cardPage) || OutreachPage.hostOf(cardPage.url))) || ""));
       return note("Outreach has no record of this company yet. Check the name above, or search for it in Leads.", b);
     }
     const m = matches[i];
     pageForm.hidden = true;
     const meta = [m.industry, m.address].filter(Boolean).join(" · ");
     const inactive = m.status && !/^active$/i.test(m.status);
-    hero(m.name, meta, m.status || (by === "name" ? "Matched by name" : "Matched by web address"), inactive ? "warn" : (by === "name" && !m.status ? "warn" : ""));
+    hero(m.name, meta, m.status || (by === "name" ? "Matched by name" : by === "number" ? "Matched by company number" : "Matched by web address"), inactive ? "warn" : (by === "name" && !m.status ? "warn" : ""));
     showLogo(m.id);
     const facts = el("dl", "card facts co-facts");
     const site = m.website || m.domain || "";
@@ -1873,7 +1874,7 @@
     }
     squares.push(open);
     const foot = el("div", "co-foot");
-    foot.append(el("span", "", by === "name" ? "Matched by name. Check it is the right company." : "Matched by this page's web address."));
+    foot.append(el("span", "", by === "name" ? "Matched by name. Check it is the right company." : by === "number" ? "Matched by the company number shown on this website." : "Matched by this page's web address."));
     if (matches.length > 1) {
       const next = el("button", "co-quiet", "Not this one? " + (matches.length - 1) + " more");
       next.type = "button";
@@ -2198,9 +2199,7 @@
       const head = String(p.title || "").replace(/^\(\d+\+?\)\s*/, "").split(/\s+\|\s+/)[0].trim();
       return where.toLowerCase() === "company" ? head.slice(0, 120) : "";
     }
-    const parts = String(p.site || p.title || "").split(/\s+[|\u2013\u2014-]\s+/).map((x) => x.trim()).filter(Boolean);
-    const host = (() => { try { return new URL(p.url).hostname.replace(/^www\./, ""); } catch (e) { return ""; } })();
-    return (p.site || parts[parts.length > 1 ? parts.length - 1 : 0] || host).slice(0, 120);
+    return OutreachPage.companyName(p);
   }
   // A LinkedIn company page that reached us only as a plain page (its reader had not answered yet): still treated as that company.
   function asLinkedIn(p) {
@@ -2211,8 +2210,45 @@
     return name ? { ...p, linkedin: { kind: "company", url: "https://www.linkedin.com/company/" + m[1], name, website: "" } } : p;
   }
 
+  const IDLE = {
+    mail: "Open an email to see who sent it.", calendar: "Open a meeting to see who the guests are.", crm: "Open a contact or company record to see what Outreach holds on it.",
+    linkedin: "Open a person's or company's page to see them here.", none: "No company to look up on this page. Open a company's website, a LinkedIn profile or an email.",
+  };
+  let idleTimer = 0;
+  function showIdle(p) {
+    clearTimeout(idleTimer);
+    cardSeq += 1;
+    closeSheet();
+    pageClear.hidden = true;
+    pageForm.hidden = false;
+    pageName.value = "";
+    cardPage = null;
+    pageBox.hidden = cfg.tool;
+    if (p.reading) {
+      fill(el("div", "card co-note co-wait", "Reading this page"));
+      idleTimer = setTimeout(() => showIdle({ ...p, reading: false }), 8000);
+      return;
+    }
+    document.body.classList.remove("card-only");
+    if (!cfg.tool) { hero(OutreachPage.hostOf(p.url) || "This page", "", "", ""); return note("This page isn't a company's own website. Type a company name above to look it up."); }
+    card.hidden = true;
+    showHome(IDLE[p.idle] || IDLE.none);
+  }
+
+  let shownPage;
   function showPage(p) {
+    shownPage = p;
+    clearTimeout(idleTimer);
     p = asLinkedIn(p);
+    if (p && p.selection && p.selection.length > 80) p = { ...p, selection: "" };
+    if (p && p.url && !p.linkedin && !p.mail && !p.calendar && !p.crm && !p.selection) {
+      const kind = OutreachPage.kind(p.url);
+      if (p.idle || (kind !== "site" && !onLinkedIn(p))) {
+        document.body.classList.toggle("card-only", Boolean(cfg.tool && p.reading));
+        if (p.reading) homeBox.hidden = true;
+        return showIdle({ ...p, idle: p.idle || (IDLE[kind] ? kind : "none") });
+      }
+    }
     if (cfg.tool) {
       const focused = Boolean(p && p.url && (p.linkedin || p.mail || p.calendar || p.crm)); // a person, email, meeting or CRM record open: only its card
       document.body.classList.toggle("card-only", focused);
@@ -2235,17 +2271,18 @@
     if (cfg.linkedin && p.linkedin && p.linkedin.kind === "sales_company") { pageName.value = p.linkedin.name; return lookupCompany({ url: p.linkedin.website || "", title: p.linkedin.name }, p.linkedin.name); }
     if (cfg.linkedin && p.linkedin && p.linkedin.kind === "company") { pageName.value = p.linkedin.name || ""; return lookupLinkedInCompany(p, p.linkedin); }
     pageName.value = companyOf(p);
-    if (!pageName.value) {
+    if (!pageName.value && onLinkedIn(p)) {
       pageForm.hidden = false;
-      return note(onLinkedIn(p) ? "This is a person's profile. Type their company above to look it up." : "Type a company name above to look it up.");
+      return note("This is a person's profile. Type their company above to look it up.");
     }
-    lookupCompany(p, pageName.value);
+    lookupCompany(p, pageName.value, Boolean(p.selection) && pageName.value === p.selection);
   }
   document.getElementById("page-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const company = pageName.value.trim();
     if (!company) return;
-    if (cardPage) lookupCompany(cardPage, company, true);
+    if (cardPage || cfg.tool) lookupCompany(cardPage || { url: "" }, company, true);
+    if (cfg.tool) return;
     if ((current === "leadgen" || current === "leads") && !frame.hidden && frame.contentWindow) frame.contentWindow.postMessage({ source: "outreach-loader", type: "find", company }, host);
     else { pendingFind = company; choose((cfg.screens || []).includes("leads") && !(cfg.screens || []).includes("leadgen") ? "leads" : "leadgen"); }
   });
@@ -2254,6 +2291,7 @@
   // Our own build's home, when no person or email is open: find a saved lead, today's LinkedIn tasks and your newest leads.
   const homeBox = document.getElementById("home");
   let homeSeq = 0;
+  let homeAt = 0;
   function followUps() {
     const box = el("div", "followups");
     const bar = el("div", "seg small");
@@ -2428,7 +2466,11 @@
     return shell;
   }
 
-  async function showHome() {
+  const homeHint = el("p", "home-hint");
+  async function showHome(hint) {
+    homeHint.textContent = typeof hint === "string" ? hint : "";
+    homeHint.hidden = !homeHint.textContent;
+    if (homeBox.contains(homeHint) && Date.now() - homeAt < 60000) { homeBox.hidden = false; return; } // loaded a moment ago
     const mine = ++homeSeq;
     homeBox.hidden = false;
     if (!(await tokenFor(cardScreen))) { try { await signIn(cardScreen, false); } catch (e) { /* asked for below */ } }
@@ -2466,7 +2508,10 @@
     const mailHead = el("h2", "", "Your mailboxes");
     const mailBox = el("div");
     mailHead.hidden = true;
-    homeBox.replaceChildren(form, results, el("h2", "", "Due today"), tasksBox, el("h2", "", "Follow-ups"), followUps(), el("h2", "", "Recent leads"), recentBox, waitHead, waitBox, mailHead, mailBox, open, await launcherSettings());
+    const settings = await launcherSettings();
+    if (mine !== homeSeq) return;
+    homeAt = Date.now();
+    homeBox.replaceChildren(homeHint, form, results, el("h2", "", "Due today"), tasksBox, el("h2", "", "Follow-ups"), followUps(), el("h2", "", "Recent leads"), recentBox, waitHead, waitBox, mailHead, mailBox, open, settings);
     run("email.scheduled", {}).then((out) => {
       if (mine !== homeSeq || !(out.data || []).length) return;
       waitHead.hidden = false;
@@ -2503,54 +2548,66 @@
       recentBox.replaceChildren(items.length ? rows(items, leadRow) : el("p", "empty", "No saved leads yet. Open a LinkedIn profile or a company's website to save one."));
     }).catch((err) => recentBox.replaceChildren(el("p", "empty", err.message || "Leads could not be loaded.")));
   }
-  chrome.storage.onChanged.addListener((changes, area) => { if (area === "session" && changes.page) showPage(changes.page.newValue); });
+  let tabSeq = 0;
   const stored = await chrome.storage.session.get(null).catch(() => ({}));
   for (const k of Object.keys(stored)) if (k.startsWith("t:")) tokens[k.slice(2)] = stored[k];
-  showPage(stored.page); // after the remembered sign-ins are loaded, so the card doesn't ask to sign in again
+  if (cfg.linkedin) await readActiveTab().catch(() => {}); // so a card kept from an earlier tab is never shown first
+  chrome.storage.onChanged.addListener((changes, area) => { if (area === "session" && changes.page && !document.hidden) showPage(changes.page.newValue); });
+  showPage(((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page); // after the remembered sign-ins are loaded, so the card doesn't ask to sign in again
 
   // Our own build: ask the tab you are looking at for its LinkedIn or Gmail page whenever the panel opens or you switch tabs. A tab
   // opened before the extension was installed has no reader yet, so it is added then (only on LinkedIn and Gmail).
   // Any other website (our own build may read all sites): the same few facts the toolbar click reads, so the panel follows your tab.
-  function readPageFacts() {
-    const meta = (n) => (document.querySelector(`meta[property="${n}"],meta[name="${n}"]`) || {}).content || "";
-    const clip = (v, n) => String(v || "").replace(/\s+/g, " ").trim().slice(0, n);
-    return { url: location.href.split("#")[0], title: clip(document.title, 200), site: clip(meta("og:site_name"), 120),
-      heading: clip((document.querySelector("h1") || {}).innerText, 200), selection: clip(String(getSelection() || ""), 300) };
-  }
-  async function readOtherPage(tab) {
-    if (!cfg.tool || !/^https?:\/\//i.test(tab.url)) return;
-    try { if (new URL(tab.url).origin === new URL(host).origin) return; } catch (e) { return; }
-    const skipped = ((await chrome.storage.local.get("launcherHidden").catch(() => ({}))) || {}).launcherHidden || [];
-    const where = new URL(tab.url).hostname.replace(/^www\./, "");
-    if (skipped.some((d) => where === d || where.endsWith("." + d))) return; // a site the user asked us to leave alone
-    const held = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
-    if (held && held.url === tab.url.split("#")[0]) return;
+  async function readOtherPage(tab, mine, held) {
+    const site = OutreachPage.hostOf(tab.url);
+    if (held && held.url && !held.idle && (held.url === tab.url.split("#")[0] || (!held.selection && OutreachPage.hostOf(held.url) === site))) return; // another page of the same website
     try {
-      const [out] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPageFacts });
-      if (out && out.result) await chrome.storage.session.set({ page: { ...out.result, at: Date.now() } });
-    } catch (e) { /* a page Chrome keeps private: nothing to read */ }
+      const [out] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["page_facts.js"] });
+      if (mine === tabSeq) await chrome.storage.session.set({ page: out && out.result ? { ...out.result, selection: "", at: Date.now() } : null });
+    } catch (e) { if (mine === tabSeq) await chrome.storage.session.set({ page: null }); }
   }
 
+  const LINKEDIN_RECORD = /linkedin\.com\/(?:(in|company)\/([^/?#]+)|search\/results\/people|sales\/(?:lead|company)\/)/i;
+  const recordKey = (url) => { const m = LINKEDIN_RECORD.exec(url || ""); return m ? (m[1] ? m[1] + "/" + m[2] : String(url).split("#")[0]).toLowerCase() : ""; };
+  const MAIL_OPEN = /#.+\/[A-Za-z0-9]{12,}/;
+
   async function readActiveTab() {
-    if (!cfg.linkedin) return;
+    if (!cfg.linkedin || document.hidden) return; // each tab has its own panel: only the one on screen reads
+    const mine = ++tabSeq;
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
-    if (!tab || !tab.url) return;
-    const fits = (m) => new RegExp("^" + m.replace(/[.?+^$()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$").test(tab.url);
-    const reader = (chrome.runtime.getManifest().content_scripts || []).find((cs) => !cs.js.includes("launcher.js") && (cs.matches || []).some(fits));
-    if (!reader) return readOtherPage(tab);
-    const li = reader.js.includes("linkedin.js");
-    const kind = li ? "linkedin" : reader.js.includes("calendar.js") ? "calendar" : reader.js.includes("crm.js") ? "crm" : "mail";
-    if (li && !/linkedin\.com\/(?:in|company|search\/results\/people|sales\/lead|sales\/company)\//i.test(tab.url)) return;
+    const held = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
+    const { launcherHidden } = (await chrome.storage.local.get("launcherHidden").catch(() => ({}))) || {};
+    if (mine !== tabSeq) return;
+    const url = (tab && tab.url) || "";
+    const site = OutreachPage.hostOf(url);
+    const kind = OutreachPage.kind(url);
+    const put = (page) => chrome.storage.session.set({ page: page && { ...page, at: Date.now() } });
+    if (!site || site === OutreachPage.hostOf(host) || OutreachPage.listed(site, launcherHidden || [])) return held ? put(null) : undefined;
+    if (kind === "site") return readOtherPage(tab, mine, held);
+    if (kind === "home" || kind === "hide") return held && held.url === url.split("#")[0] ? undefined : put({ url: url.split("#")[0], idle: "none" });
+
+    const same = held && !held.idle && (kind === "linkedin" ? held.linkedin && recordKey(held.linkedin.url) === recordKey(url)
+      : kind === "mail" ? held.mail && held.mail.url === url : kind === "calendar" ? held.calendar : held.crm && held.url === url.split("#")[0]);
+    const open = kind === "linkedin" ? recordKey(url) : kind === "mail" ? MAIL_OPEN.test(url) : true;
+    if (!same) await put({ url, idle: kind, reading: Boolean(open) && (kind === "linkedin" || kind === "mail") });
+    if (!open || mine !== tabSeq) return;
     try {
       await chrome.tabs.sendMessage(tab.id, { type: kind + "-read-now" });
     } catch (e) {
       if (!/receiving end does not exist/i.test(String(e && e.message))) return;
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: reader.js }).catch(() => {});
+      const js = { linkedin: ["linkedin_reader.js", "linkedin.js"], mail: ["gmail.js"], calendar: ["calendar.js"], crm: ["crm.js"] }[kind];
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: js }).catch(() => {});
     }
   }
   if (cfg.linkedin) {
-    readActiveTab();
     chrome.tabs.onActivated.addListener(() => { readActiveTab(); });
+    document.addEventListener("visibilitychange", async () => {
+      if (document.hidden) return;
+      const before = JSON.stringify(shownPage);
+      await readActiveTab();
+      const now = ((await chrome.storage.session.get("page").catch(() => ({}))) || {}).page;
+      if (JSON.stringify(shownPage) === before && JSON.stringify(now) !== before) showPage(now);
+    });
     chrome.tabs.onUpdated.addListener((id, info, tab) => { if (tab.active && (info.url || info.status === "complete")) readActiveTab(); });
   }
 

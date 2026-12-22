@@ -19,6 +19,7 @@ import logging
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
@@ -345,6 +346,27 @@ def _approval_email(company: str, posts: List[SocialPost], link: str, org: Dict[
 
 
 # ── Review page ─────────────────────────────────────────────────────────────
+
+@asynccontextmanager
+async def link_session(db: AsyncSession, token: str):
+    """A session in the organisation a signed mail link belongs to: the visitor has no sign-in, so without this only the default organisation's rows are visible."""
+    from app.core.tenancy import current_org, org_scope, system_scope
+    from app.database import AsyncSessionLocal
+
+    data = verify(token) or {}
+    model, key = (SocialEmail, data.get("r")) if data.get("r") else (SocialSchedule, data.get("s"))
+    owner = ""
+    if key:
+        with system_scope():
+            async with AsyncSessionLocal() as sdb:
+                owner = (await sdb.execute(select(model.org_id).where(model.id == str(key)))).scalar() or ""
+    if not owner or owner == current_org():
+        yield db
+        return
+    with org_scope(owner):
+        async with AsyncSessionLocal() as odb:
+            yield odb
+
 
 async def _request(db: AsyncSession, token: str):
     data = verify(token)

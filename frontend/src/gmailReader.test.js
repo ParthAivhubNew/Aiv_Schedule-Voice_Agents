@@ -20,4 +20,13 @@ describe("the Gmail reader", () => {
     expect(G.readSender(page([], ""))).toBeNull();
     expect(G.readSender(page([sender("not an address", "X")], ""))).toBeNull();
   });
+
+  it("skips your own replies, so a thread shows the other person", () => {
+    const thread = page([sender("ann@brightcafe.co.uk", "Ann Lee"), sender("me@acme.co.uk", "Me")], "Hello");
+    thread.title = "Hello - me@acme.co.uk - Acme Mail";
+    expect(G.readSender(thread).email).toBe("ann@brightcafe.co.uk");
+    const sent = page([sender("me@acme.co.uk", "Me")], "Hello");
+    sent.title = thread.title;
+    expect(G.readSender(sent)).toBeNull();
+  });
 });
