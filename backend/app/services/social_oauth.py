@@ -689,6 +689,9 @@ async def finish_oauth(db: AsyncSession, platform: str, code: str, state: str) -
             with org_scope(org):
                 async with AsyncSessionLocal() as odb:
                     return await finish_oauth(odb, platform, code, state)
+    # Instagram reuses the Facebook app, so its login returns on the Facebook callback URL.
+    if st and plat == "facebook" and st.platform == "instagram":
+        plat = "instagram"
     if not st or st.platform != plat:
         return {"ok": False, "error": "OAuth state expired. Click Connect again."}
     frontend = st.frontend_url or settings.FRONTEND_URL

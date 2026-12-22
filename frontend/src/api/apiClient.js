@@ -12,6 +12,7 @@ import {
 import { postEventStream } from "./sseStream";
 import { announceDuplicates } from "../utils/duplicateNotice";
 import { announceCompanyChanged } from "./companySync";
+import { isNetworkError, networkErrorText, statusErrorText } from "./errorText";
 
 const API_BASE = "/api";
 
@@ -88,14 +89,8 @@ export async function apiRequest(endpoint, options = {}) {
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
-        let msg = `Request failed with status ${response.status}`;
-        if (response.status === 413) {
-          msg = "Upload too large (413). Record 30–60 seconds; the app compresses audio before send.";
-        }
-        if ([502, 503, 504].includes(response.status) && !errData.detail) {
-          msg = isGet ? "The server didn't answer. Try again in a minute."
-            : "The server took too long to answer, so we can't tell whether it was saved. Look at the business before trying again.";
-        }
+        const genericMsg = statusErrorText(response.status, { isGet });
+        let msg = genericMsg;
         if (typeof errData.detail === 'string') {
           msg = errData.detail;
         } else if (Array.isArray(errData.detail)) {
@@ -108,6 +103,7 @@ export async function apiRequest(endpoint, options = {}) {
         const apiErr = new Error(msg);
         apiErr.status = response.status;
         apiErr.code = (errData.detail && errData.detail.code) || errData.code || "";
+        apiErr.generic = msg === genericMsg;
         throw apiErr;
       }
 
@@ -120,6 +116,14 @@ export async function apiRequest(endpoint, options = {}) {
       }
       if (error && (error.name === "AbortError" || error.message === "The user aborted a request.")) {
         throw error;
+      }
+      if (isNetworkError(error)) {
+        const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+        const netErr = new Error(networkErrorText({ isGet, isAuth: url.startsWith(`${API_BASE}/auth/`), offline }));
+        netErr.code = "network";
+        netErr.cause = error;
+        console.error(`API Error on ${url}:`, error);
+        throw netErr;
       }
       console.error(`API Error on ${url}:`, error);
       throw error;

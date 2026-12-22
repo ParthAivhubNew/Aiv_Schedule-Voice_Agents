@@ -53,7 +53,7 @@ export const countFrom = (headers, name) => {
 
 // The server's own sentence for 400, 404 and 422; a fallback when there is none.
 export function exportError(e) {
-  const generic = e && e.status && e.message === `Request failed with status ${e.status}`;
+  const generic = e && e.status && (e.generic || e.message === `Request failed with status ${e.status}`);
   if (e && e.message && !generic) return e.message;
   const fallback = { 400: "That export isn't possible. Pick a smaller list.", 404: "We couldn't find that list or those companies.", 422: "Something in that request wasn't valid. Check the details and try again." };
   return fallback[e && e.status] || "Couldn't make the file. Try again.";

@@ -650,7 +650,7 @@ const TOAST_TONE = {
   error: { color: "#c0392b", soft: "#fdeeec", Icon: AlertCircle },
   info: { color: "#3457D5", soft: "#eef2fd", Icon: Info },
 };
-export function Toast({ message, tone = "info", onClose }) {
+export function Toast({ message, tone = "info", onClose, action }) {
   const ref = useRef(null);
   const [pos, setPos] = useState(null);
   useLayoutEffect(() => {
@@ -685,10 +685,13 @@ export function Toast({ message, tone = "info", onClose }) {
   return (
     <div role={tone === "error" ? "alert" : "status"} aria-live="polite" className="app-toast" ref={ref}
       style={{ position: "fixed", top: pos ? pos.top : 16, left: pos ? pos.left : 12, visibility: pos ? "visible" : "hidden", width: "max-content", maxWidth: "min(360px, calc(100vw - 24px))",
-        display: "flex", alignItems: "flex-start", gap: 10, background: t.soft, color: C.textInk, border: `1px solid ${t.color}33`, borderLeft: `4px solid ${t.color}`,
+        display: "flex", alignItems: "flex-start", gap: 10, background: "#fff", color: C.textInk, border: `1px solid ${t.color}40`, borderLeft: `4px solid ${t.color}`,
         padding: "10px 12px", borderRadius: 10, fontSize: 13, lineHeight: 1.4, fontWeight: 500, boxShadow: "0 8px 24px rgba(20,24,40,0.16)", zIndex: 9999, fontFamily: FONT_BODY }}>
       <Icon aria-hidden="true" size={17} color={t.color} style={{ flex: "none", marginTop: 1 }} />
-      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{message}</span>
+      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+        {message}
+        {action ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ display: "flex", marginTop: 8 }} onClick={action.onClick}>{action.label}</button> : null}
+      </span>
       {onClose ? <button type="button" aria-label="Dismiss" onClick={onClose} style={{ all: "unset", cursor: "pointer", color: C.slate, display: "inline-flex", padding: 2 }}><X size={14} aria-hidden="true" /></button> : null}
     </div>
   );

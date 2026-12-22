@@ -33,6 +33,10 @@ export function ChangePasswordScreen({ operator, onDone, onLogout }) {
     width: "100%", height: 44, borderRadius: 10, border: `1px solid ${C.border}`, background: C.surface,
     padding: "0 14px", fontFamily: FONT_BODY, fontSize: 14, color: C.textInk, marginBottom: 14, boxSizing: "border-box",
   };
+  const who = operator || {};
+  const login = who.email || who.username || "";
+  const shown = who.name || login;
+  const initials = String(shown || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
   const label = { display: "block", fontFamily: FONT_BODY, fontSize: 12, fontWeight: 600, color: C.slate, marginBottom: 6 };
 
   return (
@@ -48,6 +52,20 @@ export function ChangePasswordScreen({ operator, onDone, onLogout }) {
           </div>
         </div>
         <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 20, padding: "26px 26px 22px", boxShadow: "0 18px 50px rgba(18,20,28,0.06)" }}>
+          {shown ? (
+            <div aria-label="Account you are signed in to" style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", marginBottom: 18, borderRadius: 12, background: C.paperSoft || "#F5F6F8", border: `1px solid ${C.border}` }}>
+              {who.avatar_url
+                ? <img src={who.avatar_url} alt="" style={{ width: 40, height: 40, borderRadius: 999, objectFit: "cover", flexShrink: 0 }} />
+                : <span aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 999, background: C.cobaltSoft || "#EEF2FE", color: C.cobalt, display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>{initials}</span>}
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: "0.04em" }}>Changing the password for</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: C.textInk, overflowWrap: "anywhere" }}>{shown}</div>
+                {login && login !== shown ? <div style={{ fontSize: 13, color: C.textInk, overflowWrap: "anywhere" }}>{login}</div> : null}
+                {who.org_name ? <div style={{ fontSize: 12.5, color: C.slate, overflowWrap: "anywhere" }}>Workspace: {who.org_name}</div> : null}
+              </div>
+            </div>
+          ) : null}
+          <input type="text" name="username" autoComplete="username" value={login} readOnly hidden />
           <label style={label}>Current password</label>
           <input type="password" autoFocus value={current} onChange={(e) => { setCurrent(e.target.value); setError(""); }} style={field} autoComplete="current-password" />
           <label style={label}>New password (at least 8 characters)</label>

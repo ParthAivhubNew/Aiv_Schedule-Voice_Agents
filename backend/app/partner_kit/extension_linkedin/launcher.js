@@ -25,12 +25,17 @@
       .b { width: 38px; height: 38px; display: grid; place-items: center; background: #152329; border: 0; cursor: grab; box-shadow: 0 6px 18px -6px rgba(0,0,0,.45); }
       .right .b { border-radius: 12px 0 0 12px; } .left .b { border-radius: 0 12px 12px 0; }
       .b:active { cursor: grabbing; }
-      .x { position: absolute; top: -5px; left: -5px; z-index: 1; width: 14px; height: 14px; border-radius: 50%; border: 0; background: #fff; color: #152329;
-           box-shadow: 0 1px 4px rgba(0,0,0,.3); cursor: pointer; font: 700 10px/14px system-ui, sans-serif; padding: 0; opacity: 0; transition: opacity .15s; }
+      .x { position: absolute; top: -6px; left: -6px; z-index: 1; width: 16px; height: 16px; box-sizing: border-box; display: grid; place-items: center; padding: 0;
+           border-radius: 50%; border: 1px solid rgba(255,255,255,.7); color: #2a3a40; cursor: pointer; opacity: 0; transition: opacity .15s, transform .15s;
+           background: radial-gradient(circle at 32% 28%, #fff 0 18%, #eef2f3 45%, #c9d3d6 100%);
+           box-shadow: 0 2px 4px rgba(0,0,0,.28), 0 1px 1px rgba(0,0,0,.18), inset 0 -1.5px 2px rgba(0,0,0,.14), inset 0 1px 1px rgba(255,255,255,.9); }
+      .x svg { display: block; width: 7px; height: 7px; }
+      .x:hover { transform: scale(1.12); }
+      .x:active { transform: scale(.94); box-shadow: 0 1px 2px rgba(0,0,0,.25), inset 0 1px 2px rgba(0,0,0,.2); }
       .left .x { left: auto; right: -5px; }
       .l:hover .x, .x:focus-visible { opacity: 1; }
     </style>
-    <div class="l"><button class="x" type="button" aria-label="Hide Outreach on this site" title="Hide on this site">×</button>
+    <div class="l"><button class="x" type="button" aria-label="Hide Outreach on this site" title="Hide on this site"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
     <button class="b" type="button" aria-label="Open Outreach" title="Open Outreach (drag to move)">
       <svg width="20" height="20" viewBox="2 2 38 38" aria-hidden="true"><g fill="#90E3CF"><path d="M5 23A14 14 0 0 1 23 5l-4.7 4.7A8 8 0 1 0 30.3 21.7l4.7-4.7A14 14 0 1 1 5 23Z"/><path d="M23 3h14v14l-5-5-10 10-4-4 10-10Z"/></g></svg>
     </button></div>`;

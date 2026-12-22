@@ -154,7 +154,7 @@ function InfoTip({ text }) {
       </button>
       {open && (
         <span role="tooltip" style={{ position: "absolute", left: 22, top: -6, zIndex: 20, width: 300, padding: "10px 12px", borderRadius: 10,
-          background: C.ink, color: C.onAccent, fontSize: 12, fontWeight: 400, lineHeight: 1.5, boxShadow: "0 8px 24px rgba(0,0,0,.18)" }}>
+          background: "#fff", color: C.textInk, border: `1px solid ${C.border}`, fontSize: 12, fontWeight: 400, lineHeight: 1.5, boxShadow: "0 8px 24px rgba(15,23,42,.18)" }}>
           {text}
         </span>
       )}

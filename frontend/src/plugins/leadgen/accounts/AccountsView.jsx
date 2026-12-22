@@ -1,5 +1,5 @@
 import { Pager } from "../../../components/Pager";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GridTools } from "../../../components/GridTools";
 import { writeEmail } from "../../../utils/writeEmail";
 import { pagePicked, useBulkSelect } from "../../../components/bulkSelect";
@@ -103,6 +103,25 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
     api.getConnectionLeads().then((r) => { if (live) setExtra(r.leads || {}); }).catch(() => {});
     return () => { live = false; };
   }, [store.accounts]);
+  const cardRef = useRef(null);
+  const [cardMax, setCardMax] = useState(0);
+  useLayoutEffect(() => {
+    if (narrow || picksOnly) return undefined;
+    // Cap the card to the room left on screen below it, so the sideways scrollbar under the rows is always in view.
+    const fit = () => {
+      const el = cardRef.current;
+      if (!el) return;
+      let sp = el.parentElement;
+      while (sp && sp !== document.body && !/(auto|scroll)/.test(getComputedStyle(sp).overflowY)) sp = sp.parentElement;
+      const bottom = sp && sp !== document.body ? sp.getBoundingClientRect().bottom : window.innerHeight;
+      const top = el.getBoundingClientRect().top + (sp && sp !== document.body ? sp.scrollTop : window.scrollY);
+      const next = Math.max(420, Math.floor(Math.min(bottom, window.innerHeight) - top - 16));
+      setCardMax((v) => (v === next ? v : next));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  });
   if (store.loading || (store.error && !store.accounts.length)) return <Loading store={store} />;
   if (!store.accounts.length) {
     return (
@@ -300,7 +319,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
         onRecheck={() => setChecking({ ids: base.filter((a) => a.verification?.pending_registry).map((a) => a.id), pendingOnly: true })} />
 
       {/* On a wide screen the card fills the window: the search, filters, tabs and column headings stay put and only the rows scroll under them. */}
-      <div className="ui-card" style={pinned ? { overflow: "clip", display: "flex", flexDirection: "column", height: "calc(100vh - 24px)", minHeight: 420 } : { overflow: "hidden" }}>
+      <div ref={cardRef} className="ui-card" style={pinned ? { overflow: "clip", display: "flex", flexDirection: "column", maxHeight: cardMax || "calc(100dvh - 24px)" } : { overflow: "hidden" }}>
         <div style={{ padding: "10px 12px", borderBottom: `1px solid ${C.border}`, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <SearchField value={filter} onChange={setFilter} placeholder="Filter by name, website, contact or place" label="Filter saved accounts" height={42} style={{ flex: "1 1 320px" }} />
           {/* Plan 13, step 6: the list's filters in one Filters menu, as on Find Leads, instead of a row of coloured pills and drop-downs. */}
@@ -468,7 +487,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
             <button type="button" className="ui-btn ui-btn--secondary" onClick={onAdd}><Plus size={14} /> Add a row</button>
           </div>
         ) : null}
-        <div className="ui-scroll" style={{ overflowX: "auto", display: picks || narrow ? "none" : undefined, ...(pinned ? { flex: 1, minHeight: 0, overflow: "auto" } : null) }}>
+        <div className="ui-scroll" style={{ overflowX: "auto", display: picks || narrow ? "none" : undefined, scrollbarColor: "var(--ui-line-strong) var(--ui-sunken)", ...(pinned ? { flex: "0 1 auto", minHeight: 0, overflow: "auto" } : null) }}>
           <table className="ui-table acc-stick" style={{ minWidth: 520 + 120 * (columnCount - 3) }}>
             <thead>
               <tr>

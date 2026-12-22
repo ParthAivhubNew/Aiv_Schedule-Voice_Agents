@@ -281,7 +281,56 @@
       if (i >= text.length) { clearInterval(typing); sheetDraft.textContent = text; }
     }, 14);
   }
-  function openSheet(retry) { sheetRetry = retry; sheet.hidden = false; }
+  const sheetPlace = document.getElementById("sheet-place");
+  const sheetCopy = document.getElementById("sheet-copy");
+  let sheetPlacing = null;
+  function openSheet(retry, place) {
+    sheetRetry = retry;
+    sheetPlacing = place || null;
+    sheetPlace.hidden = !place;
+    document.getElementById("sheet-title").textContent = "Your draft";
+    sheetCopy.className = place ? "btn" : "btn p";
+    document.getElementById("sheet-note").textContent = place ? "Outreach types it into LinkedIn's box. You read it and press Send yourself." : "Paste it into LinkedIn yourself. Outreach never sends for you.";
+    sheet.hidden = false;
+  }
+  sheetPlace.addEventListener("click", async () => {
+    const text = sheetDraft.textContent.trim();
+    if (!text || !sheetPlacing) return;
+    navigator.clipboard.writeText(text).catch(() => {});
+    sheetPlace.disabled = true;
+    const how = await sheetPlacing(text).catch(() => "none");
+    sheetPlace.disabled = false;
+    if (how === "placed") { toast("It's in LinkedIn's box. Read it, then press Send"); closeSheet(); }
+    else if (how === "opened") toast("LinkedIn's box is open. The text is copied: paste it in");
+    else toast("Couldn't find LinkedIn's button here. The text is copied: paste it in");
+  });
+  // Asks the LinkedIn tab to open its own box for this profile and type the text in.
+  const placeOnLinkedIn = (kind, name) => async (text) => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !/^https:\/\/([a-z]+\.)?linkedin\.com\//i.test(tab.url || "")) return "none";
+    return chrome.tabs.sendMessage(tab.id, { type: "linkedin-compose", kind, text, name });
+  };
+  function linkedInWriter(li) {
+    const box = el("div", "row li-write");
+    for (const [kind, word] of [["message", "Write a LinkedIn message"], ["connect", "Connection note"]]) {
+      const b = button("co-quiet", word, kind === "message" ? "spark" : "lead");
+      b.title = kind === "message" ? "Writes a short message from your business profile and this page. You send it yourself." : "Writes a note of up to 300 characters to go with a connection request.";
+      const again = async () => {
+        openSheet(again, placeOnLinkedIn(kind, li.name || ""));
+        document.getElementById("sheet-title").textContent = kind === "message" ? "LinkedIn message" : "Connection note";
+        sheetBusy();
+        try {
+          const r = await run("linkedin.draft", { kind, page: { url: li.url, name: li.name || "", headline: li.headline || "", title: li.title || "",
+            company_name: li.company_name || "", company_linkedin: li.company_linkedin || "", location: li.location || "" } });
+          if (r.text) sheetText(r.text, true);
+          else sheetDraft.replaceChildren(el("p", "co-err", r.reason || "No text could be written."));
+        } catch (e) { sheetDraft.replaceChildren(el("p", "co-err", e.message || "Could not write it.")); }
+      };
+      b.addEventListener("click", again);
+      box.append(b);
+    }
+    return box;
+  }
   document.getElementById("sheet-close").addEventListener("click", closeSheet);
   document.getElementById("sheet-again").addEventListener("click", () => { if (sheetRetry) sheetRetry(); });
   document.getElementById("sheet-copy").addEventListener("click", () => navigator.clipboard.writeText(sheetDraft.textContent).then(() => toast("Message copied")).catch(() => {}));
@@ -794,6 +843,7 @@
     const kids = [taskBox];
     if (cfg.tool) kids.unshift(switcher("person", null, () => companyTab(pp, li)));
     kids.push(glance(pp, li, co, place));
+    if (li.url && /linkedin\.com\/in\//i.test(li.url)) kids.push(linkedInWriter(li));
     loadTasks(taskBox, li);
     const facts = el("dl", "card facts co-facts");
     const emailRow = el("div", "fact");
@@ -844,7 +894,7 @@
     kids.push(facts);
     const seen = pageDetails(li);
     if (seen) kids.push(seen);
-    if (cfg.tool && co) kids.push(recordBox(co, pp.title || li.headline || ""));
+    if (cfg.tool && co) kids.push(recordBox(co, pp.title || li.headline || "", true));
     const saved = co && co.saved;
     const save = button("co-primary", saved ? "In your leads" : "Save as lead", "lead");
     save.disabled = !!saved || !(co || pp.company_name);
@@ -1097,8 +1147,9 @@
     if (writes) {
       const write = button("co-quiet", draft ? "See draft" : "Write it for me", "spark");
       write.title = "Writes the text from your business profile and this page. You send it yourself.";
+      const place = t.linkedin_action === "message" || t.linkedin_action === "connect" ? placeOnLinkedIn(t.linkedin_action, li.name || "") : null;
       const again = async () => {
-        openSheet(again);
+        openSheet(again, place);
         sheetBusy();
         try {
           const r = await run("linkedin.task_draft", { page: li }, t.id);
@@ -1108,7 +1159,7 @@
       };
       write.addEventListener("click", () => {
         if (!draft) return again();
-        openSheet(again);
+        openSheet(again, place);
         sheetText(draft, false);
       });
       row.append(write);
@@ -1285,6 +1336,7 @@
         const items = s.people || [];
         if (!items.length) { wait.className = "co-foot"; wait.textContent = "Nobody like this known nearby yet."; return; }
         const ul = el("ul", "plain people");
+        if (role && s.role_matched === false) box.append(el("p", "co-foot", "No one with that role is on file nearby, so these are the directors at similar companies."));
         for (const p of items) {
           const li = el("li");
           const who = el("div");
@@ -1487,7 +1539,8 @@
     av.title = of ? have + " of " + of + " details available here" : "";
   }
 
-  function recordBox(m, title) {
+  // person: shown under someone's profile, where company news and similar companies belong on the Company tab instead.
+  function recordBox(m, title, person) {
     const box = el("div", "co-record");
     if (!m || !(m.id || (m.saved && m.saved.id))) return box;
     box.append(el("div", "card co-wait small", "Loading your record"));
@@ -1614,7 +1667,8 @@
       act.append(actList, callForm);
       kids.push(act);
       if (r.colleagues.length || linkedInCompanyPage()) kids.push(peopleFold(m, r.colleagues));
-      if (m.id) {
+      if (m.id && person) kids.push(similarPeople(m, title, { industry: m.industry || "", place: m.address || "" }));
+      if (m.id && !person) {
         const news = fold("In the news", undefined, false);
         news.addEventListener("toggle", () => {
           if (!news.open || news.dataset.loaded) return;
@@ -2221,7 +2275,9 @@
 
   // The Outreach button on web pages: on or off everywhere, and the sites where it was hidden with ×.
   async function launcherSettings() {
-    const box = el("div", "card co-panel launcher-set");
+    const shell = fold("Settings", undefined, false);
+    const box = el("div", "co-panel launcher-set");
+    shell.append(box);
     const draw = async () => {
       const s = await chrome.storage.local.get(["launcherOff", "launcherHidden", "gmailOff", "calendarOff", "defaultList", "notifyOff", "notifyOpens", "crmOff"]).catch(() => ({}));
       const hidden = s.launcherHidden || [];
@@ -2247,7 +2303,7 @@
         chrome.storage.local.set({ defaultList: sel.value ? { id: sel.value, name: o.textContent } : null });
         toast(sel.value ? "New saves go to " + o.textContent : "New saves stay out of lists");
       });
-      const kids = [el("h3", "", "Settings"), pick, toggle(!s.launcherOff, "Show the Outreach button on web pages", "launcherOff"),
+      const kids = [pick, toggle(!s.launcherOff, "Show the Outreach button on web pages", "launcherOff"),
         toggle(!s.gmailOff, "Show who sent the email open in Gmail", "gmailOff"), toggle(!s.calendarOff, "Show who the guests are in Calendar meetings", "calendarOff"),
         toggle(!s.crmOff, "Show what Outreach holds on the record open in your CRM", "crmOff")];
       if (chrome.notifications) {
@@ -2288,8 +2344,8 @@
       kids.push(credits, el("p", "set-note", "Drag the button to move it along either edge. Press × on it to hide it on that site."));
       box.replaceChildren(...kids);
     };
-    await draw();
-    return box;
+    shell.addEventListener("toggle", () => { if (shell.open && !box.childElementCount) draw(); });
+    return shell;
   }
 
   async function showHome() {

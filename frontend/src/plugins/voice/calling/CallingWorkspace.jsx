@@ -4,6 +4,8 @@ import { GridTools } from "../../../components/GridTools";
 import { SelectAllNotice } from "../../../components/SelectAllNotice";
 import { pagePicked, togglePage as tickPage } from "../../../components/bulkSelect";
 import { NOTICE_EVENT } from "../../../utils/notice";
+import { Toast } from "../../../app/ui";
+import { toneOf, toastMs } from "../../../app/notify";
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import {
@@ -1477,7 +1479,7 @@ export function CallingWorkspace({
   const showToast = useCallback((t) => {
     window.clearTimeout(toastTimer.current);
     setToast(t);
-    toastTimer.current = window.setTimeout(() => setToast(""), isNoPermission(t) ? 9000 : 2800);
+    toastTimer.current = window.setTimeout(() => setToast(""), Math.max(isNoPermission(t) ? 9000 : 0, toastMs(t, toneOf(t))));
   }, []);
   const [permissionAsk, setPermissionAsk] = useState(null); // {number, company} from a refused AI dial: the form opens prefilled
   useEffect(() => onPermissionRequest((d) => { setPermissionAsk(d); goPage("hours"); }), []);
@@ -2967,28 +2969,8 @@ export function CallingWorkspace({
           </div>
         </div>
 
-        {toast ? (
-          <div role="status" aria-live="polite" style={{
-            position: "absolute",
-            top: 18,
-            right: 84,
-            zIndex: 40,
-            padding: "7px 12px",
-            borderRadius: 8,
-            background: C.ink,
-            color: C.onAccent,
-            fontSize: 12,
-            fontWeight: 600,
-            boxShadow: "0 10px 28px rgba(18,20,28,0.18)",
-            maxWidth: 260,
-            pointerEvents: isNoPermission(toast) ? "auto" : "none",
-          }}>
-            {toast}
-            {isNoPermission(toast) ? (
-              <button type="button" className="ui-btn ui-btn--sm" style={{ display: "block", marginTop: 6, minHeight: 40 }} onClick={() => { setPermissionAsk({}); goPage("hours"); setToast(""); }}>Record permission</button>
-            ) : null}
-          </div>
-        ) : null}
+        <Toast message={toast} tone={toneOf(toast)} onClose={() => setToast("")}
+          action={isNoPermission(toast) ? { label: "Record permission", onClick: () => { setPermissionAsk({}); goPage("hours"); setToast(""); } } : null} />
 
         {aiAsk ? (
           <AiCallPermission number={aiAsk.phone} name={aiAsk.name} company={(profile && (profile.name || profile.company)) || ""}

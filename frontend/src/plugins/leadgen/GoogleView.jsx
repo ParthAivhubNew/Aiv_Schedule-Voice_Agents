@@ -30,7 +30,7 @@ const FALLBACK = {
 
 // The server's own sentence wins; the fallback only covers a reply with no message.
 export function googleError(e) {
-  const generic = e && e.status && e.message === `Request failed with status ${e.status}`;
+  const generic = e && e.status && (e.generic || e.message === `Request failed with status ${e.status}`);
   if (e && e.message && !generic) return e.message;
   return FALLBACK[e && e.status] || "Couldn't load the Google details. Try again.";
 }

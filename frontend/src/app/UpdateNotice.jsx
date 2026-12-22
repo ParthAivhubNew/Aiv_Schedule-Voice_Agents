@@ -9,8 +9,8 @@ export function UpdateNoticeView({ onRefresh, onClose }) {
   return (
     <div role="status" aria-live="polite"
       style={{ position: "fixed", top: 12, left: "50%", transform: "translateX(-50%)", zIndex: 10000, display: "flex", alignItems: "center", gap: 10,
-        padding: "8px 8px 8px 14px", borderRadius: 999, background: C.ink, color: C.onAccent, fontFamily: FONT_BODY, fontSize: 13,
-        boxShadow: "0 8px 24px rgba(0,0,0,0.22)", maxWidth: "calc(100vw - 24px)" }}>
+        padding: "8px 8px 8px 14px", borderRadius: 999, background: "#fff", color: C.textInk, border: `1px solid ${C.border}`, fontFamily: FONT_BODY, fontSize: 13,
+        boxShadow: "0 8px 24px rgba(20,24,40,0.16)", maxWidth: "calc(100vw - 24px)" }}>
       <span>Outreach has been updated. Refresh to get the latest version.</span>
       <button type="button" onClick={onRefresh} title="Reload this page with the new version"
         style={{ display: "inline-flex", alignItems: "center", gap: 6, border: "none", borderRadius: 999, padding: "5px 12px", cursor: "pointer",
@@ -18,7 +18,7 @@ export function UpdateNoticeView({ onRefresh, onClose }) {
         <RefreshCw size={13} aria-hidden="true" /> Refresh
       </button>
       <button type="button" onClick={onClose} aria-label="Not now" title="Not now"
-        style={{ display: "inline-flex", border: "none", background: "transparent", color: C.onAccent, cursor: "pointer", padding: 4, opacity: 0.8 }}>
+        style={{ display: "inline-flex", border: "none", background: "transparent", color: C.slate, cursor: "pointer", padding: 4 }}>
         <X size={14} />
       </button>
     </div>

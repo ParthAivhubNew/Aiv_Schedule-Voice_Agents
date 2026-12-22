@@ -68,8 +68,8 @@ export function bubbleSide(left, top, w) {
 
 function Bubble({ side, children, role = "tooltip", id }) {
   const style = {
-    position: "absolute", width: 250, zIndex: 1, padding: "10px 12px", borderRadius: 12, background: "#12141C", color: "#fff",
-    fontFamily: FONT_BODY, fontSize: 12.5, lineHeight: 1.45, boxShadow: "0 10px 30px rgba(18,20,28,0.28)", pointerEvents: role === "tooltip" ? "none" : "auto",
+    position: "absolute", width: 250, zIndex: 1, padding: "10px 12px", borderRadius: 12, background: "#fff", color: C.textInk, border: `1px solid ${C.border}`,
+    fontFamily: FONT_BODY, fontSize: 12.5, lineHeight: 1.45, boxShadow: "0 10px 30px rgba(18,20,28,0.16)", pointerEvents: role === "tooltip" ? "none" : "auto",
     [side.x === "left" ? "right" : "left"]: SIZE + 10, [side.y === "top" ? "top" : "bottom"]: 0, cursor: "default", textAlign: "left",
   };
   return <div id={id} role={role} style={style}>{children}</div>;
@@ -140,25 +140,25 @@ function SupportLauncher({ onHide }) {
       {(hover || tip) && !dragging ? (
         <button type="button" className="sup-x" aria-label="Hide the Support button (Support stays in your profile menu)" title="Hide this button"
           onClick={(e) => { e.stopPropagation(); markTip(); onHide(); }}
-          style={{ position: "absolute", top: -6, [side.x === "left" ? "left" : "right"]: -6, width: 22, height: 22, borderRadius: 999, border: "2px solid #fff",
-            background: "#12141C", color: "#fff", display: "grid", placeItems: "center", cursor: "pointer", padding: 0 }}>
+          style={{ position: "absolute", top: -6, [side.x === "left" ? "left" : "right"]: -6, width: 22, height: 22, borderRadius: 999, border: `1px solid ${C.border}`,
+            background: "#fff", color: C.slate, boxShadow: "0 2px 6px rgba(18,20,28,0.18)", display: "grid", placeItems: "center", cursor: "pointer", padding: 0 }}>
           <X size={12} aria-hidden="true" />
         </button>
       ) : null}
       {showHint ? (
         <Bubble side={side} id="sup-hint">
           <b>Support</b> · click to report an issue or ask a question.
-          <div style={{ marginTop: 6, color: "#C9CEDA", display: "flex", alignItems: "center", gap: 6 }}><Move size={13} aria-hidden="true" /> Drag to move it anywhere on the screen.</div>
-          <div style={{ marginTop: 4, color: "#C9CEDA" }}>Use the × to hide it. Support is always in your profile menu at the top right.</div>
+          <div style={{ marginTop: 6, color: C.slate, display: "flex", alignItems: "center", gap: 6 }}><Move size={13} aria-hidden="true" /> Drag to move it anywhere on the screen.</div>
+          <div style={{ marginTop: 4, color: C.slate }}>Use the × to hide it. Support is always in your profile menu at the top right.</div>
         </Bubble>
       ) : null}
       {tip && !dragging ? (
         <Bubble side={side} role="dialog">
           <b>Need help? Click here for Support.</b>
-          <div style={{ marginTop: 6, color: "#C9CEDA" }}>You can drag this button anywhere. Or hide it: Support is always under your profile picture at the top right → Support.</div>
+          <div style={{ marginTop: 6, color: C.slate }}>You can drag this button anywhere. Or hide it: Support is always under your profile picture at the top right → Support.</div>
           <div style={{ marginTop: 8, display: "flex", gap: 6, justifyContent: "flex-end" }}>
-            <button type="button" style={{ ...bubbleBtn, color: "#C9CEDA" }} onClick={() => { markTip(); onHide(); }}>Hide button</button>
-            <button type="button" style={{ ...bubbleBtn, background: "#fff", color: "#12141C" }} onClick={closeTip}>Got it</button>
+            <button type="button" style={{ ...bubbleBtn, color: C.slate }} onClick={() => { markTip(); onHide(); }}>Hide button</button>
+            <button type="button" style={{ ...bubbleBtn, background: C.cobalt, color: "#fff" }} onClick={closeTip}>Got it</button>
           </div>
         </Bubble>
       ) : null}
@@ -173,14 +173,14 @@ function HiddenNote({ onUndo, onClose }) {
     return () => window.clearTimeout(t);
   }, [onClose]);
   return (
-    <div role="status" style={{ position: "fixed", right: 24, bottom: 24, zIndex: 900, width: 300, padding: "12px 14px", borderRadius: 12, background: "#12141C", color: "#fff",
-      fontFamily: FONT_BODY, fontSize: 12.5, lineHeight: 1.45, boxShadow: "0 10px 30px rgba(18,20,28,0.28)", animation: "sup-in .2s ease-out" }}>
+    <div role="status" style={{ position: "fixed", right: 24, bottom: 24, zIndex: 900, width: 300, padding: "12px 14px", borderRadius: 12, background: "#fff", color: C.textInk, border: `1px solid ${C.border}`,
+      fontFamily: FONT_BODY, fontSize: 12.5, lineHeight: 1.45, boxShadow: "0 10px 30px rgba(18,20,28,0.16)", animation: "sup-in .2s ease-out" }}>
       <style>{"@keyframes sup-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}"}</style>
       <b>Support button hidden.</b>
-      <div style={{ marginTop: 4, color: "#C9CEDA" }}>Open Support any time from your profile picture at the top right → Support. You can bring the button back there too.</div>
+      <div style={{ marginTop: 4, color: C.slate }}>Open Support any time from your profile picture at the top right → Support. You can bring the button back there too.</div>
       <div style={{ marginTop: 8, display: "flex", gap: 6, justifyContent: "flex-end" }}>
-        <button type="button" style={{ ...bubbleBtn, color: "#C9CEDA" }} onClick={onClose}>OK</button>
-        <button type="button" style={{ ...bubbleBtn, background: "#fff", color: "#12141C" }} onClick={onUndo}>Undo</button>
+        <button type="button" style={{ ...bubbleBtn, color: C.slate }} onClick={onClose}>OK</button>
+        <button type="button" style={{ ...bubbleBtn, background: C.cobalt, color: "#fff" }} onClick={onUndo}>Undo</button>
       </div>
     </div>
   );

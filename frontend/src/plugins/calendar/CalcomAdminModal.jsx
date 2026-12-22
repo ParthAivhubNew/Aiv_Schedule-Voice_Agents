@@ -46,6 +46,8 @@ import { api } from "../../api/apiClient";
 import { MeetingInvitePreview } from "../../components/MeetingInvitePreview";
 import { withToken } from "../../api/authStore";
 import { VideoMeetingApps } from "./VideoMeetingApps";
+import { Toast } from "../../app/ui";
+import { toneOf } from "../../app/notify";
 
 export function CalcomAdminModal({ isOpen, onClose, operator, initialTab = "accounts" }) {
   const [activeTab, setActiveTab] = useState(initialTab || "accounts");
@@ -3038,27 +3040,7 @@ export function CalcomAdminModal({ isOpen, onClose, operator, initialTab = "acco
         </div>
       )}
 
-      {saveMessage ? (
-        <div
-          style={{
-            position: "fixed",
-            bottom: 28,
-            left: "50%",
-            transform: "translateX(-50%)",
-            background: C.ink || "#0F172A",
-            color: C.onAccent,
-            padding: "10px 18px",
-            borderRadius: 10,
-            fontSize: 13,
-            fontWeight: 600,
-            zIndex: 200,
-            boxShadow: "0 12px 32px rgba(15,23,42,0.28)",
-            fontFamily: FONT_BODY,
-          }}
-        >
-          {saveMessage}
-        </div>
-      ) : null}
+      <Toast message={saveMessage} tone={toneOf(saveMessage)} onClose={() => setSaveMessage("")} />
 
       {/* Booking Success Dialog */}
       {bookingSuccessModal && (

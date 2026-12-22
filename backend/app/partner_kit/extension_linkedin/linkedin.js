@@ -33,9 +33,59 @@
     if (globalThis.OutreachLinkedIn.pageKind(lastUrl)) setTimeout(() => readWhenShown(lastUrl, 8), 1200);
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg && msg.type === "linkedin-read-now" && globalThis.OutreachLinkedIn.pageKind(location.href)) readWhenShown(location.href, 4, true);
+    if (msg && msg.type === "linkedin-compose") { compose(msg.kind, String(msg.text || ""), String(msg.name || "")).then(reply, () => reply("none")); return true; }
   });
+
+  // Opens LinkedIn's own message (or connection note) box for the profile on screen and types the draft in. It never presses Send.
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function waitFor(find, ms) {
+    for (let t = 0; t < (ms || 4000); t += 200) { const n = find(); if (n) return n; await pause(200); }
+    return null;
+  }
+  const words = (n) => (n.getAttribute("aria-label") || n.textContent || "").replace(/\s+/g, " ").trim();
+  function typeInto(box, text) {
+    box.focus();
+    if (document.execCommand("insertText", false, text) && (box.value || box.textContent || "").includes(text.slice(0, 20))) return;
+    if ("value" in box) {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set.call(box, text);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    } else box.textContent = text;
+  }
+  async function compose(kind, text, name) {
+    const main = document.querySelector("main") || document.body;
+    const first = (re) => {
+      const all = [...main.querySelectorAll("button, a[role='button'], a[href*='/messaging/compose']")].filter((b) => re.test(words(b)));
+      return all.find((b) => name && words(b).toLowerCase().includes(name.toLowerCase().split(" ")[0])) || all[0] || null;
+    };
+    if (kind === "connect") {
+      let go = first(/^(invite .+ to connect|connect)$/i);
+      if (!go) {
+        const more = first(/^more( actions)?$/i);
+        if (more) {
+          more.click();
+          go = await waitFor(() => [...document.querySelectorAll("[role='menu'] [role='button'], .artdeco-dropdown__content [role='button'], [aria-label^='Invite']")]
+            .find((x) => /connect/i.test(words(x))), 2000);
+        }
+      }
+      if (!go) return "none";
+      go.click();
+      const note = await waitFor(() => [...document.querySelectorAll("[role='dialog'] button")].find((b) => /add a note/i.test(words(b))), 3000);
+      if (note) note.click();
+      const box = await waitFor(() => document.querySelector("[role='dialog'] textarea"), 3000);
+      if (!box) return "opened";
+      typeInto(box, text);
+      return "placed";
+    }
+    const go = first(/^message\b/i);
+    if (!go) return "none";
+    go.click();
+    const box = await waitFor(() => [...document.querySelectorAll(".msg-form__contenteditable, .msg-form [contenteditable='true'], [role='textbox'][contenteditable='true']")].pop(), 5000);
+    if (!box) return "opened";
+    typeInto(box, text);
+    return "placed";
+  }
 
   // LinkedIn changes pages without reloading, so the address is checked each second. A list of people (search, a company's People tab)
   // grows as you scroll, so it is read again every few seconds; it is only sent on when more people are shown.

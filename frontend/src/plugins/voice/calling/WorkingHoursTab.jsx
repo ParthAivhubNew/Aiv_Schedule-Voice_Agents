@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Loader, Spinner } from "../../../app/Loader";
-import { AlertTriangle, Copy } from "lucide-react";
+import { AlertTriangle, Check, Copy } from "lucide-react";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { notice } from "../../../utils/notice";
@@ -65,6 +65,24 @@ export function LunchRow({ lunch, onChange, disabled }) {
   );
 }
 
+const clockNow = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+// Sits beside a Save button so the person sees the result where they clicked.
+export function SaveStatus({ saving, dirty, result }) {
+  const box = (color, bg, icon, text) => (
+    <span role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 10px", borderRadius: 8, background: bg, color, fontSize: 13, fontWeight: 600 }}>
+      {icon}{text}
+    </span>
+  );
+  if (saving) return null;
+  if (result && !result.ok) return box(C.red, C.redSoft, <AlertTriangle size={14} />, result.text);
+  if (dirty) return box(C.amber, C.amberSoft, <span style={{ width: 7, height: 7, borderRadius: 7, background: C.amber }} />, "Unsaved changes");
+  if (result?.ok) return box(C.green, C.greenSoft, <Check size={14} />, result.text);
+  return null;
+}
+
+export const saveResult = (ok, text) => ({ ok, text: ok ? `${text} at ${clockNow()}` : text });
+
 export function meetingDaysFromSettings(st) {
   const open = st.working_days || ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
   const byDay = st.working_hours_by_day || {};
@@ -84,6 +102,10 @@ export function WorkingHoursTab({ operator }) {
   const [meetLunch, setMeetLunch] = useState({ on: true, start: "12:00", end: "13:00" });
   const [saving, setSaving] = useState("");
   const [error, setError] = useState("");
+  const [base, setBase] = useState({ calls: "", meet: "" });
+  const [result, setResult] = useState({ calls: null, meet: null });
+  const callsKey = rules ? JSON.stringify({ mode: rules.mode, policy: rules.policy, schedule: rules.schedule }) : "";
+  const meetKey = meet ? JSON.stringify({ meet, meetLunch }) : "";
 
   const load = useCallback(async () => {
     setError("");
@@ -91,10 +113,16 @@ export function WorkingHoursTab({ operator }) {
       const [r, cal] = await Promise.all([api.getCompliance(), api.getCalcomSettings().catch(() => null)]);
       setRules(r);
       const st = (cal && (cal.settings || cal)) || {};
-      setMeet(meetingDaysFromSettings(st));
+      const days = meetingDaysFromSettings(st);
+      setMeet(days);
       const ls = st.lunch_start || "12:00";
       const le = st.lunch_end || "13:00";
-      setMeetLunch({ on: ls !== le, start: ls, end: ls !== le ? le : "13:00" });
+      const lunch = { on: ls !== le, start: ls, end: ls !== le ? le : "13:00" };
+      setMeetLunch(lunch);
+      setBase({
+        calls: JSON.stringify({ mode: r.mode, policy: r.policy, schedule: r.schedule }),
+        meet: JSON.stringify({ meet: days, meetLunch: lunch }),
+      });
     } catch (err) {
       setError(err.message);
     }
@@ -104,10 +132,15 @@ export function WorkingHoursTab({ operator }) {
   const saveCalls = async () => {
     setSaving("calls");
     try {
-      setRules(await api.saveCompliance({ mode: rules.mode, policy: rules.policy, schedule: rules.schedule }));
+      const saved = await api.saveCompliance({ mode: rules.mode, policy: rules.policy, schedule: rules.schedule });
+      setRules(saved);
+      setBase((b) => ({ ...b, calls: JSON.stringify({ mode: saved.mode, policy: saved.policy, schedule: saved.schedule }) }));
+      setResult((x) => ({ ...x, calls: saveResult(true, "Calling hours saved") }));
       notice("Calling hours saved.");
     } catch (err) {
-      notice(err.message || "Couldn't save the calling hours.");
+      const text = err.message || "Couldn't save the calling hours.";
+      setResult((x) => ({ ...x, calls: saveResult(false, text) }));
+      notice(text);
     } finally {
       setSaving("");
     }
@@ -124,9 +157,13 @@ export function WorkingHoursTab({ operator }) {
         lunch_start: meetLunch.on ? meetLunch.start : "12:00",
         lunch_end: meetLunch.on ? meetLunch.end : "12:00",
       });
+      setBase((b) => ({ ...b, meet: meetKey }));
+      setResult((x) => ({ ...x, meet: saveResult(true, "Meeting hours saved") }));
       notice("Meeting hours saved.");
     } catch (err) {
-      notice(err.message || "Couldn't save the meeting hours.");
+      const text = err.message || "Couldn't save the meeting hours.";
+      setResult((x) => ({ ...x, meet: saveResult(false, text) }));
+      notice(text);
     } finally {
       setSaving("");
     }
@@ -176,7 +213,8 @@ export function WorkingHoursTab({ operator }) {
           </div>
         </div>
         {canEdit && (
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 16 }}>
+            <SaveStatus saving={saving === "calls"} dirty={callsKey !== base.calls} result={result.calls} />
             <button type="button" onClick={saveCalls} disabled={saving === "calls"} className="ui-btn ui-btn--primary">
               {saving === "calls" && <Spinner size={13} />} Save calling hours
             </button>
@@ -205,7 +243,8 @@ export function WorkingHoursTab({ operator }) {
           <LunchRow lunch={meetLunch} disabled={!canEdit} onChange={setMeetLunch} />
         </div>
         {canEdit && (
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 16 }}>
+            <SaveStatus saving={saving === "meet"} dirty={meetKey !== base.meet} result={result.meet} />
             <button type="button" onClick={saveMeetings} disabled={saving === "meet"} className="ui-btn ui-btn--primary">
               {saving === "meet" && <Spinner size={13} />} Save meeting hours
             </button>

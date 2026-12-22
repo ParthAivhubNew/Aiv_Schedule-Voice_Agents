@@ -1071,6 +1071,12 @@ class LinkedInDraftIn(BaseModel):
     page: Optional[LinkedInPersonIn] = None
 
 
+class LinkedInMessageIn(BaseModel):
+    page: LinkedInPersonIn
+    kind: Literal["message", "connect"] = "message"
+    goal: str = Field("", max_length=300)
+
+
 @router.post("/linkedin/tasks")
 async def linkedin_tasks(body: LinkedInTasksIn, request: Request, db: AsyncSession = Depends(get_db)):
     """Your open LinkedIn tasks for the profile that is open: what to do there, with any text ready to copy."""
@@ -1137,6 +1143,27 @@ async def linkedin_task_draft(task_id: str, body: LinkedInDraftIn, request: Requ
         fail(422, "invalid_request", str(err))
     await db.commit()
     return out
+
+
+@router.post("/linkedin/draft")
+async def linkedin_draft(body: LinkedInMessageIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """AI text for the profile open on LinkedIn, a message or a connection note, from your business profile and what the page shows.
+    Nothing is sent: you send it yourself on LinkedIn."""
+    from app.api import email_outreach as EO
+    from app.services import email_writer as W
+
+    ctx = await authorize(request, db, "email:write", "leads")
+    if is_test(ctx):
+        return {"text": "Hello, I work with businesses like yours and would be glad to connect.", "reason": "", "simulated": True}
+    pg = body.page
+    person = {"name": pg.name, "title": pg.title, "headline": pg.headline, "company": pg.company_name, "location": pg.location}
+    if not (pg.name or pg.headline):
+        fail(422, "invalid_request", "The page doesn't show who this is yet.")
+    profile = await EO._profile(db, ctx, need=False)
+    await W.spend_allowance(db, ctx["org_id"])
+    got = await W.linkedin_note(db, profile, person, body.kind, goal=body.goal.strip())
+    await db.commit()
+    return {"text": got["text"], "reason": got["reason"]}
 
 
 @router.get("/linkedin/address")
@@ -1483,7 +1510,8 @@ async def lead_record_similar_people(request: Request, company_id: str = "", tit
     if not rows:
         return {"people": []}
     by_id = {r.id: r for r in rows}
-    areas, levels = _role_words(title) if title.strip() else (set(), {"director", "owner", "founder", "partner", "md", "ceo"})
+    bosses = {"director", "owner", "founder", "partner", "md", "ceo"}
+    areas, levels = _role_words(title) if title.strip() else (set(), bosses)
     seen = (await db.execute(select(LinkedInPerson).where(LinkedInPerson.business_id.in_(list(by_id)), LinkedInPerson.suppressed.is_(False))
                              .order_by(LinkedInPerson.last_seen_at.desc()).limit(200))).scalars().all()
     urls = [p.url.rstrip("/") for p in seen]
@@ -1505,7 +1533,10 @@ async def lead_record_similar_people(request: Request, company_id: str = "", tit
                 found.append((score, {"id": "", "name": str(o["name"])[:120], "title": str(o.get("role") or "")[:80], "company_id": co.id,
                                       "company_name": co.name, "linkedin_url": "", "on_record": True, "saved": False}))
     found.sort(key=lambda x: -x[0])
-    return {"people": [x[1] for x in found[:12]]}
+    if not found and title.strip():  # nobody in that role on file nearby: the decision makers at the same companies instead
+        out = await lead_record_similar_people(request, company_id, "", industry, place, db)
+        return {**out, "role_matched": False}
+    return {"people": [x[1] for x in found[:12]], "role_matched": bool(title.strip())}
 
 
 class RecordCallIn(BaseModel):

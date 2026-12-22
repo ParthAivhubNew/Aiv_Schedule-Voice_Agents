@@ -132,7 +132,7 @@ export function permissionLine(p) {
 
 // The error a person reads: the server's own sentence when it sent one.
 export function errorText(e, fallback = "Something went wrong. Try again.") {
-  const generic = e && e.status && e.message === `Request failed with status ${e.status}`;
+  const generic = e && e.status && (e.generic || e.message === `Request failed with status ${e.status}`);
   if (e && e.message && !generic) return e.message;
   return fallback;
 }

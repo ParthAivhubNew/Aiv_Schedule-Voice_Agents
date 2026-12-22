@@ -222,7 +222,8 @@ body.tool #tabs, body.tool #stage { display: none; }
 .launcher-set .set-row { display: flex; gap: 9px; align-items: center; font-size: 13px; font-weight: 500; cursor: pointer; }
 .launcher-set .set-row input { accent-color: var(--em); width: 16px; height: 16px; }
 .launcher-set .set-note { margin: 0; color: var(--mut); font-size: 12px; }
-.launcher-set h3 { margin: 0 0 2px; font: 600 13px var(--head); }
+.fold .launcher-set { padding: 0; }
+.fold .launcher-set .co-quiet { margin-top: 0; }
 .set-pick { display: flex; flex-direction: column; gap: 4px; width: 100%; font-size: 12px; color: var(--mut); }
 .set-pick select { height: 34px; padding: 0 8px; border: 1px solid var(--ln); border-radius: 9px; background: var(--card); color: var(--tx); font: 400 13px Inter, sans-serif; }
 .seg { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 11px; background: var(--ln); }
@@ -339,8 +340,8 @@ body.tool #tabs, body.tool #stage { display: none; }
 .rec-box { padding: 0; }
 .rec-box > summary { list-style: none; cursor: pointer; margin: 0; }
 .rec-box > summary::-webkit-details-marker { display: none; }
-.rec-box > summary .rec-tier::after { content: " ›"; display: inline-block; transition: transform .15s; }
-.rec-box[open] > summary .rec-tier::after { transform: rotate(90deg); }
+.rec-box > summary::after { content: ""; flex: none; width: 6px; height: 6px; margin: 0 2px 3px 2px; border: solid var(--mut); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .15s; }
+.rec-box[open] > summary::after { transform: rotate(-135deg); margin-bottom: -3px; }
 .rec-tags { display: grid; gap: 6px; padding: 0 14px 12px; }
 .rec-h { color: var(--mut); font-size: 11.5px; font-weight: 600; margin-top: 4px; }
 .rec-scale { display: flex; gap: 4px; }

@@ -5,7 +5,7 @@ import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { notice } from "../../utils/notice";
 import { MeetingCalendar } from "./MeetingCalendar";
-import { DAYS, card, meetingDaysFromSettings } from "../voice/calling/WorkingHoursTab";
+import { DAYS, card, meetingDaysFromSettings, SaveStatus, saveResult } from "../voice/calling/WorkingHoursTab";
 
 const DURATIONS = [15, 30, 45, 60];
 const PAGE = 5;
@@ -43,7 +43,7 @@ function summarise(meet) {
   return { hours: same ? `${clock(first.start)} – ${clock(first.end)}` : "Hours differ by day", days };
 }
 
-function Availability({ meet, setMeet, lunch, setLunch, duration, setDuration, canEdit, saving, onSave, zone }) {
+function Availability({ meet, setMeet, lunch, setLunch, duration, setDuration, canEdit, saving, onSave, zone, dirty, result }) {
   const set = (d, patch) => setMeet({ ...meet, [d]: { ...meet[d], ...patch } });
   return (
     <div style={card}>
@@ -97,6 +97,9 @@ function Availability({ meet, setMeet, lunch, setLunch, duration, setDuration, c
           <button type="button" onClick={onSave} disabled={saving} className="ui-btn ui-btn--primary" style={{ width: "100%" }}>
             {saving && <Spinner size={13} />} Save Availability
           </button>
+          <div style={{ display: "flex", justifyContent: "center", marginTop: 10 }}>
+            <SaveStatus saving={saving} dirty={dirty} result={result} />
+          </div>
         </div>
       ) : null}
     </div>
@@ -162,6 +165,9 @@ export default function MeetingHoursView({ operator }) {
   const [zone, setZone] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [base, setBase] = useState("");
+  const [result, setResult] = useState(null);
+  const key = meet ? JSON.stringify({ meet, lunch, duration: Number(duration) }) : "";
   const [tab, setTab] = useState("calendar");
   const [rows, setRows] = useState(null);
   const [rowsError, setRowsError] = useState("");
@@ -172,11 +178,15 @@ export default function MeetingHoursView({ operator }) {
     try {
       const cal = await api.getCalcomSettings();
       const st = (cal && (cal.settings || cal)) || {};
-      setMeet(meetingDaysFromSettings(st));
+      const days = meetingDaysFromSettings(st);
+      setMeet(days);
       const ls = st.lunch_start || "12:00";
       const le = st.lunch_end || "13:00";
-      setLunch({ on: ls !== le, start: ls, end: ls !== le ? le : "13:00" });
-      setDuration(Number(st.default_duration) || 15);
+      const l = { on: ls !== le, start: ls, end: ls !== le ? le : "13:00" };
+      setLunch(l);
+      const dur = Number(st.default_duration) || 15;
+      setDuration(dur);
+      setBase(JSON.stringify({ meet: days, lunch: l, duration: dur }));
       api.getCompliance().then((r) => setZone(r?.timezone || "")).catch(() => {});
     } catch (err) {
       setError(err.message || "Couldn't load your availability.");
@@ -197,9 +207,13 @@ export default function MeetingHoursView({ operator }) {
         lunch_end: lunch.on ? lunch.end : "12:00",
         default_duration: Number(duration),
       });
+      setBase(key);
+      setResult(saveResult(true, "Availability saved"));
       notice("Availability saved.");
     } catch (err) {
-      notice(err.message || "Couldn't save your availability.");
+      const text = err.message || "Couldn't save your availability.";
+      setResult(saveResult(false, text));
+      notice(text);
     } finally {
       setSaving(false);
     }
@@ -221,7 +235,7 @@ export default function MeetingHoursView({ operator }) {
         <>
           {!canEdit && <div style={muted}>You can view these hours. Only admins or people with Company profile: Full access can change them.</div>}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start", width: "100%" }}>
-            <Availability meet={meet} setMeet={setMeet} lunch={lunch} setLunch={setLunch} duration={duration} setDuration={setDuration} canEdit={canEdit} saving={saving} onSave={save} zone={zone} />
+            <Availability meet={meet} setMeet={setMeet} lunch={lunch} setLunch={setLunch} duration={duration} setDuration={setDuration} canEdit={canEdit} saving={saving} onSave={save} zone={zone} dirty={key !== base} result={result} />
             <WorkHours meet={meet} />
           </div>
         </>

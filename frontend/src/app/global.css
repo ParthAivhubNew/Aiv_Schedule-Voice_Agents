@@ -1492,8 +1492,8 @@ th:hover > .gt-handle::after { background: var(--ui-line-strong, #CBD1D9); }
 /* The name of an item in the icon rail, shown beside it (hub/RailTip.jsx). */
 .ui-nav-tip {
   position: fixed; z-index: 500; transform: translateY(-50%); padding: 6px 10px; pointer-events: none; white-space: nowrap;
-  background: var(--ui-side-bg); color: var(--ui-side-strong); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); font: 500 12.5px 'Inter', sans-serif;
+  background: #fff; color: var(--ui-ink, #1F2937); border: 1px solid var(--ui-line, #E5E7EB); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16); font: 500 12.5px 'Inter', sans-serif;
 }
 
 /* Motion. One easing, short, and switched off for anyone who asks for less movement. */

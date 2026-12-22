@@ -78,21 +78,22 @@ export function PluginAccessGate({
             bottom: 24,
             right: 24,
             zIndex: 9999,
-            background: C.ink,
-            color: "#fff",
+            background: "#fff",
+            color: C.textInk,
             padding: "12px 18px",
             borderRadius: 10,
-            boxShadow: "0 10px 25px rgba(0,0,0,0.3)",
+            boxShadow: "0 10px 25px rgba(20,24,40,0.16)",
             display: "flex",
             alignItems: "center",
             gap: 10,
             fontFamily: FONT_BODY,
             fontSize: 13,
-            border: `1px solid ${C.inkLine}`,
+            border: `1px solid ${C.border}`,
+            borderLeft: `4px solid ${C.amber}`,
             animation: "fadeIn 0.2s ease-out",
           }}
         >
-          <Lock size={16} color="#FBBF24" />
+          <Lock size={16} color={C.amber} />
           <span>Subscribe to an active plan to unlock {pluginName}.</span>
           <button
             onClick={() => {

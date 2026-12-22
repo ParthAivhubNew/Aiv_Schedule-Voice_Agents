@@ -85,6 +85,7 @@ ACTIONS: Dict[str, Dict[str, Tuple[str, str, bool]]] = {
         "email.kit": ("GET", "/leads/record/kit", False),
         "linkedin.task_done": ("POST", "/leads/linkedin/tasks/{id}/done", True),
         "linkedin.task_draft": ("POST", "/leads/linkedin/tasks/{id}/draft", True),
+        "linkedin.draft": ("POST", "/leads/linkedin/draft", False),
         "linkedin.address": ("GET", "/leads/linkedin/address", False),
         "linkedin.search": ("POST", "/leads/linkedin/search", False),
         "linkedin.people_save": ("POST", "/leads/linkedin/people/save-many", False),

@@ -339,6 +339,24 @@ async def test_a_company_seen_only_on_linkedin_gets_similar_companies_and_their_
     assert none.json()["companies"] == []
 
 
+async def test_with_nobody_in_that_role_nearby_the_directors_of_similar_companies_are_given_instead(db, admin_token):
+    from app.models.models import BusinessRecord
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    db.add(BusinessRecord(id="br_it", identity_hash="hit", name="READING DATA LIMITED", status="Active", confidence_tier="verified_registry", sic_codes="|62012|", postcode="RG1 1AA"))
+    db.add(BusinessRecord(id="br_it2", identity_hash="hit2", name="THAMES BI LIMITED", status="Active", confidence_tier="verified_registry", sic_codes="|62012|", postcode="RG2 2AA",
+                          officers=[{"name": "RAJ BOSS", "role": "director"}]))
+    await db.commit()
+    async with _http(await _key(admin_token)) as c:
+        got = await c.post("/v1/run", json={"plugin": "leads", "action": "people.similar", "data": {"company_id": "br_it", "title": "Head of IT Operation"}})
+        draft = await c.post("/v1/run", json={"plugin": "leads", "action": "linkedin.draft", "data": {"page": {"url": "https://www.linkedin.com/in/x"}}})
+    assert got.status_code == 200, got.text
+    assert got.json()["role_matched"] is False
+    assert [p["name"] for p in got.json()["people"]] == ["RAJ BOSS"]
+    assert draft.status_code == 422  # the page doesn't show who it is yet
+
+
 async def test_a_lead_gets_an_owner_and_follow_ups_can_be_listed_and_done(db, admin_token):
     from datetime import datetime, timedelta
 
