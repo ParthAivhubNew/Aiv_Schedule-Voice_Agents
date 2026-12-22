@@ -2173,6 +2173,9 @@ function ApprovalsBoard({
                     {" · changing it needs a new approval"}
                   </span>
                 ) : null}
+                {needsAction(expandedPost.status) && expandedPost.approvalMail ? (
+                  <span style={{ fontSize: 12, color: C.slate }}>{mailRuleText(expandedPost.approvalMail)}</span>
+                ) : null}
               </div>
             </div>
 
@@ -2348,6 +2351,14 @@ const DAY_POST_LIMIT = 2;
 const LOCAL_ONLY_FIELDS = ["plan", "batchId", "uniqueForChannel", "copyChat", "imageChat", "hook", "hashtags", "imageConcept", "imageHeadline"];
 
 
+function mailRuleText(rule) {
+  if (!rule) return "";
+  if (rule.atMs) { const at = orgDateTime(rule.atMs, orgTz); return "Approval email goes out " + at.date + " " + at.time; }
+  if (rule.hoursBefore != null) return "Approval email goes out " + rule.hoursBefore + " hour" + (rule.hoursBefore === 1 ? "" : "s") + " before the post";
+  if (rule.daysBefore != null) return "Approval email goes out " + rule.daysBefore + " day" + (rule.daysBefore === 1 ? "" : "s") + " before" + (rule.time ? " at " + rule.time : "");
+  return "";
+}
+
 function fromServerPost(p, local) {
   const due = Number(p.dueAtMs) || 0;
   const at = due ? orgDateTime(due, orgTz) : null;
@@ -2381,6 +2392,7 @@ function fromServerPost(p, local) {
     failKind: p.failKind || "",
     links: p.links || [],
     media: p.media || [],
+    approvalMail: p.approvalMail || null,
     trackLinks: p.trackLinks == null ? null : !!p.trackLinks,
     channelOptions: p.channelOptions || {},
     test: !!p.test,
@@ -3240,6 +3252,8 @@ export function SocialWorkspace({
         imageUrl: np.imageUrl,
         imagePrompt: np.imagePrompt,
         ...(editSource === "ai" ? { editSource } : {}),
+        ...(np.pendingMedia ? { media: np.pendingMedia.map((m) => ({ id: m.id })) } : {}),
+        ...(np.pendingMail !== undefined ? { approvalMail: np.pendingMail } : {}),
         // What this browser last saw on the server: if the status moved on since (approved or
         // rejected by email, slot missed), the server keeps its status and we adopt it.
         ...(np.serverStatus ? { knownStatus: np.serverStatus } : {}),
@@ -3250,8 +3264,12 @@ export function SocialWorkspace({
         if (res && res.locked && serverPost) return fromServerPost(serverPost, row);
         if (!serverPost) return { ...row, synced: true, syncError: false };
         const kept = serverPost.status === apiStatus && (row.status === "scheduled" || row.status === "approved");
+        const sent = { pendingMedia: undefined, pendingMail: undefined,
+          ...(np.pendingMedia ? { media: serverPost.media || [], imageUrl: serverPost.imageUrl || row.imageUrl } : {}),
+          ...(np.pendingMail !== undefined ? { approvalMail: serverPost.approvalMail || null } : {}) };
         return {
           ...row,
+          ...sent,
           synced: true,
           syncError: false,
           serverStatus: serverPost.status,
@@ -3291,6 +3309,7 @@ export function SocialWorkspace({
     const created = [];
     const updated = [];
     const revisions = [];
+    const mail = incoming.approvalEmail || null;
     (incoming.posts || []).forEach((raw) => {
       if (raw.existing) {
         const ex = postsRef.current.find((p) => p.id === raw.id);
@@ -3302,6 +3321,7 @@ export function SocialWorkspace({
           ...(raw.channel ? { channel: raw.channel, channels: [raw.channel] } : {}),
           ...(raw.headline ? { headline: raw.headline } : {}),
           ...(raw.plan ? { plan: raw.plan } : {}),
+          ...(mail ? { pendingMail: mail } : {}),
           status: keepEditableStatus(ex.status),
         };
         updated.push(next);
@@ -3311,7 +3331,10 @@ export function SocialWorkspace({
       const channel = String(raw.channel || (incoming.channels && incoming.channels[0]) || "linkedin").toLowerCase();
       const day = raw.date || pinFallback;
       const key = share ? normPlan((raw.headline || "") + " " + (raw.plan || "")) + (sameDays ? "" : "_" + day) : raw.id;
+      const own = (raw.media || []).filter((m) => m && m.id);
       created.push({
+        ...(own.length ? { pendingMedia: own, media: own.map((m) => ({ id: m.id, url: m.url, kind: "image" })) } : {}),
+        ...(mail ? { pendingMail: mail } : {}),
         id: raw.id && String(raw.id).startsWith("v2_") ? raw.id : newPostId(),
         date: raw.date || pinFallback,
         time: raw.time || "09:00",
@@ -3320,9 +3343,9 @@ export function SocialWorkspace({
         headline: raw.headline || "Draft post",
         plan: raw.plan || raw.headline || "",
         caption: "",
-        imagePrompt: raw.headline || "",
-        imageUrl: "",
-        batchId: stamp + "_" + key,
+        imagePrompt: own.length ? "" : raw.headline || "",
+        imageUrl: own.length ? own[0].url || "" : "",
+        batchId: stamp + "_" + key + (own.length ? "_" + own.map((m) => m.id).join("_") : ""),
         uniqueForChannel: !share,
         status: "draft",
         genState: "queued",
@@ -3410,7 +3433,7 @@ export function SocialWorkspace({
           date: lead.date || "",
           revisionNote,
           existingCopy: revisionNote ? [lead.headline, lead.caption].filter(Boolean).join("\n\n") : "",
-          skipImage,
+          skipImage: skipImage || !!(lead.pendingMedia && lead.pendingMedia.length),
         })),
       });
       if (revisionNote) {
@@ -3833,7 +3856,8 @@ export function SocialWorkspace({
     setPosts((ps) => ps.map((p) => (p.id === id ? next : p)));
     const saved = await persistPost(next);
     showToast(saved
-      ? "Moved to " + dayLabel(nextDate) + " " + nextTime + (needsAction(next.status) ? " — approve it to schedule." : ".")
+      ? "Moved to " + dayLabel(nextDate) + " " + nextTime + (needsAction(next.status) ? " — approve it to schedule."
+        : (row.status === "approved" || row.status === "scheduled") && (row.date !== nextDate || row.time !== nextTime) ? " — it needs approving again." : ".")
       : "Moved here, but the server did not save it yet. Will retry.");
   };
 

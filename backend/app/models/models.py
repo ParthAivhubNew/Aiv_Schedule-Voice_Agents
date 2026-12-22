@@ -634,6 +634,8 @@ class SocialPost(Base):
     track_links = Column(Boolean, nullable=True)
     # Per-network settings, e.g. {"reddit": {"subreddit": "smallbusiness", "flair": ""}}.
     channel_options = Column(JSON, default=dict)
+    # When the approval mail may go out, as asked in the chat: {"atMs"} | {"daysBefore", "time"} | {"hoursBefore"}; None = when written.
+    approval_mail = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

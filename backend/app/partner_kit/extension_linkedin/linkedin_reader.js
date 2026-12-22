@@ -295,18 +295,37 @@
   function topCard(doc, name) {
     const lines = pageLines(doc, 6000);
     const facts = lines.find((l) => /\bfollowers\b/i.test(l) && l.includes("·")) || "";
-    const parts = facts.split("·").map((x) => x.trim()).filter(Boolean);
-    const size = parts.find((x) => /employees/i.test(x)) || "";
-    const followers = parts.find((x) => /followers/i.test(x)) || "";
-    const rest = parts.filter((x) => x !== size && x !== followers);
     const at = lines.indexOf(name);
     const next = at >= 0 ? lines[at + 1] || "" : "";
-    const tagline = next && next !== facts && !/^(follow|following|message|visit website)$/i.test(next) ? next : "";
+    const tagline = next && next !== facts && !/^(follow|following|message|visit website|learn more)$/i.test(next) && !/\bfollowers\b/i.test(next) ? next : "";
+    let parts = facts.split("·").map((x) => x.trim()).filter(Boolean);
+    if (!facts) { // the newer layout puts each fact on its own line, with the dots drawn between them
+      const f = lines.findIndex((l, i) => i > at && i < at + 12 && /^[\d.,]+[KM]?\+?\s+followers$/i.test(l));
+      if (f > at) parts = lines.slice(Math.max(at + 1, f - 8), f + 4).flatMap((l) => l === tagline ? [] : l.split("·")).map((l) => l.trim())
+        .filter((l) => l && l !== tagline && l.length <= 60 && !/^(follow|following|message|visit website|learn more)\b/i.test(l) && !/mutual|connections? (work|follow)/i.test(l));
+    }
+    const size = parts.find((x) => /employees/i.test(x)) || "";
+    const followers = parts.find((x) => /followers/i.test(x)) || "";
+    const end = parts.indexOf(size) > -1 ? Math.max(parts.indexOf(size), parts.indexOf(followers)) : parts.indexOf(followers);
+    const rest = parts.slice(0, end < 0 ? parts.length : end).filter((x) => x !== size && x !== followers);
     return { industry: clip(rest[0], 120), location: clip(rest[1], 120), followers: clip(followers, 40), size: clip(size.replace(/\s*employees?/i, ""), 40), tagline: clip(tagline, 200) };
   }
 
   // The company's own logo on its page: LinkedIn serves company logos from licdn.com with "company-logo" in the address. The first one
   // whose picture is labelled with the company's name, else the first in the page (the top card comes before the side lists).
+  // The "Visit website" / "Learn more" button under the name: the company's own site (LinkedIn's redirect unwrapped).
+  function siteButton(doc) {
+    let links = [];
+    try { links = doc.querySelectorAll("main a[href]"); } catch (e) { return ""; }
+    for (const a of links) {
+      if (!/^(visit website|learn more)\b/i.test(String(a.innerText || a.textContent || "").trim())) continue;
+      let href = String(a.getAttribute("href") || "");
+      try { const u = new URL(href, "https://www.linkedin.com"); href = /linkedin\.com$/i.test(u.hostname) ? u.searchParams.get("url") || "" : u.href; } catch (e) { href = ""; }
+      if (/^https?:\/\//i.test(href) && !/linkedin\.com/i.test(href)) return href;
+    }
+    return "";
+  }
+
   function companyLogo(doc, name, selectors) {
     const own = linkedInImage(first(doc, selectors, (n) => n.getAttribute("src")));
     if (own) return own;
@@ -355,7 +374,7 @@
       const name = clip(first(doc, pick("name"), text) || titleName(doc).replace(COMPANY_TAB, ""), 160);
       if (!name) return null;
       const about = aboutFacts(doc);
-      const out = { kind: "company", url: page.url, name, website: clip(first(doc, pick("website"), href), 300) || about.website || "" };
+      const out = { kind: "company", url: page.url, name, website: clip(first(doc, pick("website"), href), 300) || about.website || clip(siteButton(doc), 300) };
       delete about.website;
       for (const [k, v] of Object.entries(about)) if (v) out[k] = v;
       const events = readEvents(doc);

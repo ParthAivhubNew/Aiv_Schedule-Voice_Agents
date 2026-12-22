@@ -685,9 +685,11 @@ def _company_card(b: BusinessRecord, saved: Optional[LeadAccount]) -> Dict[str, 
 
 
 @router.get("/lookup")
-async def company_lookup(request: Request, domain: str = "", name: str = "", db: AsyncSession = Depends(get_db)):
-    """The company behind a web page: by its web address first, then by name. Free, from what the platform already holds
-    (nothing is searched on the web and no credits are used). `saved` says whether it is already one of your leads."""
+async def company_lookup(request: Request, domain: str = "", name: str = "", loose: int = 0, db: AsyncSession = Depends(get_db)):
+    """The company behind a web page: by its web address first, then by name. A name must be the company's whole name (legal ending
+    aside) and the company must not have another website; `loose=1` (a name typed by hand) also allows names that contain it. Free, from
+    what the platform already holds (nothing is searched on the web and no credits are used). `saved` says whether it is already one of
+    your leads."""
     from app.services import business_records as BR
 
     ctx = await authorize(request, db, "leads:search", "leads")
@@ -704,8 +706,11 @@ async def company_lookup(request: Request, domain: str = "", name: str = "", db:
         matched_by = "domain" if rows else ""
     if not rows and len(n) >= 2:
         try:
-            found = await BR.search_filtered(db, {"name_contains": n}, limit=3, stats=False, broaden=False, apply_policy=False)  # a named-company lookup
+            found = await BR.search_filtered(db, {"name_contains": n}, limit=3 if loose else 12, stats=False, broaden=False, apply_policy=False)  # a named-company lookup
             rows = list(found["rows"])
+            if not loose:  # "Claude" from a tab title is not THE CLAUDE JESSETT TRUST
+                key = BR.company_match_key(n)
+                rows = [b for b in rows if BR.company_match_key(b.name) == key and not (d and b.domain and site_domain(b.domain) != d)][:3]
             matched_by = "name" if rows else ""
         except ValueError:
             rows = []

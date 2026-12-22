@@ -72,6 +72,47 @@ def test_approval_follows_content_changes():
     assert fresh.approved_by == "app" and fresh.publish_attempts == 0 and fresh.retry_at_ms is None
 
 
+def test_moving_or_changing_an_approved_post_needs_a_new_approval(monkeypatch):
+    from app.api import scheduler as S
+    from app.models.models import SocialPost
+
+    async def utc(_db):
+        return "UTC"
+
+    monkeypatch.setattr(S, "org_timezone", utc)
+    due = S.org_instant_ms("2026-12-28", "09:00", "UTC")
+
+    class FakeDb:
+        def __init__(self, post):
+            self.post = post
+
+        async def execute(self, _q):
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: self.post))
+
+        async def commit(self):
+            pass
+
+        async def refresh(self, _p):
+            pass
+
+    def approved():
+        return SocialPost(id="p", status="approved", approved_by="boss@x.com", approved_at=datetime.utcnow(),
+                          approval_requested_at=datetime.utcnow(), time="09:00", due_at_ms=due, channels=["linkedin"],
+                          title="T", copy="C")
+
+    same = approved()
+    asyncio.run(S.edit_post("p", {"date": "2026-12-28", "time": "09:00"}, None, FakeDb(same)))
+    assert same.status == "approved"  # saving the same slot keeps the approval
+
+    moved = approved()
+    asyncio.run(S.edit_post("p", {"date": "2026-12-28", "time": "10:00"}, None, FakeDb(moved)))
+    assert moved.status == "awaiting_approval" and moved.approved_by is None and moved.approval_requested_at is None
+
+    commented = approved()
+    asyncio.run(S.edit_post("p", {"firstComment": "New comment"}, None, FakeDb(commented)))
+    assert commented.status == "awaiting_approval"
+
+
 # ── Schedules ───────────────────────────────────────────────────────────────
 
 def _sched(**kw):

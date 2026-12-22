@@ -17,6 +17,7 @@ import { webResultText } from "./foundText";
 import { addedText } from "./journeyLogic";
 import { creditWord, useLeadCredits } from "./CreditsChip";
 import { RichText } from "./RichText";
+import { PictureStrip, PicturesButton, chatPicturesCss } from "./ChatPictures";
 import { LiveLog, StatusLine, WorkLog, useStepsOpen } from "./WorkLog";
 import { applyLogEvent, emptyLog } from "./workLogData";
 
@@ -445,6 +446,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   const [render, setRender] = useState(open);
   const [leaving, setLeaving] = useState(false);
   const [input, setInput] = useState("");
+  const [pics, setPics] = useState([]);
   // While the side panel is out on a wide screen, the page laid over the app (Workflows) stops at its edge instead of covering it.
   useEffect(() => {
     if (page || !render) return undefined;
@@ -585,15 +587,18 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   saveRef.current = () => remember(messages);
 
   const send = async (override, opts = {}) => {
-    const text = String(override ?? input).trim();
+    const attached = override == null && cfg.id === "social" ? pics : [];
+    const text = String(override ?? input).trim() || (attached.length ? "Make posts with these pictures" : "");
     if (!text || busy) return;
     setInput("");
+    if (attached.length) setPics([]);
     if (/^\/remember(\s|$)/i.test(text)) { await remember_(text.replace(/^\/remember\s*/i, "")); return; }
     if (/^\/memory(\s|$)/i.test(text)) { showMemory(); return; }
     // sig: the server's mark on each of its own answers; an answer without one is left out of what the assistant reads back.
     const from = opts.base || messages; // a switched pick-one asks again from that answer, not from the end of the chat
     const prior = from.map((m) => ({ role: m.role, content: m.text, ...(m.sig ? { sig: m.sig } : {}) }));
-    const asked = [...from, { id: `u${Date.now()}`, role: "user", text, ...(opts.display ? { display: opts.display } : {}) }];
+    const asked = [...from, { id: `u${Date.now()}`, role: "user", text, ...(opts.display ? { display: opts.display } : {}), ...(attached.length ? { pictures: attached } : {}) }];
+    const ws = workspace ? { workspace: { ...workspace(), ...(attached.length ? { pictures: attached } : {}) } } : {};
     setMessages(asked);
     setBusy(true);
     const mine = ++run.current;
@@ -608,7 +613,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     try {
       const body = cfg.leads
         ? { message: text, history: prior, filters: filters.current, lists: (lists || []).map((l) => ({ id: l.id, name: l.name, count: l.count })), memory: memory.map((m) => m.text), web_search: web, state: turn.current, listed: listed.current || null, ...(workspace ? { workspace: workspace() } : {}), ...(opts.retry ? { retry: opts.retry } : {}) }
-        : { message: text, history: prior, memory: memory.map((m) => m.text), state: turn.current, ...(workspace ? { workspace: workspace() } : {}), ...(opts.retry ? { retry: opts.retry } : {}) };
+        : { message: text, history: prior, memory: memory.map((m) => m.text), state: turn.current, ...ws, ...(opts.retry ? { retry: opts.retry } : {}) };
       await cfg.ask(body, (ev) => {
         if (mine !== run.current) return;
         if (ev.type === "tool" && (ev.name === "search_companies" || ev.name === "size_market") && !searching.current) { searching.current = true; onSearch?.(null, { thinking: true }); }
@@ -891,7 +896,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   return (
     <div className={page ? "as-wrap as-page" : wide ? "as-wrap as-wide" : "as-wrap"} data-leaving={leaving}>
       <aside className="as-panel" aria-label={cfg.name}>
-        <style>{css + cardsCss}</style>
+        <style>{css + cardsCss + chatPicturesCss}</style>
         {page ? (
           <nav className="as-side" aria-label="Assistant menu">
             <button type="button" className="as-nav" onClick={fresh}><Plus size={16} aria-hidden="true" /><span>Start new chat</span></button>
@@ -1009,7 +1014,10 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
               ) : null}
 
               {messages.map((m, mi) => (m.role === "user" ? (
-                <div key={m.id} className="as-me" style={text}>{m.display || m.text}</div>
+                <div key={m.id} className="as-me" style={text}>
+                  {m.pictures?.length ? <div className="cp-strip">{m.pictures.map((p) => <div key={p.id} className="cp-thumb" title={p.name}><img src={p.url} alt={p.name || "Attached picture"} /></div>)}</div> : null}
+                  {m.display || m.text}
+                </div>
               ) : (
                 <div key={m.id} className="as-bot" style={{ ...text, color: m.error ? C.red : C.ink }}>
                   {m.from ? <div style={{ ...muted, fontSize: 11.5, fontWeight: 600, marginBottom: 2 }}>From the {m.from} assistant</div> : null}
@@ -1100,12 +1108,14 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                 {chips.map((c) => <button key={c} type="button" className="as-chip" title={c} disabled={busy} onClick={() => send(c)}>{c}</button>)}
               </div>
             ) : null}
+            {cfg.id === "social" ? <PictureStrip pics={pics} onRemove={(id) => setPics(pics.filter((p) => p.id !== id))} /> : null}
             <div className="as-box">
+              {cfg.id === "social" ? <PicturesButton pics={pics} setPics={setPics} disabled={busy} /> : null}
               <textarea ref={boxRef} rows={1} value={input} placeholder={cfg.placeholder} aria-label="Message the assistant"
                 onChange={(e) => { if (mic.listening) { typedOver.current = true; mic.stop(); } setInput(e.target.value); }} onKeyDown={onKey} />
               {mic.supported ? <button type="button" className="as-mic" data-on={mic.listening} aria-pressed={mic.listening} aria-label={mic.listening ? "Stop listening" : "Speak your message"} title={mic.listening ? "Stop listening" : "Speak your message"} onClick={toggleMic}><Mic size={15} /></button> : null}
               {busy ? <button type="button" className="as-send" aria-label="Stop" title="Stop" onClick={stop}><Square size={13} fill="currentColor" /></button>
-                : <button type="button" className="as-send" aria-label="Send" disabled={!input.trim()} onClick={() => send()}><ArrowUp size={16} /></button>}
+                : <button type="button" className="as-send" aria-label="Send" disabled={!input.trim() && !(cfg.id === "social" && pics.length)} onClick={() => send()}><ArrowUp size={16} /></button>}
             </div>
             {mic.error ? <div role="alert" style={{ ...muted, color: C.red, marginTop: 6 }}>{mic.error}</div> : mic.listening ? <div role="status" style={{ ...muted, marginTop: 6 }}>Listening… speak, then press the mic again or Send.</div> : null}
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>

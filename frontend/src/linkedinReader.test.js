@@ -179,6 +179,14 @@ describe("a company page's top card", () => {
       tagline: "The UK's leading independent builders merchant." });
   });
 
+  it("reads the facts when the newer layout puts each on its own line, and the website from the Learn more button", () => {
+    const h1 = node("FSB UK");
+    h1.closest = () => ({ innerText: "FSB UK\nThe Federation of Small Businesses (FSB) campaigns for the UK's small businesses and self-employed. Non-party political.\nNon-profit Organizations\n·\nLondon\n·\n5.3K followers\n·\n51-200 employees\nFollow\nMessage\nLearn more" });
+    const learn = node("Learn more", { href: "https://www.linkedin.com/redir/redirect?url=https%3A%2F%2Fwww.fsb.org.uk%2F&urlhash=x" });
+    const got = R.readLinkedIn(page("FSB UK | LinkedIn", { "main h1": [h1], "main a[href]": [node("Home", { href: "/company/fsb-uk/" }), learn] }), "https://www.linkedin.com/company/fsb-uk/", null);
+    expect(got).toMatchObject({ name: "FSB UK", industry: "Non-profit Organizations", location: "London", followers: "5.3K followers", size: "51-200", website: "https://www.fsb.org.uk/" });
+  });
+
   it("reads the About tab's website, phone, founded, headquarters and overview from the page's words, and drops the tab from the name", () => {
     const main = { innerText: "Overview\nMKM is the UK's largest independent builders merchant with over 100 branches.\nWebsite\nmkmbs.co.uk\nPhone\n01482 000000 Phone number is verified\nIndustry\nBuilding Materials\nCompany size\n1,001-5,000 employees\nHeadquarters\nHull, East Yorkshire\nFounded\n1995\nSpecialties\nTimber, Plumbing" };
     const got = R.readLinkedIn(page("MKM Building Supplies: About | LinkedIn", { main: [main] }), "https://www.linkedin.com/company/mkm-building-supplies/about/", null);

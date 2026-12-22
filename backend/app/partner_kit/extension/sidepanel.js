@@ -174,6 +174,11 @@
     check: '<path d="M4 12l5 5L20 6"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+    pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+    team: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
+    building: '<rect x="4" y="3" width="11" height="18" rx="1.5"/><path d="M15 9h4a1 1 0 0 1 1 1v11M8 7h3M8 11h3M8 15h3M3 21h18"/>',
+    signal: '<path d="M5 20v-4M10 20v-8M15 20V8M20 20V4"/>',
+    list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
   };
   function icon(name, size) {
     const s = size || 18;
@@ -335,7 +340,7 @@
   document.getElementById("sheet-again").addEventListener("click", () => { if (sheetRetry) sheetRetry(); });
   document.getElementById("sheet-copy").addEventListener("click", () => navigator.clipboard.writeText(sheetDraft.textContent).then(() => toast("Message copied")).catch(() => {}));
 
-  async function lookupCompany(p, name) {
+  async function lookupCompany(p, name, typed) {
     if (!cardScreen) return;
     cardPage = p;
     const mine = ++cardSeq;
@@ -344,7 +349,7 @@
     const domain = (() => { try { return new URL(p.url).hostname; } catch (e) { return ""; } })();
     try {
       if (!(await tokenFor(cardScreen))) { try { await signIn(cardScreen, false); } catch (e) { /* asked for below */ } }
-      const out = await run("company.lookup", { domain, name: name || "" });
+      const out = await run("company.lookup", { domain, name: name || "", loose: typed ? 1 : 0 });
       if (mine !== cardSeq) return;
       showMatches(out.matches || [], out.matched_by, 0);
     } catch (e) {
@@ -352,12 +357,12 @@
       if (e.signin) {
         const b = el("button", "co-primary", "Sign in");
         b.type = "button";
-        b.addEventListener("click", async () => { try { await signIn(cardScreen, true); lookupCompany(p, name); } catch (err) { note(err.message || "Could not sign in."); } });
+        b.addEventListener("click", async () => { try { await signIn(cardScreen, true); lookupCompany(p, name, typed); } catch (err) { note(err.message || "Could not sign in."); } });
         note("Sign in to see who is behind this page.", b);
       } else {
         const b = el("button", "co-quiet", "Try again");
         b.type = "button";
-        b.addEventListener("click", () => lookupCompany(p, name));
+        b.addEventListener("click", () => lookupCompany(p, name, typed));
         note(e.message || "Could not look this company up.", b);
       }
     }
@@ -423,67 +428,137 @@
       saved: savedId ? { id: savedId, stage: "" } : null };
     const kids = [];
 
-    const top = el("div", "card co-panel li-top");
-    if (!savedId) {
-      top.append(el("p", "co-msg", "Outreach has no record of this company yet. Save it to work on it like any other lead."));
-      const save = button("co-primary", "Save as lead", "lead");
-      save.addEventListener("click", async () => {
+    const acts = el("div", "card li-acts");
+    const save = button("co-primary", savedId ? "In your leads" : "Save as lead", savedId ? "check" : "lead");
+    save.disabled = !!savedId;
+    const toList = button("co-quiet", "Add to list", "list");
+    toList.setAttribute("aria-expanded", "false");
+    const listSlot = el("div", "li-list");
+    const saveIt = async () => {
+      const out = await run("lead.add", { leads: [{ name: li.name, website: site, phone: li.phone || "", industry: li.industry || "", region: place,
+        notes: ["From LinkedIn: " + li.url, li.overview || li.tagline || ""].filter(Boolean).join("\n") }] });
+      const rows = out.data || [];
+      const row = rows.find((x) => String(x.name || "").toLowerCase() === String(li.name || "").toLowerCase()) || rows[0];
+      savedFromLinkedIn[li.url] = (row && row.id) || "saved";
+      if (row && row.id) afterSave(row.id);
+      return savedFromLinkedIn[li.url];
+    };
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      label(save, "Saving");
+      try { await saveIt(); toast("Saved as lead"); showLinkedInOnly(li); }
+      catch (e) { save.disabled = false; label(save, "Save as lead"); toast(e.message || "Could not save"); }
+    });
+    toList.addEventListener("click", async () => {
+      if (toList.getAttribute("aria-expanded") === "true") { toList.setAttribute("aria-expanded", "false"); listSlot.replaceChildren(); return; }
+      let id = savedFromLinkedIn[li.url] || "";
+      if (!id) {
+        toList.disabled = true;
+        label(toList, "Saving");
+        try { id = await saveIt(); toast("Saved as lead"); } catch (e) { toList.disabled = false; label(toList, "Add to list"); return toast(e.message || "Could not save"); }
         save.disabled = true;
-        label(save, "Saving");
-        try {
-          const out = await run("lead.add", { leads: [{ name: li.name, website: site, phone: li.phone || "", industry: li.industry || "", region: place,
-            notes: ["From LinkedIn: " + li.url, li.overview || li.tagline || ""].filter(Boolean).join("\n") }] });
-          const rows = out.data || [];
-          const row = rows.find((x) => String(x.name || "").toLowerCase() === String(li.name || "").toLowerCase()) || rows[0];
-          savedFromLinkedIn[li.url] = (row && row.id) || "saved";
-          toast("Saved as lead");
-          if (row && row.id) afterSave(row.id);
-          showLinkedInOnly(li);
-        } catch (e) { save.disabled = false; label(save, "Save as lead"); top.append(el("p", "co-err", e.message || "Could not save.")); }
-      });
-      top.append(save);
-    } else {
-      top.append(el("p", "co-msg", "Saved to your leads from its LinkedIn page."));
+        label(save, "In your leads");
+        toList.disabled = false;
+        label(toList, "Add to list");
+      }
+      if (id === "saved") return toast("Saved. Open it in Leads to add it to a list");
+      toList.setAttribute("aria-expanded", "true");
+      listSlot.replaceChildren(listPicker(id));
+    });
+    acts.append(save, toList);
+    acts.append(el("small", "li-src", savedId ? "Saved from its LinkedIn page" : "New to Outreach · read from its LinkedIn page"));
+    kids.push(acts, listSlot);
+
+    const sum = el("section", "card li-sum");
+    const blurb = li.overview || li.tagline || "";
+    if (blurb) {
+      const p = el("p", "li-about clamp", blurb);
+      sum.append(el("h3", "", "About"), p);
+      if (blurb.length > 160) {
+        const more = el("button", "li-more", "Show more");
+        more.type = "button";
+        more.addEventListener("click", () => { const open = p.classList.toggle("clamp"); more.textContent = open ? "Show more" : "Show less"; });
+        sum.append(more);
+      }
     }
-    kids.push(top);
-    if (savedId && savedId !== "saved") kids.push(listPicker(savedId));
-
-    const facts = el("dl", "card facts co-facts");
-    for (const f of [
-      fact("Phone", li.phone, li.phone ? "tel:" + li.phone.replace(/\s+/g, "") : ""),
-      fact("Website", site.replace(/^https?:\/\//i, "").replace(/\/$/, ""), /^https?:\/\//i.test(site) ? site : (site ? "https://" + site : "")),
-      fact("LinkedIn", "Company page", li.url),
-    ]) if (f) facts.append(f);
-    kids.push(facts);
-
-    const about = el("section", "card co-panel co-seen");
-    about.append(el("h3", "", "About the company"));
-    const row = (k, v) => { if (!v) return; const d = el("div", "seen-row"); d.append(el("small", "", k), el("p", "", v)); about.append(d); };
-    row("About", li.overview || li.tagline);
-    row("Industry", li.industry);
-    row("Size", li.size ? li.size + " employees" : "");
-    row("Headquarters", place);
-    row("Founded", li.founded);
-    row("Type", li.company_type);
-    row("Specialties", li.specialties);
-    row("Followers on LinkedIn", li.followers);
-    if (about.childElementCount > 1) kids.push(about);
+    const tags = String(li.specialties || "").split(/\s*,\s*|\s+and\s+/).map((x) => x.trim()).filter(Boolean);
+    if (!tags.length && li.industry) tags.push(li.industry);
+    if (tags.length) {
+      const chips = el("div", "chips li-tags");
+      const shown = 5;
+      tags.forEach((t, n) => { const c = el("span", "chip", t); if (n >= shown) c.hidden = true; chips.append(c); });
+      if (tags.length > shown) {
+        const all = el("button", "chip li-all", "+" + (tags.length - shown) + " more");
+        all.type = "button";
+        all.addEventListener("click", () => { for (const c of chips.querySelectorAll("[hidden]")) c.hidden = false; all.remove(); });
+        chips.append(all);
+      }
+      sum.append(chips);
+    }
+    const rows = el("ul", "li-rows");
+    const line = (iconName, text, href, extra) => {
+      if (!text) return;
+      const r = el("li");
+      r.append(icon(iconName, 16));
+      if (href) { const a = el("a", "", text); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; r.append(a); }
+      else r.append(el("span", "", text));
+      if (extra) r.append(extra);
+      rows.append(r);
+    };
+    const copy = (value) => {
+      const b = el("button", "cp", "");
+      b.type = "button";
+      b.title = "Copy";
+      b.setAttribute("aria-label", "Copy " + value);
+      b.append(icon("copy", 15));
+      b.addEventListener("click", () => navigator.clipboard.writeText(value).then(() => toast("Copied")).catch(() => {}));
+      return b;
+    };
+    const staffBtn = el("button", "li-view", "View");
+    staffBtn.type = "button";
+    staffBtn.title = "Opens their People tab on LinkedIn; everyone listed there shows here, ready to save.";
+    staffBtn.addEventListener("click", () => chrome.tabs.create({ url: li.url.replace(/\/+$/, "") + "/people/" }).catch(() => {}));
+    line("building", li.industry);
+    line("pin", place);
+    line("team", li.size ? li.size + " employees" : "", "", staffBtn);
+    line("signal", li.followers);
+    line("web", site.replace(/^https?:\/\//i, "").replace(/\/$/, ""), /^https?:\/\//i.test(site) ? site : (site ? "https://" + site : ""));
+    line("phone", li.phone, li.phone ? "tel:" + li.phone.replace(/\s+/g, "") : "", li.phone ? copy(li.phone) : null);
+    line("clock", li.founded ? "Founded " + li.founded : "");
+    line("info", li.company_type);
+    if (rows.childElementCount) sum.append(rows);
     if (!site || !li.phone) {
-      const more = el("button", "co-quiet", "Read their About tab for website and phone");
+      const more = el("button", "li-more", "Get " + [!site ? "website" : "", !li.phone ? "phone" : ""].filter(Boolean).join(" and ") + " from their About tab");
       more.type = "button";
       more.title = "Opens the company's About tab on LinkedIn; its details then show here.";
       more.addEventListener("click", () => openHere(li.url.replace(/\/+$/, "") + "/about/"));
-      kids.push(more);
+      sum.append(more);
     }
+    if (sum.childElementCount) kids.push(sum);
+
     kids.push(peopleFold(m, []));
     const where = { industry: li.industry || "", place };
     if (where.industry) kids.push(similarCompanies(where), similarPeople(m, "", where));
-    const news = el("div", "card co-note");
-    const posts = el("a", "co-link", "See their posts and events on LinkedIn");
+    const news = fold("News", undefined, false);
+    const posts = el("a", "co-link", "See their posts on LinkedIn");
     posts.href = li.url.replace(/\/+$/, "") + "/posts/";
     posts.target = "_blank";
     posts.rel = "noopener noreferrer";
+    const evs = li.events || [];
     news.append(posts);
+    if (evs.length) {
+      const ul = el("ul", "plain people");
+      for (const e of evs.slice(0, 5)) {
+        const r = el("li");
+        const who = el("div");
+        const a = el("a", "", e.title || "Event");
+        if (e.url) { a.href = e.url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+        who.append(a, el("small", "", e.when || ""));
+        r.append(who);
+        ul.append(r);
+      }
+      news.append(ul);
+    }
     kids.push(news);
 
     const squares = [];
@@ -1387,7 +1462,7 @@
     const mine = ++cardSeq;
     fill(el("div", "card co-note co-wait", "Looking " + name + " up"));
     try {
-      const out = await run("company.lookup", { name });
+      const out = await run("company.lookup", { name, loose: 1 });
       if (mine === cardSeq) showMatches(out.matches || [], out.matched_by, 0);
     } catch (e) { if (mine === cardSeq) note(e.message || "Could not look this company up."); }
   }
@@ -2170,7 +2245,7 @@
     e.preventDefault();
     const company = pageName.value.trim();
     if (!company) return;
-    if (cardPage) lookupCompany(cardPage, company);
+    if (cardPage) lookupCompany(cardPage, company, true);
     if ((current === "leadgen" || current === "leads") && !frame.hidden && frame.contentWindow) frame.contentWindow.postMessage({ source: "outreach-loader", type: "find", company }, host);
     else { pendingFind = company; choose((cfg.screens || []).includes("leads") && !(cfg.screens || []).includes("leadgen") ? "leads" : "leadgen"); }
   });

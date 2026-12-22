@@ -16,6 +16,7 @@ import hmac
 import html
 import json
 import logging
+import re
 import time
 import uuid
 from datetime import datetime
@@ -83,6 +84,67 @@ def verify(token: str) -> Optional[Dict[str, Any]]:
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
+
+# A held approval email goes out at the latest this long before the post's slot, so approvers have time to answer.
+LATEST_MAIL_BEFORE_MS = 60 * 60 * 1000
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def clean_mail_rule(raw: Any, tz: str) -> Optional[Dict[str, Any]]:
+    """When the approval email for a post should go out, as the person asked for it:
+    {"at": "2026-12-28 09:00"} (a moment), {"daysBefore": 2, "time": "09:00"} or {"hoursBefore": 3}.
+    Stored as {"atMs"}, {"daysBefore", "time"} or {"hoursBefore"}; None means as soon as the post is written."""
+    if not isinstance(raw, dict) or not raw:
+        return None
+    from app.services.org_settings import org_instant_ms
+
+    if raw.get("atMs"):
+        try:
+            return {"atMs": float(raw["atMs"])}
+        except (TypeError, ValueError):
+            return None
+    at = str(raw.get("at") or "").strip().replace("T", " ")
+    if at:
+        day, _, clock = at.partition(" ")
+        ms = org_instant_ms(day[:10], clock[:5] if _HHMM.match(clock[:5]) else "09:00", tz)
+        return {"atMs": ms} if ms else None
+    try:
+        if raw.get("daysBefore") is not None:
+            days = max(0, min(60, int(raw["daysBefore"])))
+            clock = str(raw.get("time") or "").strip()[:5]
+            return {"daysBefore": days, **({"time": clock} if _HHMM.match(clock) else {})}
+        if raw.get("hoursBefore") is not None:
+            return {"hoursBefore": max(0.0, min(24.0 * 60, float(raw["hoursBefore"])))}
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def mail_at_ms(post: SocialPost, due_ms: float, tz: str) -> Optional[float]:
+    """When this post's approval email may go out; None = now. Never later than LATEST_MAIL_BEFORE_MS before the slot."""
+    rule = getattr(post, "approval_mail", None)
+    if not isinstance(rule, dict) or not rule or getattr(post, "asap", False):
+        return None
+    at: Optional[float] = None
+    if rule.get("atMs"):
+        at = float(rule["atMs"])
+    elif due_ms and rule.get("hoursBefore") is not None:
+        at = due_ms - float(rule["hoursBefore"]) * 3600 * 1000
+    elif due_ms and rule.get("daysBefore") is not None:
+        import zoneinfo
+        from datetime import timedelta
+
+        from app.services.org_settings import org_instant_ms
+
+        local = datetime.fromtimestamp(due_ms / 1000.0, zoneinfo.ZoneInfo(tz))
+        day = (local - timedelta(days=int(rule["daysBefore"]))).strftime("%Y-%m-%d")
+        at = org_instant_ms(day, rule.get("time") or local.strftime("%H:%M"), tz)
+    if not at:
+        return None
+    if due_ms:
+        at = min(at, due_ms - LATEST_MAIL_BEFORE_MS)
+    return at
+
 
 def needs_review(post: SocialPost) -> bool:
     return (
@@ -214,6 +276,9 @@ async def request_approvals(db: AsyncSession, now_ms: float, due_of: Callable[[S
     )).scalars().all()
     # "Right now" posts are due already; they go out as soon as someone approves them.
     ready = [p for p in rows if needs_review(p) and (p.asap or (due_of(p) or float("inf")) > now_ms)]
+    # Held until the time the person asked for ("send me the approvals on Monday 9am"); "Send again" sends them anyway.
+    if not force:
+        ready = [p for p in ready if (mail_at_ms(p, due_of(p), org["timezone"]) or 0) <= now_ms]
     schedules = await _schedules_for(db, ready)
     recipients = _by_recipient(ready, schedules, org["approverEmails"], "approver_emails")
     ready = [p for p in ready if any(p in ps for ps in recipients.values())]

@@ -86,6 +86,7 @@ _SOCIAL_POST_EXTRA_COLS = [
     ("media", "JSON"),
     ("track_links", "BOOLEAN"),
     ("channel_options", "JSON"),
+    ("approval_mail", "JSON"),
 ]
 
 # social_schedules predates the Schedule window (weekday/time/theme/focus/channels only).
@@ -191,6 +192,7 @@ def _serialize_post(p: SocialPost) -> Dict[str, Any]:
         "imageUrl": p.image_url,
         "imagePrompt": p.image_prompt,
         "media": _media(p),
+        "approvalMail": p.approval_mail or None,
         "trackLinks": p.track_links,
         "channelOptions": p.channel_options or {},
         "test": _is_test(p),
@@ -278,6 +280,20 @@ def _apply_due(post: SocialPost, payload: Dict[str, Any], tz: str) -> None:
         post.due_at_ms = float(due) if due else None
     except (TypeError, ValueError):
         pass
+
+
+def _apply_mail_rule(post: SocialPost, payload: Dict[str, Any], tz: str) -> None:
+    """When the approval mail goes out, if the save says so. A post already mailed but not yet
+    approved is mailed again at the new time."""
+    if "approvalMail" not in payload:
+        return
+    rule = approval_mail.clean_mail_rule(payload.get("approvalMail"), tz)
+    if rule == (post.approval_mail or None):
+        return
+    post.approval_mail = rule
+    if post.status == approval_mail.WAITING and post.approval_requested_at:
+        post.approval_requested_at = None
+        approval_mail.note_change(post.id)
 
 
 def _apply_package_fields(post: SocialPost, payload: Dict[str, Any]):
@@ -901,7 +917,7 @@ async def create_post_endpoint(payload: Dict[str, Any], request: Request, db: As
             return existing_post
         if existing_post:
             before = post_versions.content_of(existing_post)
-            before_status = existing_post.status
+            before_status, before_slot = existing_post.status, _slot_of(existing_post)
             # While the AI queue is writing this post, the server copy of the text/image is the
             # newest; a browser save made before it refreshed must not blank it.
             writing = existing_post.gen_state in ("queued", "writing", "imaging")
@@ -924,8 +940,10 @@ async def create_post_endpoint(payload: Dict[str, Any], request: Request, db: As
             _apply_package_fields(existing_post, payload)
             await _apply_extras(db, existing_post, payload)
             _apply_due(existing_post, payload, tz)
+            _apply_mail_rule(existing_post, payload, tz)
             changed = await post_versions.record_version(db, existing_post, "ai" if payload.get("editSource") == "ai" else "update", before=before)
-            _after_status_change(existing_post, before_status, content_changed=bool(changed))
+            moved = before_status in APPROVED and _slot_of(existing_post) != before_slot
+            _after_status_change(existing_post, before_status, content_changed=bool(changed) or moved)
             return existing_post
         new_post = SocialPost(
             id=post_id,
@@ -942,6 +960,7 @@ async def create_post_endpoint(payload: Dict[str, Any], request: Request, db: As
         _apply_package_fields(new_post, payload)
         await _apply_extras(db, new_post, payload)
         _apply_due(new_post, payload, tz)
+        _apply_mail_rule(new_post, payload, tz)
         _after_status_change(new_post, None, content_changed=False)
         db.add(new_post)
         return new_post
@@ -1001,6 +1020,7 @@ async def edit_post(post_id: str, payload: Dict[str, Any], request: Request, db:
         raise HTTPException(status_code=409, detail="The AI is still writing this post. Edit it when it finishes.")
 
     before = post_versions.content_of(post)
+    before_status, before_slot = post.status, _slot_of(post)
     if "title" in payload:
         title = str(payload.get("title") or "").strip()
         if not title:
@@ -1020,11 +1040,12 @@ async def edit_post(post_id: str, payload: Dict[str, Any], request: Request, db:
     if "imagePrompt" in payload:
         post.image_prompt = str(payload.get("imagePrompt") or "")[:4000] or None
     await _apply_extras(db, post, payload)
-    # Sent with the post but not part of what approvers review: changing them keeps the approval.
     if "altText" in payload:
         post.alt_text = str(payload.get("altText") or "").strip()[:1000] or None
     if "firstComment" in payload:
         post.first_comment = str(payload.get("firstComment") or "").strip()[:2000] or None
+    if "approvalMail" in payload:
+        _apply_mail_rule(post, payload, await org_timezone(db))
     if "channel" in payload:
         channel = normalize_platform(payload.get("channel"))
         if channel not in PLATFORM_TITLES:
@@ -1054,6 +1075,8 @@ async def edit_post(post_id: str, payload: Dict[str, Any], request: Request, db:
         post.edited_by_user = True
         await post_versions.record_version(db, post, "you", before=before)
         _after_status_change(post, post.status, content_changed=True)
+    elif before_status in APPROVED and _slot_of(post) != before_slot:
+        _after_status_change(post, post.status, content_changed=True)
     await db.commit()
     await db.refresh(post)
     return {"status": "ok", "post": _serialize_post(post)}
@@ -1081,6 +1104,11 @@ def _after_status_change(post: SocialPost, before_status: Optional[str], content
         post.approved_by = None
         post.approved_at = None
         approval_mail.note_change(post.id)
+
+
+def _slot_of(post: SocialPost) -> tuple:
+    """Everything besides the content that an approval covers: where, when and what goes with it."""
+    return (post.due_at_ms or None, tuple(post.channels or ()), post.first_comment or None, post.alt_text or None)
 
 
 def _same_content(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
@@ -2056,7 +2084,40 @@ def _expand_rule(rule: Dict[str, Any], themes: List[Any], channels: List[str], t
     return out
 
 
-def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = None) -> Optional[Dict[str, Any]]:
+def _pictures_note(pictures: List[Dict[str, Any]]) -> str:
+    if not pictures:
+        return ""
+    names = "; ".join(f"{i + 1}: {str(p.get('name') or 'picture')[:60]}" for i, p in enumerate(pictures))
+    return (f"- The user attached {len(pictures)} picture(s) of their own ({names}). New posts use these instead of AI pictures: "
+            "give each new post \"pictures\": [numbers] saying which it shows (several numbers make one carousel post). "
+            "Unless they ask otherwise, plan one post per picture. You cannot see the pictures: write from the request and the file names, and never describe what is in them.")
+
+
+def _picture_media(cleaned: List[Dict[str, Any]], asked: List[Any], pictures: List[Dict[str, Any]]) -> None:
+    """Give each new post the attached pictures the planner chose, or share them out in order when it chose none."""
+    new = [(c, a) for c, a in zip(cleaned, asked) if not c["existing"]]
+    if not pictures or not new:
+        return
+    n = len(pictures)
+    chosen = []
+    for _, a in new:
+        nums = a if isinstance(a, list) else ([a] if a else [])
+        chosen.append([int(x) - 1 for x in nums if str(x).strip().isdigit() and 1 <= int(x) <= n])
+    if not any(chosen):
+        # The same post on several networks (same headline and day) is one post here and shows the same pictures.
+        keys = list(dict.fromkeys((c.get("headline"), c.get("date")) for c, _ in new))
+        per = [[i] if i < n else [] for i in range(len(keys))]
+        if len(keys) < n:  # fewer posts than pictures: the pictures are shared out as carousels
+            for i in range(n):
+                per[i % len(keys)].append(i)
+        chosen = [per[keys.index((c.get("headline"), c.get("date")))] for c, _ in new]
+    for (c, _), idx in zip(new, chosen):
+        if idx:
+            c["media"] = [{"id": str(pictures[i]["id"]), "url": str(pictures[i].get("url") or "")} for i in dict.fromkeys(idx)]
+
+
+def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = None,
+                            pictures: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
     """Read the plan outline from the chat reply. New posts carry an outline only (the
     writer queue drafts captions); existing posts carry their id and what changes."""
     known_ids = known_ids or set()
@@ -2085,6 +2146,7 @@ def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = No
         raw_posts += _expand_rule(data["rule"], themes, channels, today)
     delete_ids = [str(x) for x in (data.get("delete") or []) if str(x) in known_ids]
     cleaned: List[Dict[str, Any]] = []
+    asked_pictures: List[Any] = []
     for i, p in enumerate(raw_posts):
         pid = str(p.get("id") or "")
         existing = pid in known_ids
@@ -2106,8 +2168,11 @@ def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = No
         if not existing and not item["headline"]:
             item["headline"] = (item["plan"] or "Draft post")[:180]
         cleaned.append({k: v for k, v in item.items() if v is not None})
+        asked_pictures.append(p.get("pictures"))
     if not cleaned and not delete_ids:
         return None
+    _picture_media(cleaned, asked_pictures, pictures or [])
+    mail_rule = data.get("approvalEmail") if isinstance(data.get("approvalEmail"), dict) else None
     too_many = len([c for c in cleaned if not c["existing"]]) > MAX_POSTS_PER_REQUEST
     if too_many:
         kept, new_count = [], 0
@@ -2126,6 +2191,7 @@ def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = No
         "posts": cleaned,
         "deleteIds": delete_ids,
         "cappedAt": MAX_POSTS_PER_REQUEST if too_many else None,
+        "approvalEmail": mail_rule,
     }
 
 
@@ -2274,6 +2340,7 @@ async def chat_plan(payload: Dict[str, Any], db: AsyncSession = Depends(get_db))
     if not isinstance(pinned_dates, list):
         pinned_dates = [pinned_dates] if pinned_dates else []
     pinned_dates = [str(d).strip() for d in pinned_dates if str(d).strip()]
+    pictures = [p for p in (payload.get("pictures") or []) if isinstance(p, dict) and p.get("id")][:20]
     org_tz = await org_timezone(db)
     today = datetime.now(tzinfo(org_tz)).strftime("%Y-%m-%d")
 
@@ -2362,6 +2429,8 @@ Rules:
 - weekdays use MO TU WE TH FR SA SU; use "count" instead of "weeks" for a fixed number of posts. Give one theme per post when you can (they rotate).
 - To change existing posts include ONLY the posts that change, each with its "id" and only the changed fields. To reword a post add "revision": "what to change". To remove posts add "delete": ["id", ...]. Never repeat unchanged posts.
 - Posts marked "edited by hand" were written by the user: only reword them when the user asks about that post.
+- If the user says when the approval email should reach them ("send me the approvals on Monday at 9", "2 days before each post", "3 hours before"), add ONE top-level field: "approvalEmail": {{"at": "YYYY-MM-DD HH:MM"}} or {{"daysBefore": 2, "time": "09:00"}} or {{"hoursBefore": 3}}. It applies to every post in the block; to set it for existing posts, include each with its "id". Leave it out when they did not say (the email then goes as soon as each post is written). Mention the time in your reply.
+{_pictures_note(pictures)}
 - At most {MAX_POSTS_PER_REQUEST} new posts per request. If asked for more, plan the first {MAX_POSTS_PER_REQUEST} and say so.
 - Write about what the user asked, using only company profile facts. 70% educational, 20% thought leadership, 10% product. No fake statistics.
 - When you change the calendar, keep the spoken reply to 1-3 short sentences. When the user asked a question, answer it fully (see above). Never paste JSON, SQL errors, trace dumps, or DevTools objects. Ignore knowledge that looks like an error log.
@@ -2412,7 +2481,7 @@ Current calendar (id | date time | channel | status | headline):
 
     reply_raw = llm_res.get("reply", "")
     known_ids = {str(p.get("id")) for p in (current_plan.get("posts") or []) if isinstance(p, dict) and p.get("id")} if isinstance(current_plan, dict) else set()
-    structured_plan = _extract_plan_from_text(reply_raw, today, known_ids)
+    structured_plan = _extract_plan_from_text(reply_raw, today, known_ids, pictures)
     if llm_res.get("success", True) and not structured_plan and (llm_res.get("truncated") or "```plan" in reply_raw):
         # The outline was cut off or unreadable: say so instead of silently creating nothing.
         return {

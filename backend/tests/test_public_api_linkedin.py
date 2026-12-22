@@ -81,6 +81,27 @@ async def test_a_company_page_is_matched_by_its_website_and_keeps_the_page(db, a
     assert biz.raw_data["linkedin"]["company"]["url"] == "https://www.linkedin.com/company/acme-tools"
 
 
+async def test_a_page_name_only_matches_a_company_of_that_whole_name(db, admin_token):
+    from app.models.models import BusinessRecord
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    db.add(BusinessRecord(id="br_cl", identity_hash="hcl", name="THE CLAUDE JESSETT TRUST COMPANY", status="Active", confidence_tier="verified_registry"))
+    db.add(BusinessRecord(id="br_ac", identity_hash="hac", name="ACME WIDGETS LIMITED", status="Active", confidence_tier="verified_registry", domain="acme.co.uk"))
+    await db.commit()
+    async with _http(await _key(admin_token)) as c:
+        look = lambda data: c.post("/v1/run", json={"plugin": "leads", "action": "company.lookup", "data": data})
+        page = await look({"domain": "claude.ai", "name": "Claude"})
+        typed = await look({"name": "Claude", "loose": 1})
+        same = await look({"name": "Acme Widgets"})
+        elsewhere = await look({"domain": "acme-widgets.com", "name": "Acme Widgets"})
+    assert page.status_code == 200, page.text
+    assert page.json()["matches"] == []
+    assert [m["name"] for m in typed.json()["matches"]] == ["THE CLAUDE JESSETT TRUST COMPANY"]
+    assert [m["name"] for m in same.json()["matches"]] == ["ACME WIDGETS LIMITED"]
+    assert elsewhere.json()["matches"] == []  # that company has another website
+
+
 async def test_a_gmail_sender_is_matched_by_domain_but_never_by_free_mail(db, admin_token):
     from app.models.models import BusinessRecord, LeadAccount
     from app.public_api import core
