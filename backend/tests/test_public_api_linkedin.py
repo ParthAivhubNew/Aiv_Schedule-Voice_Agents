@@ -357,6 +357,25 @@ async def test_with_nobody_in_that_role_nearby_the_directors_of_similar_companie
     assert draft.status_code == 422  # the page doesn't show who it is yet
 
 
+async def test_a_web_found_copy_uses_its_register_record_and_looks_further_than_its_own_area(db, admin_token):
+    from app.models.models import BusinessRecord
+    from app.public_api import core
+
+    core._WINDOWS.clear()
+    db.add(BusinessRecord(id="br_web", identity_hash="hweb", name="AIVHUB LTd", confidence_tier="llm_fallback"))
+    db.add(BusinessRecord(id="br_reg", identity_hash="hreg", name="AIVHUB LTD", status="Active", registration_number="09941441",
+                          confidence_tier="verified_registry", sic_codes="|62012|", postcode="SW1A 1AA"))
+    db.add(BusinessRecord(id="br_far", identity_hash="hfar", name="LEEDS CODE LIMITED", status="Active", confidence_tier="verified_registry",
+                          sic_codes="|62012|", postcode="LS1 1AA", officers=[{"name": "ANA LEED", "role": "director"}]))
+    await db.commit()
+    async with _http(await _key(admin_token)) as c:
+        cos = await c.post("/v1/run", json={"plugin": "leads", "action": "company.similar", "data": {"company_id": "br_web"}})
+        bosses = await c.post("/v1/run", json={"plugin": "leads", "action": "people.similar", "data": {"company_id": "br_web"}})
+    assert cos.status_code == 200, cos.text
+    assert [x["name"] for x in cos.json()["companies"]] == ["LEEDS CODE LIMITED"]
+    assert [p["name"] for p in bosses.json()["people"]] == ["ANA LEED"]
+
+
 async def test_a_lead_gets_an_owner_and_follow_ups_can_be_listed_and_done(db, admin_token):
     from datetime import datetime, timedelta
 

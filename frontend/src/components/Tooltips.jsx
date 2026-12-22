@@ -51,6 +51,7 @@ export function Tooltips() {
       const el = target instanceof Element ? target.closest("[title], [data-tip]") : null;
       if (!el) return null;
       const title = el.getAttribute("title");
+      if (title === "") { delete el.dataset.tip; el.removeAttribute("title"); return null; }
       if (title) { el.dataset.tip = title; el.removeAttribute("title"); } // our bubble replaces the native one
       return el.dataset.tip ? el : null;
     };
@@ -74,9 +75,17 @@ export function Tooltips() {
     adoptLabels(document);
     const mo = new MutationObserver((records) => {
       if (current && !document.contains(current)) hide(); // its element went away under the pointer, so no mouseout will come
-      records.forEach((r) => r.addedNodes.forEach((n) => { if (n.nodeType === 1) { if (n.matches?.(ICON_ONLY)) adoptLabels({ querySelectorAll: () => [n] }); adoptLabels(n); } }));
+      records.forEach((r) => {
+        if (r.type === "attributes" && r.attributeName === "title" && r.target instanceof Element) {
+          const val = r.target.getAttribute("title");
+          if (val === "") { delete r.target.dataset.tip; if (current === r.target) hide(); }
+          else if (val) { r.target.dataset.tip = val; }
+          return;
+        }
+        r.addedNodes.forEach((n) => { if (n.nodeType === 1) { if (n.matches?.(ICON_ONLY)) adoptLabels({ querySelectorAll: () => [n] }); adoptLabels(n); } });
+      });
     });
-    mo.observe(document.body, { childList: true, subtree: true });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["title"] });
 
     document.addEventListener("mouseover", enter);
     document.addEventListener("mouseout", leave);

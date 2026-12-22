@@ -1667,7 +1667,7 @@
       act.append(actList, callForm);
       kids.push(act);
       if (r.colleagues.length || linkedInCompanyPage()) kids.push(peopleFold(m, r.colleagues));
-      if (m.id && person) kids.push(similarPeople(m, title, { industry: m.industry || "", place: m.address || "" }));
+      if (m.id && person) kids.push(...likeThis(m, title, true));
       if (m.id && !person) {
         const news = fold("In the news", undefined, false);
         news.addEventListener("toggle", () => {
@@ -1698,10 +1698,7 @@
           }).catch((e) => { out.textContent = e.message || "News could not be loaded."; });
           look(false);
         });
-        kids.push(news);
-        const sim = similarCompanies({ company_id: m.id, industry: m.industry || "", place: m.address || "" });
-        kids.push(sim);
-        kids.push(similarPeople(m, title, { industry: m.industry || "", place: m.address || "" }));
+        kids.push(news, ...likeThis(m, title, false));
       }
       if (r.saved && r.crm.length) {
         const row = el("div", "row crm");
@@ -1717,8 +1714,16 @@
         kids.push(row);
       }
       box.replaceChildren(...kids);
-    }).catch((e) => box.replaceChildren(el("p", "co-foot", e.message || "Your record could not be loaded.")));
+    }).catch((e) => box.replaceChildren(el("p", "co-foot", e.message || "Your record could not be loaded."), ...(m.id ? likeThis(m, title, person) : [])));
     return box;
+  }
+
+  function likeThis(m, title, person) {
+    const where = { company_id: m.id, industry: m.industry || "", place: m.address || "" };
+    const kids = [similarCompanies(where)];
+    if (person && title) kids.push(similarPeople(m, title, where));
+    kids.push(similarPeople(m, "", where));
+    return kids;
   }
 
   function showMatches(matches, by, i, back) {

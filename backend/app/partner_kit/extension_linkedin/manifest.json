@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Outreach",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Find leads, emails and phone numbers, make calls and plan posts in a side panel. On LinkedIn it reads the profile, company or search page you have open; in Gmail, the sender of the email you open; in Calendar, the guests of the meeting you open; in your CRM, the contact or company record you open.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoKLLJJX8WMG8m5kCmxg2/g2LpOiszX5oRxxEqz4CHr3PQwr35xAwxNW1rtkYNM9HwrtcUcjv8AqDxr6cKUvh3NsbALal4w9rXf+DRja4ybYiZzvuBF7PDXExk7/WfVwYGKkLiJvnjsNvoAqgiDid8JNlYl3+tpHSB+wYJhb2lc9xfLazbwDUweq5OXcB14LmqKrELKVNWr5EXZnf4G6icVTm9eb5SGhYXmL+YKUWwm3gNPXcoGxZOZMtwKkOJWVLxAUWTYDZeo/URYX3S8h4qvGnvR2Oe6K8azmFxSO3wux3pRj7SzjHrpkqoDKvsdFooyu096iH3dnYG2qRG8hadwIDAQAB",

@@ -762,6 +762,7 @@ function DataSources({ canEdit }) {
                   onClick={() => remove(s)}>Remove</button>
               </div>
             )}
+            {isOpen && form(s.id)}
             {s.config?.officers_endpoint && <PeopleJob source={s} canEdit={canEdit} latest={(runsData[s.id] || [])[0]} onStarted={async () => {
               setRunsOpen(s.id);
               const r = await adminApi.dataSourceRuns(s.id);
@@ -796,7 +797,6 @@ function DataSources({ canEdit }) {
                 ))}
               </div>
             )}
-            {isOpen && form(s.id)}
           </div>
         );
       })}

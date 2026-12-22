@@ -1445,6 +1445,11 @@ async def _similar_rows(db: AsyncSession, b: Optional[BusinessRecord], limit: in
     from app.services import business_records as BR
 
     own = [b.id] if b is not None else []
+    if b is not None and not str(b.sic_codes or "").strip():
+        twin = await BR.prefer_register(db, b.name, b, b.postcode or "")  # a web-found copy borrows the register record's trade code
+        if twin is not None and twin.id != b.id:
+            own.append(twin.id)
+            b = twin
 
     async def search(filters: Dict[str, Any]) -> List[BusinessRecord]:
         try:
@@ -1456,10 +1461,13 @@ async def _similar_rows(db: AsyncSession, b: Optional[BusinessRecord], limit: in
     sic = next((c for c in str(b.sic_codes or "").split("|") if c.strip()), "").strip() if b is not None else ""
     area = re.match(r"[A-Za-z]{1,2}", str(b.postcode or "").strip()) if b is not None else None
     if sic:
-        filters: Dict[str, Any] = {"sic_codes": [sic[:5]]}
         if area:
-            filters["postcode_prefixes"] = [area.group(0).upper()]
-        return await search(filters)
+            rows = await search({"sic_codes": [sic[:5]], "postcode_prefixes": [area.group(0).upper()]})
+            if rows:
+                return rows
+        rows = await search({"sic_codes": [sic[:5]]})
+        if rows:
+            return rows
     town = town_of(place) or (str(b.region or "").strip()[:60] if b is not None else "")
     for phrase in trade_phrases(industry or (b.industry if b is not None else "")):
         where: List[Dict[str, Any]] = []
