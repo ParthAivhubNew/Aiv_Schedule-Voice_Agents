@@ -122,12 +122,12 @@ function SupportLauncher({ onHide }) {
     setPos((p) => { try { localStorage.setItem(POS_KEY, JSON.stringify(p)); } catch (_) { /* not saved */ } return p; });
   };
 
-  const place = pos ? { left: pos.x, top: pos.y } : { right: 24, bottom: 24 };
+  const place = pos ? { left: pos.x, top: pos.y } : { right: "calc(var(--as-w, 0px) + 24px)", bottom: "var(--sup-bottom, 24px)" };
   const showHint = hover && !dragging && !tip;
   return (
-    <div ref={boxRef} style={{ position: "fixed", ...place, zIndex: 900, width: SIZE, height: SIZE, animation: "sup-in .25s ease-out" }}
+    <div ref={boxRef} className={pos ? undefined : "sup-free"} style={{ position: "fixed", ...place, zIndex: 900, width: SIZE, height: SIZE, animation: "sup-in .25s ease-out" }}
       onPointerEnter={() => { setHover(true); warmSupport(); }} onPointerLeave={() => setHover(false)}>
-      <style>{"@keyframes sup-in{from{opacity:0;transform:scale(.85)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){@keyframes sup-in{from{opacity:1}}}.sup-x:focus-visible,.sup-btn:focus-visible{outline:2px solid #fff;box-shadow:0 0 0 4px " + C.cobalt + "}"}</style>
+      <style>{"@media (max-width:820px){.sup-free{--sup-bottom:84px}html[data-chat-full] .sup-free{display:none}}@keyframes sup-in{from{opacity:0;transform:scale(.85)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){@keyframes sup-in{from{opacity:1}}}.sup-x:focus-visible,.sup-btn:focus-visible{outline:2px solid #fff;box-shadow:0 0 0 4px " + C.cobalt + "}"}</style>
       <button type="button" className="sup-btn" aria-label="Support" aria-describedby={showHint ? "sup-hint" : undefined}
         onFocus={() => { setHover(true); warmSupport(); }} onBlur={() => setHover(false)}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; setDragging(false); }}

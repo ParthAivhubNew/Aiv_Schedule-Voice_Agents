@@ -142,7 +142,8 @@ async def release_job(db, job_id: str) -> None:
 
 async def enqueue(db, groups: List[Dict[str, Any]], *, priority: int = 0, options: Optional[Dict[str, Any]] = None) -> List[str]:
     """Queue content to write. Each group is one piece of content shared by its post_ids:
-    {post_ids, plan, headline, channel, date, revision_note, existing_copy, skip_image}.
+    {post_ids, plan, headline, channel, date, revision_note, existing_copy, skip_image,
+    ask (the user's own words), picture_ask (what they said the picture should show)}.
     The caller commits."""
     job_ids: List[str] = []
     for g in groups:
@@ -168,7 +169,8 @@ async def enqueue(db, groups: List[Dict[str, Any]], *, priority: int = 0, option
             revision_note=str(g.get("revision_note") or "")[:2000],
             existing_copy=str(g.get("existing_copy") or "")[:6000],
             skip_image=bool(g.get("skip_image")),
-            options={**(options or {}), "billing": 2},  # 2: charged through holds
+            options={**(options or {}), "billing": 2,  # 2: charged through holds
+                     **{k: str(g[k])[:4000] for k in ("ask", "picture_ask") if g.get(k)}},
             priority=priority,
             state="queued",
         )
@@ -299,7 +301,7 @@ async def _knowledge(db, text: str) -> str:
 
 async def _apply_text(job: Dict[str, Any], pkg: Dict[str, Any], brand: str) -> None:
     from app.api.scheduler import _after_status_change
-    from app.services.post_writer import linkedin_image_prompt
+    from app.services.post_writer import alt_from_prompt, linkedin_image_prompt
 
     image_prompt = linkedin_image_prompt(pkg, job["plan"] or job["headline"], brand)
     async with AsyncSessionLocal() as db:
@@ -310,12 +312,13 @@ async def _apply_text(job: Dict[str, Any], pkg: Dict[str, Any], brand: str) -> N
             before = content_of(post)
             post.title = (pkg.get("postTitle") or post.title or "")[:300]
             post.copy = pkg.get("copy") or post.copy
-            for col in ("hook", "linkedin_copy", "x_copy", "facebook_copy", "instagram_copy", "threads_copy", "cta", "first_comment", "alt_text"):
+            for col in ("hook", "linkedin_copy", "x_copy", "facebook_copy", "instagram_copy", "threads_copy", "cta", "first_comment"):
                 if pkg.get(col):
                     setattr(post, col, pkg[col])
             post.hashtags = pkg.get("hashtags") or post.hashtags
-            if not job["skip_image"]:
+            if not job["skip_image"]:  # with no picture drawn, the description of the post's own picture stays
                 post.image_prompt = image_prompt
+                post.alt_text = alt_from_prompt(image_prompt) or None
             # The AI rewrote it on request: the hand-written text is gone, so is the protection.
             post.edited_by_user = False
             if await record_version(db, post, "ai", before=before):
@@ -475,10 +478,36 @@ async def _maybe_video(job: Dict[str, Any]) -> None:
     await video_ai.start_for_post(job["org_id"], job["post_ids"][0], asked, picture, job["channel"])
 
 
+async def _picture_prompt(job: Dict[str, Any]) -> tuple:
+    """(prompt, freshly thought out or not). Written once per job from the user's words, the finished post and the business;
+    a retry reuses it unless the user has since written their own prompt on the post."""
+    from app.services.picture_brief import write_picture_prompt
+
+    opts = job["options"] or {}
+    async with AsyncSessionLocal() as db:
+        post = (await db.execute(select(SocialPost).where(SocialPost.id.in_(job["post_ids"])))).scalars().first()
+    current = ((post.image_prompt if post else "") or "").strip()
+    if "picture_prompt" in opts:
+        return (opts["picture_prompt"], True) if current == opts.get("picture_before") else (current, False)
+    written = await write_picture_prompt(
+        request=opts.get("ask") or job["revision_note"], picture_ask=opts.get("picture_ask") or "", plan=job["plan"],
+        headline=(post.title if post else "") or job["headline"], caption=(post.copy if post else "") or "",
+        channel=job["channel"], priority=job["priority"])
+    if not written:
+        return (opts.get("picture_ask") or current or job["plan"] or job["headline"]).strip(), False
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(SocialGenJob).where(SocialGenJob.id == job["id"])
+                         .values(options={**opts, "picture_prompt": written, "picture_before": current})
+                         .execution_options(synchronize_session=False))
+        await db.commit()
+    return written, True
+
+
 async def _run_image(job: Dict[str, Any]) -> None:
     from app.api.scheduler import _host_image, _image_with_backup, _resolve_image_prefs, _with_prompt_look
     from app.services import ai_errors
-    from app.services.post_writer import ASPECT_RATIOS
+    from app.services.picture_brief import about_picture
+    from app.services.post_writer import ASPECT_RATIOS, alt_from_prompt
 
     # Normally held with the writing; a retried image (or a hold that expired) is held again here.
     ok, why = await _hold(job, ["ai_image"])
@@ -487,12 +516,15 @@ async def _run_image(job: Dict[str, Any]) -> None:
         wake()
         return
     try:
+        prompt, fresh = await _picture_prompt(job)
+        opts = job["options"] or {}
+        said = " ".join((job["plan"], opts.get("picture_ask") or "", about_picture(opts.get("ask") or "")))
         async with IMAGE_SLOTS.slot(job["priority"]):
             async with AsyncSessionLocal() as db:
-                post = (await db.execute(select(SocialPost).where(SocialPost.id.in_(job["post_ids"])))).scalars().first()
-                prompt = ((post.image_prompt if post else "") or job["plan"] or job["headline"]).strip()
-                asked = _with_prompt_look({}, f"{job['plan']} {prompt}")  # what the post request itself says about the picture
+                asked = _with_prompt_look({}, said if fresh else f"{said} {prompt}")  # what the post request itself says about the picture
                 prefs = await _resolve_image_prefs(db, asked)
+                if fresh:  # the AI's own wording never changes the look or shape
+                    asked = {**asked, "style": prefs["style"], "aspect_ratio": prefs["aspect_ratio"], "quality": prefs["quality"]}
                 width, height = ASPECT_RATIOS.get(prefs["aspect_ratio"], (1080, 1350))
                 started = time.monotonic()
                 try:
@@ -507,6 +539,8 @@ async def _run_image(job: Dict[str, Any]) -> None:
             async with AsyncSessionLocal() as db:
                 for post in (await db.execute(select(SocialPost).where(SocialPost.id.in_(job["post_ids"])))).scalars().all():
                     post.image_url = url  # through the ORM, so a carousel's first picture follows
+                    post.image_prompt = prompt
+                    post.alt_text = alt_from_prompt(prompt) or None
                     await record_version(db, post, "ai", amend_ai=True)
                 from app.services import social_library
 

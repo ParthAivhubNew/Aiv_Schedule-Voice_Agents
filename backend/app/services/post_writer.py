@@ -304,16 +304,54 @@ def scene_from_payload(payload: Dict[str, Any], topic: str) -> str:
     return scene[:1800]
 
 
+COMPOSITION = ("One clear subject, uncluttered background, room around the subject so it reads at a glance "
+               "on a phone. Realistic proportions and hands, natural details.")
+REDRAW_GUARD = "Keep the same people and place. No fake UI text, no invented logos."
+ALT_MAX = 200  # LinkedIn keeps the first 200 characters of a picture description
+
+
 def linkedin_image_prompt(payload: Dict[str, Any], topic: str, company: str) -> str:
     """The image prompt for a post: one concrete scene, composition that reads on a phone."""
     scene = scene_from_payload(payload, topic)
     brand = (company or "").strip()
     fit = f" It should feel right for {brand} and its customers." if brand else ""
     no_text = "" if _WANTS_TEXT.search(scene) else f" {NO_TEXT}"
-    return (
-        f"{scene}.{fit} One clear subject, uncluttered background, room around the subject so it reads at a glance "
-        f"on a phone. Realistic proportions and hands, natural details.{no_text}"
-    )
+    return f"{scene}.{fit} {COMPOSITION}{no_text}"
+
+
+_FIT_LINE = re.compile(r"\s*It should feel right for [^.]*\.")
+_CHANGE = re.compile(r"(?i)\s*Change requested:\s*")
+_LOOK_LEAD = re.compile(r"(?i)^(an?\s+)?((ultra|hyper|photo)[- ]?realistic|cinematic|editorial|high[- ]quality|detailed|candid|professional|modern|clean|"
+                        r"vector|flat|3d|minimal(ist)?|wide[- ]angle|close[- ]up|overhead|\d{2,3}\s*mm)(\s+|,\s*|-)")
+_JARGON = re.compile(r"(?i)depth of field|bokeh|\b\d{2,3}\s*mm\b|\bf/\d|\b[48]k\b|lens|aperture|high detail|ultra detailed|sharp focus|rule of thirds")
+_LOOK_NOUN = re.compile(r"(?i)^(an?\s+)?(photo(graph)?|shot|image|picture|illustration|render(ing)?|scene|portrait)\s+(of|showing)\s+")
+
+
+def alt_from_prompt(prompt: str) -> str:
+    """A plain picture description from the prompt the picture was drawn from, so the two always agree."""
+    text = str(prompt or "")
+    for fixed in (COMPOSITION, NO_TEXT, REDRAW_GUARD):
+        text = text.replace(fixed, " ")
+    text, *asks = _CHANGE.split(text)
+    change = " and ".join(a for a in (re.sub(r"\s+", " ", x).strip(" .,") for x in asks) if a)
+    text = _FIT_LINE.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip(" .,")
+    for _ in range(4):
+        before = text
+        text = _LOOK_LEAD.sub("", text)
+        text = _LOOK_NOUN.sub("", text)
+        if text == before:
+            break
+    scene = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0].strip(" .,")
+    scene = ", ".join(part for part in scene.split(", ") if not _JARGON.search(part)).strip(" .,")
+    if change:
+        scene = f"{scene}. Changed on request: {change}" if scene else change
+    if not scene:
+        return ""
+    scene = scene[0].upper() + scene[1:]
+    if len(scene) > ALT_MAX:
+        scene = scene[:ALT_MAX - 1].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    return scene
 
 
 CUSTOM_STYLE = "custom:"
@@ -1134,7 +1172,7 @@ Return ONLY valid JSON:
   "hashtags": ["#Tag1", "#Tag2", "#Tag3"],
   "cta": "The closing question already in the post",
   "first_comment": "Useful follow-up, not a sales pitch",
-  "imageConcept": "One concise paragraph describing a concrete scene that shows the post's idea for this company: subject, setting, light, mood",
+  "imageConcept": "One concise paragraph describing a concrete scene about this post's exact topic, as the user described it, for this company: subject, setting, light, mood",
   "imageHeadline": "Short label for the picture (it is NOT drawn on it)",
   "image_prompt": "A detailed prompt for an image model: the scene, camera angle and lens or illustration style, lighting and colours that suit {company_name}. Never ask for any text, letters, numbers, logos, charts or screens in the image.",
   "alt_text": "Plain-language image description",
@@ -1326,6 +1364,8 @@ async def render_package_image(
     llm_payload["imageUrl"] = img_res.get("imageUrl")
     llm_payload["imagePrompt"] = img_prompt
     llm_payload["image_prompt"] = img_prompt
+    if img_res.get("imageUrl"):
+        llm_payload["alt_text"] = alt_from_prompt(img_prompt)
     llm_payload["imageProvider"] = img_res.get("provider")
     llm_payload["imageModel"] = img_res.get("model")
     llm_payload["style"] = style
@@ -1390,7 +1430,7 @@ Write one complete, distinct post for EACH item below, for that item's channel. 
 Banned: delve, game-changer, revolutionary, synergy, leverage, unlock, in today's fast-paced world, slogan closers, fake statistics.
 
 Return ONLY a valid JSON array with exactly one object per item, in the same order:
-[{{"key": "item key", "postTitle": "Visible headline, max 8 words", "hook": "1-2 line hook", "copy": "LinkedIn: body 120-220 words, short mobile paragraphs, no hashtags. Other channels: the core message in 1-3 sentences", "channel_text": "Other channels only: the finished post exactly as it should be published, following that channel's rule. Empty for LinkedIn", "hashtags": ["#Tag1", "#Tag2", "#Tag3"], "cta": "Closing question in the post", "first_comment": "Useful follow-up", "imageConcept": "One paragraph describing a concrete scene for this company: subject, setting, light, mood", "imageHeadline": "Short label for the picture (not drawn on it)", "image_prompt": "Detailed image-model prompt: scene, camera or illustration style, light, colours. No text, letters, logos, charts or screens in the image", "alt_text": "Plain image description"}}]"""
+[{{"key": "item key", "postTitle": "Visible headline, max 8 words", "hook": "1-2 line hook", "copy": "LinkedIn: body 120-220 words, short mobile paragraphs, no hashtags. Other channels: the core message in 1-3 sentences", "channel_text": "Other channels only: the finished post exactly as it should be published, following that channel's rule. Empty for LinkedIn", "hashtags": ["#Tag1", "#Tag2", "#Tag3"], "cta": "Closing question in the post", "first_comment": "Useful follow-up", "imageConcept": "One paragraph describing a concrete scene about this item's exact topic, for this company: subject, setting, light, mood", "imageHeadline": "Short label for the picture (not drawn on it)", "image_prompt": "Detailed image-model prompt: scene, camera or illustration style, light, colours. No text, letters, logos, charts or screens in the image", "alt_text": "Plain image description"}}]"""
 
     res = await call_open_chat_llm(
         messages=[{"role": "user", "content": "Items:\n" + "\n".join(lines)}],

@@ -707,6 +707,16 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
     elif not prompt:
         prompt = f"Modern professional illustration representing {theme}, clean vector style, high quality"
 
+    if payload.get("fromPost"):  # the post has no picture prompt yet: think one out from the post itself
+        from app.services.picture_brief import write_picture_prompt
+
+        written = await write_picture_prompt(picture_ask=str(payload.get("change") or ""), headline=str(title or ""),
+                                             caption=str(payload.get("caption") or ""), channel=str(payload.get("channel") or ""),
+                                             priority=PRIORITY_INTERACTIVE)
+        if written:
+            prompt = written
+            payload = {**payload, "style": style, "aspect_ratio": look["aspect_ratio"], "quality": look["quality"]}
+
     hosted = None
     failed = "The image AI returned no image."
     try:
@@ -730,11 +740,14 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
         return {"status": "error", "imageUrl": None, "imagePrompt": prompt, "prompt": prompt, "warning": msg,
                 "code": ai_errors.code_of(msg)}
     await credits.confirm_safely(db, ref, "ai_image", 1, "AI image redraw")
+    from app.services.post_writer import alt_from_prompt
+
     return {
         "status": "ok",
         "imageUrl": hosted,
         "imagePrompt": img.get("imagePrompt") or prompt,
         "prompt": img.get("imagePrompt") or prompt,
+        "altText": alt_from_prompt(img.get("imagePrompt") or prompt),
         "width": img.get("width") or width,
         "height": img.get("height") or height,
         "warning": None,
@@ -744,7 +757,7 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
 @router.post("/generate")
 async def queue_generation(payload: Dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)):
     """Queue AI writing for posts. groups: [{postIds, plan, headline, channel, date,
-    revisionNote, existingCopy, skipImage}]; posts sharing one group get the same content."""
+    revisionNote, existingCopy, skipImage, ask (the user's own words)}]; posts sharing one group get the same content."""
     groups_in = payload.get("groups") or []
     groups = []
     for g in groups_in if isinstance(groups_in, list) else []:
@@ -760,6 +773,7 @@ async def queue_generation(payload: Dict[str, Any], request: Request, db: AsyncS
             "revision_note": g.get("revisionNote") or g.get("revision_note") or "",
             "existing_copy": g.get("existingCopy") or g.get("existing_copy") or "",
             "skip_image": bool(g.get("skipImage") or g.get("skip_image")),
+            "ask": str(g.get("ask") or "")[:4000],
         })
     total = sum(len(g["post_ids"]) for g in groups)
     if not groups:
@@ -1624,10 +1638,15 @@ async def _renew_expiring_logins(db: AsyncSession, post: SocialPost, accounts: L
 async def _draw_missing_image(db: AsyncSession, post: SocialPost, request: Optional[Request]) -> None:
     """Draw a picture for a post that has none. Charged like any AI image; with no credits left,
     or when drawing fails, the post keeps no picture (and a channel that needs one says so)."""
-    from app.services.post_writer import create_topic_image_prompt
+    from app.services.post_writer import alt_from_prompt, create_topic_image_prompt
     from app.services import credits
 
-    prompt = post.image_prompt or create_topic_image_prompt(post.title or "operations dashboard", theme=post.theme or "Operations")
+    prompt = post.image_prompt
+    if not prompt:
+        from app.services.picture_brief import write_picture_prompt
+
+        prompt = (await write_picture_prompt(headline=post.title or "", caption=post.copy or "", channel=(post.channels or [""])[0])
+                  or create_topic_image_prompt(post.title or "operations dashboard", theme=post.theme or "Operations"))
     ref = f"pubimg:{post.id}:{uuid.uuid4().hex[:8]}"
     ok, _ = await credits.hold(db, [{"ref": ref, "item": "ai_image", "quantity": 1, "note": "AI image before publishing"}])
     await db.commit()
@@ -1642,6 +1661,7 @@ async def _draw_missing_image(db: AsyncSession, post: SocialPost, request: Optio
         from app.services import social_library
 
         post.image_prompt = img.get("imagePrompt") or prompt
+        post.alt_text = alt_from_prompt(post.image_prompt) or None
         post.image_url = hosted
         await social_library.remember(db, hosted, source="ai", name=post.title or "")
         await db.commit()

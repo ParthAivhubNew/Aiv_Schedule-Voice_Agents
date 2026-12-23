@@ -42,7 +42,7 @@ import {
 } from "lucide-react";
 import { AppChrome, Toast } from "../../app/ui";
 import { toneOf } from "../../app/notify";
-import { PluginHeader, PluginSidebar } from "../../hub/PluginShell";
+import { PluginHeader, PluginSidebar, useAutoFoldSidebar } from "../../hub/PluginShell";
 import { api } from "../../api/apiClient";
 import { NAV_TEXT,
   C,
@@ -1602,7 +1602,7 @@ function ApprovalsBoard({
               paddingBottom: "env(safe-area-inset-bottom)",
             } : asPage ? {
               position: "fixed",
-              inset: 0,
+              inset: "0 var(--as-w, 0px) 0 0",
               background: "rgba(18,20,28,0.4)",
               fontFamily: FONT_BODY,
               zIndex: 60,
@@ -3287,13 +3287,13 @@ export function SocialWorkspace({
     }
   };
 
-  const syncBatchImage = (batchId, imageUrl, imagePrompt, exceptId) => {
+  const syncBatchImage = (batchId, imageUrl, imagePrompt, exceptId, altText) => {
     if (!batchId || !imageUrl) return;
     setPosts((ps) => ps.map((row) => {
       if (row.id === exceptId) return row;
       if (row.batchId !== batchId || row.uniqueForChannel || row.status === "posted") return row;
       if (row.imageUrl === imageUrl) return row;
-      const shared = { ...row, imageUrl, imagePrompt: imagePrompt || row.imagePrompt };
+      const shared = { ...row, imageUrl, imagePrompt: imagePrompt || row.imagePrompt, altText: altText ?? row.altText };
       persistPost(shared, "ai");
       return shared;
     }));
@@ -3302,7 +3302,7 @@ export function SocialWorkspace({
   // Apply a Plan AI outline: new posts are created and queued for writing; existing posts
   // get only the fields the AI changed (and a queued rewrite when it asked for one); posts it
   // did not mention are never touched.
-  const applyPlan = (incoming, share = true, sameDays = false) => {
+  const applyPlan = (incoming, share = true, sameDays = false, ask = "") => {
     if (!incoming) return { created: [], updated: [], deleted: [] };
     const pinFallback = pinnedDates[pinnedDates.length - 1] || dateDraft || todayIso();
     const stamp = "b_" + Date.now();
@@ -3373,7 +3373,7 @@ export function SocialWorkspace({
       setDateDraft(first.date);
     }
     updated.filter((u) => !revisions.some((r) => r.post.id === u.id)).forEach(persistPost);
-    if (created.length) fillPackages(created, { share, sameDays });
+    if (created.length) fillPackages(created, { share, sameDays, ask });
     revisions.forEach((r) => fillPackages([r.post], { skipImage: true, revisionNote: r.note, share: false }));
     if (first) {
       setSelectedId(first.id);
@@ -3434,6 +3434,7 @@ export function SocialWorkspace({
           revisionNote,
           existingCopy: revisionNote ? [lead.headline, lead.caption].filter(Boolean).join("\n\n") : "",
           skipImage: skipImage || !!(lead.pendingMedia && lead.pendingMedia.length),
+          ask: opts.ask || "",
         })),
       });
       if (revisionNote) {
@@ -3603,6 +3604,7 @@ export function SocialWorkspace({
         prompt,
         title: p.headline,
         theme: p.headline,
+        ...(!p.imagePrompt || p.imagePrompt === p.headline ? { fromPost: true, caption: p.caption || "", channel: p.channel, change } : {}),
         ...(look && look.style ? { style: look.style } : {}),
         ...(look && look.quality ? { quality: look.quality } : {}),
         ...(look && look.aspectRatio ? { aspectRatio: look.aspectRatio } : {}),
@@ -3617,13 +3619,14 @@ export function SocialWorkspace({
           ...p,
           imageUrl: res.imageUrl,
           imagePrompt: res.imagePrompt || res.prompt || prompt,
+          altText: res.altText ?? p.altText,
           imageChat: aiTurn ? [...(p.imageChat || []), aiTurn] : (p.imageChat || []),
           status: keepEditableStatus(p.status),
         };
         setPosts((ps) => ps.map((row) => {
           if (row.id === p.id) return next;
           if (!p.uniqueForChannel && !wantsPerChannelDiff(change) && p.batchId && row.batchId === p.batchId && !row.uniqueForChannel && row.status !== "posted") {
-            const shared = { ...row, imageUrl: next.imageUrl, imagePrompt: next.imagePrompt, status: keepEditableStatus(row.status) };
+            const shared = { ...row, imageUrl: next.imageUrl, imagePrompt: next.imagePrompt, altText: next.altText, status: keepEditableStatus(row.status) };
             persistPost(shared, "ai");
             return shared;
           }
@@ -3633,7 +3636,7 @@ export function SocialWorkspace({
         finishGenProgress([p.id]);
         if (!res.warning) showToast("New picture ready.");
         if (p.batchId && !p.uniqueForChannel && !wantsPerChannelDiff(change)) {
-          syncBatchImage(p.batchId, next.imageUrl, next.imagePrompt, p.id);
+          syncBatchImage(p.batchId, next.imageUrl, next.imagePrompt, p.id, next.altText);
         }
       } else {
         failGenProgress([p.id]);
@@ -3947,7 +3950,7 @@ export function SocialWorkspace({
 
   // The person pressed "Write these posts" on the assistant's outline: put it on the calendar and start the writing.
   const applyOutline = async (incoming, text = "") => {
-    const result = applyPlan(incoming, !wantsPerChannelDiff(text), wantsSameAcrossDays(text));
+    const result = applyPlan(incoming, !wantsPerChannelDiff(text), wantsSameAcrossDays(text), incoming.ask || text);
     const bits = [];
     if (result.created.length) bits.push("Added " + result.created.length + " post" + (result.created.length === 1 ? "" : "s") + (incoming.cappedAt ? " (the first " + incoming.cappedAt + "; ask again for the rest)" : "") + ". The captions and images are being written a few at a time, and each post waits for your approval.");
     if (result.updated.length) bits.push("Updated " + result.updated.length + " post" + (result.updated.length === 1 ? "" : "s") + ".");
@@ -4037,7 +4040,7 @@ export function SocialWorkspace({
       showToast("Generate an image on this draft first.");
       return;
     }
-    syncBatchImage(p.batchId, p.imageUrl, p.imagePrompt, null);
+    syncBatchImage(p.batchId, p.imageUrl, p.imagePrompt, null, p.altText);
     showToast("Same image applied to every channel in this set.");
   };
 
@@ -4088,6 +4091,7 @@ export function SocialWorkspace({
     setPage(id);
   };
   const shellRef = useRef(null);
+  useAutoFoldSidebar("(min-width: 821px) and (max-width: 1180px)");
   useLayoutEffect(() => {
     const root = shellRef.current;
     if (!root) return undefined;
@@ -4096,6 +4100,7 @@ export function SocialWorkspace({
     const sync = () => {
       const h = hdr.getBoundingClientRect().height;
       if (h > 0) root.style.setProperty("--social-head-h", `${h}px`);
+      root.toggleAttribute("data-tight", hdr.clientWidth < 640);
     };
     sync();
     if (typeof ResizeObserver === "undefined") return undefined;
@@ -4747,7 +4752,7 @@ export function SocialWorkspace({
       </div>
 
       {voiceOpen ? (
-        <div role="dialog" aria-label="Brand voice" onClick={() => setVoiceOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 70, background: "rgba(18,20,28,0.35)", display: "grid", placeItems: "center", padding: 16 }}>
+        <div role="dialog" aria-label="Brand voice" onClick={() => setVoiceOpen(false)} style={{ position: "fixed", inset: "0 var(--as-w, 0px) 0 0", zIndex: 70, background: "rgba(18,20,28,0.35)", display: "grid", placeItems: "center", padding: 16 }}>
           <div onClick={(e) => e.stopPropagation()} style={{ position: "relative", width: "min(480px, 100%)", height: "min(640px, 88vh)" }}>
             <BrandVoicePanel modal onClose={() => setVoiceOpen(false)} onSaved={() => showToast("Brand voice saved. New posts and the assistant use it.")} />
           </div>
@@ -4902,7 +4907,7 @@ export function SocialWorkspace({
           loadScheduleNames();
         }}
       />
-      <style>{`.aiv-hide-scrollbar::-webkit-scrollbar{display:none;height:0;width:0}.cal-day:hover{border-color:var(--ui-accent) !important}.sw-post-row{transition:border-color .12s,background-color .12s}.sw-post-row:hover:not([data-open]){border-color:var(--ui-accent) !important;background:var(--ui-hover,#F5F7FB) !important}.sw-post-row button,.sw-post-row button:hover{box-shadow:none !important;transform:none !important}.sw-post-main,.sw-post-main:hover,.sw-post-main:focus{background:transparent !important}.sw-post-del:hover{background:#FDECEA !important}.social-ai-rail{flex:0 0 248px;width:248px;height:100vh;overflow:hidden;animation:social-rail-in .22s var(--mo-ease,cubic-bezier(.2,.8,.2,1)) both}@keyframes social-rail-in{from{flex-basis:0;width:0;opacity:0}to{flex-basis:248px;width:248px;opacity:1}}.social-rail-btn{all:unset;cursor:pointer;width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--ui-muted);transition:background-color .12s,color .12s}.social-rail-btn:hover,.social-rail-btn:focus-visible{background:var(--ui-hover);color:var(--ui-ink)}.social-rail-prompt{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;border:1px solid var(--ui-line);background:var(--ui-surface);font-size:12px;line-height:1.35;color:var(--ui-ink);transition:border-color .15s,background-color .15s}.social-rail-prompt:hover,.social-rail-prompt:focus-visible{border-color:var(--ui-accent);background:var(--ui-accent-soft)}@media (min-width:821px){.social-hdr-ai-btn{display:none}}@media (max-width:820px){.social-ai-rail{display:none !important}}@media (prefers-reduced-motion:reduce){.social-ai-rail{animation:none}}`}</style>
+      <style>{`.aiv-hide-scrollbar::-webkit-scrollbar{display:none;height:0;width:0}.cal-day:hover{border-color:var(--ui-accent) !important}.sw-post-row{transition:border-color .12s,background-color .12s}.sw-post-row:hover:not([data-open]){border-color:var(--ui-accent) !important;background:var(--ui-hover,#F5F7FB) !important}.sw-post-row button,.sw-post-row button:hover{box-shadow:none !important;transform:none !important}.sw-post-main,.sw-post-main:hover,.sw-post-main:focus{background:transparent !important}.sw-post-del:hover{background:#FDECEA !important}.social-ai-rail{flex:0 0 248px;width:248px;height:100vh;overflow:hidden;animation:social-rail-in .22s var(--mo-ease,cubic-bezier(.2,.8,.2,1)) both}@keyframes social-rail-in{from{flex-basis:0;width:0;opacity:0}to{flex-basis:248px;width:248px;opacity:1}}.social-rail-btn{all:unset;cursor:pointer;width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--ui-muted);transition:background-color .12s,color .12s}.social-rail-btn:hover,.social-rail-btn:focus-visible{background:var(--ui-hover);color:var(--ui-ink)}.social-rail-prompt{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;border:1px solid var(--ui-line);background:var(--ui-surface);font-size:12px;line-height:1.35;color:var(--ui-ink);transition:border-color .15s,background-color .15s}.social-rail-prompt:hover,.social-rail-prompt:focus-visible{border-color:var(--ui-accent);background:var(--ui-accent-soft)}@media (min-width:1181px){.social-hdr-ai-btn{display:none}}@media (max-width:1180px){.social-ai-rail{display:none !important}}.app-shell[data-tight] .hdr-search{min-width:0 !important;width:36px;padding:0;justify-content:center !important}.app-shell[data-tight] .hdr-search>:not(svg){display:none}.app-shell[data-tight] [data-wf-anchor]{padding-left:14px !important;padding-right:10px !important;gap:8px !important}.app-shell[data-tight] [data-wf-anchor]>h1{overflow:hidden;text-overflow:ellipsis;min-width:0}@media (prefers-reduced-motion:reduce){.social-ai-rail{animation:none}}`}</style>
 
       <Toast message={toast} tone={toneOf(toast)} onClose={() => setToast("")} />
     </div>

@@ -122,7 +122,7 @@ export function CommandPalette({ operator }) {
 // The search box in every header: it opens the same search.
 export function SearchButton({ compact = false }) {
   return (
-    <button type="button" className="ui-btn ui-btn--secondary hide-xs" onClick={openSearch} title={`Search pages, settings, companies and people (${searchKeys()})`}
+    <button type="button" className="ui-btn ui-btn--secondary hide-xs hdr-search" onClick={openSearch} title={`Search pages, settings, companies and people (${searchKeys()})`}
       style={{ height: 36, gap: 8, color: C.slate, fontWeight: 500, minWidth: compact ? 0 : 180, justifyContent: "flex-start" }}>
       <Search size={15} aria-hidden="true" />
       {compact ? null : <span style={{ flex: 1, textAlign: "left" }}>Search</span>}

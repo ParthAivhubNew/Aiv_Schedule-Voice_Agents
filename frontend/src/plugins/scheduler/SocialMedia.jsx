@@ -238,7 +238,7 @@ export function MediaLibraryPage({ showToast }) {
   const uploader = useUploader({ onAdded: () => lib.reload(), showToast });
   const open = lib.items.find((m) => m.id === openId);
   return (
-    <div style={page}>
+    <div style={{ ...page, containerType: "inline-size" }}>
       <div style={{ maxWidth: 1100, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <div style={{ flex: "1 1 600px", minWidth: 0 }}>
@@ -288,7 +288,7 @@ export function MediaLibraryPage({ showToast }) {
           </div>
         </DropZone>
       </div>
-      <style>{"@media (max-width: 760px) { .media-layout { grid-template-columns: 1fr !important; } }"}</style>
+      <style>{"@container (max-width: 700px) { .media-layout { grid-template-columns: 1fr !important; } }"}</style>
     </div>
   );
 }

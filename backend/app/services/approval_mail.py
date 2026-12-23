@@ -41,6 +41,8 @@ WRITING_STATES = ("queued", "writing", "imaging")
 # An email goes out once no post in it has changed for this long, so posts that become ready
 # close together share one email and a post being edited is not sent after every save.
 BATCH_WAIT_S = 120
+# Posts of a plan are written a few at a time: the email waits for the rest, at most this long after the first is ready.
+WRITING_HOLD_S = 20 * 60
 # ...unless one of them is due soon.
 URGENT_MS = 30 * 60 * 1000
 # A slot counts as missed once it is this far in the past without approval.
@@ -286,10 +288,14 @@ async def request_approvals(db: AsyncSession, now_ms: float, due_of: Callable[[S
     if not ready:
         return 0
     now = time.time()
-    last_change = max(_changed_at.setdefault(p.id, now) for p in ready)
+    stamps = [_changed_at.setdefault(p.id, now) for p in ready]
     urgent = any((due_of(p) or float("inf")) - now_ms < URGENT_MS for p in ready)
-    if not (force or urgent) and now - last_change < BATCH_WAIT_S:
-        return 0
+    if not (force or urgent):
+        if now - max(stamps) < BATCH_WAIT_S:
+            return 0
+        still_writing = any(p.gen_state in WRITING_STATES for p in rows)
+        if still_writing and now - min(stamps) < WRITING_HOLD_S:
+            return 0
     for p in ready:
         _changed_at.pop(p.id, None)
 

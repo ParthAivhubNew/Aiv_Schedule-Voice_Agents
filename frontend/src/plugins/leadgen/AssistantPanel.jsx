@@ -250,15 +250,15 @@ const PRESETS = [
 const STAGES = ["Understanding your request", "Searching the register", "Putting the answer together"];
 
 const css = `
-.as-wrap{flex:0 0 400px;width:400px;height:100vh;overflow:hidden;position:relative;z-index:70;animation:as-grow .28s var(--mo-ease,cubic-bezier(.2,.8,.2,1)) both}
+.as-wrap{flex:0 0 var(--as-w,400px);width:var(--as-w,400px);height:100vh;overflow:hidden;position:relative;z-index:70;animation:as-grow .28s var(--mo-ease,cubic-bezier(.2,.8,.2,1)) both}
 .as-wrap[data-leaving="true"]{animation:as-shrink .22s var(--mo-ease,ease) both}
 :root:has(.wf) .as-wrap:not(.as-page){z-index:130}
-@keyframes as-grow{from{flex-basis:0;width:0;opacity:.4}to{flex-basis:400px;width:400px;opacity:1}}
-@keyframes as-shrink{from{flex-basis:400px;width:400px;opacity:1}to{flex-basis:0;width:0;opacity:0}}
-.as-wrap.as-wide{flex-basis:var(--as-wide-w);width:var(--as-wide-w);animation:none;transition:flex-basis .32s var(--mo-ease,ease),width .32s var(--mo-ease,ease)}
-.as-wrap:not(.as-page){--as-wide-w:clamp(400px,41vw,720px);transition:flex-basis .32s var(--mo-ease,ease),width .32s var(--mo-ease,ease)}
+@keyframes as-grow{from{flex-basis:0;width:0;opacity:.4}to{flex-basis:var(--as-w,400px);width:var(--as-w,400px);opacity:1}}
+@keyframes as-shrink{from{flex-basis:var(--as-w,400px);width:var(--as-w,400px);opacity:1}to{flex-basis:0;width:0;opacity:0}}
+.as-wrap.as-wide{animation:none;transition:flex-basis .32s var(--mo-ease,ease),width .32s var(--mo-ease,ease)}
+.as-wrap:not(.as-page){transition:flex-basis .32s var(--mo-ease,ease),width .32s var(--mo-ease,ease)}
 .as-wide .as-panel{width:100%}
-.as-panel{width:400px;height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:${C.surface};border-left:1px solid var(--ui-line,#E3E6EF)}
+.as-panel{width:var(--as-w,400px);height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:${C.surface};border-left:1px solid var(--ui-line,#E3E6EF)}
 .as-head{box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:0 10px 0 16px;height:var(--social-head-h,56px);flex:none;border-bottom:1px solid var(--ui-line,#E3E6EF)}
 .as-body{flex:1;min-height:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth}
 .as-goal{all:unset;box-sizing:border-box;width:100%;display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--ui-line,#E3E6EF);border-radius:12px;cursor:pointer;background:${C.surface};animation:mo-rise .34s var(--mo-ease,ease) both;transition:border-color .15s,background-color .15s,transform .15s var(--mo-ease,ease),box-shadow .15s}
@@ -440,6 +440,13 @@ function ProfileSetup({ onSaved, editable = false }) {
   );
 }
 
+// The docked panel's width in px; 0 when it covers the whole screen. `slim` gives way on a small window so the page beside it stays usable.
+export function panelWidth(win, { wide = false, slim = false } = {}) {
+  if (win <= 820) return 0;
+  const least = slim && win <= 1180 ? 340 : 400;
+  return wide ? Math.round(Math.min(720, Math.max(least, win * 0.41))) : least;
+}
+
 export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, footerTop, wide = false, intro = null }) {
   const cfg = PLUGINS[plugin] || PLUGINS.leads;
   const sh = storeFor(cfg.id);
@@ -451,11 +458,15 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   useEffect(() => {
     if (page || !render) return undefined;
     const root = document.documentElement;
-    const set = () => root.style.setProperty("--as-w", window.innerWidth > 820 ? "400px" : "0px");
+    const set = () => {
+      const w = panelWidth(window.innerWidth, { wide, slim: plugin === "social" });
+      root.style.setProperty("--as-w", `${w}px`);
+      root.toggleAttribute("data-chat-full", w === 0);
+    };
     set();
     window.addEventListener("resize", set);
-    return () => { window.removeEventListener("resize", set); root.style.removeProperty("--as-w"); };
-  }, [page, render]);
+    return () => { window.removeEventListener("resize", set); root.style.removeProperty("--as-w"); root.removeAttribute("data-chat-full"); };
+  }, [page, render, wide, plugin]);
   const { messages, busy, live, acts, suggest } = useShared(sh);
   const session = useChatSession();
   const setMessages = settable(sh, "messages");

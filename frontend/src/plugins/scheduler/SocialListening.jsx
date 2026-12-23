@@ -171,7 +171,7 @@ export function ListeningPage({ showToast }) {
 
   const topics = (over && over.topics) || [];
   return (
-    <div style={page}>
+    <div style={{ ...page, containerType: "inline-size" }}>
       <div style={{ maxWidth: 1320, margin: "0 auto", display: "grid", gridTemplateColumns: "minmax(260px, 340px) minmax(0, 1fr)", gap: 16, alignItems: "start" }} className="listen-layout">
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {editing ? (
@@ -261,7 +261,7 @@ export function ListeningPage({ showToast }) {
           ))}
         </div>
       </div>
-      <style>{"@media (max-width: 820px) { .listen-layout { grid-template-columns: 1fr !important; } }"}</style>
+      <style>{"@container (max-width: 700px) { .listen-layout { grid-template-columns: 1fr !important; } }"}</style>
     </div>
   );
 }

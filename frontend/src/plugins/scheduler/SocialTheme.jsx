@@ -15,17 +15,15 @@ const POSITION_NAMES = {
 };
 const ROLES = [
   ["primary", "Primary", "The bar and frame on your pictures"],
-  ["accent", "Accent", "A thin line on the bar, highlights"],
-  ["accent2", "Accent 2", "A second highlight"],
-  ["background", "Background", "Pages and cards in your colours"],
-  ["surface", "Surface", "Behind your logo on a picture"],
-  ["text", "Text", "Main writing"],
-  ["muted", "Muted text", "Smaller, quieter writing"],
-  ["border", "Border", "Lines and outlines"],
-  ["warning", "Warning", "Anything that needs attention"],
+  ["accent", "Accent", "The thin line on the bar, and new AI pictures"],
+  ["accent2", "Accent 2", "A third colour for new AI pictures"],
+  ["surface", "Surface", "Behind your logo, when its backing is on"],
+  ["text", "Text", "Your footer line, when it reads on the bar"],
+  ["background", "Background", "The plain backdrop in the preview"],
 ];
 
 const CSS = `
+.bk-box{container-type:inline-size;width:100%}
 .bk{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:20px;align-items:start;padding:20px clamp(16px,2.5vw,40px) 48px;width:100%;box-sizing:border-box;font-family:${FONT_BODY};color:${C.ink}}
 .bk-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px;align-items:start;min-width:0}
 .bk-main>.bk-wide{grid-column:1/-1}
@@ -78,8 +76,8 @@ const CSS = `
 .bk-switch{display:flex;align-items:flex-start;gap:10px;font-size:14px;font-weight:600;cursor:pointer}
 .bk-switch input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:${C.teal}}
 .bk-switch small{display:block;font-weight:400;font-size:12.5px;color:${C.slate};margin-top:2px}
-@media (max-width:900px){
-  .bk{grid-template-columns:minmax(0,1fr);padding:12px 12px 88px}
+@container (max-width:900px){
+  .bk{grid-template-columns:minmax(0,1fr);padding:12px 12px 88px;gap:14px}
   .bk-side{position:static;order:-1}
   .bk-main{grid-template-columns:minmax(0,1fr)}
   .bk-prev img{max-height:250px;aspect-ratio:auto;object-fit:contain}
@@ -215,7 +213,7 @@ export function ThemePage({ showToast, onOpenVoice }) {
   const strip = ROLES.map(([r]) => kit.colours[r]);
 
   return (
-    <div className="bk">
+    <div className="bk-box"><div className="bk">
       <style>{CSS}</style>
       <div className="bk-main">
         <section className="bk-card bk-wide" aria-label="Start from your website">
@@ -277,7 +275,7 @@ export function ThemePage({ showToast, onOpenVoice }) {
           <h2>Colours</h2>
           <div>
             <div className="bk-note" style={{ marginBottom: 4 }}>Your theme at a glance</div>
-            <div className="bk-strip" role="img" aria-label={"Your nine colours: " + strip.join(", ")}>{strip.map((c, i) => <i key={i} style={{ background: c }} />)}</div>
+            <div className="bk-strip" role="img" aria-label={"Your colours: " + strip.join(", ")}>{strip.map((c, i) => <i key={i} style={{ background: c }} />)}</div>
           </div>
           <div className="bk-row" style={{ justifyContent: "space-between" }}>
             <strong style={{ fontSize: 12.5, color: C.slate }}>Theme presets</strong>
@@ -305,7 +303,7 @@ export function ThemePage({ showToast, onOpenVoice }) {
           </div>
           <label className="bk-switch" style={{ fontWeight: 500, fontSize: 13 }}>
             <input type="checkbox" checked={kit.useInPictures} onChange={(e) => set("useInPictures", e.target.checked)} />
-            <span>Tell the picture AI to use my colours<small>New AI pictures are drawn around your primary and accent colours.</small></span>
+            <span>Tell the picture AI to use my colours<small>New AI pictures are drawn around your primary, accent and accent 2 colours.</small></span>
           </label>
         </section>
 
@@ -405,7 +403,7 @@ export function ThemePage({ showToast, onOpenVoice }) {
       <aside className="bk-side" aria-label="Preview and save">
         <div className="bk-prev">
           <strong style={{ fontSize: 12.5, color: C.slate }}>How a picture will look</strong>
-          {preview ? <img src={preview} alt="A sample post picture with your theme on it" /> : <div style={{ aspectRatio: "4/5", borderRadius: 8, background: "#E9EDF5" }} />}
+          {preview ? <img src={preview} alt="A sample post picture with your theme on it" /> : <div style={{ aspectRatio: "4/5", maxHeight: 250, borderRadius: 8, background: "#E9EDF5" }} />}
           {previewError ? <div role="alert" className="bk-note" style={{ color: C.red }}>{previewError}</div> : <p className="bk-note">A plain backdrop stands in for your picture. Your real pictures keep their own look.</p>}
         </div>
         <div className="bk-card">
@@ -420,6 +418,6 @@ export function ThemePage({ showToast, onOpenVoice }) {
           </div>
         </div>
       </aside>
-    </div>
+    </div></div>
   );
 }

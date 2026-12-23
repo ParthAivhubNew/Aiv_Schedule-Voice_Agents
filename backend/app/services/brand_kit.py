@@ -231,11 +231,27 @@ def _rgb(colour: str) -> Tuple[int, int, int]:
     return int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
 
 
-def _readable_on(rgb: Tuple[int, int, int]) -> Tuple[int, int, int]:
+def _luminance(rgb: Tuple[int, int, int]) -> float:
     r, g, b = [(v / 255) for v in rgb]
-    lum = 0.2126 * (r / 12.92 if r <= 0.04045 else ((r + 0.055) / 1.055) ** 2.4) + 0.7152 * (g / 12.92 if g <= 0.04045 else ((g + 0.055) / 1.055) ** 2.4) \
+    return 0.2126 * (r / 12.92 if r <= 0.04045 else ((r + 0.055) / 1.055) ** 2.4) + 0.7152 * (g / 12.92 if g <= 0.04045 else ((g + 0.055) / 1.055) ** 2.4) \
         + 0.0722 * (b / 12.92 if b <= 0.04045 else ((b + 0.055) / 1.055) ** 2.4)
-    return (17, 20, 28) if lum > 0.4 else (255, 255, 255)
+
+
+def _readable_on(rgb: Tuple[int, int, int]) -> Tuple[int, int, int]:
+    return (17, 20, 28) if _luminance(rgb) > 0.4 else (255, 255, 255)
+
+
+def _contrast(a: Tuple[int, int, int], b: Tuple[int, int, int]) -> float:
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _bar_ink(kit: Dict[str, Any], bar: Tuple[int, int, int]) -> Tuple[int, int, int]:
+    """The footer line's colour: the theme's Text colour when it reads on the bar, otherwise black or white, whichever does."""
+    if kit["textColour"]:
+        return _rgb(kit["textColour"])
+    own = _rgb(kit["colours"]["text"])
+    return own if _contrast(own, bar) >= 4.5 else _readable_on(bar)
 
 
 def _gradient(colour: Tuple[int, int, int], w: int, h: int, side: str):
@@ -303,7 +319,7 @@ def compose(picture: bytes, logo: Optional[bytes], kit: Dict[str, Any]) -> Optio
     w, h = im.size
     tpl = k["template"]
     primary = _rgb(k["primary"])
-    ink = _rgb(k["textColour"]) if k["textColour"] else _readable_on(primary)
+    ink = _bar_ink(k, primary)
     bar_h = max(int(h * 0.1), 44)
     bar_side = "bottom" if tpl in ("footer", "frame") else "top" if tpl == "banner" else ""
     layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
@@ -407,7 +423,9 @@ def preview_backdrop(kit: Dict[str, Any], width: int = 1080, height: int = 1350)
     """A plain picture to show the kit on before the company has a post of its own: a soft vertical blend, no words."""
     from PIL import Image
 
-    top, bottom = (232, 236, 244), (196, 205, 222)
+    tint = _rgb(clean(kit)["colours"]["background"])
+    top = tuple(int(v * 0.97) for v in tint)
+    bottom = tuple(int(v * 0.84) for v in tint)
     col = Image.new("RGB", (1, height))
     for yy in range(height):
         t = yy / max(height - 1, 1)

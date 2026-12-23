@@ -744,7 +744,7 @@ export function Chips({ options, value, onChange }) {
   );
 }
 
-export const overlay = { position: "fixed", inset: 0, background: "rgba(18,20,28,0.4)", zIndex: 60, display: "flex", justifyContent: "center", alignItems: "center", padding: 16 };
+export const overlay = { position: "fixed", inset: "0 var(--as-w, 0px) 0 0", background: "rgba(18,20,28,0.4)", zIndex: 60, display: "flex", justifyContent: "center", alignItems: "center", padding: 16 };
 export const dialog = {
   width: "min(1040px, 100%)",
   height: "min(760px, calc(100vh - 32px))",

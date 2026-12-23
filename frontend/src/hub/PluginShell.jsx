@@ -23,7 +23,11 @@ export { settingsNavItem };
 // own copy, and two copies drifted apart: the menu was a rail while the button still offered to collapse it).
 let sidebarCollapsed = (() => { try { return localStorage.getItem("aivhub_sidebar") === "collapsed"; } catch { return false; } })();
 const sidebarListeners = new Set();
-const paintSidebar = () => { if (typeof document !== "undefined") document.body.classList.toggle("sidebar-collapsed", sidebarCollapsed && sidebarListeners.size > 0); };
+// An app short of room folds the menu by itself; opening it again there lasts until the window is wide, and never touches the saved choice.
+let autoFold = false;
+let autoFoldRefused = false;
+const isFolded = () => (autoFold ? !autoFoldRefused : sidebarCollapsed);
+const paintSidebar = () => { if (typeof document !== "undefined") document.body.classList.toggle("sidebar-collapsed", isFolded() && sidebarListeners.size > 0); };
 const subscribeSidebar = (fn) => {
   sidebarListeners.add(fn);
   paintSidebar();
@@ -37,15 +41,28 @@ export function skipToContent(e) {
   region.focus({ preventScroll: false });
 }
 
+const repaintSidebar = () => { paintSidebar(); sidebarListeners.forEach((fn) => fn()); };
 const toggleSidebar = () => {
+  if (autoFold) { autoFoldRefused = !autoFoldRefused; repaintSidebar(); return; }
   sidebarCollapsed = !sidebarCollapsed;
   try { localStorage.setItem("aivhub_sidebar", sidebarCollapsed ? "collapsed" : "open"); } catch { /* the choice just isn't remembered */ }
-  paintSidebar();
-  sidebarListeners.forEach((fn) => fn());
+  repaintSidebar();
 };
 
+export function useAutoFoldSidebar(query) {
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return undefined;
+    const mq = window.matchMedia(query);
+    const set = (on) => { autoFold = on; autoFoldRefused = false; repaintSidebar(); };
+    const sync = () => set(mq.matches);
+    sync();
+    mq.addEventListener?.("change", sync);
+    return () => { mq.removeEventListener?.("change", sync); set(false); };
+  }, [query]);
+}
+
 export function useSidebarCollapse() {
-  const collapsed = useSyncExternalStore(subscribeSidebar, () => sidebarCollapsed, () => false);
+  const collapsed = useSyncExternalStore(subscribeSidebar, isFolded, () => false);
   return [collapsed, toggleSidebar];
 }
 

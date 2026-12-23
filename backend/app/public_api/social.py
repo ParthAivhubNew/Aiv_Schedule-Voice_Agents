@@ -339,7 +339,7 @@ async def create_post(db: AsyncSession, request: Request, ctx: Dict[str, Any], b
     await db.flush()
     if writes_text or draws:
         group = {"post_ids": [post_id], "plan": body.prompt.strip(), "headline": "", "channel": channels[0], "date": parts["date"],
-                 "skip_image": not draws}
+                 "skip_image": not draws, "ask": body.prompt.strip(), "picture_ask": (body.image.instruction or "").strip()}
         job_ids = await Q.enqueue(db, [group], options={"batch": _batch(ctx), "by": "", "started": datetime.utcnow().isoformat(),
                                                          "linkedinDirective": ""})
         if not writes_text:  # your text, our picture: skip the writer
@@ -399,7 +399,7 @@ async def regenerate(db: AsyncSession, ctx: Dict[str, Any], post: SocialPost, wh
         if instruction:
             post.image_prompt = instruction[:4000]
         ids = await Q.enqueue(db, [{"post_ids": [post.id], "plan": instruction or post.title, "headline": post.title,
-                                    "channel": channel, "date": "", "skip_image": False}], priority=Q.PRIORITY_INTERACTIVE, options=opts)
+                                    "channel": channel, "date": "", "skip_image": False, "picture_ask": instruction}], priority=Q.PRIORITY_INTERACTIVE, options=opts)
         await db.flush()
         job = await db.get(SocialGenJob, ids[0])
         job.state = "image_queued"

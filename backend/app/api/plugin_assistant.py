@@ -448,6 +448,7 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
         t.step("Asked the planning AI", "no answer", t0)
         return
     if plan and (plan.get("posts") or plan.get("deleteIds")):
+        plan["ask"] = "\n".join(dict.fromkeys(x for x in (t.message.strip(), ask) if x))[:4000]  # the picture is planned from their own words
         line = _outline_line(plan)
         t.propose("plan_outline", "Write these posts", line, {"plan": plan, "text": ask, "reply": reply})
         t.step("Planned the posts", line[:80], t0)

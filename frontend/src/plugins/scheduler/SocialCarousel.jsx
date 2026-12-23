@@ -212,7 +212,7 @@ export function BrandRow({ state, disabled, onToggle, onLook }) {
   return (
     <div className="sd-brand">
       <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0, cursor: disabled ? "default" : "pointer" }}>
-        <input type="checkbox" role="switch" className="sd-switch" checked={on} disabled={disabled} onChange={onToggle} aria-label="Your branding on this picture" />
+        <input type="checkbox" role="switch" className="sd-toggle" checked={on} disabled={disabled} onChange={onToggle} aria-label="Your branding on this picture" />
         <span style={{ minWidth: 0 }}><b>Your branding {on ? "on" : "off"}</b> · {on ? "logo and colours shown as they will go out" : "this picture goes out as it is"}</span>
       </label>
       <button type="button" className="sd-btn sd-btn--xs" onClick={onLook} title="Change your logo, colours and footer for every post"><Palette size={11} /> Brand look</button>
@@ -363,12 +363,12 @@ const INTRO_CSS = `
 
 const BRAND_CSS = `
 .sd-brand{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:9px;background:${C.tealSoft};font-size:11.5px;color:${C.ink};line-height:1.35}
-.sd-switch{appearance:none;-webkit-appearance:none;flex:none;width:30px;height:17px;border-radius:99px;background:#CBD5E1;position:relative;cursor:pointer;margin:0;transition:background .15s}
-.sd-switch::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:99px;background:#fff;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
-.sd-switch:checked{background:${C.teal}}
-.sd-switch:checked::after{transform:translateX(13px)}
-.sd-switch:disabled{opacity:.5;cursor:default}
-.sd-switch:focus-visible{outline:2px solid ${C.teal};outline-offset:2px}
+.sd-toggle{appearance:none;-webkit-appearance:none;flex:none;width:30px;height:17px;border-radius:99px;background:#CBD5E1;position:relative;cursor:pointer;margin:0;transition:background .15s}
+.sd-toggle::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:99px;background:#fff;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sd-toggle:checked{background:${C.teal}}
+.sd-toggle:checked::after{transform:translateX(13px)}
+.sd-toggle:disabled{opacity:.5;cursor:default}
+.sd-toggle:focus-visible{outline:2px solid ${C.teal};outline-offset:2px}
 `;
 
 const REC_CSS = `
@@ -595,7 +595,7 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, brandKit, genPro
           <span className="sd-count">{total} {total === 1 ? "post" : "posts"}</span>
           {total > 1 ? <span style={{ fontSize: 11.5, color: C.slate }}>{ix + 1} of {total}</span> : null}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }} onClick={(e) => e.stopPropagation()}>
           {total > 1 ? (
             <>
               <span style={{ display: "inline-flex", gap: 5 }}>
@@ -818,7 +818,7 @@ export function SocialCarousel({ posts, hidden, viewSwitch, brandName, brandKit,
                 <Sparkles size={22} color={C.teal} aria-hidden="true" />
                 <strong style={{ fontSize: 14, color: C.ink }}>{hiddenCount ? "All your posts are removed from here" : "No posts yet"}</strong>
                 <span style={{ fontSize: 12.5, color: C.slate, maxWidth: 360 }}>Ask the AI on the right to plan some. They appear here, one row per network, ready to edit and approve.</span>
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
                   <button type="button" className="sd-btn sd-btn--primary" onClick={() => onAskAi("Plan a week of posts for my connected networks")}><Sparkles size={13} /> Plan a week of posts</button>
                   <button type="button" className="sd-btn" onClick={onCalendar}><CalendarDays size={13} /> Calendar</button>
                 </div>
@@ -832,7 +832,7 @@ export function SocialCarousel({ posts, hidden, viewSwitch, brandName, brandKit,
 }
 
 const DECK_CSS = `
-.sd-root{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--hub-paper,#F4F6F9);font-family:${FONT_BODY}}
+.sd-root{container-type:inline-size;flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;background:var(--hub-paper,#F4F6F9);font-family:${FONT_BODY}}
 .sd-head{padding:12px 20px;border-bottom:1px solid ${C.border};background:${C.surface};display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;flex-shrink:0}
 .sd-scroll{flex:1;min-height:0;overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;gap:12px}
 .sd-channel{background:${C.surface};border:1px solid ${C.border};border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;cursor:pointer}
@@ -880,5 +880,12 @@ const DECK_CSS = `
 .sd-preview.show-zones [data-part]:hover,.sd-preview.show-zones [data-part]:focus-visible{outline:2px solid ${C.teal}}
 .sd-preview.show-zones [data-fixed]{opacity:.62;filter:saturate(.5);cursor:default}
 .sd-label{font-size:12px;font-weight:600;color:${C.slate};margin-bottom:8px}
+@container (max-width:560px){
+  .sd-head{padding:10px 12px}
+  .sd-scroll{padding:12px}
+  .sd-open-body{padding:14px 12px}
+  .sd-slide{width:min(84%,500px)}
+  .sd-strip{flex-wrap:wrap}
+}
 .sd-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:40px 20px}
 `;
