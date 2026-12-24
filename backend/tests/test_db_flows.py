@@ -6,7 +6,7 @@ import httpx
 import pytest
 from sqlalchemy.future import select
 
-pytestmark = pytest.mark.db
+pytestmark = [pytest.mark.db, pytest.mark.usefixtures("every_network_connected")]
 
 
 def _today():
@@ -122,6 +122,36 @@ async def test_approval_email_link_and_stale_browser(client, db, sent_mail):
     # Changing the text after approval sends it back for review.
     back = (await client.patch("/api/scheduler/posts/v2_a1", json={"copy": "new words"})).json()["post"]
     assert back["status"] == "awaiting_approval"
+
+
+async def test_a_day_of_posts_shares_one_mail_and_a_failed_one_is_reported(client, db, sent_mail, monkeypatch):
+    from app.services import approval_mail
+
+    await client.put("/api/profile/org", json={"approverEmails": ["boss@test.local"], "timezone": "UTC"})
+    day, other = ((_today() + timedelta(days=n)).isoformat() for n in (3, 4))
+    for pid, date in (("v2_m1", day), ("v2_m2", day), ("v2_m3", day), ("v2_m4", other)):
+        await _post(client, pid, date=date)
+    res = (await client.post("/api/scheduler/approval/resend")).json()
+    assert res["posts"] == 4 and len(sent_mail) == 2
+    token, single = (m["text"].split("review?t=")[1].split()[0] for m in sent_mail)
+    page = (await client.get("/api/scheduler/review", params={"t": token})).text
+    assert "3 posts to approve" in page and "Approve all 3 posts" in page
+    alone = (await client.get("/api/scheduler/review", params={"t": single})).text
+    assert "1 post to approve" in alone and "Approve all" not in alone
+    one = (await client.post("/api/scheduler/review", data={"t": token, "post": "v2_m1", "action": "reject", "note": "Too long"})).text
+    assert "Rejected 1 post" in one and "2 posts to approve" in one and "Already handled" in one
+    done = (await client.post("/api/scheduler/review", data={"t": token, "post": "all", "action": "approve"})).text
+    assert "Approved 2 posts" in done and "All done" in done  # the link covers its own day only
+    assert "1 post to approve" in (await client.get("/api/scheduler/review", params={"t": single})).text
+    assert (await approval_mail.mail_status(db))["failed"] == []
+
+    async def broken(*_a, **_k):
+        return {"ok": False, "error": "Mailbox full"}
+
+    monkeypatch.setattr(approval_mail, "_send", broken)
+    await _post(client, "v2_m5")
+    await client.post("/api/scheduler/approval/resend")
+    assert (await approval_mail.mail_status(db))["failed"] == [{"to": "boss@test.local", "error": "Mailbox full"}]
 
 
 async def test_missed_approval_and_publish_retry(client, db, sent_mail, monkeypatch):

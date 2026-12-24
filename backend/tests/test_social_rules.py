@@ -34,6 +34,7 @@ def test_a_company_can_only_tighten_its_brands_social_rules():
     assert TP.clean_policy({})["social"] == {"approver": "anyone", "networks": [], "ai_images": True, "ai_video": True}
 
 
+@pytest.mark.usefixtures("every_network_connected")
 async def test_a_network_the_rules_leave_out_is_refused_when_saved_and_when_published(db, client):
     from app.core.tenancy import org_scope
     from app.services.social_publisher import publish_post_to_accounts
@@ -52,6 +53,7 @@ async def test_a_network_the_rules_leave_out_is_refused_when_saved_and_when_publ
     assert by["linkedin"]["ok"] is True
 
 
+@pytest.mark.usefixtures("every_network_connected")
 async def test_only_admins_approve_when_the_rules_say_so(db, client):
     from app.models.models import Operator
     from tests.conftest import make_user

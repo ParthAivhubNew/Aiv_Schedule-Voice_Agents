@@ -350,7 +350,13 @@ async def materialize(db: AsyncSession, s: SocialSchedule, today: date, tz: str,
         dates = [d for d in occurrences(s, today, parse_date(s.start_date) or today) if d.isoformat() not in have]
     else:
         dates = [d for d in occurrences(s, today, today + timedelta(days=HORIZON_DAYS)) if d.isoformat() not in have]
-    channels = s.channels or ["linkedin"]
+    from app.api.scheduler import _connected_networks
+
+    # A login that ended makes no posts for its network; they start again once it is reconnected.
+    connected = await _connected_networks(db) if dates else None
+    channels = [c for c in s.channels or ["linkedin"] if connected is None or c in connected]
+    if not channels:
+        return 0
     now_clock = _clock(now_ms, tz)
     earlier = [row[0] for row in (await db.execute(
         select(SocialPost.title).where(SocialPost.schedule_id == s.id, SocialPost.copy != "")

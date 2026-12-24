@@ -55,6 +55,7 @@ async def test_writing_into_another_org_is_refused(db):
                 await s.commit()
 
 
+@pytest.mark.usefixtures("every_network_connected")
 async def test_two_orgs_through_the_api(anon, db):
     from app.models.models import CallLog, Organization
 

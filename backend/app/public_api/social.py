@@ -358,6 +358,8 @@ async def edit_post(db: AsyncSession, request: Request, ctx: Dict[str, Any], pos
     from app.api import scheduler as S
     from app.services.org_settings import org_timezone
 
+    if body.channels is not None:
+        await _connected(db, [c for c in _clean_channels(body.channels) if c not in (post.channels or [])])
     payload: Dict[str, Any] = {}
     if body.headline is not None:
         payload["title"] = body.headline

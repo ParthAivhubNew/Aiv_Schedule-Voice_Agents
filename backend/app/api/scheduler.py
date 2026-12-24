@@ -916,6 +916,9 @@ async def create_post_endpoint(payload: Dict[str, Any], request: Request, db: As
     channels = payload.get("channels") or ["linkedin", "x"]
     status = payload.get("status", "awaiting_approval")
     await _social_rules_check(db, request, post_id, channels, status)
+    saved = (await db.execute(select(SocialPost.channels, SocialPost.status).where(SocialPost.id == post_id))).first()
+    if not saved or saved.status not in LOCKED_STATUSES:
+        await _require_connected(db, channels, saved.channels if saved else None)
     slot_date_ms = payload.get("slotDateMs") or (time.time() * 1000 + 86400000)
     time_str = payload.get("time", "10:00")
     theme = payload.get("theme", "Operations")
@@ -1065,6 +1068,7 @@ async def edit_post(post_id: str, payload: Dict[str, Any], request: Request, db:
         if channel not in PLATFORM_TITLES:
             raise HTTPException(status_code=400, detail=f"Unknown channel: {payload.get('channel')}")
         await _social_rules_check(db, request, post.id, [channel])
+        await _require_connected(db, [channel], post.channels)
         post.channels = [channel]
     if "date" in payload or "time" in payload:
         time_str = str(payload.get("time") or post.time or "09:00").strip()
@@ -1245,6 +1249,7 @@ async def preview_schedule(payload: Dict[str, Any], db: AsyncSession = Depends(g
 @router.post("/schedules")
 async def create_schedule(payload: Dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)):
     values = await _cleaned_schedule(db, payload)
+    await _require_connected(db, values["channels"])
     sched = SocialSchedule(id=f"sch_{uuid.uuid4().hex[:12]}", status="active", **values)
     db.add(sched)
     await db.commit()
@@ -1261,6 +1266,8 @@ async def update_schedule(schedule_id: str, payload: Dict[str, Any], request: Re
     if not sched:
         raise HTTPException(status_code=404, detail="Schedule not found.")
     values = await _cleaned_schedule(db, payload, existing=sched)
+    # A network the schedule already had may stay: its login can have ended since.
+    await _require_connected(db, values["channels"], sched.channels)
     if values.get("end_date") != sched.end_date:
         sched.reminder_sent_at = None
     for key, val in values.items():
@@ -1765,6 +1772,7 @@ async def publish_post_endpoint(post_id: str, request: Request, db: AsyncSession
                               None if post and post.status in APPROVED else "approved")
 
     if not post:
+        await _require_connected(db, chans)
         post = SocialPost(
             id=post_id,
             title=payload.get("title") or payload.get("topicHeadline") or "Untitled Social Post",
@@ -2219,6 +2227,64 @@ def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = No
     }
 
 
+async def _connected_networks(db: AsyncSession) -> Optional[set]:
+    """The networks a chat plan may use. None = no limit: in test mode nothing is sent, so no login is needed."""
+    from app.services import social_test_mode
+
+    if await social_test_mode.active(db):
+        return None
+    rows = (await db.execute(select(SocialAccount.platform).where(SocialAccount.status.in_(("connected", "ok"))))).scalars().all()
+    return {normalize_platform(p) for p in rows}
+
+
+def _missing_networks(channels: List[str], connected: Optional[set]) -> str:
+    """Why these channels can't be posted to yet, or "" when they all can."""
+    names = [] if connected is None else [PLATFORM_TITLES.get(c, c.title()) for c in dict.fromkeys(normalize_platform(x) for x in channels) if c not in connected]
+    if not names:
+        return ""
+    listed = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+    return f"{listed} {'is' if len(names) == 1 else 'are'} not connected. Connect {'it' if len(names) == 1 else 'them'} under Accounts first."
+
+
+async def _require_connected(db: AsyncSession, channels: Any, current: Any = None) -> None:
+    """Refuse a post for a network with no connected account. `current`: the networks a saved post already has, which may stay."""
+    asked = [channels] if isinstance(channels, str) else list(channels or [])
+    had = {normalize_platform(c) for c in ([current] if isinstance(current, str) else current or [])}
+    fresh = [c for c in asked if normalize_platform(c) not in had]
+    missing = _missing_networks(fresh, await _connected_networks(db)) if fresh else ""
+    if missing:
+        raise HTTPException(status_code=400, detail=missing)
+
+
+def _drop_unconnected(plan: Optional[Dict[str, Any]], connected: Optional[set]) -> List[str]:
+    """Take posts for networks with no connected account out of a plan. Returns the names of those networks."""
+    if not plan or connected is None:
+        return []
+    dropped, kept = [], []
+    for p in plan.get("posts") or []:
+        plat = normalize_platform(p["channel"]) if p.get("channel") else ""
+        if not plat or plat in connected:
+            kept.append(p)
+            continue
+        dropped.append(PLATFORM_TITLES.get(plat, plat.title()))
+        rest = {k: v for k, v in p.items() if k != "channel"}
+        if p.get("existing") and set(rest) - {"id", "existing"}:
+            kept.append(rest)  # the other changes to a post already on the calendar still apply
+    plan["posts"] = kept
+    plan["channels"] = [c for c in plan.get("channels") or [] if normalize_platform(c) in connected]
+    return list(dict.fromkeys(dropped))
+
+
+def _not_connected_text(names: List[str], connected: set, any_left: bool) -> str:
+    if not connected and not any_left:
+        return "No social account is connected yet, so I made no posts. Connect one under Accounts, then ask me again."
+    listed = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+    one = len(names) == 1
+    return (f"{listed} {'is' if one else 'are'} not connected, so I "
+            + (f"left {'it' if one else 'them'} out." if any_left else "made no posts.")
+            + f" Connect {'it' if one else 'them'} under Accounts, then ask me again.")
+
+
 def _last_user_text(chat_msgs: List[Dict[str, Any]]) -> str:
     for m in reversed(chat_msgs or []):
         if isinstance(m, dict) and m.get("role") == "user":
@@ -2367,6 +2433,7 @@ async def chat_plan(payload: Dict[str, Any], db: AsyncSession = Depends(get_db))
     pictures = [p for p in (payload.get("pictures") or []) if isinstance(p, dict) and p.get("id")][:20]
     org_tz = await org_timezone(db)
     today = datetime.now(tzinfo(org_tz)).strftime("%Y-%m-%d")
+    connected = await _connected_networks(db)
 
     facts = "\n".join(x for x in (
         ("Company: " + company_name) if company_name else "",
@@ -2462,6 +2529,7 @@ Rules:
 {("Pinned calendar day: " + target_date + ". New or edited posts MUST use this date unless they name another.") if target_date else ""}
 {("Pinned dates: " + ", ".join(pinned_dates) + ". Prefer these dates.") if pinned_dates else ""}
 {("Selected channels: " + ", ".join(selected_channels) + ". Use these platforms unless the user names others.") if selected_channels else ""}
+{("Connected networks: " + (", ".join(sorted(connected)) or "none") + ". When the user names no network, plan only for these. When they name one that is not connected, still list its posts in the block: the app takes them out and tells the user why, so never say those posts were made.") if connected is not None else ""}
 {("Revise post id " + focus_post_id + " in place. Keep its id.") if focus_post_id else ""}
 {kb_note}
 {best_note}
@@ -2515,10 +2583,19 @@ Current calendar (id | date time | channel | status | headline):
             "posts": [],
             "error": "plan_cut_off",
         }
+    not_connected = _drop_unconnected(structured_plan, connected)
+    left_out = ""
+    if not_connected:
+        any_left = bool(structured_plan["posts"] or structured_plan["deleteIds"])
+        left_out = _not_connected_text(not_connected, connected, any_left)
+        if not any_left:
+            return {"status": "ok", "reply": left_out, "plan": None, "posts": [], "error": None}
     kept = await _protect_hand_edits(db, structured_plan, focus_post_id, _last_user_text(chat_msgs))
     reply_text = _spoken_reply(reply_raw, bool(structured_plan and structured_plan.get("posts")))
     if not reply_text:
         reply_text = f"Tell me the topic and the date to post for {company_name}."
+    if left_out:
+        reply_text += " " + left_out
     if kept:
         reply_text += (
             (" I left 1 post you edited by hand as it is. Open it and ask there, or name it, to change it too."
@@ -2530,6 +2607,7 @@ Current calendar (id | date time | channel | status | headline):
         "reply": reply_text,
         "plan": structured_plan,
         "posts": (structured_plan or {}).get("posts") or [],
+        "leftOut": left_out,
         "error": llm_res.get("error"),
     }
 

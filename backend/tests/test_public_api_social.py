@@ -161,6 +161,8 @@ async def test_reject_cancel_and_editing_send_a_post_back_for_approval(db, admin
         gone = (await c.post(f"/v1/social/posts/{a['id']}/decision", json={"decision": "cancel"})).json()
         assert gone["status"] == "canceled"
 
+        moved = await c.patch(f"/v1/social/posts/{a['id']}", json={"channels": ["linkedin", "facebook"]})
+        assert moved.status_code == 422 and moved.json()["error"]["details"]["channels"] == ["facebook"]
         empty = await c.patch(f"/v1/social/posts/{a['id']}", json={})
         assert empty.json()["error"]["code"] == "nothing_to_change"
         listed = (await c.get("/v1/social/posts?status=canceled")).json()

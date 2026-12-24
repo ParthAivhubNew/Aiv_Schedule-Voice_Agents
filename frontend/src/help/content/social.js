@@ -134,7 +134,7 @@ export const socialDoc = {
           title: "Nothing goes out without a yes",
           text: "Every post needs approval before it is published. The only exceptions are posts you chose to approve yourself in an import (see the Library section). Social never publishes a post you have not approved.",
         },
-        p("The line under the heading shows who gets the approval emails. “Add approvers” (or “Change”) takes email addresses separated by commas. “Send again” emails the approvers about every post still waiting. If an email could not be sent, the line says “Approval email not sent to” followed by the address and the reason. With no approver emails, the line says “Approval emails are off: no approver emails set. Approve posts here instead.”"),
+        p("The line under the heading shows who gets the approval emails. “Add approvers” (or “Change”) takes email addresses separated by commas. Approvers get one email for each posting day: a day with one post has that post alone, and a day with several has them all together, each with its own Approve and Reject. “Send again” emails the approvers about every post still waiting. If an email could not be sent, the line says “Approval email not sent to” followed by the address and the reason. With no approver emails, the line says “Approval emails are off: no approver emails set. Approve posts here instead.”"),
         p("An approver who rejects a post can leave a note. Over time, the “Brand voice” panel learns from how your team edits AI drafts, which posts did best and why approvers rejected posts. It refreshes weekly."),
       ],
     },
@@ -161,7 +161,7 @@ export const socialDoc = {
       blocks: [
         p("“Library” has two pages."),
         p("“Pictures & videos” holds your saved pictures and videos, ready to use in posts. You can also make a short video with AI there (“Make a video with AI”). It uses Social credits."),
-        p("“Import posts” adds many posts at once from a .csv or .xlsx file, up to 500 rows and 5 MB. Press “Download the template” to get the right columns. Only “channels” and either “text” or “topic” are needed."),
+        p("“Import posts” adds many posts at once from a .csv or .xlsx file, up to 500 rows and 5 MB. Press “Download the template” to get the right columns. Only “channels” and either “text” or “topic” are needed, and every network in a row must be connected under “Accounts”."),
         {
           type: "table",
           headers: ["Column", "What goes in it"],

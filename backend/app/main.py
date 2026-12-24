@@ -71,6 +71,7 @@ from app.api.conversation_templates import router as conversation_templates_rout
 from app.api.call_lists import router as call_lists_router
 from app.api.call_schedules import router as call_schedules_router
 from app.api.legal import router as legal_router
+from app.api.policy_pages import router as policy_pages_router
 from app.api.partner_docs import router as partner_docs_router
 from app.api.diagnostics import router as diagnostics_router
 from app.api.voices import router as voices_router
@@ -1395,6 +1396,7 @@ app.include_router(developer_webhooks_router, prefix=settings.API_PREFIX)
 app.include_router(partners_router, prefix=settings.API_PREFIX)
 app.include_router(embed_router, prefix=settings.API_PREFIX)
 app.include_router(embed_connect_router, prefix=settings.API_PREFIX)
+app.include_router(policy_pages_router)  # /privacy, /terms, /data-deletion
 app.include_router(v1_public_router)  # Direct /v1 API compatibility
 app.include_router(v1_public_router, prefix=settings.API_PREFIX)  # /api/v1 compatibility
 app.include_router(preview_router, prefix=settings.API_PREFIX)  # /api/p/<token>: preview pages, no sign-in
@@ -1442,35 +1444,6 @@ async def health_check():
         **({"testCopy": True} if TEST_COPY.on() else {}),  # the test copy says so, so a check can tell the two apps apart
     }
 
-@app.get("/privacy")
-@app.get("/privacy-policy")
-async def privacy_policy():
-    from fastapi.responses import HTMLResponse
-    return HTMLResponse("""<!doctype html>
-<html><head><title>Outreach by Aivhub - Privacy Policy</title><meta charset="utf-8"><style>body{font-family:sans-serif;max-width:800px;margin:40px auto;line-height:1.6;padding:0 20px;color:#222;}</style></head>
-<body>
-  <h1>Privacy Policy</h1>
-  <p>Last updated: September 2026</p>
-  <p>Outreach by Aivhub ("we", "our") respects your privacy. This Privacy Policy explains how our application connects to social media platforms including Facebook, Instagram, LinkedIn, and X.</p>
-  <h2>Information We Collect</h2>
-  <p>When you authorize Outreach by Aivhub to connect to your Facebook or Instagram account, we receive authorization tokens that allow scheduled posting on your behalf. We do not sell or share your personal data with any third parties.</p>
-  <h2>How We Use Data</h2>
-  <p>Your authentication tokens are used exclusively to publish social media posts, stories, and updates that you create and schedule inside the Outreach by Aivhub platform.</p>
-  <h2>Data Retention and Deletion</h2>
-  <p>You can disconnect your social accounts at any time from the Outreach by Aivhub dashboard. Upon disconnection, stored authorization tokens are permanently deleted from our servers. To request manual deletion of any associated data, email support@aivhub.com.</p>
-</body></html>""")
-
-@app.get("/terms")
-@app.get("/terms-of-service")
-async def terms_of_service():
-    from fastapi.responses import HTMLResponse
-    return HTMLResponse("""<!doctype html>
-<html><head><title>Outreach by Aivhub - Terms of Service</title><meta charset="utf-8"><style>body{font-family:sans-serif;max-width:800px;margin:40px auto;line-height:1.6;padding:0 20px;color:#222;}</style></head>
-<body>
-  <h1>Terms of Service</h1>
-  <p>By using Outreach by Aivhub social scheduling and AI voice automation features, you agree to comply with applicable platform policies including Meta Platform Terms and Developer Policies.</p>
-</body></html>""")
-
 @app.get("/build-with-outreach")
 async def build_with_outreach():
     """The public page for software companies that want to offer Outreach to their own users."""
@@ -1508,22 +1481,6 @@ li{margin:4px 0}</style></head>
     <li>Free while the programme is new. Pricing will be announced before it changes.</li>
   </ul>
   <p style="color:#777;margin-top:32px">Questions? Write to support@aivhub.com.</p>
-</body></html>""")
-
-@app.get("/data-deletion")
-async def data_deletion():
-    from fastapi.responses import HTMLResponse
-    return HTMLResponse("""<!doctype html>
-<html><head><title>Outreach by Aivhub - User Data Deletion</title><meta charset="utf-8"><style>body{font-family:sans-serif;max-width:800px;margin:40px auto;line-height:1.6;padding:0 20px;color:#222;}</style></head>
-<body>
-  <h1>User Data Deletion Instructions</h1>
-  <p>If you wish to delete your user data and access tokens associated with Outreach by Aivhub:</p>
-  <ol>
-    <li>Navigate to your Outreach by Aivhub Dashboard &rarr; Social &rarr; Social Accounts.</li>
-    <li>Click "Disconnect" on any connected Facebook or Instagram account. All access tokens will be immediately purged.</li>
-    <li>Alternatively, you can revoke access directly from your Facebook settings under "Business Integrations".</li>
-    <li>For complete data removal, contact support@aivhub.com with your account details.</li>
-  </ol>
 </body></html>""")
 
 @app.get("/")

@@ -4,9 +4,35 @@ import { describe, expect, it } from "vitest";
 import { BrandContext } from "../../brand/BrandContext";
 import { NO_BRAND, resolveBrand, withPolicyDefaults } from "../../brand/brandLogic";
 import { StandingChip } from "../../brand/StandingChip";
-import { aiImagesOff, aiVideoOff, allowedChannels, networksLimited } from "./socialRulesUi";
+import { aiImagesOff, aiVideoOff, allowedChannels, connectedNetworks, networkOptions, networksLimited, usableChannels } from "./socialRulesUi";
 
 const CH = [{ id: "linkedin" }, { id: "x" }, { id: "facebook" }];
+
+describe("network menus follow the connected accounts", () => {
+  const NETS = [{ id: "linkedin", label: "LinkedIn" }, { id: "x", label: "X" }, { id: "facebook", label: "Facebook" }];
+  const accounts = [{ platform: "linkedin", status: "connected" }, { platform: "facebook", status: "expired" }];
+
+  it("offers connected networks only, or all in test mode and before the accounts load", () => {
+    expect(connectedNetworks(accounts)).toEqual(["linkedin"]);
+    expect([connectedNetworks(accounts, true), connectedNetworks(null)]).toEqual([null, null]);
+    expect(networkOptions(NETS, null, ["linkedin"]).map((c) => c.id)).toEqual(["linkedin"]);
+    expect(networkOptions(NETS, null, null)).toEqual(NETS);
+    expect(networkOptions(NETS, { networks: ["x"] }, ["linkedin", "x"]).map((c) => c.id)).toEqual(["x"]);
+  });
+
+  it("keeps a network already chosen, marked as not connected", () => {
+    const opts = networkOptions(NETS, null, ["linkedin"], ["facebook"]);
+    expect(opts.map((c) => c.label)).toEqual(["LinkedIn", "Facebook (not connected)"]);
+    expect(opts[1].off).toBe(true);
+  });
+
+  it("starts a new schedule on a network it can post to", () => {
+    const only = networkOptions(NETS, null, ["facebook"]);
+    expect(usableChannels(["linkedin"], only)).toEqual(["facebook"]);
+    expect(usableChannels([], only)).toEqual([]);
+    expect(usableChannels(["linkedin"], [])).toEqual([]);
+  });
+});
 
 describe("the company's rules on the screens (plan 12, F2)", () => {
   it("offers only the networks and AI options the rules allow", () => {

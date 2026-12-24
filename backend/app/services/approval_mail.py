@@ -1,8 +1,8 @@
 """Post approval by email.
 
 Every post waits for approval before it can go live. The organisation's approvers (Company
-Profile → Post approver emails) get one email per batch of posts ready for review, with a
-signed link to a review page where they approve or reject each post. Opening the link never
+Profile → Post approver emails) get one email for each posting day, with all of that day's posts
+and a signed link to a review page where they approve or reject each one. Opening the link never
 changes anything (mail scanners open links); only the buttons on the page do.
 
 After each publishing round the approvers get one results email: what went live, what failed
@@ -23,6 +23,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -38,13 +39,14 @@ MISSED = "approval_missed"
 APPROVED_STATES = ("approved", "scheduled")
 WRITING_STATES = ("queued", "writing", "imaging")
 
-# An email goes out once no post in it has changed for this long, so posts that become ready
-# close together share one email and a post being edited is not sent after every save.
-BATCH_WAIT_S = 120
-# Posts of a plan are written a few at a time: the email waits for the rest, at most this long after the first is ready.
-WRITING_HOLD_S = 20 * 60
-# ...unless one of them is due soon.
+# A post's email goes out once it has not changed for this long, so a post being edited is not sent after every save.
+QUIET_WAIT_S = 120
+# ...unless it is due soon.
 URGENT_MS = 30 * 60 * 1000
+# A day's email waits for the rest of that day's posts to be written, but not longer than this.
+DAY_WAIT_S = 20 * 60
+# Publishing waits for these emails, so a big plan is spread over several rounds, soonest day first.
+MAX_DAYS_PER_ROUND = 10
 # A slot counts as missed once it is this far in the past without approval.
 MISSED_GRACE_MS = 10 * 60 * 1000
 LINK_TTL_S = 30 * 24 * 3600
@@ -52,7 +54,7 @@ LINK_TTL_S = 30 * 24 * 3600
 from app.services.social_publisher import TITLES as CHANNEL_TITLES  # noqa: E402
 
 # post id -> when it last became ready for review or changed (in memory; after a restart
-# posts simply wait one more BATCH_WAIT_S).
+# posts simply wait one more QUIET_WAIT_S).
 _changed_at: Dict[str, float] = {}
 
 
@@ -173,6 +175,30 @@ def _when(due_ms: float, tz: str, time_format: str) -> str:
     return f"{local.strftime('%a %d %b')} · {clock}"
 
 
+ASAP_DAY = "asap"
+
+
+def _day_key(post: SocialPost, due_ms: float, tz: str) -> str:
+    """The posting day a post is approved with, in the organisation's timezone."""
+    if post.asap:
+        return ASAP_DAY
+    if not due_ms:
+        return ""
+    import zoneinfo
+
+    return datetime.fromtimestamp(due_ms / 1000.0, zoneinfo.ZoneInfo(tz)).strftime("%Y-%m-%d")
+
+
+def _day_label(key: str) -> str:
+    if key == ASAP_DAY:
+        return "Goes out once approved"
+    return datetime.strptime(key, "%Y-%m-%d").strftime("%A %d %B").replace(" 0", " ") if key else "No date set"
+
+
+def _post_when(post: SocialPost, due_ms: float, org: Dict[str, Any]) -> str:
+    return "Goes out once approved" if post.asap else _when(due_ms, org["timezone"], org["timeFormat"])
+
+
 def _excerpt(text: str, n: int = 280) -> str:
     t = " ".join(str(text or "").split())
     return t if len(t) <= n else t[: n - 1].rstrip() + "…"
@@ -271,84 +297,123 @@ def _by_recipient(posts: List[SocialPost], schedules: Dict[str, SocialSchedule],
     return out
 
 
+def _days_to_send(ready: List[SocialPost], writing_days: set, now_ms: float, due_of: Callable[[SocialPost], float], tz: str) -> List[List[SocialPost]]:
+    """The days whose email can go out now, soonest first: every post of the day written and left alone for a while."""
+    now = time.time()
+    days: Dict[str, List[SocialPost]] = {}
+    for p in ready:
+        days.setdefault(_day_key(p, due_of(p), tz), []).append(p)
+    out = []
+    for key, posts in days.items():
+        age = {p.id: now - _changed_at.setdefault(p.id, now) for p in posts}
+        waited = max(age.values()) >= DAY_WAIT_S
+        if key == ASAP_DAY:
+            send = posts if key not in writing_days or waited else []
+        elif any((due_of(p) or float("inf")) - now_ms < URGENT_MS for p in posts):
+            send = posts
+        else:
+            quiet = [p for p in posts if age[p.id] >= QUIET_WAIT_S]
+            send = quiet if waited or (len(quiet) == len(posts) and key not in writing_days) else []
+        if send:
+            out.append(send)
+    return out[:MAX_DAYS_PER_ROUND]
+
+
 async def request_approvals(db: AsyncSession, now_ms: float, due_of: Callable[[SocialPost], float], public_base: str, force: bool = False) -> int:
-    """Email the approvers about posts ready for review. Returns how many posts were sent."""
+    """Email the approvers about posts ready for review, one email per posting day. Returns how many posts were sent."""
     org = await load_org(db)
+    tz = org["timezone"]
     rows = (await db.execute(
         select(SocialPost).where(SocialPost.status == WAITING, SocialPost.approval_requested_at.is_(None))
     )).scalars().all()
     # "Right now" posts are due already; they go out as soon as someone approves them.
-    ready = [p for p in rows if needs_review(p) and (p.asap or (due_of(p) or float("inf")) > now_ms)]
+    rows = [p for p in rows if p.asap or (due_of(p) or float("inf")) > now_ms]
     # Held until the time the person asked for ("send me the approvals on Monday 9am"); "Send again" sends them anyway.
     if not force:
-        ready = [p for p in ready if (mail_at_ms(p, due_of(p), org["timezone"]) or 0) <= now_ms]
+        rows = [p for p in rows if (mail_at_ms(p, due_of(p), tz) or 0) <= now_ms]
+    ready = [p for p in rows if needs_review(p)]
     schedules = await _schedules_for(db, ready)
     recipients = _by_recipient(ready, schedules, org["approverEmails"], "approver_emails")
     ready = [p for p in ready if any(p in ps for ps in recipients.values())]
     if not ready:
         return 0
-    now = time.time()
-    stamps = [_changed_at.setdefault(p.id, now) for p in ready]
-    urgent = any((due_of(p) or float("inf")) - now_ms < URGENT_MS for p in ready)
-    if not (force or urgent):
-        if now - max(stamps) < BATCH_WAIT_S:
-            return 0
-        still_writing = any(p.gen_state in WRITING_STATES for p in rows)
-        if still_writing and now - min(stamps) < WRITING_HOLD_S:
-            return 0
-    for p in ready:
-        _changed_at.pop(p.id, None)
-
-    stamp = datetime.utcnow().replace(microsecond=0)
-    for p in ready:
-        p.approval_requested_at = stamp
+    ready.sort(key=lambda p: due_of(p) or float("inf"))
+    if force:
+        by_day: Dict[str, List[SocialPost]] = {}
+        for p in ready:
+            by_day.setdefault(_day_key(p, due_of(p), tz), []).append(p)
+        days = list(by_day.values())
+    else:
+        writing_days = {_day_key(p, due_of(p), tz) for p in rows if p.gen_state in WRITING_STATES}
+        days = _days_to_send(ready, writing_days, now_ms, due_of, tz)
     company = await _company_name(db)
-    for email, posts in recipients.items():
-        posts = sorted(posts, key=lambda p: due_of(p) or 0)
-        n = len(posts)
-        subject = f"{company}: {n} post{'s' if n != 1 else ''} waiting for your approval"
-        req_id = f"apr_{uuid.uuid4().hex[:16]}"
-        token = sign({"r": req_id, "m": email, "x": int(time.time()) + LINK_TTL_S})
-        link = f"{public_base.rstrip('/')}/api/scheduler/review?t={token}"
-        html_body, text_body = _approval_email(company, posts, link, org, due_of)
-        res = await _send(db, email, subject, html_body, text_body)
-        db.add(_log_row(req_id, "approval", email, subject, [p.id for p in posts], res, {"requestedAt": stamp.isoformat()}))
-    await db.commit()
-    logger.info(f"[Approval mail] Asked {len(recipients)} approver(s) to review {len(ready)} post(s).")
-    return len(ready)
+    sent = 0
+    for day in days:
+        stamp = datetime.utcnow().replace(microsecond=0)
+        # Claimed and saved before sending, so two rounds at once or a crash midway never mail the same post twice.
+        mine = []
+        for p in day:
+            claimed = await db.execute(
+                update(SocialPost)
+                .where(SocialPost.id == p.id, SocialPost.status == WAITING, SocialPost.approval_requested_at.is_(None))
+                .values(approval_requested_at=stamp).execution_options(synchronize_session=False)
+            )
+            if claimed.rowcount:
+                mine.append(p)
+        await db.commit()
+        for p in mine:
+            await db.refresh(p)
+            _changed_at.pop(p.id, None)
+        for email, theirs in recipients.items():
+            posts = [p for p in mine if p in theirs]
+            if not posts:
+                continue
+            req_id = f"apr_{uuid.uuid4().hex[:16]}"
+            token = sign({"r": req_id, "m": email, "x": int(time.time()) + LINK_TTL_S})
+            link = f"{public_base.rstrip('/')}/api/scheduler/review?t={token}"
+            subject, html_body, text_body = _approval_email(company, posts, link, org, due_of)
+            res = await _send(db, email, subject, html_body, text_body)
+            db.add(_log_row(req_id, "approval", email, subject, [p.id for p in posts], res, {"requestedAt": stamp.isoformat()}))
+            await db.commit()
+        sent += len(mine)
+    if sent:
+        logger.info(f"[Approval mail] Asked for approval of {sent} post(s), one email per posting day.")
+    return sent
 
 
 def _approval_email(company: str, posts: List[SocialPost], link: str, org: Dict[str, Any], due_of) -> tuple:
-    items = []
-    lines = []
-    for p in posts[:40]:
-        when = _when(due_of(p), org["timezone"], org["timeFormat"])
-        img = f'<img src="{html.escape(p.image_url)}" width="96" style="width:96px;border-radius:8px;display:block">' if (p.image_url or "").startswith("http") else ""
-        img_cell = f'<td style="padding:10px 0;border-top:1px solid #eee;vertical-align:top;width:104px">{img}</td>' if img else ""
-        items.append(
-            f'<tr>{img_cell}<td colspan="{1 if img else 2}" style="padding:10px 0 10px {8 if img else 0}px;border-top:1px solid #eee;vertical-align:top">'
-            f'<div style="font-size:12px;color:#5B6170">{html.escape(_channel(p))} · {html.escape(when)}</div>'
-            f'<div style="font-weight:700;font-size:14px;margin:2px 0 4px">{html.escape(p.title or "Post")}</div>'
-            f'<div style="font-size:13px;color:#333">{html.escape(_excerpt(p.copy))}</div></td></tr>'
+    """(subject, html, text) for one posting day."""
+    n = len(posts)
+    one = n == 1
+    day = _day_label(_day_key(posts[0], due_of(posts[0]), org["timezone"]))
+    if one:
+        p = posts[0]
+        subject = f"{company}: approve \"{_excerpt(p.title or 'Post', 80)}\" ({_channel(p)}, {_post_when(p, due_of(p), org)})"
+        title = "A post is waiting for your approval"
+        lead = "It goes live only if you approve it. If it is not approved by its publish time, it is skipped."
+    else:
+        subject = f"{company}: approve {n} posts ({day})"
+        title = f"{n} posts are waiting for your approval"
+        lead = f"<strong>{html.escape(day)}</strong>. Each post goes live only if you approve it. Any not approved by its publish time is skipped."
+    blocks, lines = [], []
+    for p in posts:
+        meta = f"{_channel(p)} · {_post_when(p, due_of(p), org)}"
+        copy = str(p.copy or "").strip()
+        copy = _excerpt(copy) if not one else copy if len(copy) <= 3000 else copy[:2999].rstrip() + "…"
+        img = (f'<img src="{html.escape(p.image_url)}" alt="" width="{320 if one else 160}" style="width:100%;max-width:{320 if one else 160}px;border-radius:8px;display:block;margin:10px 0">'
+               if (p.image_url or "").startswith("http") else "")
+        blocks.append(
+            f'<div style="border:1px solid #E3E7F2;border-radius:12px;padding:14px 16px;margin:0 0 12px">'
+            f'<div style="font-size:12px;color:#6B7280">{html.escape(meta)}</div>'
+            f'<div style="font-weight:700;font-size:15px;color:#12141C;margin:3px 0 4px">{html.escape(p.title or "Post")}</div>{img}'
+            f'<div style="font-size:13px;line-height:1.5;color:#3B4252;white-space:pre-wrap">{html.escape(copy)}</div></div>'
         )
-        lines.append(f"- {_channel(p)} · {when}: {p.title or 'Post'}")
-    more = len(posts) - 40
-    if more > 0:
-        items.append(f'<tr><td colspan="2" style="padding:10px 0;color:#5B6170">…and {more} more on the review page.</td></tr>')
-        lines.append(f"...and {more} more")
-    msg = company_mail(
-        company, f"{len(posts)} post{'s' if len(posts) != 1 else ''} waiting for approval",
-        ["Nothing goes live until it is approved. Posts not approved by their publish time are skipped."],
-        {"label": "Review and approve", "url": link},
-        extra_html=f'<table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 6px">{"".join(items)}</table>',
-        note=f"Times are in {html.escape(org['timezone'])}.", preheader="Nothing goes live until you approve it.")
-    html_body = msg["html"]
-    text_body = (
-        f"{len(posts)} post(s) waiting for approval at {company}.\n\nReview and approve: {link}\n\n"
-        + "\n".join(lines)
-        + "\n\nNothing goes live until it is approved. Posts not approved by their publish time are skipped."
-    )
-    return html_body, text_body
+        lines.append(f"{meta}: {p.title or 'Post'}\n\n{copy}")
+    label = "Review and approve" if one else f"Review the {n} posts"
+    msg = company_mail(company, title, [lead], {"label": label, "url": link}, extra_html="".join(blocks),
+                       note=f"Times are in {html.escape(org['timezone'])}.", preheader=_excerpt(", ".join(p.title or "Post" for p in posts), 90))
+    text_body = f"{title} at {company}.\n\n{label}: {link}\n\n" + "\n\n".join(lines) + "\n\n" + re.sub(r"<[^>]+>", "", html.unescape(lead))
+    return subject, msg["html"], text_body
 
 
 # ── Review page ─────────────────────────────────────────────────────────────
@@ -418,48 +483,103 @@ def _state_text(post: SocialPost, state: str) -> str:
     return f'<span class="pill">{html.escape(state)}</span>'
 
 
+_REVIEW_CSS = """<style>
+body{background:#EEF1F8}.wrap{max-width:600px}
+.rv h1{font-size:24px;letter-spacing:-.3px;margin:8px 0 6px}.rv h2{font-size:16px;margin:26px 0 10px}
+.rv .card{border-color:#E3E7F2;border-radius:16px;padding:20px;margin-bottom:16px}
+.rv .head{font-size:18px;margin:2px 0 12px}.rv .cap{font-size:15px;overflow-wrap:anywhere}
+.rv video{max-width:100%;border-radius:10px;display:block}
+.rv .more{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}.rv .more img{aspect-ratio:1;object-fit:cover;width:100%}
+.rv .fc{margin-top:14px;padding:10px 12px;background:#F4F6FB;border-radius:10px;font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.rv .act{margin-top:18px;border-top:1px solid #E3E7F2;padding-top:16px}
+.rv button{height:46px;font-size:15px;border-radius:12px}
+.rv .ok{width:100%;background:#3457D5;border-color:#3457D5}
+.rv details{margin-top:12px;text-align:center}.rv details summary{display:inline-block;padding:6px 10px}
+.rv details form{text-align:left;margin-top:8px}.rv .no{width:100%;margin-top:8px}
+.rv .done{display:flex;gap:12px;justify-content:space-between;align-items:center;padding:14px 18px;margin-bottom:10px;flex-wrap:wrap}
+.rv .done .head{font-size:14px;margin:0}.rv .all{text-align:center}.rv .all p{margin:0 0 12px;font-size:14px;color:#5B6170}
+.rv .note{border-color:#0F766E;background:#F0FAF8}
+</style>"""
+
+
+def _review_form(token: str, post_id: str, action: str, inner: str) -> str:
+    return (f'<form method="post" action="review"><input type="hidden" name="t" value="{html.escape(token)}">'
+            f'<input type="hidden" name="post" value="{html.escape(post_id)}"><input type="hidden" name="action" value="{action}">{inner}</form>')
+
+
+def _media_html(post: SocialPost) -> str:
+    from app.services.social_publisher import post_media
+
+    big, small = "", []
+    for m in post_media(post):
+        url = str(m["url"])
+        if not url.startswith(("http", "/")):
+            continue
+        src = html.escape(url)
+        if m["kind"] == "video":
+            big += f'<video src="{src}" controls preload="metadata"></video>'
+        elif not big:
+            big = f'<img src="{src}" alt="">'
+        else:
+            small.append(f'<img src="{src}" alt="">')
+    return big + (f'<div class="more">{"".join(small)}</div>' if small else "")
+
+
+def _waiting_card(post: SocialPost, token: str, when: str) -> str:
+    comment = (post.first_comment or "").strip()
+    return (
+        f'<div class="card"><div class="meta">{html.escape(_channel(post))} · {html.escape(when)}</div>'
+        f'<div class="head">{html.escape(post.title or "Post")}</div>{_media_html(post)}'
+        f'<div class="cap">{html.escape(post.copy or "")}</div>'
+        + (f'<div class="fc"><strong>First comment</strong><br>{html.escape(comment)}</div>' if comment else "")
+        + '<div class="act">' + _review_form(token, post.id, "approve", '<button class="ok" type="submit">Approve</button>')
+        + "<details><summary>Reject</summary>"
+        + _review_form(token, post.id, "reject", '<textarea name="note" rows="3" aria-label="What should change?" placeholder="What should change? (optional)"></textarea>'
+                                                 '<button class="no" type="submit">Reject this post</button>')
+        + "</details></div></div>"
+    )
+
+
 async def review_page(db: AsyncSession, token: str, due_of, notice: str = "") -> str:
     data, row = await _request(db, token)
     if not row:
         return _page("Link not valid", "<h1>This link is no longer valid</h1><div class='sub'>It has expired or was changed. Open the post scheduler to review posts, or use the newest approval email.</div>")
     ids = list((row.post_data or {}).get("postIds") or [])
     requested_at = str((row.post_data or {}).get("requestedAt") or "")
-    posts = {p.id: p for p in (await db.execute(select(SocialPost).where(SocialPost.id.in_(ids)))).scalars().all()}
+    posts = (await db.execute(select(SocialPost).where(SocialPost.id.in_(ids)))).scalars().all()
+    posts = sorted(posts, key=lambda p: (due_of(p) or float("inf"), ids.index(p.id)))
     org = await load_org(db)
     company = await _company_name(db)
-    esc_t = html.escape(token)
-    cards = []
-    waiting = 0
-    for pid in ids:
-        p = posts.get(pid)
-        state = _post_state(p, requested_at)
-        if not p:
-            continue
-        when = _when(due_of(p), org["timezone"], org["timeFormat"])
-        img = f'<img src="{html.escape(p.image_url)}" alt="">' if (p.image_url or "").startswith("http") else ""
-        if state == "waiting":
-            waiting += 1
-            actions = f"""<div class="row">
-<form method="post" action="review"><input type="hidden" name="t" value="{esc_t}"><input type="hidden" name="post" value="{html.escape(pid)}"><input type="hidden" name="action" value="approve"><button class="ok" type="submit">Approve</button></form>
-</div>
-<details><summary>Reject…</summary><form method="post" action="review" style="margin-top:8px"><input type="hidden" name="t" value="{esc_t}"><input type="hidden" name="post" value="{html.escape(pid)}"><input type="hidden" name="action" value="reject">
-<textarea name="note" rows="2" placeholder="What should change? (optional)"></textarea><div class="row"><button class="no" type="submit">Reject</button></div></form></details>"""
-        else:
-            actions = f'<div class="row">{_state_text(p, state)}</div>'
-        cards.append(
-            f'<div class="card"><div class="meta">{html.escape(_channel(p))} · {html.escape(when)}</div>'
-            f'<div class="head">{html.escape(p.title or "Post")}</div>{img}'
-            f'<div class="cap">{html.escape(p.copy or "")}</div>{actions}</div>'
-        )
+    state = {p.id: _post_state(p, requested_at) for p in posts}
+    waiting = [p for p in posts if state[p.id] == "waiting"]
+    handled = [p for p in posts if state[p.id] != "waiting"]
+    n = len(waiting)
+
+    days: Dict[str, List[SocialPost]] = {}
+    for p in waiting:
+        days.setdefault(_day_key(p, due_of(p), org["timezone"]), []).append(p)
+    title = f"{n} posts to approve" if n > 1 else "1 post to approve" if n else "All done"
+    sub = f"{html.escape(company)} · times in {html.escape(org['timezone'])}" if n else "Nothing is left to review here. You can close this page."
+    if len(days) == 1 and n > 1:
+        sub = f"{html.escape(_day_label(next(iter(days))))} · {sub}"
+    # Emails sent before they were grouped by day can hold several days.
+    lists = "".join(
+        (f"<h2>{html.escape(_day_label(key))}</h2>" if len(days) > 1 else "")
+        + "".join(_waiting_card(p, token, _post_when(p, due_of(p), org)) for p in group)
+        for key, group in days.items())
     approve_all = ""
-    if waiting > 1:
-        approve_all = f"""<form method="post" action="review" style="margin-bottom:16px"><input type="hidden" name="t" value="{esc_t}"><input type="hidden" name="post" value="all"><input type="hidden" name="action" value="approve"><button class="ok" type="submit">Approve all {waiting} waiting posts</button></form>"""
-    banner = f'<div class="card" style="border-color:#0F766E"><strong>{html.escape(notice)}</strong></div>' if notice else ""
-    body = (
-        f"<h1>Posts for approval</h1><div class='sub'>{html.escape(company)} · reviewing as {html.escape(str(data.get('m') or ''))} · times in {html.escape(org['timezone'])}</div>"
-        f"{banner}{approve_all}{''.join(cards) or '<div class=card>Nothing left to review in this email.</div>'}"
-    )
-    return _page("Posts for approval", body)
+    if n > 1:
+        approve_all = ('<div class="card all"><p>Happy with every post above?</p>'
+                       + _review_form(token, "all", "approve", f'<button class="ok" type="submit">Approve all {n} posts</button>') + "</div>")
+    done = "".join(
+        f'<div class="card done"><div><div class="head">{html.escape(p.title or "Post")}</div>'
+        f'<div class="meta" style="margin:2px 0 0">{html.escape(_channel(p))} · {html.escape(_post_when(p, due_of(p), org))}</div></div>'
+        f"<div>{_state_text(p, state[p.id])}</div></div>" for p in handled)
+    if done and n:
+        done = "<h2>Already handled</h2>" + done
+    banner = f'<div class="card note"><strong>{html.escape(notice)}</strong></div>' if notice else ""
+    foot = f'<div class="sub" style="text-align:center;margin-top:20px">Reviewing as {html.escape(str(data.get("m") or ""))}</div>'
+    return _page(title, f'{_REVIEW_CSS}<div class="rv"><h1>{title}</h1><div class="sub">{sub}</div>{banner}{lists}{approve_all}{done}{foot}</div>')
 
 
 async def review_action(db: AsyncSession, token: str, action: str, post_id: str, note: str) -> str:
@@ -639,12 +759,19 @@ async def extend_action(db: AsyncSession, token: str) -> str:
 async def mail_status(db: AsyncSession) -> Dict[str, Any]:
     """Latest approval email outcome, for the Approvals window."""
     org = await load_org(db)
-    rows = (await db.execute(select(SocialEmail).order_by(SocialEmail.created_at.desc()).limit(30))).scalars().all()
-    last = next((r for r in rows if (r.post_data or {}).get("kind") == "approval"), None)
-    failed = [r for r in rows if (r.post_data or {}).get("kind") == "approval" and r.status == "failed" and last and r.post_data.get("requestedAt") == last.post_data.get("requestedAt")]
+    rows = (await db.execute(select(SocialEmail).order_by(SocialEmail.created_at.desc()).limit(300))).scalars().all()
+    rows = [r for r in rows if (r.post_data or {}).get("kind") == "approval"]
+    waiting = (await db.execute(
+        select(SocialPost.id, SocialPost.approval_requested_at).where(SocialPost.status == WAITING, SocialPost.approval_requested_at.is_not(None))
+    )).all()
+    asked = {pid: at.isoformat() for pid, at in waiting}
+    failed: Dict[str, str] = {}  # address -> error, only for a waiting post's current request
+    for r in rows:
+        current = any(asked.get(pid) == r.post_data.get("requestedAt") for pid in r.post_data.get("postIds") or [])
+        if r.status == "failed" and current:
+            failed.setdefault(r.to_addr, r.post_data.get("error") or "Not sent")
     return {
         "approvers": org["approverEmails"],
-        "lastSentAt": (last.date if last else None),
-        "lastPosts": len((last.post_data or {}).get("postIds") or []) if last else 0,
-        "failed": [{"to": r.to_addr, "error": (r.post_data or {}).get("error") or "Not sent"} for r in failed],
+        "lastSentAt": rows[0].date if rows else None,
+        "failed": [{"to": to, "error": error} for to, error in failed.items()],
     }

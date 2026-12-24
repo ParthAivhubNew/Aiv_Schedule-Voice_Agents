@@ -1,7 +1,6 @@
 """Approval mail at the time asked for in the chat, and posts made from the person's own pictures (no database)."""
 import asyncio
 import json
-from datetime import datetime
 from types import SimpleNamespace
 
 from app.services import approval_mail as AM
@@ -37,16 +36,19 @@ def test_mail_time_follows_the_rule_and_never_comes_too_late():
     assert late == due - AM.LATEST_MAIL_BEFORE_MS
 
 
-def test_held_posts_wait_for_their_time_and_send_again_ignores_it(monkeypatch):
-    now = org_instant_ms("2026-12-22", "12:00", "UTC")
-    due = org_instant_ms("2026-12-30", "10:00", "UTC")
-    held = _post({"atMs": now + 24 * HOUR}, due, id="held")
-    free = _post(None, due, id="free")
-    sent = []
+def _mail_setup(monkeypatch, posts, approvers=("boss@example.com",)):
+    """Fakes the database and the mail sender; returns the sent subjects, the clock and a runner."""
+    sent, clock = [], [1000.0]
 
     class FakeDb:
-        async def execute(self, _q):
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [held, free]))
+        async def execute(self, query):
+            if getattr(query, "is_update", False):
+                values = query.compile().params
+                hit = [p for p in posts if p.id in values.values() and p.approval_requested_at is None]
+                for p in hit:
+                    p.approval_requested_at = values["approval_requested_at"]
+                return SimpleNamespace(rowcount=len(hit))
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [p for p in posts if p.approval_requested_at is None]))
 
         def add(self, _row):
             pass
@@ -54,32 +56,102 @@ def test_held_posts_wait_for_their_time_and_send_again_ignores_it(monkeypatch):
         async def commit(self):
             pass
 
-    async def org(_db):
-        return {"approverEmails": ["boss@example.com"], "timezone": "UTC", "timeFormat": "24h"}
-
-    async def company(_db):
-        return "Co"
-
-    async def schedules(_db, _posts):
-        return {}
+        async def refresh(self, _row):
+            pass
 
     async def send(_db, to, subject, html_body, text_body):
-        sent.append(subject)
+        sent.append((to, subject, text_body))
         return {"ok": True}
 
-    monkeypatch.setattr(AM, "load_org", org)
-    monkeypatch.setattr(AM, "_company_name", company)
-    monkeypatch.setattr(AM, "_schedules_for", schedules)
+    org = {"approverEmails": list(approvers), "timezone": "UTC", "timeFormat": "24h"}
+    monkeypatch.setattr(AM, "load_org", lambda _db: asyncio.sleep(0, org))
+    monkeypatch.setattr(AM, "_company_name", lambda _db: asyncio.sleep(0, "Co"))
+    monkeypatch.setattr(AM, "_schedules_for", lambda *_a: asyncio.sleep(0, {}))
     monkeypatch.setattr(AM, "_send", send)
     monkeypatch.setattr(AM, "_log_row", lambda *a, **k: None)
+    monkeypatch.setattr(AM.time, "time", lambda: clock[0])
+    AM._changed_at.clear()
 
-    n = asyncio.run(AM.request_approvals(FakeDb(), now, lambda p: p.due_at_ms, "https://x.test", force=False))
-    assert n == 0 or (free.approval_requested_at and not held.approval_requested_at)
-    free.approval_requested_at = datetime.utcnow()  # whether or not the batch wait let it go, only "held" is left
-    assert asyncio.run(AM.request_approvals(FakeDb(), now, lambda p: p.due_at_ms, "https://x.test")) == 0
-    assert held.approval_requested_at is None
-    assert asyncio.run(AM.request_approvals(FakeDb(), now + 25 * HOUR, lambda p: p.due_at_ms, "https://x.test", force=True)) == 1
-    assert held.approval_requested_at is not None
+    def run(now, **kw):
+        return asyncio.run(AM.request_approvals(FakeDb(), now, lambda p: p.due_at_ms, "https://x.test", **kw))
+
+    return sent, clock, run
+
+
+NOW = org_instant_ms("2026-12-22", "12:00", "UTC")
+DUE = org_instant_ms("2026-12-30", "10:00", "UTC")
+
+
+def test_held_posts_wait_for_their_time_and_send_again_ignores_it(monkeypatch):
+    held, free = _post({"atMs": NOW + 24 * HOUR}, DUE, id="held"), _post(None, DUE, id="free")
+    _sent, clock, run = _mail_setup(monkeypatch, [held, free])
+    assert run(NOW) == 0
+    clock[0] += AM.QUIET_WAIT_S + 1
+    assert run(NOW) == 1 and free.approval_requested_at and held.approval_requested_at is None
+    assert run(NOW, force=True) == 1 and held.approval_requested_at
+
+
+def test_one_mail_per_posting_day_to_every_approver(monkeypatch):
+    alone, early, late = _post(None, DUE, id="a"), _post(None, DUE + 24 * HOUR, id="b"), _post(None, DUE + 26 * HOUR, id="c")
+    alone.title, early.title, late.title = "One\nline", "Two", "Three"
+    sent, clock, run = _mail_setup(monkeypatch, [late, early, alone], ("boss@example.com", "ann@example.com"))
+    run(NOW)
+    clock[0] += AM.QUIET_WAIT_S + 1
+    assert run(NOW) == 3
+    one, two = 'Co: approve "One line" (LinkedIn, Wed 30 Dec · 10:00)', "Co: approve 2 posts (Thursday 31 December)"
+    assert [(to, subject) for to, subject, _ in sent] == [
+        ("boss@example.com", one), ("ann@example.com", one), ("boss@example.com", two), ("ann@example.com", two)]
+    assert sent[2][2].index("Two") < sent[2][2].index("Three") and "One" not in sent[2][2]
+    assert len({text.split("review?t=")[1].split()[0] for *_, text in sent}) == 4  # a link of its own each
+    assert run(NOW) == 0
+
+
+def test_the_day_is_the_companys_own_day():
+    late = org_instant_ms("2026-12-30", "23:30", "UTC")
+    assert AM._day_key(_post(None, late), late, "UTC") == "2026-12-30"
+    assert AM._day_key(_post(None, late), late, "Asia/Kolkata") == "2026-12-31"
+
+
+def test_a_day_waits_for_its_own_posts_but_not_for_other_days(monkeypatch):
+    done, writing, other = _post(None, DUE, id="done"), _post(None, DUE + HOUR, id="writing"), _post(None, DUE + 24 * HOUR, id="other")
+    writing.gen_state = "writing"
+    sent, clock, run = _mail_setup(monkeypatch, [done, writing, other])
+    assert run(NOW) == 0
+    clock[0] += AM.QUIET_WAIT_S + 1
+    assert run(NOW) == 1 and other.approval_requested_at and done.approval_requested_at is None
+    writing.gen_state = "done"
+    assert run(NOW) == 0  # just finished: the usual quiet time first
+    clock[0] += AM.QUIET_WAIT_S + 1
+    assert run(NOW) == 2 and len(sent) == 2
+
+
+def test_a_stuck_post_does_not_hold_its_day_for_ever(monkeypatch):
+    done, stuck = _post(None, DUE, id="done"), _post(None, DUE, id="stuck")
+    stuck.gen_state = "writing"
+    _sent, clock, run = _mail_setup(monkeypatch, [done, stuck])
+    run(NOW)
+    clock[0] += AM.DAY_WAIT_S + 1
+    assert run(NOW) == 1 and stuck.approval_requested_at is None
+
+
+def test_right_now_posts_share_one_mail_without_the_quiet_wait(monkeypatch):
+    first, second = _post(None, NOW, id="a"), _post(None, NOW, id="b")
+    first.asap = second.asap = True
+    second.gen_state = "writing"
+    sent, _clock, run = _mail_setup(monkeypatch, [first, second])
+    assert run(NOW) == 0
+    second.gen_state = "done"
+    assert run(NOW) == 2 and [s[1] for s in sent] == ["Co: approve 2 posts (Goes out once approved)"]
+
+
+def test_a_big_plan_is_spread_over_rounds_soonest_day_first(monkeypatch):
+    posts = [_post(None, DUE + i * 24 * HOUR, id=f"p{i:02}") for i in range(AM.MAX_DAYS_PER_ROUND + 3)]
+    _sent, clock, run = _mail_setup(monkeypatch, posts[::-1])
+    run(NOW)
+    clock[0] += AM.QUIET_WAIT_S + 1
+    assert run(NOW) == AM.MAX_DAYS_PER_ROUND
+    assert [p.id for p in posts if p.approval_requested_at is None] == ["p10", "p11", "p12"]
+    assert run(NOW) == 3
 
 
 def _reply(plan):
@@ -118,87 +190,3 @@ def test_only_library_pictures_reach_the_planner():
 
     got = _attached({"pictures": [{"id": "med_1", "name": "x\ny.jpg", "url": "/m/1.jpg"}, {"id": "http://evil", "name": "z"}, "junk"]})
     assert got == [{"id": "med_1", "name": "x y.jpg", "url": "/m/1.jpg"}]
-
-
-def test_one_written_post_waits_for_the_rest_of_its_plan(monkeypatch):
-    now = org_instant_ms("2026-12-22", "12:00", "UTC")
-    due = org_instant_ms("2026-12-30", "10:00", "UTC")
-    done = _post(None, due, id="done")
-    writing = _post(None, due, id="writing")
-    writing.gen_state = "writing"
-    sent = []
-
-    class FakeDb:
-        async def execute(self, _q):
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [done, writing]))
-
-        def add(self, _row):
-            pass
-
-        async def commit(self):
-            pass
-
-    async def org(_db):
-        return {"approverEmails": ["boss@example.com"], "timezone": "UTC", "timeFormat": "24h"}
-
-    async def noop(*_a):
-        return {}
-
-    async def send(_db, to, subject, html_body, text_body):
-        sent.append(subject)
-        return {"ok": True}
-
-    monkeypatch.setattr(AM, "load_org", org)
-    monkeypatch.setattr(AM, "_company_name", lambda _db: asyncio.sleep(0, "Co"))
-    monkeypatch.setattr(AM, "_schedules_for", noop)
-    monkeypatch.setattr(AM, "_send", send)
-    monkeypatch.setattr(AM, "_log_row", lambda *a, **k: None)
-    clock = [1000.0]
-    monkeypatch.setattr(AM.time, "time", lambda: clock[0])
-    AM._changed_at.clear()
-
-    run = lambda: asyncio.run(AM.request_approvals(FakeDb(), now, lambda p: p.due_at_ms, "https://x.test"))  # noqa: E731
-    assert run() == 0
-    clock[0] += AM.BATCH_WAIT_S + 1
-    assert run() == 0 and not sent  # the quiet time passed, but the plan's other post is still being written
-    writing.gen_state = "done"
-    assert run() == 0  # just finished: the usual quiet time first
-    clock[0] += AM.BATCH_WAIT_S + 1
-    assert run() == 2 and sent == ["Co: 2 posts waiting for your approval"]
-
-
-def test_writing_hold_has_a_limit(monkeypatch):
-    now = org_instant_ms("2026-12-22", "12:00", "UTC")
-    done = _post(None, now + 100 * HOUR, id="done2")
-    stuck = _post(None, now + 100 * HOUR, id="stuck")
-    stuck.gen_state = "writing"
-
-    class FakeDb:
-        async def execute(self, _q):
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [done, stuck]))
-
-        def add(self, _row):
-            pass
-
-        async def commit(self):
-            pass
-
-    async def org(_db):
-        return {"approverEmails": ["boss@example.com"], "timezone": "UTC", "timeFormat": "24h"}
-
-    async def noop(*_a):
-        return {}
-
-    monkeypatch.setattr(AM, "load_org", org)
-    monkeypatch.setattr(AM, "_company_name", lambda _db: asyncio.sleep(0, "Co"))
-    monkeypatch.setattr(AM, "_schedules_for", noop)
-    monkeypatch.setattr(AM, "_send", lambda *a: asyncio.sleep(0, {"ok": True}))
-    monkeypatch.setattr(AM, "_log_row", lambda *a, **k: None)
-    clock = [5000.0]
-    monkeypatch.setattr(AM.time, "time", lambda: clock[0])
-    AM._changed_at.clear()
-
-    run = lambda: asyncio.run(AM.request_approvals(FakeDb(), now, lambda p: p.due_at_ms, "https://x.test"))  # noqa: E731
-    assert run() == 0
-    clock[0] += AM.WRITING_HOLD_S + 1
-    assert run() == 1

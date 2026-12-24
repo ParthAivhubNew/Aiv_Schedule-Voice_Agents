@@ -579,13 +579,7 @@ async def _post_first_comment(account, token: str, platform: str, res: Dict[str,
             from app.services import social_telegram
             return await social_telegram.publish(account, token, text, [], reply_to=remote)
         elif platform == "threads":
-            uid = (account.account_id or "").strip()
-            c = await client.post(f"https://graph.threads.net/v1.0/{uid}/threads",
-                                  data={"access_token": token, "text": text[:500], "media_type": "TEXT", "reply_to_id": remote})
-            if c.status_code not in (200, 201) or not (c.json() or {}).get("id"):
-                return {"ok": False, "error": f"{c.status_code}: {c.text[:200]}"}
-            r = await client.post(f"https://graph.threads.net/v1.0/{uid}/threads_publish",
-                                  data={"creation_id": c.json()["id"], "access_token": token})
+            r = await _threads_reply(client, (account.account_id or "").strip(), token, remote, text)
         elif platform == "reddit":
             r = await client.post(f"{REDDIT_API}/api/comment", headers=_reddit_headers(token),
                                   data={"thing_id": remote, "text": text[:10000], "api_type": "json"})
@@ -597,6 +591,28 @@ async def _post_first_comment(account, token: str, platform: str, res: Dict[str,
     if r.status_code in (200, 201):
         return {"ok": True}
     return {"ok": False, "error": f"{r.status_code}: {r.text[:200]}"}
+
+
+THREADS_NOT_FOUND = "4279009"  # a post or container made seconds ago is not visible to Threads yet
+
+
+async def _threads_reply(client: httpx.AsyncClient, uid: str, token: str, remote: str, text: str, tries: int = 5, delay: float = 6) -> httpx.Response:
+    """Reply to a post that was only just published, trying again while Threads cannot find it yet."""
+    import asyncio
+
+    base = "https://graph.threads.net/v1.0"
+    for attempt in range(tries):
+        if attempt:
+            await asyncio.sleep(delay)
+        r = await client.post(f"{base}/{uid}/threads",
+                              data={"access_token": token, "text": text[:500], "media_type": "TEXT", "reply_to_id": remote})
+        if r.status_code in (200, 201):
+            cid = (r.json() or {}).get("id") or ""
+            await _wait_container(client, base, cid, token)
+            r = await client.post(f"{base}/{uid}/threads_publish", data={"creation_id": cid, "access_token": token})
+        if THREADS_NOT_FOUND not in r.text or r.status_code in (200, 201):
+            break
+    return r
 
 
 def _linkedin_author(account) -> str:
@@ -1015,8 +1031,9 @@ async def _wait_container(client: httpx.AsyncClient, base: str, cid: str, token:
     Instagram reports the state in status_code; Threads in status."""
     import asyncio
 
+    fields = "status,error_message" if "graph.threads.net" in base else "status_code,status"  # each refuses the other's fields
     for _ in range(tries):
-        res = await client.get(f"{base}/{cid}", params={"fields": "status_code,status", "access_token": token})
+        res = await client.get(f"{base}/{cid}", params={"fields": fields, "access_token": token})
         body = (res.json() or {}) if res.status_code == 200 else {}
         code = str(body.get("status_code") or body.get("status") or "").split(":")[0].strip().upper()
         if code in ("FINISHED", "PUBLISHED", ""):
@@ -1134,10 +1151,9 @@ async def _publish_threads(account, token: str, text: str, items: List[Dict[str,
             cid, err = await container({"media_type": "TEXT", "text": text[:500]})
         if err:
             return {"ok": False, "platform": "threads", "error": err}
-        if items:
-            not_ready = await _wait_container(client, threads, cid, token, tries=60 if has_video else 10, delay=5 if has_video else 2)
-            if not_ready:
-                return {"ok": False, "platform": "threads", "error": not_ready}
+        not_ready = await _wait_container(client, threads, cid, token, tries=60 if has_video else 10, delay=5 if has_video else 2)
+        if not_ready:
+            return {"ok": False, "platform": "threads", "error": not_ready}
         pub = await client.post(
             f"{threads}/{uid}/threads_publish",
             data={"creation_id": cid, "access_token": token},

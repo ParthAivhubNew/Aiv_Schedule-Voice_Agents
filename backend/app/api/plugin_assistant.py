@@ -450,9 +450,13 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
     if plan and (plan.get("posts") or plan.get("deleteIds")):
         plan["ask"] = "\n".join(dict.fromkeys(x for x in (t.message.strip(), ask) if x))[:4000]  # the picture is planned from their own words
         line = _outline_line(plan)
+        left_out = str(res.get("leftOut") or "")
+        if left_out:
+            line += f". {left_out}"
         t.propose("plan_outline", "Write these posts", line, {"plan": plan, "text": ask, "reply": reply})
         t.step("Planned the posts", line[:80], t0)
-        t.notes.append(f"An outline is on screen as a card: {line}. Nothing is on the calendar until the person presses its button. Say so in one or two sentences, with the real numbers, and offer one change they could ask for. Do not list the posts.")
+        t.notes.append(f"An outline is on screen as a card: {line}. Nothing is on the calendar until the person presses its button. Say so in one or two sentences, with the real numbers, and offer one change they could ask for. Do not list the posts."
+                       + (" Say which networks were left out because they are not connected; never say posts were made for them." if left_out else ""))
         return
     t.verbatim.append(reply)
     t.step("Answered from the planning AI", "advice", t0)

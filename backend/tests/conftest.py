@@ -51,6 +51,17 @@ def _loop_safe_asyncio_run(monkeypatch):
     monkeypatch.setattr(asyncio, "run", run)
 
 
+@pytest.fixture
+def every_network_connected(monkeypatch):
+    """For tests about something else: posts may be made without setting up a login for each network first."""
+    from app.api import scheduler
+
+    async def no_limit(_db):
+        return None
+
+    monkeypatch.setattr(scheduler, "_connected_networks", no_limit)
+
+
 @pytest.fixture(autouse=True)
 def fresh_search_figures():
     """Search figures are remembered for a few minutes per organisation and filters; a test's own rows must never be answered from

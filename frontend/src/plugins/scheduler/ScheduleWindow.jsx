@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useBrand } from "../../brand/BrandContext";
-import { allowedChannels, networksLimited, RULE_NOTES } from "./socialRulesUi";
+import { networkOptions, networksLimited, RULE_NOTES, usableChannels } from "./socialRulesUi";
 import { CalendarClock, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER } from "../../tokens";
@@ -141,7 +141,7 @@ function statusPill(s) {
   return { text: "Active", color: C.teal };
 }
 
-export function ScheduleWindow({ open, onClose, onChanged }) {
+export function ScheduleWindow({ open, onClose, onChanged, connected = null }) {
   const { social } = useBrand(); // the networks the company's rules allow (socialRulesUi.js)
   const org = useOrg();
   const today = orgToday(org.timezone);
@@ -160,6 +160,17 @@ export function ScheduleWindow({ open, onClose, onChanged }) {
   const [topicNote, setTopicNote] = useState("");
 
   useEscapeLayer(open, 1, onClose);
+
+  // A new schedule only keeps networks it can post to; a saved one keeps its own, marked, until the person takes them out.
+  useEffect(() => {
+    setForm((f) => {
+      if (f.id) return f;
+      const next = usableChannels(f.channels, networkOptions(CHANNELS, social, connected));
+      return next.join() === (f.channels || []).join() ? f : { ...f, channels: next };
+    });
+  }, [connected, social, form.id]);
+  const channelOptions = networkOptions(CHANNELS, social, connected, form.channels || []);
+  const notConnected = channelOptions.some((o) => o.off);
 
   const loadList = useCallback(async () => {
     try {
@@ -496,7 +507,14 @@ export function ScheduleWindow({ open, onClose, onChanged }) {
                     )
                   ) : null}
                   <Field label="Channels" hint="With more than one, each date gets the same post on every channel.">
-                    <Chips options={allowedChannels(CHANNELS, social)} value={form.channels} onChange={(v) => set({ channels: v })} />
+                    <Chips options={channelOptions} value={form.channels} onChange={(v) => set({ channels: v })} />
+                    {connected ? (
+                      <div style={{ fontSize: 12, color: notConnected ? C.red : C.slate, marginTop: 4 }}>
+                        {notConnected ? "Posts to a network that is not connected will fail. Connect it under Accounts, or take it out."
+                          : connected.length ? "Only networks you have connected are shown. Add more under Accounts."
+                            : "No social account is connected yet. Connect one under Accounts first."}
+                      </div>
+                    ) : null}
                     {networksLimited(social) ? <div style={{ fontSize: 12, color: C.slate, marginTop: 4 }}>{RULE_NOTES.networks}</div> : null}
                   </Field>
                   {(form.channels || []).includes("reddit") ? (
@@ -633,7 +651,7 @@ export function ScheduleWindow({ open, onClose, onChanged }) {
 
               {tab === "approval" ? (
                 <>
-                  <Note>Every post needs approval before it goes live. Approvers get one email per batch of posts with a link to approve or reject each one. The creator can also approve in the Approvals window. A post not approved by its time is skipped.</Note>
+                  <Note>Every post needs approval before it goes live. Approvers get one email for each posting day, with a link to approve or reject each of that day's posts. The creator can also approve in the Approvals window. A post not approved by its time is skipped.</Note>
                   <Field label="Organisation approvers" hint="Set in Company Profile or the Approvals window.">
                     <div style={{ fontSize: 13, color: (org.approverEmails || []).length ? C.ink : C.slate }}>
                       {(org.approverEmails || []).join(", ") || "None set: approval emails are off, approve in the app."}

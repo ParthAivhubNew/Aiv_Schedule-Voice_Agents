@@ -11,7 +11,7 @@ from sqlalchemy.future import select
 from app.api import scheduler as S
 from app.models.models import SocialLink, SocialLinkClick, SocialListenTopic, SocialMention, SocialPost, SocialPostVersion
 
-pytestmark = pytest.mark.db
+pytestmark = [pytest.mark.db, pytest.mark.usefixtures("every_network_connected")]
 
 PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x02\x00\x00\x00\x02\x08\x02\x00\x00\x00\xfd\xd4\x9as"
        b"\x00\x00\x00\x16IDATx\x9cc\xf8\xcf\xc0\xf0\x9f\x81\x81\x81\xe1?\x03\x03\x03\x00&\x06\x04\xfd\xa5\xc1\xa7\x8b"

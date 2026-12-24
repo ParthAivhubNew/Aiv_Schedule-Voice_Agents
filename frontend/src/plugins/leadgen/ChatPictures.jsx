@@ -7,7 +7,8 @@ import { C } from "../../tokens";
 export const MAX_CHAT_PICTURES = 10;
 
 export const chatPicturesCss = `
-.cp-wrap{position:relative;flex:none}
+.cp-wrap{position:relative;flex:none;display:flex}
+.as-box:has(.cp-wrap){padding-left:8px}
 .cp-pop{position:absolute;bottom:38px;left:-8px;z-index:30;width:300px;max-width:calc(100vw - 32px);background:${C.surface};border:1px solid var(--ui-line,#E3E6EF);border-radius:12px;box-shadow:0 12px 32px rgba(20,24,40,.14);padding:12px}
 .cp-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-height:210px;overflow-y:auto;margin-top:8px}
 .cp-tile{all:unset;cursor:pointer;position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;border:2px solid transparent;background:var(--ui-line,#E3E6EF)}
@@ -83,7 +84,7 @@ export function PicturesButton({ pics, setPics, disabled }) {
 
   return (
     <div className="cp-wrap" ref={wrapRef}>
-      <button type="button" className="as-mic" aria-label="Add your own pictures" title="Add your own pictures" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
+      <button type="button" className="as-mic" aria-label="Add your own pictures" title={open ? "" : "Add your own pictures"} aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
         <ImagePlus size={15} />
       </button>
       {open ? (

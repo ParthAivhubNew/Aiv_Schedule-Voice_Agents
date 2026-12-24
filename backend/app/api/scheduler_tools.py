@@ -234,6 +234,19 @@ async def import_template() -> Dict[str, Any]:
             "maxRows": SI.MAX_ROWS}
 
 
+async def _checked_rows(db: AsyncSession, raw_rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The file checks, plus: every channel of a row needs a connected account."""
+    from app.api.scheduler import _connected_networks, _missing_networks
+
+    rows = SI.check_rows(raw_rows, await _now_local(db))
+    connected = await _connected_networks(db)
+    for r in rows:
+        missing = _missing_networks(r["channels"], connected)
+        if missing:
+            r["issues"].append(missing)
+    return rows
+
+
 @router.post("/import/check")
 async def import_check(file: UploadFile = File(...), db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     raw = await file.read(SI.MAX_FILE_BYTES + 1)
@@ -241,7 +254,7 @@ async def import_check(file: UploadFile = File(...), db: AsyncSession = Depends(
         rows = SI.read_table(raw, file.filename or "")
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
-    checked = SI.check_rows(rows, await _now_local(db))
+    checked = await _checked_rows(db, rows)
     return {"rows": checked, "summary": _import_summary(checked)}
 
 
@@ -267,7 +280,7 @@ async def import_commit(payload: Dict[str, Any], request: Request, db: AsyncSess
                  "text": r.get("text"), "title": r.get("title"), "topic": r.get("topic"),
                  "media": ",".join(r.get("media") or []), "first_comment": r.get("firstComment"),
                  "alt_text": r.get("altText"), "subreddit": r.get("subreddit")} for r in sent if isinstance(r, dict)]
-    rows = SI.check_rows(raw_rows, await _now_local(db))
+    rows = await _checked_rows(db, raw_rows)
     for r, original in zip(rows, sent):
         r["row"] = original.get("row") or r["row"]
     ok = [r for r in rows if not r["issues"]]

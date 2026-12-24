@@ -292,6 +292,7 @@ const css = `
 .as-box{display:flex;align-items:flex-end;gap:8px;border:1px solid var(--ui-line,#E3E6EF);border-radius:12px;padding:8px 8px 8px 12px;background:${C.surface};transition:border-color .15s,box-shadow .15s}
 .as-box:focus-within{border-color:var(--ui-accent,#3457D5);box-shadow:0 0 0 3px var(--ui-accent-soft,#EEF2FE)}
 .as-box textarea{all:unset;box-sizing:border-box;flex:1;min-width:0;min-height:30px;padding:5px 0;font:13.5px/1.45 Inter,sans-serif;max-height:120px;overflow-y:hidden;scrollbar-width:none;color:var(--ui-ink,#111827);white-space:pre-wrap}
+.as-box textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .as-box textarea:focus,.as-box textarea:focus-visible{outline:none !important}
 .as-box textarea::-webkit-scrollbar{display:none}
 .as-send{all:unset;cursor:pointer;width:30px;height:30px;border-radius:8px;background:${C.ink};color:${C.onAccent};display:inline-flex;align-items:center;justify-content:center;flex:none;transition:transform .12s var(--mo-ease,ease),opacity .15s}
@@ -559,10 +560,18 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   // The box is one line until the text needs more, then grows to about six lines; past that it scrolls, with no scrollbar showing.
   useEffect(() => {
     const el = boxRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-    el.style.overflowY = el.scrollHeight > 120 ? "auto" : "hidden";
+    if (!el) return undefined;
+    const fit = () => {
+      el.style.height = "auto";
+      if (el.value) el.style.height = `${Math.min(el.scrollHeight, 120)}px`; // empty: one line, whatever the placeholder needs
+      el.style.overflowY = el.value && el.scrollHeight > 120 ? "auto" : "hidden";
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    let width = el.clientWidth;
+    const watch = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit(); } });
+    watch.observe(el);
+    return () => watch.disconnect();
   }, [input, view, render]);
 
   // A page can hand the assistant a message ("Ask AI" on a company): it is sent once, when the panel is open.

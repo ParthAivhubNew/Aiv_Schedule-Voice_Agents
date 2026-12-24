@@ -262,7 +262,7 @@ async def _finish(job: Dict[str, Any], state: str, error: Optional[str] = None, 
     if state == "done":
         from app.services import approval_mail
 
-        # Ready for review now: the approval email waits a little for the rest of the batch.
+        # Ready for review now: its approval email goes out after a short quiet time.
         for pid in job["post_ids"]:
             approval_mail.note_change(pid)
 

@@ -2,7 +2,7 @@ import React, { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, 
 import { ProfileTabs } from "../../components/ProfileTabs";
 import { Loader } from "../../app/Loader";
 import { useBrand } from "../../brand/BrandContext";
-import { aiImagesOff, allowedChannels, networksLimited, RULE_NOTES } from "./socialRulesUi";
+import { aiImagesOff, allowedChannels, connectedNetworks, networkOptions, networksLimited, RULE_NOTES } from "./socialRulesUi";
 import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "../leadgen/AssistantPanel";
 import { WORKFLOWS_HEADER, openWorkflows, workflowsOpenNow } from "../../workflows/openWorkflows";
 import { createPortal } from "react-dom";
@@ -1065,6 +1065,7 @@ function ApprovalsBoard({
   onReconnect,
   trackDefault,
   onRefresh,
+  connectedTo = null,
   asPage = false,
 }) {
   const { social } = useBrand(); // the company's Social rules: networks and AI pictures (socialRulesUi.js)
@@ -1750,7 +1751,7 @@ function ApprovalsBoard({
                             onChange={(e) => saveField({ channel: e.target.value })}
                             style={{ fontWeight: 700, fontSize: 13, color: C.ink, border: "none", background: "transparent", padding: 0, fontFamily: FONT_BODY, cursor: "pointer" }}
                           >
-                            {CHANNELS.filter((c) => allowedChannels(CHANNELS, social).includes(c) || c.id === String(expandedPost.channel || "linkedin").toLowerCase()).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                            {networkOptions(CHANNELS, social, connectedTo, [String(expandedPost.channel || "linkedin").toLowerCase()]).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
                           </select>
                         ) : (
                           <div style={{ fontWeight: 700, fontSize: 13, color: C.ink }}>{chMeta.label}</div>
@@ -3034,6 +3035,7 @@ export function SocialWorkspace({
     if (next) setPage(next);
   }), []);
   const [accounts, setAccounts] = useState([]);
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [connecting, setConnecting] = useState("");
   const [publishing, setPublishing] = useState("");
   const [cal, setCal] = useState(() => {
@@ -3145,7 +3147,7 @@ export function SocialWorkspace({
 
   const refreshAccounts = useCallback((syncNames = false) => {
     api.getSocialAccounts(syncNames)
-      .then((data) => { if (Array.isArray(data)) setAccounts(data); })
+      .then((data) => { if (Array.isArray(data)) { setAccounts(data); setAccountsLoaded(true); } })
       .catch(() => {});
   }, []);
 
@@ -3199,6 +3201,9 @@ export function SocialWorkspace({
     () => (accounts || []).filter((a) => a.status === "connected"),
     [accounts]
   );
+
+  const testOn = Boolean(extras?.testMode?.on);
+  const connectedTo = useMemo(() => connectedNetworks(accountsLoaded ? accounts : null, testOn), [accounts, accountsLoaded, testOn]);
 
   const selected = posts.find((p) => p.id === selectedId) || null;
   const drafts = posts.filter((p) => needsAction(p.status));
@@ -4320,6 +4325,7 @@ export function SocialWorkspace({
             <div style={{ flex: 1, minHeight: 0, padding: 14, display: "flex", flexDirection: "column", overflow: "hidden" }}>
               <ApprovalsBoard
                 asPage
+                connectedTo={connectedTo}
                 waitingList={waitingList}
                 doneList={doneList}
                 expandedId={expandedApprovalId}
@@ -4900,6 +4906,7 @@ export function SocialWorkspace({
       ) : null}
       <ScheduleWindow
         open={schedulesOpen}
+        connected={connectedTo}
         onClose={() => setSchedulesOpen(false)}
         onChanged={(msg) => {
           if (msg) showToast(msg);
