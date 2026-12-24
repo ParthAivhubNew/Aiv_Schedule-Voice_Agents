@@ -173,6 +173,7 @@ class Turn:
         self.proposals: List[Dict[str, Any]] = []
         self.notes: List[str] = []
         self.verbatim: List[str] = []  # text a tool wrote (a draft): shown word for word under the answer, never retold by the model
+        self.connected: Optional[set] = None  # social networks with a working account, once a tool has read them
         self.view: Optional[Dict[str, Any]] = None  # the draft card: what was found, opened on a real screen by one click (see make_view)
 
     def step(self, label: str, detail: str, t0: float, open: Optional[Dict[str, Any]] = None) -> None:
@@ -531,7 +532,7 @@ async def events(spec: Spec, db: AsyncSession, message: str, history: List[Dict[
     if turn.verbatim:
         reply = reply.rstrip() + "\n\n" + "\n\n".join(turn.verbatim)
     yield {"type": "final", "result": {"reply": reply, "sig": sign_reply(reply), "steps": turn.steps, "log": settle_log(got.log, turn.steps), "plan": got.plan, "proposals": turn.proposals, "found": None,
-                                       "view": turn.view, "choices": order_choices(spec.choices(turn)) if turn.view or turn.proposals else [],
+                                       "view": turn.view, "choices": order_choices(spec.choices(turn)),
                                        "took_ms": int((time.time() - started) * 1000), "suggestions": spec.suggest(turn), "state": {}}}
 
 

@@ -154,7 +154,7 @@ async def test_social_plans_on_the_open_calendar_and_returns_an_outline_card(db,
     async with _client(token) as c:
         r = (await c.post("/api/assistant/social/ask", json={"message": "two LinkedIn posts next week", "workspace": ws})).json()
     card = [p for p in r["proposals"] if p["kind"] == "plan_outline"]
-    assert len(card) == 1 and len(card[0]["params"]["plan"]["posts"]) == 2 and "2 new posts for Linkedin" in card[0]["detail"]
+    assert len(card) == 1 and len(card[0]["params"]["plan"]["posts"]) == 2 and "2 new posts for LinkedIn" in card[0]["detail"]
     assert seen["currentPlan"]["posts"][0]["id"] == "v2_1" and seen["pinnedDates"] == ["2026-11-16"] and seen["targetDate"] == "2026-11-16"
     assert seen["selectedChannels"] == ["linkedin"]
     async with _client(token) as c:  # without an open calendar it still hands over to the planner

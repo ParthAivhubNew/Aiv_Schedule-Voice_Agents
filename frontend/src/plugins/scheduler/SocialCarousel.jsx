@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, Palette, RefreshCw, Send, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
+import { NO_MADE, isLoading, madeFirst, madeLabel, madeReady } from "./madePosts";
 import { EditableText, GenProgressBar, dayLabel, isPastSlot, postDueMs, queueProgress } from "./SocialWorkspace";
 
 const NETWORKS = {
@@ -513,7 +514,42 @@ function StatusPill({ p }) {
   );
 }
 
-function ChannelCarousel({ group, ix, setIx, brandName, handle, brandKit, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveChannel, onHide }) {
+// The network's own empty post, with the wait in its middle, until the whole post is there.
+function LoadingPost({ p, prog }) {
+  const n = net(p.channel);
+  const square = p.channel === "instagram";
+  return (
+    <div className="sd-native sd-wait" role="status" aria-label={`Making your ${n.label} post. ${prog.label}`}>
+      <div className="sd-wait-frame" aria-hidden="true">
+        <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "10px 12px 6px" }}>
+          <span style={{ width: 34, height: 34, borderRadius: p.channel === "linkedin" ? 6 : 99, background: n.color, color: "#fff", fontWeight: 800, fontSize: 13, display: "grid", placeItems: "center" }}>{n.mark}</span>
+          <span style={{ flex: 1, display: "grid", gap: 6 }}><i style={{ width: "38%" }} /><i style={{ width: "24%" }} /></span>
+        </div>
+        {square ? null : <div style={{ display: "grid", gap: 7, padding: "6px 12px 12px" }}><i /><i style={{ width: "92%" }} /><i style={{ width: "60%" }} /></div>}
+        <div className="sd-wait-pic" />
+        <div style={{ display: "flex", justifyContent: "space-around", padding: "11px 12px" }}>{[0, 1, 2, 3].map((k) => <i key={k} style={{ width: 42 }} />)}</div>
+      </div>
+      <div className="sd-wait-mid">
+        <span className="sd-wait-spin" style={{ borderTopColor: n.color }} />
+        <strong>Making your {n.label} post</strong>
+        <span>{prog.label}</span>
+        <span className="sd-wait-bar"><b style={{ width: `${prog.pct}%`, background: n.color }} /></span>
+      </div>
+    </div>
+  );
+}
+
+function StuckPost({ p, onRetry }) {
+  const paused = p.genState === "paused";
+  return (
+    <div role="alert" className="sd-stuck">
+      <span style={{ flex: 1, minWidth: 0 }}>{paused ? "Waiting for Social credits. It carries on when you top up." : `This post could not be finished. ${p.genError || "Try again."}`}</span>
+      {!paused && onRetry ? <button type="button" className="sd-btn sd-btn--xs" onClick={(e) => { e.stopPropagation(); onRetry([p.id]); }}><RefreshCw size={11} /> Try again</button> : null}
+    </div>
+  );
+}
+
+function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handle, brandKit, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveChannel, onHide }) {
   const { channel, posts } = group;
   const total = posts.length;
   const front = useBrandedPicture(posts[ix], brandKit, true);
@@ -522,7 +558,7 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, brandKit, genPro
   const move = (d) => setIx((ix + d + total) % total);
   const moveRef = useRef(move);
   moveRef.current = move;
-  const waiting = posts.filter(isWaiting).length;
+  const waiting = posts.filter((p) => isWaiting(p) && !progressOf(p, genProgress)).length;
   const picked = selection && selection.channel === channel;
 
   useEffect(() => {
@@ -614,6 +650,8 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, brandKit, genPro
         {posts.map((p, i) => {
           const { cls, tr } = slot(i, ix, total);
           const prog = progressOf(p, genProgress);
+          const loading = !!prog && isLoading(p, made);
+          const label = madeLabel(p, made);
           const sel = selection && selection.type === "post" && selection.postId === p.id;
           return (
             <div key={p.id} className={"sd-slide is-" + cls} style={{ transform: tr }} aria-hidden={cls === "far" ? true : undefined}
@@ -622,9 +660,9 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, brandKit, genPro
                 if (cls === "center") onOpen(p, "post");
                 else setIx(i);
               }}>
-              <div className={"sd-card" + (sel ? " is-sel" : "")} style={{ borderLeftColor: statusOf(p).edge }}>
+              <div className={"sd-card" + (sel ? " is-sel" : "") + (label ? " is-new" : "")} style={{ borderLeftColor: label ? C.teal : loading ? "#CBD5E1" : statusOf(p).edge }}>
                 <div className="sd-strip" onClick={(e) => { if (cls === "center") { e.stopPropagation(); onOpen(p, "schedule"); } }}>
-                  <StatusPill p={p} />
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>{label ? <span className="sd-new"><Sparkles size={10} aria-hidden="true" /> {label}</span> : null}{loading ? <span style={{ fontSize: 10, fontWeight: 700, color: C.slate }}>BEING MADE</span> : <StatusPill p={p} />}</span>
                   <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
                     <span style={{ color: C.slate }}>{dayLabel(p.date)} · {p.time || "09:00"}</span>
                     {isWaiting(p) && cls === "center" && !prog ? (
@@ -638,8 +676,9 @@ function ChannelCarousel({ group, ix, setIx, brandName, handle, brandKit, genPro
                     ) : null}
                   </span>
                 </div>
-                {prog ? <div style={{ padding: "6px 10px" }}><GenProgressBar pct={prog.pct} label={prog.label} compact /></div> : null}
-                <NativePost p={p} brandName={brandName} handle={handle} compact branded={i === ix ? front.image : ""} />
+                {p.genState === "failed" || p.genState === "paused" ? <StuckPost p={p} onRetry={onRetry} /> : null}
+                {prog && !loading ? <div style={{ padding: "6px 10px" }}><GenProgressBar pct={prog.pct} label={prog.label} compact /></div> : null}
+                {loading ? <LoadingPost p={p} prog={prog} /> : <NativePost p={p} brandName={brandName} handle={handle} compact branded={i === ix ? front.image : ""} />}
               </div>
             </div>
           );
@@ -764,11 +803,13 @@ function startIndex(list) {
   return i < 0 ? Math.max(0, list.length - 1) : i;
 }
 
-export function SocialCarousel({ posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, handles, genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveAll, onApproveChannel, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
-  const groups = deckGroups(posts, hidden);
+export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, handles, genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveAll, onApproveChannel, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
+  const groups = madeFirst(deckGroups(posts, hidden), made);
+  const ready = madeReady(posts || [], made);
+  const scrollRef = useRef(null);
   const [ixBy, setIxBy] = useState({});
   const open = openId ? (posts || []).find((p) => p.id === openId) : null;
-  const waitingTotal = groups.reduce((n, g) => n + g.posts.filter(isWaiting).length, 0);
+  const waitingTotal = groups.reduce((n, g) => n + g.posts.filter((p) => isWaiting(p) && !progressOf(p, genProgress)).length, 0);
   const hiddenCount = (hidden || []).filter((id) => (posts || []).some((p) => p.id === id)).length;
   const loaded = (posts || []).length > 0;
 
@@ -776,7 +817,19 @@ export function SocialCarousel({ posts, hidden, viewSwitch, brandName, brandKit,
     if (openId && !open && loaded) onOpenChange("");
   }, [openId, open, loaded, onOpenChange]);
 
+  // New posts come to the front of their network, and the page goes up to them.
+  useEffect(() => {
+    if (!made.key) return;
+    setIxBy((m) => {
+      const next = { ...m };
+      groups.forEach((g) => { const p = g.posts.find((x) => made.ids.includes(x.id)); if (p) next[g.channel] = p.id; });
+      return next;
+    });
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [made.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const openPost = (p, element) => {
+    if (onSeen) onSeen(p.id);
     onSelect({ type: "post", element, channel: p.channel, postId: p.id });
     onOpenChange(p.id);
   };
@@ -805,11 +858,13 @@ export function SocialCarousel({ posts, hidden, viewSwitch, brandName, brandKit,
               {viewSwitch}
             </div>
           </div>
-          <div className="sd-scroll">
+          {ready ? <div role="status" className="sd-made"><Sparkles size={14} aria-hidden="true" /> {ready}</div> : null}
+          <div className="sd-scroll" ref={scrollRef}>
             {groups.length ? groups.map((g) => {
-              const ix = Math.min(ixBy[g.channel] ?? startIndex(g.posts), g.posts.length - 1);
+              const at = g.posts.findIndex((p) => p.id === ixBy[g.channel]); // kept by post, so a refresh that reorders the row does not swap the front one
+              const ix = at >= 0 ? at : startIndex(g.posts);
               return (
-                <ChannelCarousel key={g.channel} group={g} ix={ix} setIx={(i) => setIxBy((m) => ({ ...m, [g.channel]: i }))}
+                <ChannelCarousel key={g.channel} made={made} onRetry={onRetry} group={g} ix={ix} setIx={(i) => setIxBy((m) => ({ ...m, [g.channel]: g.posts[i].id }))}
                   brandName={brandName} handle={handles[g.channel]} brandKit={brandKit} genProgress={genProgress} selection={selection} busyId={busyId}
                   onSelect={onSelect} onOpen={openPost} onApprove={onApprove} onApproveChannel={onApproveChannel} onHide={onHide} />
               );
@@ -853,6 +908,23 @@ const DECK_CSS = `
 .sd-link:hover{text-decoration:underline}
 .sd-slide.is-center .sd-card{box-shadow:0 18px 40px rgba(15,23,42,.18),0 4px 14px rgba(13,148,136,.16)}
 .sd-card.is-sel{border-color:${C.teal}}
+.sd-card.is-new,.sd-slide.is-center .sd-card.is-new{border-color:${C.teal};box-shadow:0 0 0 3px rgba(13,148,136,.22),0 18px 40px rgba(15,23,42,.16);animation:sd-in .5s ease both}
+.sd-new{display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;background:${C.teal};color:#fff;white-space:nowrap}
+@keyframes sd-in{from{opacity:.2}to{opacity:1}}
+.sd-made{display:flex;align-items:center;gap:8px;margin:12px 20px 0;padding:9px 12px;border-radius:10px;border:1px solid ${C.teal};background:${C.tealSoft};font-size:12.5px;font-weight:600;color:${C.teal}}
+.sd-wait{position:relative}
+.sd-wait-frame i{display:block;height:9px;border-radius:99px;background:#DFE4EC}
+.sd-wait-pic{aspect-ratio:16/9;background:#E9EDF3}
+.sd-wait-frame{animation:sd-pulse 1.8s ease-in-out infinite}
+@keyframes sd-pulse{50%{opacity:.55}}
+.sd-wait-mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;text-align:center;padding:16px;font-size:12px;color:${C.slate};background:rgba(255,255,255,.35)}
+.sd-wait-mid strong{font-size:14px;color:${C.ink}}
+.sd-wait-spin{width:38px;height:38px;border-radius:99px;border:3px solid #DCE2EA;border-top-color:${C.teal};animation:sd-spin .9s linear infinite;flex:none}
+@keyframes sd-spin{to{transform:rotate(360deg)}}
+.sd-wait-bar{width:min(200px,70%);height:5px;border-radius:99px;background:#E3E8EF;overflow:hidden}
+.sd-wait-bar b{display:block;height:100%;border-radius:99px;transition:width .6s ease}
+.sd-stuck{display:flex;align-items:center;gap:8px;padding:8px 10px;font-size:12px;line-height:1.4;color:#991B1B;background:#FEF2F2}
+@media (prefers-reduced-motion:reduce){.sd-wait-frame,.sd-card.is-new{animation:none!important}.sd-wait-spin{animation:sd-spin 3s linear infinite!important}}
 .sd-strip{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 10px;background:var(--ui-sunken,#F8FAFC);border-bottom:1px solid ${C.border};font-size:11px}
 .sd-native{background:#fff}
 .sd-pic{position:relative;overflow:hidden;background:#0f1115}

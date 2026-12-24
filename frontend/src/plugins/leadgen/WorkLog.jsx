@@ -33,10 +33,10 @@ const CSS = `
 .wl-plan li[data-state="done"] span{color:var(--ui-muted,${C.slate});text-decoration:line-through;text-decoration-color:#B9C0CA}
 .wl-plan li[data-state="now"] span{font-weight:600}
 .wl-plan li[data-state="failed"] span{color:${C.red}}
-.wl-fold{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ui-muted,${C.slate});border-radius:6px;padding:1px 4px 1px 0}
-.wl-fold b{color:var(--ui-ink,${C.ink});font-weight:600}
-.wl-fold:hover b,.wl-fold:focus-visible b{text-decoration:underline}
-.wl-fold:focus-visible{outline:2px solid ${C.teal};outline-offset:2px}
+.wl-fold{all:unset;box-sizing:border-box;cursor:pointer;justify-self:start;display:inline-flex;align-items:center;gap:6px;min-height:28px;margin-left:-8px;padding:3px 8px;font-size:12.5px;line-height:1.4;color:var(--ui-muted,${C.slate});border-radius:8px}
+.wl-fold:hover,.wl-fold[aria-expanded="true"]:hover{background:var(--ui-sunken,#F1F3F8);color:var(--ui-ink,${C.ink})}
+.wl-fold:focus-visible{outline:2px solid ${C.teal};outline-offset:1px}
+.wl-fold:hover:not(:disabled),.wl-chip:hover:not(:disabled),.wl-link:hover:not(:disabled){box-shadow:none !important}
 .wl-chev{transition:transform .2s var(--mo-ease,ease)}
 .wl-chev[data-open="true"]{transform:rotate(90deg)}
 .wl-fix{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#FDEEE8;border:1px solid #F3CDBE;border-radius:10px;padding:8px 10px;font-size:12.5px;color:#7A2A0A}
@@ -196,10 +196,12 @@ export function WorkLog({ message, onShow, onRetry, busy }) {
   return (
     <div className="wl" style={{ marginBottom: 6 }}>
       <style>{CSS}</style>
-      <button type="button" className="wl-fold" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="wl-fold" aria-expanded={open} title={open ? "Hide the steps" : "Show the steps"} onClick={() => setOpen(!open)}>
+        <span>
+          {sum.time ? `Worked for ${sum.time}` : "What I did"} · {sum.steps} {sum.steps === 1 ? "step" : "steps"}
+          {sum.failed ? <span style={{ color: C.red }}> · {sum.note}</span> : sum.note !== "all done" ? ` · ${sum.note}` : null}
+        </span>
         <ChevronRight size={13} className="wl-chev" data-open={open} aria-hidden="true" />
-        <b>{sum.time ? `Worked for ${sum.time}` : "What I did"}</b> · {sum.steps} {sum.steps === 1 ? "step" : "steps"}
-        {sum.failed ? <span style={{ color: C.red }}> · {sum.note}</span> : sum.note !== "all done" ? <span> · {sum.note}</span> : null}
       </button>
       {open ? <Depth log={log} onShow={onShow} pastSay /> : null}
       {failedAct && onRetry ? (

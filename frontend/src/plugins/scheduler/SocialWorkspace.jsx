@@ -72,6 +72,7 @@ import { VideoPanel } from "./SocialVideoPanel";
 import { ReportsPage } from "./SocialReports";
 import { ListeningPage } from "./SocialListening";
 import { ThemePage } from "./SocialTheme";
+import { NO_MADE, nextMade } from "./madePosts";
 import { approvalBatch, approvalQuestion } from "./approveAll";
 import { NOTICE_EVENT, notice } from "../../utils/notice";
 import { creditWord, priceWord, useRate } from "../../app/usePrice";
@@ -2408,7 +2409,7 @@ function fromServerPost(p, local) {
 
 // Server is the source of truth for Simple-edition posts (id prefix v2_).
 // Local rows win only while they are being generated or saved, or never reached the server.
-function mergeServerPosts(prev, serverList, busyIds) {
+function mergeServerPosts(prev, serverList, busyIds, justSaved = () => false) {
   const server = (serverList || []).filter((p) => String(p.id || "").startsWith("v2_"));
   const serverIds = new Set(server.map((p) => p.id));
   const localById = {};
@@ -2422,7 +2423,7 @@ function mergeServerPosts(prev, serverList, busyIds) {
   (prev || []).forEach((p) => {
     if (serverIds.has(p.id)) return;
     // Saved before but gone from the server: deleted elsewhere. Never saved: keep and retry.
-    if (p.synced && !p.syncError) return;
+    if (p.synced && !p.syncError && !justSaved(p.id)) return;
     out.push(p);
   });
   return out;
@@ -3172,6 +3173,7 @@ export function SocialWorkspace({
   }, [refreshAccounts]);
 
   const pendingSaves = useRef(new Set());
+  const savedAt = useRef({}); // a list asked for before a new post was saved does not have it yet: keep the post on screen
   const refreshedOnce = useRef(false);
   const postsRef = useRef(posts);
   postsRef.current = posts;
@@ -3192,7 +3194,7 @@ export function SocialWorkspace({
     const changed = data
       .map((sp) => ({ id: sp.id, status: mapStatus(sp.status) }))
       .filter((p) => before[p.id] && before[p.id] !== p.status && (p.status === "posted" || p.status === "failed"));
-    setPosts((prev) => mergeServerPosts(prev, data, pendingSaves.current));
+    setPosts((prev) => mergeServerPosts(prev, data, pendingSaves.current, (id) => Date.now() - (savedAt.current[id] || 0) < 15000));
     refreshedOnce.current = true;
     return changed;
   }, []);
@@ -3264,6 +3266,7 @@ export function SocialWorkspace({
         ...(np.serverStatus ? { knownStatus: np.serverStatus } : {}),
       });
       const serverPost = res && res.post;
+      savedAt.current[np.id] = Date.now();
       setPosts((ps) => ps.map((row) => {
         if (row.id !== np.id) return row;
         if (res && res.locked && serverPost) return fromServerPost(serverPost, row);
@@ -3382,7 +3385,7 @@ export function SocialWorkspace({
     revisions.forEach((r) => fillPackages([r.post], { skipImage: true, revisionNote: r.note, share: false }));
     if (first) {
       setSelectedId(first.id);
-      setApprovalOpen(true);
+      showMade(created, updated);
     }
     return { created, updated, deleted };
   };
@@ -3911,7 +3914,7 @@ export function SocialWorkspace({
 
   const approveAllDrafts = async (onlyChannel) => {
     const pool = typeof onlyChannel === "string" ? posts.filter((p) => p.channel === onlyChannel) : posts;
-    const batch = approvalBatch(pool, { isBlocked: blocked, dueMs: postDueMs });
+    const batch = approvalBatch(pool.filter((p) => !queueProgress(p)), { isBlocked: blocked, dueMs: postDueMs });
     const list = batch.ready;
     if (!list.length) {
       showToast(batch.skipped ? "No draft can be approved yet. Fix the text on each one first." : "No drafts to approve.");
@@ -3939,7 +3942,7 @@ export function SocialWorkspace({
       showToast(okCount + " draft" + (okCount === 1 ? "" : "s") + " approved." + (batch.skipped ? " " + batch.skipped + " left out: fix the text first." : ""));
     }
   };
-  const bulkReady = approvalBatch(posts, { isBlocked: blocked }).ready.length;
+  const bulkReady = approvalBatch(posts.filter((p) => !queueProgress(p)), { isBlocked: blocked }).ready.length;
 
   // What the open screen shows, sent with every question to the assistant so it plans on the real calendar.
   const workspaceNow = () => {
@@ -4127,7 +4130,8 @@ export function SocialWorkspace({
     if (assistantOpen) setPlanView("carousel");
   }, [assistantOpen]);
   // Closing the chat keeps the carousel (and an open post) where it is; only the Calendar switch leaves it.
-  const showDeck = !pluginLocked && !approvalOpen && !phone && planView === "carousel" && (page === "plan" || page === "overview");
+  const [phoneDeck, setPhoneDeck] = useState(false); // on a phone the carousel opens only to show posts the chat just made
+  const showDeck = !pluginLocked && !approvalOpen && (!phone || phoneDeck) && planView === "carousel" && (page === "plan" || page === "overview");
   useEffect(() => {
     if (showDeck) return;
     setDeckCtx(null);
@@ -4138,6 +4142,31 @@ export function SocialWorkspace({
     setDeckCtx(ctx);
     setFocusPostId(ctx && ctx.type === "post" ? ctx.postId : "");
   }, []);
+  const madeKey = "aivhub.social.made." + (operator?.org_id || "");
+  const [made, setMade] = useState(() => {
+    try { return { ...NO_MADE, ...JSON.parse(sessionStorage.getItem(madeKey) || "{}") }; } catch (_) { return NO_MADE; }
+  });
+  const saveMade = (next) => {
+    setMade(next);
+    try { sessionStorage.setItem(madeKey, JSON.stringify(next)); } catch (_) { /* the highlight is lost on a refresh */ }
+  };
+  const markSeen = (id) => { if (made.ids.includes(id) && !made.seen.includes(id)) saveMade({ ...made, seen: [...made.seen, id] }); };
+  // The chat's posts are watched being made in the carousel. A post already open there stays open while it is rewritten.
+  const showMade = (created, updated) => {
+    const next = nextMade(made, { created, updated }, postsRef.current);
+    const stay = showDeck && !created.length && updated.some((p) => p.id === deckOpenId);
+    saveMade(stay ? { ...next, seen: [deckOpenId] } : next);
+    if (stay) return;
+    if (deckHidden.some((id) => next.ids.includes(id))) saveHidden(deckHidden.filter((id) => !next.ids.includes(id)));
+    const nets = [...new Set([...created, ...updated].map((p) => p.channel))];
+    setDeckOpenId("");
+    pickDeck(nets.length === 1 ? { type: "channel", channel: nets[0] } : null);
+    setApprovalOpen(false);
+    setPlanView("carousel");
+    setPhoneDeck(true);
+    setPage("plan");
+    if (window.innerWidth <= 820) setAssistantOpen(false); // there the chat covers the page
+  };
   const deckOpenPost = deckOpenId ? posts.find((x) => x.id === deckOpenId) || null : null;
   const hiddenKey = "aivhub.social.deckHidden." + (operator?.org_id || "") + ":" + (operator?.id || operator?.username || "me");
   const [deckHidden, setDeckHidden] = useState(() => {
@@ -4152,12 +4181,12 @@ export function SocialWorkspace({
     if (deckCtx && deckCtx.postId === p.id) pickDeck({ type: "channel", channel: p.channel });
   };
   const switchView = (v) => {
-    if (v === "calendar") { setPlanView("calendar"); return; }
+    if (v === "calendar") { setPlanView("calendar"); setPhoneDeck(false); return; }
     setPlanView("carousel");
     if (!assistantOpen) setAssistantOpen(true);
     if (page !== "plan" && page !== "overview") goPage("plan");
   };
-  const viewSwitch = phone ? null : <ViewSwitch value={showDeck ? "carousel" : "calendar"} onChange={switchView} />;
+  const viewSwitch = phone && !showDeck ? null : <ViewSwitch value={showDeck ? "carousel" : "calendar"} onChange={switchView} />;
   const [pendingOpen, setPendingOpen] = useState(() => {
     const id = window.__aivhubOpenPost || "";
     window.__aivhubOpenPost = "";
@@ -4446,7 +4475,7 @@ export function SocialWorkspace({
                 {serverDown ? "Can't reach the server. Changes stay in this browser and are saved once it is back." : "Some changes are not saved to the server yet. Retrying automatically."}
               </div>
             ) : null}
-            <SocialCarousel posts={posts} hidden={deckHidden} viewSwitch={viewSwitch} onHide={hideFromDeck} onShowHidden={() => saveHidden([])}
+            <SocialCarousel made={made} onSeen={markSeen} onRetry={retryGeneration} posts={posts} hidden={deckHidden} viewSwitch={viewSwitch} onHide={hideFromDeck} onShowHidden={() => saveHidden([])}
               onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} brandKit={brandKit} onBrandToggle={toggleBrand} onBrandLook={() => goPage("theme")} handles={deckHandles} genProgress={genProgress}
               busyId={publishing} imageBusy={imageBusy} selection={deckCtx} onSelect={pickDeck}
               openId={deckOpenId} onOpenChange={setDeckOpenId} onCalendar={() => setPlanView("calendar")} onAskAi={openAiWithPrompt}

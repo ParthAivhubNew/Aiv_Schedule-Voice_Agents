@@ -29,6 +29,7 @@ from app.models.models import (CallList, CallLog, CallSchedule, CompanyProfile, 
 from app.core.auth_middleware import current
 from app.services import agent_runs, brand_voice, credits, llm_gateway
 from app.services import workflows as WF
+from app.services.social_publisher import TITLES, normalize_platform
 from app.services import assistant_limits
 from app.services.assistant_engine import MESSAGE_CHARS, Spec, Turn, bump, clean_reply, events, fence, fence_list, make_choice, make_view, screen_line, tool
 
@@ -331,6 +332,46 @@ VOICE = Spec(
 
 
 # ── Social ──────────────────────────────────────────────────────────────────
+_MAKE_POSTS = re.compile(r"\b(make|create|write|draft|plan|schedule|prepare|generate|design)\b.{0,60}\bposts?\b"
+                         r"|\b(need|want)\s+(a|an|some|one|two|three|\d+|new)\b.{0,40}\bposts?\b", re.I | re.S)
+_ASKS_ABOUT = re.compile(r"^\s*(how|what|which|when|why|where|who|did|do|does|is|are|was|were|have|has)\b", re.I)
+_NETWORK_WORDS = {"linkedin": r"\blinked ?in\b", "x": r"\btwitter\b|\b(?:on|for|in|and|to)\s+x\b", "facebook": r"\b(?:facebook|fb)\b",
+                  "instagram": r"\b(?:instagram|insta|ig)\b", "threads": r"\bthreads\b", "reddit": r"\breddit\b", "telegram": r"\btelegram\b"}
+
+
+def _wants_posts(message: str) -> bool:
+    return bool(_MAKE_POSTS.search(message or "")) and not _ASKS_ABOUT.match(message or "")
+
+
+def _titles(networks: List[str]) -> str:
+    names = [TITLES.get(n, n.title()) for n in networks]
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def _social_choices(t: Turn) -> List[Dict[str, Any]]:
+    if _wants_posts(t.message):  # they asked for posts: offer the ways to get them, not a tour of the calendar
+        if t.proposals or t.connected is None:
+            return []
+        asked = [n for n, words in _NETWORK_WORDS.items() if re.search(words, t.message, re.I)]
+        missing = [n for n in asked if n not in t.connected]
+        if not missing:
+            return []
+        ready = [n for n in asked if n in t.connected]
+        plan_for = _titles(ready or sorted(t.connected))
+        out = [make_choice("connect", f"Connect {_titles(missing)} first", "Opens Accounts. Then ask me again", recommended=not ready, open="#/scheduler/accounts")]
+        if plan_for:
+            out.append(make_choice("plan", f"Plan it for {plan_for}" + (" only" if ready else " instead"), "You see an outline before anything is written",
+                                   recommended=bool(ready), prompt=f"Plan this for {plan_for} only: {t.message[:1200]}"))
+        return out
+    if not t.view:
+        return []
+    return [
+        make_choice("open", "Open the post calendar", "See every post and when it goes out", recommended=True, open=t.view["screen"]),
+        make_choice("best", "Which post did best?", "The top posts by reach, likes and clicks", prompt="Which of my posts did best, and why might that be?"),
+        make_choice("plan", "Plan some posts", "Say the topic and when; the planner opens ready", prompt="Plan 3 posts for next week"),
+    ]
+
+
 async def _post_overview(t: Turn, _args: Dict[str, Any]) -> None:
     t0 = time.time()
     by = dict((s or "draft", n) for s, n in (await t.db.execute(select(SocialPost.status, func.count()).group_by(SocialPost.status))).all())
@@ -341,7 +382,7 @@ async def _post_overview(t: Turn, _args: Dict[str, Any]) -> None:
     if nxt:
         t.notes.append("Next to go out: " + "; ".join(f"“{p.title[:60]}” on {', '.join(p.channels or [])} at {datetime.utcfromtimestamp(p.due_at_ms / 1000).strftime('%d %b %H:%M')} UTC ({p.status.replace('_', ' ')})" for p in nxt))
     t.step("Read your posts", f"{sum(by.values())} posts", t0)
-    if by:
+    if by and not _wants_posts(t.message):
         t.view = make_view("posts", "Posts view", "All posts, by status: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in by.items()), total=sum(by.values()), screen="#/scheduler/plan")
 
 
@@ -368,6 +409,7 @@ async def _my_accounts(t: Turn, _args: Dict[str, Any]) -> None:
     rows = (await t.db.execute(select(SocialAccount).order_by(SocialAccount.platform))).scalars().all()
     t.notes.append("Connected accounts: " + "; ".join(f"{a.platform} {a.handle or a.label or ''} is {a.status}" + (f" ({a.last_error[:100]})" if a.last_error and a.status != "connected" else "") for a in rows)
                    if rows else "No social account is connected yet.")
+    t.connected = {normalize_platform(a.platform) for a in rows if a.status in ("connected", "ok")}
     t.step("Checked your accounts", f"{len(rows)} connected", t0)
 
 
@@ -379,7 +421,7 @@ def _outline_line(plan: Dict[str, Any]) -> str:
     gone = plan.get("deleteIds") or []
     bits = []
     if fresh:
-        chans = sorted({str(p.get("channel") or "").title() for p in fresh if p.get("channel")})
+        chans = sorted({TITLES.get(normalize_platform(p["channel"]), str(p["channel"]).title()) for p in fresh if p.get("channel")})
         days = sorted({str(p.get("date")) for p in fresh if p.get("date")})
         span = f" on {days[0]}" if len(days) == 1 else (f" from {days[0]} to {days[-1]}" if days else "")
         bits.append(f"{len(fresh)} new post{'s' if len(fresh) != 1 else ''}" + (f" for {', '.join(chans)}" if chans else "") + span)
@@ -510,8 +552,9 @@ SOCIAL = Spec(
     plugin="social", scope="scheduler",
     system=("You are the assistant inside the Social part of Outreach by Aivhub, where a UK business plans, writes and publishes social posts. "
             "You can read the person's own posts, results, connected accounts and credits through your tools. Never state a post, figure or account a tool did not return, "
-            "and say plainly when something is not known or a network did not report it. You never publish. When the person wants posts planned, written, reworded, moved or removed, "
-            "use plan_posts with their request in their own words: it returns an outline card they confirm before anything is added or written. "
+            "and say plainly when something is not known or a network did not report it. You never publish; say so only if they ask you to publish. When the person wants posts planned, written, reworded, moved or removed, "
+            "use plan_posts straight away with their request in their own words: it returns an outline card they confirm before anything is added or written. "
+            "Do not read their posts or accounts first and do not ask whether to go ahead: the planner knows the calendar, picks a sensible date and leaves out networks that are not connected. "
             "Questions about what to post, which channel or how to word something also go through plan_posts. For anything else use open_screen. Keep answers short, plain and friendly. "
             "Pick ONE tool per need and do not repeat a call that already ran. If a request is missing something you need, ask ONE short question. "
             "If the message is general advice about social media, answer it directly without a tool."),
@@ -535,11 +578,7 @@ SOCIAL = Spec(
                        "How many credits do I have left?", "What should I post about?"],
     fallback="I'm not sure what to do with that. Ask about your posts, results or accounts, or tell me what to plan.",
     once=frozenset({"write_caption"}),
-    choices=lambda t: [
-        make_choice("open", "Open the post calendar", "See every post and when it goes out", recommended=True, open=t.view["screen"]),
-        make_choice("best", "Which post did best?", "The top posts by reach, likes and clicks", prompt="Which of my posts did best, and why might that be?"),
-        make_choice("plan", "Plan some posts", "Say the topic and when; the planner opens ready", prompt="Plan 3 posts for next week"),
-    ] if t.view else [],
+    choices=_social_choices,
 )
 
 def _planning(spec: Spec, origin: str) -> None:

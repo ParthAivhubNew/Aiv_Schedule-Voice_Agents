@@ -168,3 +168,30 @@ async def test_when_the_ai_is_down_the_person_gets_a_plain_error(db, fakes):
     async with _client(token) as c:
         r = await c.post("/api/assistant/voice/ask", json={"message": "hi"})
     assert r.status_code == 502 and "did not answer" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("ready, missing, recommended", [(["facebook"], "Reddit", "plan"), ([], "Facebook and Reddit", "connect")])
+async def test_social_offers_choices_that_fit_a_request_for_a_post(db, fakes, ready, missing, recommended):
+    fakes["plan"] = {"success": True, "reply": "", "tool_calls": [_call("post_overview"), _call("my_accounts")]}
+    org = f"org_sc{len(ready)}"
+    _, token = await make_user(db, f"sc{len(ready)}", "Admin", org_id=org)
+    with org_scope(org):
+        db.add_all([SocialPost(id=f"{org}p", title="Old post", copy="x", channels=["facebook"], status="published"),
+                    *[SocialAccount(id=f"{org}{n}", platform=n, handle="brew", status="connected") for n in ready]])
+        await db.commit()
+    message = "we need to make a post for the new year in facebook and reddit"
+    async with _client(token) as c:
+        r = (await c.post("/api/assistant/social/ask", json={"message": message})).json()
+        shown = (await c.post("/api/assistant/social/ask", json={"message": "show me my posts"})).json()
+    assert r["view"] is None and r["choices"][0]["id"] == recommended and r["choices"][0]["recommended"]
+    assert next(x for x in r["choices"] if x["id"] == "connect")["label"] == f"Connect {missing} first"
+    if ready:
+        assert r["choices"][0]["label"] == "Plan it for Facebook only" and message in r["choices"][0]["prompt"]
+    assert shown["view"] and [x["id"] for x in shown["choices"]] == ["open", "best", "plan"]
+
+
+def test_a_question_about_posts_is_not_a_request_for_one():
+    from app.api.plugin_assistant import _wants_posts
+
+    assert all(map(_wants_posts, ["we need a post for new year", "Plan 3 posts for next week", "can you write a facebook post"]))
+    assert not any(map(_wants_posts, ["what is going out?", "how do I make a post?", "show me my posts", "which post did best"]))

@@ -93,3 +93,11 @@ async def test_the_real_model_answers_social_questions_from_the_posts_it_was_giv
 
     r = await ask(world, "social", "hi")
     assert r["reply"] and not r["steps"]
+
+
+async def test_the_real_model_plans_a_post_straight_away_and_leaves_out_an_unconnected_network(world):
+    r = await world.post("/api/assistant/social/ask", json={"message": "we need to make a post for the new year in linkedin and reddit", "workspace": {"posts": []}})
+    res = r.json()
+    print("\n", [s["label"] for s in res["steps"]], [(p["kind"], p["detail"]) for p in res["proposals"]], "\n", res["reply"], "\n", [x["label"] for x in res["choices"]])
+    assert [p["kind"] for p in res["proposals"]] == ["plan_outline"]
+    assert "Reddit" in res["proposals"][0]["detail"] and "I don't publish" not in res["reply"]
