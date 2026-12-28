@@ -31,12 +31,21 @@ def content_of(post: SocialPost) -> Dict[str, Any]:
 MEDIA_KEYS = ("id", "url", "kind", "alt", "mime", "width", "height", "duration")
 
 
+def same_picture_key(url: Any) -> str:
+    """A picture in our own store is the same picture whatever site address is in front of it."""
+    from app.services.media_store import MEDIA_URL_PREFIX
+
+    v = str(url or "")
+    at = v.find(MEDIA_URL_PREFIX)
+    return v[at:] if at >= 0 else v
+
+
 def _media_urls(c: Dict[str, Any]) -> List[str]:
-    return [m.get("url") for m in (c.get("media") or []) if isinstance(m, dict)]
+    return [same_picture_key(m.get("url")) for m in (c.get("media") or []) if isinstance(m, dict)]
 
 
 def _same(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
-    return all((a.get(k) or None) == (b.get(k) or None) for k in ("title", "copy", "image_url")) and _media_urls(a) == _media_urls(b)
+    return all((a.get(k) or None) == (b.get(k) or None) for k in ("title", "copy")) and same_picture_key(a.get("image_url")) == same_picture_key(b.get("image_url")) and _media_urls(a) == _media_urls(b)
 
 
 def version_dict(v: SocialPostVersion) -> Dict[str, Any]:

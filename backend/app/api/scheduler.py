@@ -1178,7 +1178,8 @@ def _after_status_change(post: SocialPost, before_status: Optional[str], content
 def _slot_of(post: SocialPost) -> tuple:
     """Everything besides the content that an approval covers: where, when and what goes with it."""
     return (post.due_at_ms or None, tuple(post.channels or ()), post.first_comment or None, post.alt_text or None,
-            tuple(sorted((ch, chosen_account(post, ch).get("id") or "") for ch in post.channels or ())))
+            tuple(sorted((ch, chosen_account(post, ch).get("id") or "") for ch in post.channels or ())),
+            str(channel_options(post, "_brand") or ""))
 
 
 def _same_content(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
@@ -1215,11 +1216,15 @@ def _clean_channel_options(raw: Any, current: Any) -> Dict[str, Any]:
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         out["reddit"] = {"subreddit": sub, "flair": str(red.get("flair") or "").strip()[:64]}
-    if isinstance(raw.get("_brand"), dict):  # this post's choice about the company's brand kit: only "off" is ever stored
-        if raw["_brand"].get("off") is True:
-            out["_brand"] = {"off": True}
-        else:
-            out.pop("_brand", None)
+    if isinstance(raw.get("_brand"), dict):  # this post's choices about the company's brand kit: left off, and where the logo sits
+        from app.services.brand_kit import clean_place
+
+        asked = {**(out.get("_brand") or {}), **raw["_brand"]}
+        place = clean_place(asked.get("logo"))
+        mark = {**({"off": True} if asked.get("off") is True else {}), **({"logo": place} if place else {})}
+        out.pop("_brand", None)
+        if mark:
+            out["_brand"] = mark
     return out
 
 
@@ -2307,6 +2312,8 @@ def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = No
             date = ""
         if not existing and not date:
             date = (datetime.strptime(today, "%Y-%m-%d") + timedelta(days=i)).strftime("%Y-%m-%d")
+        if not existing and date < today:
+            date = (datetime.strptime(today, "%Y-%m-%d") + timedelta(days=i + 1)).strftime("%Y-%m-%d")
         item: Dict[str, Any] = {
             "id": pid if existing else f"v2_{uuid.uuid4().hex[:10]}",
             "existing": existing,
@@ -2344,7 +2351,31 @@ def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = No
         "deleteIds": delete_ids,
         "cappedAt": MAX_POSTS_PER_REQUEST if too_many else None,
         "approvalEmail": mail_rule,
+        "countGiven": data.get("countGiven") is not False,
     }
+
+
+_NETWORK_WORDS = {"linkedin": r"linked\s?in", "x": r"twitter|tweets?|\bx\b", "facebook": r"facebook|\bfb\b", "instagram": r"instagram|\binsta\b|\big\b",
+                  "threads": r"\bthreads\b", "reddit": r"reddit", "telegram": r"telegram"}
+
+
+def _keep_one_post(plan: Optional[Dict[str, Any]], said: str) -> bool:
+    """When the person gave no number, keep one new post (on each network they named). True when posts were taken out."""
+    if not plan or plan.get("countGiven", True):
+        return False
+    fresh = [p for p in plan["posts"] if not p.get("existing")]
+    named = {c for c, words in _NETWORK_WORDS.items() if re.search(words, said or "", re.I)}
+    kept: Dict[str, Dict[str, Any]] = {}
+    for p in fresh:
+        if p["channel"] in named:
+            kept.setdefault(p["channel"], p)
+    keep = list(kept.values()) or fresh[:1]
+    if len(keep) == len(fresh):
+        return False
+    plan["posts"] = [p for p in plan["posts"] if p.get("existing") or any(p is k for k in keep)]
+    plan["channels"] = sorted({p["channel"] for p in plan["posts"] if p.get("channel")})
+    plan["cappedAt"] = None
+    return True
 
 
 async def _connected_networks(db: AsyncSession) -> Optional[set]:
@@ -2554,6 +2585,8 @@ async def chat_plan(payload: Dict[str, Any], db: AsyncSession = Depends(get_db))
     org_tz = await org_timezone(db)
     today = datetime.now(tzinfo(org_tz)).strftime("%Y-%m-%d")
     connected = await _connected_networks(db)
+    pinned_dates = [d for d in pinned_dates if d >= today]  # pins stay in the browser after their day has passed
+    target_date = target_date if target_date >= today else ""
 
     facts = "\n".join(x for x in (
         ("Company: " + company_name) if company_name else "",
@@ -2630,17 +2663,19 @@ It is an OUTLINE ONLY. Never write captions or hashtags: a writer drafts every c
 
 For a repeating pattern ("every Monday and Thursday for 4 weeks", "daily this month") give a rule and let the system work out the dates:
 ```plan
-{{"rangeLabel": "October 2026", "channels": ["linkedin"], "rule": {{"weekdays": ["MO", "TH"], "time": "09:00", "start": "{today}", "weeks": 4}}, "themes": [{{"headline": "short title", "angle": "1-2 sentences: what this post says"}}]}}
+{{"rangeLabel": "October 2026", "channels": ["linkedin"], "countGiven": true, "rule": {{"weekdays": ["MO", "TH"], "time": "09:00", "start": "{today}", "weeks": 4}}, "themes": [{{"headline": "short title", "angle": "1-2 sentences: what this post says"}}]}}
 ```
 Otherwise list the posts:
 ```plan
-{{"rangeLabel": "October 2026", "channels": ["linkedin"], "posts": [{{"date": "{today}", "time": "09:00", "channel": "linkedin", "headline": "short internal title", "angle": "1-2 sentences: what this post says"}}]}}
+{{"rangeLabel": "October 2026", "channels": ["linkedin"], "countGiven": false, "posts": [{{"date": "{today}", "time": "09:00", "channel": "linkedin", "headline": "short internal title", "angle": "1-2 sentences: what this post says"}}]}}
 ```
 Rules:
+- HOW MANY: plan exactly the number of new posts the user asked for. If they gave no number and no period or pattern to fill ("a post", "some posts", "posts for New Year"), set "countGiven": false and plan ONE post on ONE network, or that one post on each network they named. Being connected or selected is not a reason to add posts. Then ask whether they want more, and how many. Set "countGiven": true only when their words give a number, or a period or pattern to fill ("daily this month", "plan next week").
+- DATES: never use a date before {today}. A post about an occasion goes out on that occasion or just before it, on its next coming date, unless they name another day.
 - weekdays use MO TU WE TH FR SA SU; use "count" instead of "weeks" for a fixed number of posts. Give one theme per post when you can (they rotate).
 - To change existing posts include ONLY the posts that change, each with its "id" and only the changed fields. To reword a post add "revision": "what to change". To remove posts add "delete": ["id", ...]. Never repeat unchanged posts.
 - Posts marked "edited by hand" were written by the user: only reword them when the user asks about that post.
-- If the user says when the approval email should reach them ("send me the approvals on Monday at 9", "2 days before each post", "3 hours before"), add ONE top-level field: "approvalEmail": {{"at": "YYYY-MM-DD HH:MM"}} or {{"daysBefore": 2, "time": "09:00"}} or {{"hoursBefore": 3}}. It applies to every post in the block; to set it for existing posts, include each with its "id". Leave it out when they did not say (the email then goes as soon as each post is written). Mention the time in your reply.
+- If the user says when the approval email should reach them ("send me the approvals on Monday at 9", "2 days before each post", "3 hours before"), add ONE top-level field: "approvalEmail": {{"at": "YYYY-MM-DD HH:MM"}} or {{"daysBefore": 2, "time": "09:00"}} or {{"hoursBefore": 3}}. It applies to every post in the block; to set it for existing posts, include each with its "id". An email address alone is not a time. Leave it out when they gave no time (the email then goes as soon as each post is written). Mention the time in your reply.
 {_pictures_note(pictures)}
 - At most {MAX_POSTS_PER_REQUEST} new posts per request. If asked for more, plan the first {MAX_POSTS_PER_REQUEST} and say so.
 - Write about what the user asked, using only company profile facts. 70% educational, 20% thought leadership, 10% product. No fake statistics.
@@ -2704,6 +2739,7 @@ Current calendar (id | date time | channel | status | headline):
             "error": "plan_cut_off",
         }
     not_connected = _drop_unconnected(structured_plan, connected)
+    trimmed = not pictures and _keep_one_post(structured_plan, _last_user_text(chat_msgs))
     left_out = ""
     if not_connected:
         any_left = bool(structured_plan["posts"] or structured_plan["deleteIds"])
@@ -2714,6 +2750,8 @@ Current calendar (id | date time | channel | status | headline):
     reply_text = _spoken_reply(reply_raw, bool(structured_plan and structured_plan.get("posts")))
     if not reply_text:
         reply_text = f"Tell me the topic and the date to post for {company_name}."
+    if trimmed:
+        reply_text = "I planned one post to start with. Tell me how many more you want, and for which networks."
     if left_out:
         reply_text += " " + left_out
     if kept:

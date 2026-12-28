@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -424,7 +425,9 @@ def _outline_line(plan: Dict[str, Any]) -> str:
         chans = sorted({TITLES.get(normalize_platform(p["channel"]), str(p["channel"]).title()) for p in fresh if p.get("channel")})
         days = sorted({str(p.get("date")) for p in fresh if p.get("date")})
         span = f" on {days[0]}" if len(days) == 1 else (f" from {days[0]} to {days[-1]}" if days else "")
-        bits.append(f"{len(fresh)} new post{'s' if len(fresh) != 1 else ''}" + (f" for {', '.join(chans)}" if chans else "") + span)
+        count = Counter(TITLES.get(normalize_platform(p["channel"]), str(p["channel"]).title()) for p in fresh if p.get("channel"))
+        where = f" for {chans[0]}" if len(chans) == 1 else f" ({', '.join(f'{count[c]} on {c}' for c in chans)})" if chans else ""
+        bits.append(f"{len(fresh)} new post{'s' if len(fresh) != 1 else ''}{where}{span}")
     if changed:
         bits.append(f"{len(changed)} post{'s' if len(changed) != 1 else ''} changed")
     if gone:
@@ -450,6 +453,21 @@ def _attached(ws: Dict[str, Any]) -> List[Dict[str, str]]:
             out.append({"id": str(p["id"])[:40], "name": re.sub(r"[\x00-\x1f\x7f]+", " ", str(p.get("name") or ""))[:80],
                         "url": str(p.get("url") or "")[:500]})
     return out[:20]
+
+
+async def _approver_note(db: AsyncSession, said: str) -> str:
+    """Whether an address given for approval emails really gets them: the approver list decides, not the chat."""
+    from app.services.org_settings import clean_emails, load_org
+
+    asked = clean_emails([m.rstrip(".") for m in re.findall(r"[^\s,;<>()]+@[^\s,;<>()]+", said)])
+    if not asked or not re.search(r"approv", said, re.I):
+        return ""
+    approvers = (await load_org(db))["approverEmails"]
+    missing = [e for e in asked if e not in approvers]
+    if missing:
+        return (f"Approval emails do not go to {', '.join(missing)} yet. Add {'it' if len(missing) == 1 else 'them'} as an approver "
+                "in Company Profile before you write the posts")
+    return f"Approval emails go to {', '.join(approvers)}"
 
 
 async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
@@ -495,10 +513,17 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
         left_out = str(res.get("leftOut") or "")
         if left_out:
             line += f". {left_out}"
-        t.propose("plan_outline", "Write these posts", line, {"plan": plan, "text": ask, "reply": reply})
+        mail_note = await _approver_note(t.db, t.message)
+        if mail_note:
+            line = f"{line.rstrip('.')}. {mail_note}."
+        fresh = [p for p in plan.get("posts") or [] if not p.get("existing")]
+        ask_more = bool(fresh) and not plan.get("countGiven", True)
+        t.propose("plan_outline", "Write this post" if len(plan.get("posts") or []) == 1 else "Write these posts", line, {"plan": plan, "text": ask, "reply": reply})
         t.step("Planned the posts", line[:80], t0)
         t.notes.append(f"An outline is on screen as a card: {line}. Nothing is on the calendar until the person presses its button. Say so in one or two sentences, with the real numbers, and offer one change they could ask for. Do not list the posts."
-                       + (" Say which networks were left out because they are not connected; never say posts were made for them." if left_out else ""))
+                       + (" Say which networks were left out because they are not connected; never say posts were made for them." if left_out else "")
+                       + (" They gave no number, so only one post was planned. End by asking whether they want more and how many, instead of offering a change." if ask_more else "")
+                       + (" Say what the card says about who gets the approval emails." if mail_note else ""))
         return
     t.verbatim.append(reply)
     t.step("Answered from the planning AI", "advice", t0)
@@ -563,7 +588,7 @@ SOCIAL = Spec(
         tool("post_results", "USE for how published posts performed: best posts by reach, likes, comments and clicks. Free.", {"days": {"type": "integer", "description": "1 to 180, default 30"}}),
         tool("my_accounts", "USE for which social accounts are connected and whether any has an error. Free."),
         tool("show_credits", "USE when the person asks how many credits they have. Free."),
-        tool("plan_posts", "USE to plan new posts, rewrite, move or remove existing ones, or get posting ideas: pass the person's request in their own words, including topic, channels, dates and any link or pasted text they gave.",
+        tool("plan_posts", "USE to plan new posts, rewrite, move or remove existing ones, or get posting ideas: pass the person's request in their own words, including topic, channels, dates and any link or pasted text they gave. Never add a number of posts, a network or an email time they did not give.",
              {"request": {"type": "string"}}, ["request"]),
         tool("open_screen", "USE to take the person to a Social screen.", {"screen": {"type": "string", "enum": list(SOCIAL_SCREENS)}}, ["screen"]),
         tool("post_details", "USE to read one post: its text, status, channels, date and results. Free.", {"query": {"type": "string", "description": "a few words from the post"}}, ["query"]),

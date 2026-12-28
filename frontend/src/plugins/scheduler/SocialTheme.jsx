@@ -13,6 +13,7 @@ const POSITION_NAMES = {
   middle_left: "Middle left", middle_center: "Centre", middle_right: "Middle right",
   bottom_left: "Bottom left", bottom_center: "Bottom centre", bottom_right: "Bottom right",
 };
+const NETWORK_NAMES = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit", telegram: "Telegram" };
 const ROLES = [
   ["primary", "Primary", "The bar and frame on your pictures"],
   ["accent", "Accent", "The thin line on the bar, and new AI pictures"],
@@ -357,6 +358,12 @@ export function ThemePage({ showToast, onOpenVoice }) {
                   {meta.positions.map((p) => <button key={p} type="button" aria-pressed={kit.logoPosition === p} aria-label={POSITION_NAMES[p]} title={POSITION_NAMES[p]} onClick={() => set("logoPosition", p)} />)}
                 </div>
               </div>
+              {Object.keys(kit.networks || {}).length ? (
+                <div className="bk-row">
+                  <p className="bk-note" style={{ flex: 1 }}>You moved the logo by hand for {Object.keys(kit.networks).map((n) => NETWORK_NAMES[n] || n).join(", ")}. Those posts keep that spot, size and opacity.</p>
+                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => set("networks", {})}>Use this spot everywhere</button>
+                </div>
+              ) : null}
               <label className="bk-field">
                 <span>Size: {kit.logoSize}% of the picture's width</span>
                 <input type="range" min={8} max={40} value={kit.logoSize} onChange={(e) => set("logoSize", Number(e.target.value))} style={{ width: "100%", maxWidth: 320, accentColor: C.teal }} />

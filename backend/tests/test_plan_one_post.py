@@ -1,0 +1,125 @@
+"""The chat plans one post when no number was given, never in the past, and is honest about who gets approval emails."""
+import asyncio
+import json
+from types import SimpleNamespace
+
+from app.api import plugin_assistant as PA
+from app.api import scheduler as S
+from app.services import org_settings
+
+TODAY = "2026-12-28"
+
+
+def _plan(count_given, *channels, date="2027-01-01"):
+    data = {"posts": [{"date": date, "channel": c, "headline": f"H {i}"} for i, c in enumerate(channels)]}
+    if count_given is not None:
+        data["countGiven"] = count_given
+    return S._extract_plan_from_text("ok\n```plan\n" + json.dumps(data) + "\n```", TODAY)
+
+
+def test_no_number_means_one_post():
+    plan = _plan(False, "linkedin", "instagram", "threads", "facebook")
+    assert S._keep_one_post(plan, "plan me some posts for new year about my company")
+    assert [p["channel"] for p in plan["posts"]] == ["linkedin"] and plan["channels"] == ["linkedin"]
+
+
+def test_each_named_network_keeps_the_post():
+    plan = _plan(False, "linkedin", "linkedin", "facebook", "threads")
+    assert S._keep_one_post(plan, "a new year post on LinkedIn and Facebook")
+    assert [p["channel"] for p in plan["posts"]] == ["linkedin", "facebook"]
+
+
+def test_a_given_number_and_edits_are_left_alone():
+    for given in (True, None):
+        plan = _plan(given, "linkedin", "x", "x")
+        assert not S._keep_one_post(plan, "plan 3 posts") and len(plan["posts"]) == 3
+    plan = _plan(False, "linkedin", "x")
+    plan["posts"] += [{"id": "a", "existing": True}, {"id": "b", "existing": True}]
+    assert S._keep_one_post(plan, "a post") and [p.get("id") for p in plan["posts"][1:]] == ["a", "b"]
+
+
+def test_new_posts_are_never_in_the_past():
+    assert [p["date"] for p in _plan(True, "x", "x", date="2026-12-03")["posts"]] == ["2026-12-29", "2026-12-30"]
+    assert _plan(True, "x", date=TODAY)["posts"][0]["date"] == TODAY
+
+
+def _turn(message):
+    said = SimpleNamespace(message=message, workspace={"posts": []}, db=None, notes=[], cards=[], verbatim=[])
+    said.propose = lambda kind, title, detail, params: said.cards.append((title, detail))
+    said.step = lambda *_a, **_k: None
+    return said
+
+
+def _run(monkeypatch, message, approvers, plan):
+    async def fake_plan(_payload, _db):
+        return {"status": "ok", "reply": "ok", "plan": plan}
+
+    async def org(_db):
+        return {"approverEmails": approvers}
+
+    monkeypatch.setattr(S, "chat_plan", fake_plan)
+    monkeypatch.setattr(org_settings, "load_org", org)
+    t = _turn(message)
+    asyncio.run(PA._plan_posts(t, {"request": "New Year posts"}))
+    return t
+
+
+def test_the_card_asks_for_more_and_says_who_gets_the_mail(monkeypatch):
+    ask = "plan me some posts and make sure the approval mails reach to Boss@example.com. good quality"
+    t = _run(monkeypatch, ask, [], _plan(False, "linkedin"))
+    assert t.cards[0][0] == "Write this post" and "do not go to boss@example.com yet" in t.cards[0][1]
+    assert "asking whether they want more" in t.notes[0]
+    t = _run(monkeypatch, ask, ["boss@example.com"], _plan(True, "linkedin", "x"))
+    assert t.cards[0][0] == "Write these posts" and t.cards[0][1].endswith("Approval emails go to boss@example.com.")
+    assert "want more" not in t.notes[0]
+
+
+def test_an_address_outside_an_approval_request_is_not_mentioned(monkeypatch):
+    t = _run(monkeypatch, "a post telling people to write to hi@example.com", [], _plan(False, "linkedin"))
+    assert "Approval" not in t.cards[0][1]
+
+
+def test_an_old_pinned_day_is_ignored(monkeypatch):
+    from app.services import llm_gateway
+
+    seen = {}
+
+    async def fake(**kw):
+        seen["prompt"] = kw["system_prompt"]
+        posts = [{"date": "2030-01-01", "channel": c, "headline": "H"} for c in ("linkedin", "x", "facebook")]
+        return {"success": True, "reply": "Planned 3.\n```plan\n" + json.dumps({"countGiven": False, "posts": posts}) + "\n```"}
+
+    async def ai(*_a, **_k):
+        return {"error": "", "api_key": "k", "provider": "openai", "model": "m", "base_url": ""}
+
+    class Db:
+        async def execute(self, *_a, **_k):
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: None, all=lambda: []), all=lambda: [], first=lambda: None)
+
+        async def rollback(self):
+            pass
+
+    async def networks(_db):
+        return None
+
+    async def backup(_db, _kind, attempt):
+        return await attempt("main")
+
+    from app.services import platform_ai
+
+    monkeypatch.setattr(llm_gateway, "call_open_chat_llm", fake)
+    monkeypatch.setattr(S, "_resolve_text_ai", ai)
+    monkeypatch.setattr(S, "_connected_networks", networks)
+    monkeypatch.setattr(platform_ai, "run_with_backup", backup)
+    res = asyncio.run(S.chat_plan({"text": "some new year posts", "pinnedDates": ["2020-01-01", "2099-01-01"], "targetDate": "2020-01-01"}, Db()))
+    assert "2020-01-01" not in seen["prompt"] and "Pinned dates: 2099-01-01" in seen["prompt"]
+    assert len(res["posts"]) == 1 and res["reply"].startswith("I planned one post")
+
+
+def test_a_new_site_address_in_front_of_our_own_picture_is_not_an_edit():
+    from app.services.post_versions import _same
+
+    was = {"title": "T", "copy": "C", "image_url": "/api/scheduler/media/aa.jpg"}
+    assert _same(was, {**was, "image_url": "https://x.test/api/scheduler/media/aa.jpg"})
+    assert not _same(was, {**was, "image_url": "https://x.test/api/scheduler/media/bb.jpg"})
+    assert not _same({**was, "image_url": "https://a.test/p.jpg"}, {**was, "image_url": "https://b.test/p.jpg"})

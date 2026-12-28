@@ -1391,19 +1391,30 @@ async def publish_post_to_accounts(post, accounts: List[Any], public_base: Optio
         m["url"] = persist_image_url(m["url"], public_base)
     if items and items[0]["kind"] == "image" and (getattr(post, "image_url", None) or "") != items[0]["url"]:
         post.image_url = items[0]["url"]
-    send = items  # what goes out: the pictures with the company's brand kit on them, when it is on (the post's own pictures stay as they are)
-    if brand and brand.get("enabled") and test is None and not brand_off(post):
+    drawn: Dict[str, List[Dict[str, Any]]] = {}
+
+    async def branded(plat: str) -> List[Dict[str, Any]]:
+        """What goes out: the pictures with the company's brand kit on them, when it is on (the post's own pictures stay as they are)."""
+        if not (brand and brand.get("enabled")) or brand_off(post):
+            return items
         from app.services import brand_kit
 
+        kit = brand_kit.kit_for(brand, getattr(post, "channel_options", None), plat)
+        key = str(kit["logoAt"])
+        if key in drawn:
+            return drawn[key]
         send = []
         for m in items:
             url = None
             if m["kind"] == "image":
                 try:
-                    url = await brand_kit.branded_copy(m["url"], brand, public_base)
+                    url = await brand_kit.branded_copy(m["url"], kit, public_base)
                 except Exception as err:
                     logger.info(f"[social_publisher] brand kit not put on a picture, sent as it is: {err}")
             send.append({**m, "url": url} if url else m)
+        drawn[key] = send
+        return send
+
     results = []
     for ch in channels:
         plat = normalize_platform(ch)
@@ -1425,7 +1436,7 @@ async def publish_post_to_accounts(post, accounts: List[Any], public_base: Optio
         if not acc:
             results.append({"ok": False, "platform": plat, "error": why})
             continue
-        result = await publish_to_account(acc, text, media=[dict(m) for m in send],
+        result = await publish_to_account(acc, text, media=[dict(m) for m in await branded(plat)],
                                           alt_text=getattr(post, "alt_text", None) or "", first_comment=first_comment,
                                           title=getattr(post, "title", None) or "", options=channel_options(post, plat))
         result["accountId"] = acc.id

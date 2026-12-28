@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import math
 import re
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
@@ -29,6 +30,7 @@ TEMPLATES = (
 )
 POSITIONS = ("top_left", "top_center", "top_right", "middle_left", "middle_center", "middle_right", "bottom_left", "bottom_center", "bottom_right")
 SIZE_MIN, SIZE_MAX, SIZE_DEFAULT = 8, 40, 18  # the logo's width as a percentage of the picture's width
+FREE_SIZE_MIN, FREE_SIZE_MAX, FREE_LOGO_CAP = 3, 60, 0.6  # a logo placed by hand: width %, and the most of the picture's height it may take
 DEFAULT_COLOUR = "#3457D5"
 # The nine colours a theme is made of. `primary` is the bar and frame on pictures; the rest are for the screens and for telling the picture AI.
 ROLES = ("primary", "accent", "accent2", "background", "surface", "text", "muted", "border", "warning")
@@ -124,6 +126,44 @@ def _knock_out_white(mark):
     return mark
 
 
+def clean_place(raw: Any) -> Optional[Dict[str, Any]]:
+    """A spot the person dragged the logo to: x and y are how far along the free room it sits (0 to 100), so it fits any picture shape."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        x, y, size = float(raw["x"]), float(raw["y"]), float(raw.get("size", SIZE_DEFAULT))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (x, y, size)):
+        return None
+    return {"x": round(min(max(x, 0), 100), 2), "y": round(min(max(y, 0), 100), 2), "size": round(min(max(size, FREE_SIZE_MIN), FREE_SIZE_MAX), 1),
+            "opacity": _opacity(raw.get("opacity", 100)), "backed": bool(raw.get("backed"))}
+
+
+def _clean_networks(raw: Any) -> Dict[str, Any]:
+    from app.services.social_publisher import TITLES
+
+    given = raw if isinstance(raw, dict) else {}
+    return {p: place for p in TITLES if (place := clean_place(given.get(p)))}
+
+
+def kit_for(kit: Dict[str, Any], options: Any, platform: str) -> Dict[str, Any]:
+    """The kit for one post on one network: the post's own logo spot, else the network's, else the company's."""
+    mark = options.get("_brand") if isinstance(options, dict) else None
+    own = clean_place(mark.get("logo")) if isinstance(mark, dict) else None
+    return {**kit, "logoAt": own or clean_place((kit.get("networks") or {}).get(platform))}
+
+
+async def save_network(db, platform: str, place: Any) -> Dict[str, Any]:
+    """Keep a logo spot for every coming post on one network; None goes back to the company's spot."""
+    kit = await load(db)
+    networks = {k: v for k, v in kit["networks"].items() if k != platform}
+    spot = clean_place(place)
+    if spot:
+        networks[platform] = spot
+    return await save(db, {**kit, "networks": networks})
+
+
 def _lines(value: Any, limit: int, width: int) -> List[str]:
     items = value if isinstance(value, list) else str(value or "").splitlines()
     out: List[str] = []
@@ -171,6 +211,8 @@ def clean(raw: Any) -> Dict[str, Any]:
         "logoSize": size,
         "logoBackdrop": bool(raw.get("logoBackdrop")),
         "logoOpacity": _opacity(raw.get("logoOpacity")),  # 100 = solid; less lets the picture show through the logo
+        "logoAt": clean_place(raw.get("logoAt")),  # set by kit_for only
+        "networks": _clean_networks(raw.get("networks")),  # a logo spot of its own per network
         "logoKnockout": bool(raw.get("logoKnockout")),  # make the logo's white background see-through
         "accentLine": bool(raw.get("accentLine")),  # a thin line of the accent colour on the bar's edge: off unless asked for
         "preset": preset,
@@ -216,6 +258,7 @@ async def save(db, raw: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("Upload your logo with the Upload logo button.")
     if kit["enabled"] and not (kit["logoUrl"] or kit["footerText"] or kit["template"] in ("banner", "frame", "footer")):
         raise ValueError("Add a logo or a footer line first, then switch the brand kit on.")
+    kit["logoAt"] = None
     kit["logoOptions"] = [u for u in kit["logoOptions"] if local_media_path(u)]
     row = await _row(db)
     data = dict(row.data or {})
@@ -305,6 +348,88 @@ def _fit_text(draw, text: str, max_w: int, start: int, least: int = 12) -> Tuple
     return (t.rstrip() + "…") if t != text else text, font
 
 
+def _bar_of(k: Dict[str, Any], h: int) -> Tuple[str, int]:
+    tpl = k["template"]
+    return ("bottom" if tpl in ("footer", "frame") else "top" if tpl == "banner" else ""), max(int(h * 0.1), 44)
+
+
+def _logo_mark(logo: Optional[bytes]):
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(logo or b"")) as lg:
+            return lg.convert("RGBA")
+    except Exception as err:
+        logger.info(f"[brand_kit] logo not readable: {err}")
+        return None
+
+
+def _logo_spot(k: Dict[str, Any], mark, w: int, h: int) -> Dict[str, Any]:
+    """The logo as it goes on a w x h picture: `mark` sized and faded, and its box (backing included) in pixels."""
+    from PIL import Image
+
+    bar_side, bar_h = _bar_of(k, h)
+    primary = _rgb(k["primary"])
+    at = k["logoAt"]
+    row, col = k["logoPosition"].split("_")
+    in_bar = not at and bool(bar_side) and row == bar_side
+    tw = max(int(w * (at["size"] if at else k["logoSize"]) / 100), 8 if at else 24)
+    th = max(int(mark.size[1] * tw / max(mark.size[0], 1)), 1)
+    cap = int(h * FREE_LOGO_CAP) if at else int(bar_h * 0.78) if in_bar else int(h * 0.3)
+    if th > cap:
+        th = max(cap, 1)
+        tw = max(int(mark.size[0] * th / max(mark.size[1], 1)), 1)
+    solid = mark.resize((tw, th), Image.LANCZOS)
+    if k["logoKnockout"]:
+        solid = _knock_out_white(solid)
+    faded = solid.copy()
+    opacity = at["opacity"] if at else k["logoOpacity"]
+    if opacity < 100:
+        faded.putalpha(faded.getchannel("A").point(lambda v: int(v * opacity / 100)))
+    backed = at["backed"] if at else k["logoBackdrop"] or (in_bar and _lacks_contrast(faded, primary))  # a logo that would melt into the bar gets a light backing
+    pad = max(int(th * 0.14), 4) if backed else 0
+    bw, bh = tw + 2 * pad, th + 2 * pad
+    margin = max(int(min(w, h) * 0.04), 8)
+    bar_top = 0 if bar_side == "top" else h - bar_h
+    if at:
+        x, y = round(max(w - bw, 0) * at["x"] / 100), round(max(h - bh, 0) * at["y"] / 100)
+        in_bar = bool(bar_side) and y < bar_top + bar_h and y + bh > bar_top
+    else:
+        x = margin if col == "left" else (w - bw) // 2 if col == "center" else w - bw - margin
+        if in_bar:
+            y = bar_top + (bar_h - bh) // 2
+        else:
+            y = margin if row == "top" else (h - bh) // 2 if row == "middle" else h - bh - margin
+            if bar_side == "bottom" and row == "bottom":
+                y = h - bar_h - bh - margin // 2  # above the bar, not on it
+            if bar_side == "top" and row == "top":
+                y = bar_h + margin // 2
+    return {"mark": faded, "solid": solid, "x": x, "y": y, "w": bw, "h": bh, "pad": pad, "in_bar": in_bar, "opacity": opacity, "backed": bool(backed)}
+
+
+def logo_layout(picture: bytes, logo: Optional[bytes], kit: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """For moving the logo by hand: the picture with everything but the logo, the logo on its own, and where it sits now."""
+    from PIL import Image
+
+    k = clean(kit)
+    mark = _logo_mark(logo) if logo else None
+    base = compose(picture, None, k)
+    if mark is None or not base:
+        return None
+    with Image.open(io.BytesIO(base)) as im:
+        w, h = im.size
+    spot = _logo_spot(k, mark, w, h)
+    png = io.BytesIO()
+    big = mark.copy()
+    big.thumbnail((800, 800))
+    (_knock_out_white(big) if k["logoKnockout"] else big).save(png, "PNG")
+    pct = lambda pos, room: round(min(max(pos / room * 100, 0), 100), 2) if room > 0 else 0  # noqa: E731
+    place = clean_place({"x": pct(spot["x"], w - spot["w"]), "y": pct(spot["y"], h - spot["h"]),
+                         "size": spot["solid"].size[0] / w * 100, "opacity": spot["opacity"], "backed": spot["backed"]})
+    return {"base": base, "logo": png.getvalue(), "width": w, "height": h, "logoRatio": mark.size[1] / max(mark.size[0], 1),
+            "surface": k["colours"]["surface"], "place": place}
+
+
 def compose(picture: bytes, logo: Optional[bytes], kit: Dict[str, Any]) -> Optional[bytes]:
     """JPEG bytes of the picture with the kit on it, or None when the picture can't be read."""
     from PIL import Image, ImageDraw
@@ -320,8 +445,7 @@ def compose(picture: bytes, logo: Optional[bytes], kit: Dict[str, Any]) -> Optio
     tpl = k["template"]
     primary = _rgb(k["primary"])
     ink = _bar_ink(k, primary)
-    bar_h = max(int(h * 0.1), 44)
-    bar_side = "bottom" if tpl in ("footer", "frame") else "top" if tpl == "banner" else ""
+    bar_side, bar_h = _bar_of(k, h)
     layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     if tpl == "frame":
@@ -339,45 +463,15 @@ def compose(picture: bytes, logo: Optional[bytes], kit: Dict[str, Any]) -> Optio
     margin = max(int(min(w, h) * 0.04), 8)
     taken: Optional[Tuple[int, int]] = None  # the bar's horizontal span the logo covers
 
-    if logo and k["logoUrl"]:
-        try:
-            with Image.open(io.BytesIO(logo)) as lg:
-                mark = lg.convert("RGBA")
-        except Exception as err:
-            logger.info(f"[brand_kit] logo not readable: {err}")
-            mark = None
-        if mark is not None:
-            row, col = k["logoPosition"].split("_")
-            in_bar = bool(bar_side) and row == bar_side
-            tw = max(int(w * k["logoSize"] / 100), 24)
-            th = max(int(mark.size[1] * tw / max(mark.size[0], 1)), 1)
-            cap = int(bar_h * 0.78) if in_bar else int(h * 0.3)
-            if th > cap:
-                th = max(cap, 1)
-                tw = max(int(mark.size[0] * th / max(mark.size[1], 1)), 1)
-            mark = mark.resize((tw, th), Image.LANCZOS)
-            if k["logoKnockout"]:
-                mark = _knock_out_white(mark)
-            if k["logoOpacity"] < 100:
-                alpha = mark.getchannel("A").point(lambda v: int(v * k["logoOpacity"] / 100))
-                mark.putalpha(alpha)
-            backed = k["logoBackdrop"] or (in_bar and _lacks_contrast(mark, primary))  # a logo that would melt into the bar gets a light backing
-            pad = max(int(th * 0.14), 4) if backed else 0
-            bw, bh = tw + 2 * pad, th + 2 * pad
-            x = margin if col == "left" else (w - bw) // 2 if col == "center" else w - bw - margin
-            if in_bar:
-                y = (0 if bar_side == "top" else h - bar_h) + (bar_h - bh) // 2
-            else:
-                y = margin if row == "top" else (h - bh) // 2 if row == "middle" else h - bh - margin
-                if bar_side == "bottom" and row == "bottom":
-                    y = h - bar_h - bh - margin // 2  # above the bar, not on it
-                if bar_side == "top" and row == "top":
-                    y = bar_h + margin // 2
-            if pad:
-                d.rounded_rectangle((x, y, x + bw, y + bh), radius=max(pad, 6), fill=_rgb(k["colours"]["surface"]) + (235,))
-            im.alpha_composite(mark, (max(x + pad, 0), max(y + pad, 0)))
-            if in_bar:
-                taken = (x, x + bw)
+    mark = _logo_mark(logo) if logo and k["logoUrl"] else None
+    if mark is not None:
+        spot = _logo_spot(k, mark, w, h)
+        x, y, pad = spot["x"], spot["y"], spot["pad"]
+        if pad:
+            d.rounded_rectangle((x, y, x + spot["w"], y + spot["h"]), radius=max(pad, 6), fill=_rgb(k["colours"]["surface"]) + (235,))
+        im.alpha_composite(spot["mark"], (max(x + pad, 0), max(y + pad, 0)))
+        if spot["in_bar"]:
+            taken = (x, x + spot["w"])
 
     text = k["footerText"]
     if text and bar_side:

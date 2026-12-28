@@ -749,6 +749,8 @@ export const api = {
     return apiRequest('/scheduler/brand-kit/documents', { method: 'POST', body: form, timeoutMs: 120000 });
   },
   previewPostBrand: (postId) => apiRequest(`/scheduler/posts/${encodeURIComponent(postId)}/brand-preview`, { method: 'POST', timeoutMs: 30000 }),
+  postBrandLayout: (postId) => apiRequest(`/scheduler/posts/${encodeURIComponent(postId)}/brand-layout`, { method: 'POST', timeoutMs: 30000 }),
+  saveNetworkLogo: (platform, logo) => apiRequest(`/scheduler/brand-kit/networks/${encodeURIComponent(platform)}`, { method: 'PUT', body: { logo } }),
   previewBrandKit: (body) => apiRequest('/scheduler/brand-kit/preview', { method: 'POST', body, timeoutMs: 30000 }),
   uploadBrandLogo: (file) => {
     const form = new FormData();

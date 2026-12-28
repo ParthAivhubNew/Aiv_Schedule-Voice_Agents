@@ -1,8 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, Palette, RefreshCw, Send, Sparkles, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, Move, Palette, RefreshCw, Send, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { AccountPick } from "./AccountPick";
+import { ApproveMenu } from "./ApproveMenu";
+import { LogoMover } from "./LogoMover";
+import { dotWindow } from "./approvePick";
 import { NO_MADE, isLoading, madeFirst, madeLabel, madeReady } from "./madePosts";
 import { EditableText, GenProgressBar, dayLabel, isPastSlot, postDueMs, queueProgress } from "./SocialWorkspace";
 
@@ -70,7 +73,7 @@ function fetchBranded(key, postId) {
 function useBrandedPicture(p, kit, active) {
   const first = p ? firstImage(p) : null;
   const want = !!(active && first && brandState(kit, p) === "on");
-  const key = want ? `${p.id}|${first.url}|${JSON.stringify(kit)}` : "";
+  const key = want ? `${p.id}|${first.url}|${JSON.stringify(kit)}|${JSON.stringify((p.channelOptions || {})._brand || {})}` : "";
   const [shown, setShown] = useState({ key: "", image: "" });
   useEffect(() => {
     if (!key) return undefined;
@@ -200,7 +203,7 @@ export function DeckSuggestions({ rec, busy, onPick, onReset }) {
   );
 }
 
-export function BrandRow({ state, disabled, onToggle, onLook }) {
+export function BrandRow({ state, disabled, onToggle, onLook, onMove }) {
   if (state === "setup") {
     return (
       <div className="sd-brand">
@@ -217,6 +220,7 @@ export function BrandRow({ state, disabled, onToggle, onLook }) {
         <input type="checkbox" role="switch" className="sd-toggle" checked={on} disabled={disabled} onChange={onToggle} aria-label="Your branding on this picture" />
         <span style={{ minWidth: 0 }}><b>Your branding {on ? "on" : "off"}</b> · {on ? "logo and colours shown as they will go out" : "this picture goes out as it is"}</span>
       </label>
+      {onMove && on ? <button type="button" className="sd-btn sd-btn--xs" disabled={disabled} onClick={onMove} title="Drag your logo, and change its size and opacity"><Move size={11} /> Move logo</button> : null}
       <button type="button" className="sd-btn sd-btn--xs" onClick={onLook} title="Change your logo, colours and footer for every post"><Palette size={11} /> Brand look</button>
     </div>
   );
@@ -491,12 +495,10 @@ function NativePost({ p, brandName, handle, compact, onPart, branded }) {
   );
 }
 
-function slot(i, ix, total) {
-  if (total === 1 || i === ix) return { cls: "center", tr: "translateX(-50%) scale(1.02)" };
-  let d = i - ix;
-  if (total === 2) return { cls: "side", tr: "translateX(5%) scale(0.86)" };
-  if (d > total / 2) d -= total;
-  if (d < -total / 2) d += total;
+// Oldest on the left, latest on the right. The row does not wrap round, so nothing is right of the latest post.
+export function slot(i, ix) {
+  if (i === ix) return { cls: "center", tr: "translateX(-50%) scale(1.02)" };
+  const d = i - ix;
   if (d === -1) return { cls: "side", tr: "translateX(-105%) scale(0.86)" };
   if (d === 1) return { cls: "side", tr: "translateX(5%) scale(0.86)" };
   return { cls: "far", tr: `translateX(${d < 0 ? "-140%" : "40%"}) scale(0.75)` };
@@ -550,16 +552,15 @@ function StuckPost({ p, onRetry }) {
   );
 }
 
-function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handleFor, brandKit, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveChannel, onHide }) {
+function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handleFor, brandKit, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveList, isBlocked, onHide }) {
   const { channel, posts } = group;
   const total = posts.length;
   const front = useBrandedPicture(posts[ix], brandKit, true);
   const vpRef = useRef(null);
   const [height, setHeight] = useState(0);
-  const move = (d) => setIx((ix + d + total) % total);
+  const move = (d) => { const to = ix + d; if (to >= 0 && to < total) setIx(to); };
   const moveRef = useRef(move);
   moveRef.current = move;
-  const waiting = posts.filter((p) => isWaiting(p) && !progressOf(p, genProgress)).length;
   const picked = selection && selection.channel === channel;
 
   useEffect(() => {
@@ -635,21 +636,21 @@ function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handleFor
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }} onClick={(e) => e.stopPropagation()}>
           {total > 1 ? (
             <>
-              <span style={{ display: "inline-flex", gap: 5 }}>
-                {posts.map((p, i) => <button key={p.id} type="button" className={"sd-dot" + (i === ix ? " on" : "")} aria-label={`Post ${i + 1}`} onClick={() => setIx(i)} />)}
+              <span className="sd-dots">
+                {dotWindow(total, ix).map(({ i, small }) => <button key={i} type="button" className={"sd-dot" + (i === ix ? " on" : "") + (small ? " small" : "")} aria-label={`Post ${i + 1} of ${total}`} aria-current={i === ix || undefined} onClick={() => setIx(i)} />)}
               </span>
-              <button type="button" className="sd-btn sd-btn--icon" aria-label="Previous post" onClick={() => move(-1)}><ChevronLeft size={14} /></button>
-              <button type="button" className="sd-btn sd-btn--icon" aria-label="Next post" onClick={() => move(1)}><ChevronRight size={14} /></button>
+              <button type="button" className="sd-btn sd-btn--icon" aria-label="Previous post" disabled={ix === 0} onClick={() => move(-1)}><ChevronLeft size={14} /></button>
+              <button type="button" className="sd-btn sd-btn--icon" aria-label="Next post" disabled={ix === total - 1} onClick={() => move(1)}><ChevronRight size={14} /></button>
             </>
           ) : null}
-          {waiting ? <button type="button" className="sd-btn sd-btn--primary" disabled={!!busyId} onClick={() => onApproveChannel(channel)}><Check size={13} /> Approve {net(channel).label} ({waiting})</button> : null}
+          <ApproveMenu label={`Approve ${net(channel).label}`} posts={posts} isBusy={(p) => !!progressOf(p, genProgress)} isBlocked={isBlocked} disabled={!!busyId} onApprove={onApproveList} />
         </div>
       </div>
       <div ref={vpRef} className="sd-viewport" style={{ height: height || 300 }}
         tabIndex={total > 1 ? 0 : undefined}
         onKeyDown={(e) => { if (e.key === "ArrowLeft") { e.preventDefault(); move(-1); } else if (e.key === "ArrowRight") { e.preventDefault(); move(1); } }}>
         {posts.map((p, i) => {
-          const { cls, tr } = slot(i, ix, total);
+          const { cls, tr } = slot(i, ix);
           const prog = progressOf(p, genProgress);
           const loading = !!prog && isLoading(p, made);
           const label = madeLabel(p, made);
@@ -689,7 +690,11 @@ function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handleFor
   );
 }
 
-function OpenPost({ p, brandName, handle, accounts, brandKit, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onPostNow, onFix, onRedraw, onDelete, onBrandToggle, onBrandLook }) {
+function OpenPost({ p, brandName, handle, accounts, brandKit, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onPostNow, onFix, onRedraw, onDelete, onBrandToggle, onBrandLook, onLogoPlace }) {
+  const [moving, setMoving] = useState(false);
+  useEffect(() => { setMoving(false); }, [p.id]);
+  const ownSpot = !!((p.channelOptions || {})._brand || {}).logo;
+  const networkSpot = !!((brandKit && brandKit.networks) || {})[p.channel];
   const [zones, setZones] = useState(true);
   const branded = useBrandedPicture(p, brandKit, true);
   const [when, setWhen] = useState({ date: p.date || "", time: p.time || "09:00" });
@@ -752,12 +757,18 @@ function OpenPost({ p, brandName, handle, accounts, brandKit, genProgress, busyI
           </span>
           <button type="button" className="sd-btn sd-btn--xs" onClick={() => setZones((z) => !z)}>{zones ? "Hide highlights" : "Show highlights"}</button>
         </div>
-        <div className={"sd-preview" + (zones ? " show-zones" : "")}>
-          <NativePost p={p} brandName={brandName} handle={handle} onPart={frozen ? null : focusPart} branded={branded.image} />
-        </div>
+        {moving && !frozen ? (
+          <LogoMover postId={p.id} network={net(p.channel).label} custom={ownSpot ? "post" : networkSpot ? "network" : ""}
+            onSavePost={(place) => onLogoPlace(p, place, "post")} onSaveNetwork={(place) => onLogoPlace(p, place, "network")}
+            onReset={() => onLogoPlace(p, null, ownSpot ? "post" : "network")} onClose={() => setMoving(false)} />
+        ) : (
+          <div className={"sd-preview" + (zones ? " show-zones" : "")}>
+            <NativePost p={p} brandName={brandName} handle={handle} onPart={frozen ? null : focusPart} branded={branded.image} />
+          </div>
+        )}
         {firstImage(p) && !done ? (
           <div style={{ maxWidth: 500, width: "100%", alignSelf: "center" }}>
-            <BrandRow state={brandState(brandKit, p)} disabled={frozen} onToggle={() => onBrandToggle(p)} onLook={onBrandLook} />
+            <BrandRow state={brandState(brandKit, p)} disabled={frozen} onToggle={() => onBrandToggle(p)} onLook={onBrandLook} onMove={brandKit && brandKit.logoUrl && !moving ? () => setMoving(true) : null} />
             {branded.busy ? <div style={{ fontSize: 11.5, color: C.slate, marginTop: 4 }}>Putting your branding on the preview…</div> : null}
           </div>
         ) : null}
@@ -805,13 +816,13 @@ function startIndex(list) {
   return i < 0 ? Math.max(0, list.length - 1) : i;
 }
 
-export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, accounts, handleFor = () => "", genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveAll, onApproveChannel, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
+export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, accounts, handleFor = () => "", genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveList, isBlocked, onLogoPlace, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
   const groups = madeFirst(deckGroups(posts, hidden), made);
   const ready = madeReady(posts || [], made);
   const scrollRef = useRef(null);
   const [ixBy, setIxBy] = useState({});
   const open = openId ? (posts || []).find((p) => p.id === openId) : null;
-  const waitingTotal = groups.reduce((n, g) => n + g.posts.filter((p) => isWaiting(p) && !progressOf(p, genProgress)).length, 0);
+  const shown = groups.flatMap((g) => g.posts);
   const hiddenCount = (hidden || []).filter((id) => (posts || []).some((p) => p.id === id)).length;
   const loaded = (posts || []).length > 0;
 
@@ -840,7 +851,7 @@ export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden,
     <div className="sd-root">
       <style>{DECK_CSS + BRAND_CSS}</style>
       {open ? (
-        <OpenPost p={open} brandName={brandName} handle={handleFor(open)} accounts={accounts} brandKit={brandKit} onBrandToggle={onBrandToggle} onBrandLook={onBrandLook} genProgress={genProgress} busyId={busyId} imageBusy={imageBusy}
+        <OpenPost p={open} brandName={brandName} handle={handleFor(open)} accounts={accounts} brandKit={brandKit} onBrandToggle={onBrandToggle} onBrandLook={onBrandLook} onLogoPlace={onLogoPlace} genProgress={genProgress} busyId={busyId} imageBusy={imageBusy}
           onBack={() => { onOpenChange(""); onSelect({ type: "channel", channel: open.channel }); }}
           onPart={(element) => onSelect({ type: "post", element, channel: open.channel, postId: open.id })}
           onEdit={onEdit} onReschedule={onReschedule} onApprove={onApprove} onPostNow={onPostNow} onFix={onFix} onRedraw={onRedraw}
@@ -849,14 +860,14 @@ export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden,
         <>
           <div className="sd-head">
             <div style={{ minWidth: 0, flex: "1 1 280px" }}>
-              <strong style={{ fontSize: 14, color: C.ink }}>Your posts ({groups.reduce((n, g) => n + g.posts.length, 0)} on {groups.length} {groups.length === 1 ? "network" : "networks"})</strong>
+              <strong style={{ fontSize: 14, color: C.ink }}>Your posts ({shown.length} in total{groups.length ? `: ${groups.map((g) => `${net(g.channel).label} ${g.posts.length}`).join(", ")}` : ""})</strong>
               <div style={{ fontSize: 12, color: C.slate }}>
-                Use the arrows or scroll sideways to move through a network. Click the front post to open it.
+                Earlier posts are on the left, later ones on the right. Click the front post to open it.
                 {hiddenCount ? <> · <button type="button" className="sd-link" onClick={onShowHidden}>Show {hiddenCount} removed</button></> : null}
               </div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              {waitingTotal ? <button type="button" className="sd-btn sd-btn--primary" disabled={!!busyId} onClick={onApproveAll}><Check size={13} /> Approve all</button> : null}
+              <ApproveMenu label="Approve" posts={shown} showNetwork nameOf={(ch) => net(ch).label} isBusy={(p) => !!progressOf(p, genProgress)} isBlocked={isBlocked} disabled={!!busyId} onApprove={onApproveList} />
               {viewSwitch}
             </div>
           </div>
@@ -868,7 +879,7 @@ export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden,
               return (
                 <ChannelCarousel key={g.channel} made={made} onRetry={onRetry} group={g} ix={ix} setIx={(i) => setIxBy((m) => ({ ...m, [g.channel]: g.posts[i].id }))}
                   brandName={brandName} handleFor={handleFor} brandKit={brandKit} genProgress={genProgress} selection={selection} busyId={busyId}
-                  onSelect={onSelect} onOpen={openPost} onApprove={onApprove} onApproveChannel={onApproveChannel} onHide={onHide} />
+                  onSelect={onSelect} onOpen={openPost} onApprove={onApprove} onApproveList={onApproveList} isBlocked={isBlocked} onHide={onHide} />
               );
             }) : (
               <div className="sd-empty">
@@ -933,6 +944,9 @@ const DECK_CSS = `
 .sd-pic-fill{position:absolute;inset:-20px;width:calc(100% + 40px);height:calc(100% + 40px);object-fit:cover;filter:blur(18px) brightness(.75);display:block}
 .sd-dot{all:unset;width:7px;height:7px;border-radius:99px;background:#CBD5E1;cursor:pointer;transition:all .2s}
 .sd-dot.on{width:18px;background:${C.teal}}
+.sd-dot.small{width:5px;height:5px;opacity:.7}
+.sd-dot:focus-visible{outline:2px solid ${C.teal};outline-offset:2px}
+.sd-dots{display:inline-flex;align-items:center;gap:6px}
 .sd-btn{height:30px;padding:0 10px;border-radius:9px;border:1px solid ${C.border};background:${C.surface};color:${C.ink};font:600 12px ${FONT_BODY};cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .sd-btn:hover:not(:disabled){background:var(--ui-sunken,#F8FAFC)}
 .sd-btn:disabled{opacity:.6;cursor:default}

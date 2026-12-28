@@ -873,10 +873,10 @@ function BrandOnPost({ post, canEdit, onSave, showToast }) {
   const first = (post.media && post.media.length ? post.media : (post.imageUrl ? [{ url: post.imageUrl, kind: "image" }] : [])).find((m) => m.kind !== "video");
   if (!kit || !first) return null;
   const on = !((post.channelOptions || {})._brand || {}).off;
-  const key = `${post.id}|${first.url}|${JSON.stringify(kit)}`;
+  const key = `${post.id}|${first.url}|${JSON.stringify(kit)}|${JSON.stringify((post.channelOptions || {})._brand || {})}`;
   const look = async () => {
     setShown({ key, image: "", busy: true });
-    try { const r = await api.previewBrandKit({ kit, imageUrl: first.url }); setShown({ key, image: r.image, busy: false }); }
+    try { const r = await api.previewPostBrand(post.id); setShown({ key, image: r.image, busy: false }); }
     catch (err) { setShown({ key: "", image: "", busy: false }); showToast(err.message || "The preview could not be drawn."); }
   };
   return (
@@ -2275,7 +2275,7 @@ function setSchedulerTz(tz, timeFormat) {
   if (timeFormat) orgTimeFormat = timeFormat;
 }
 
-function todayIso() {
+export function todayIso() {
   return orgToday(orgTz);
 }
 
@@ -3037,7 +3037,7 @@ export function SocialWorkspace({
   const dayClickTimerRef = useRef({});
   const [pinnedDates, setPinnedDates] = useState(() => {
     const saved = readJson(LS_PINS, []);
-    return Array.isArray(saved) ? saved.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) : [];
+    return Array.isArray(saved) ? saved.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= todayIso()) : [];
   });
   const [dateDraft, setDateDraft] = useState(todayIso());
   const [toast, setToast] = useState("");
@@ -3203,6 +3203,7 @@ export function SocialWorkspace({
 
   const pendingSaves = useRef(new Set());
   const savedAt = useRef({}); // a list asked for before a new post was saved does not have it yet: keep the post on screen
+  const savedStatus = useRef({});
   const refreshedOnce = useRef(false);
   const postsRef = useRef(posts);
   postsRef.current = posts;
@@ -3296,6 +3297,7 @@ export function SocialWorkspace({
       });
       const serverPost = res && res.post;
       savedAt.current[np.id] = Date.now();
+      savedStatus.current[np.id] = serverPost ? serverPost.status : "";
       setPosts((ps) => ps.map((row) => {
         if (row.id !== np.id) return row;
         if (res && res.locked && serverPost) return fromServerPost(serverPost, row);
@@ -3841,6 +3843,10 @@ export function SocialWorkspace({
           if (!opts.quiet) showToast("Could not schedule — the server did not save it. Try again.");
           return { ok: false, reason: "save" };
         }
+        if (savedStatus.current[p.id] === "awaiting_approval") {
+          if (!opts.quiet) showToast("This post changed while it was being approved. Check it and approve it again.");
+          return { ok: false, reason: "review" };
+        }
         if (!opts.quiet) showToast("Approved. Goes live " + dayLabel(p.date) + " " + (p.time || "09:00") + ".");
         return { ok: true, status: "scheduled" };
       }
@@ -3950,6 +3956,14 @@ export function SocialWorkspace({
       return;
     }
     if (!window.confirm(approvalQuestion(batch, Boolean(extras && extras.testMode && extras.testMode.on)))) return;
+    await approveEach(list, batch.skipped);
+  };
+  // The approve menu's choice: missed posts come with their new date and time.
+  const approvePicked = (picked) => approveEach(picked.map(({ id, date, time }) => {
+    const p = posts.find((x) => x.id === id);
+    return p && date ? { ...p, date, time, status: "draft" } : p;
+  }).filter(Boolean));
+  const approveEach = async (list, skipped = 0) => {
     setPublishing("all");
     const missing = [];
     let okCount = 0;
@@ -3968,7 +3982,7 @@ export function SocialWorkspace({
     } else if (failCount) {
       showToast("Approved " + okCount + ". " + failCount + " failed — check Accounts or try again.");
     } else {
-      showToast(okCount + " draft" + (okCount === 1 ? "" : "s") + " approved." + (batch.skipped ? " " + batch.skipped + " left out: fix the text first." : ""));
+      showToast(okCount + " draft" + (okCount === 1 ? "" : "s") + " approved." + (skipped ? " " + skipped + " left out: fix the text first." : ""));
     }
   };
   const bulkReady = approvalBatch(posts.filter((p) => !queueProgress(p)), { isBlocked: blocked }).ready.length;
@@ -3989,7 +4003,9 @@ export function SocialWorkspace({
   const applyOutline = async (incoming, text = "") => {
     const result = applyPlan(incoming, !wantsPerChannelDiff(text), wantsSameAcrossDays(text), incoming.ask || text);
     const bits = [];
-    if (result.created.length) bits.push("Added " + result.created.length + " post" + (result.created.length === 1 ? "" : "s") + (incoming.cappedAt ? " (the first " + incoming.cappedAt + "; ask again for the rest)" : "") + ". The captions and images are being written a few at a time, and each post waits for your approval.");
+    const nets = [...new Set(result.created.map((p) => p.channel))];
+    const each = nets.length > 1 ? " (" + nets.map((c) => result.created.filter((p) => p.channel === c).length + " on " + channelTitle(c)).join(", ") + ")" : "";
+    if (result.created.length) bits.push("Added " + result.created.length + " post" + (result.created.length === 1 ? "" : "s") + each + (incoming.cappedAt ? " (the first " + incoming.cappedAt + "; ask again for the rest)" : "") + ". The captions and images are being written a few at a time, and each post waits for your approval.");
     if (result.updated.length) bits.push("Updated " + result.updated.length + " post" + (result.updated.length === 1 ? "" : "s") + ".");
     if (result.deleted.length) bits.push("Removed " + result.deleted.length + " post" + (result.deleted.length === 1 ? "" : "s") + ".");
     return bits.join(" ") || "Nothing needed changing.";
@@ -4265,6 +4281,15 @@ export function SocialWorkspace({
     if (!brandKit || !brandKit.enabled) { goPage("theme"); return; }
     editPostFields(p.id, { channelOptions: { ...(p.channelOptions || {}), _brand: { off: !brandOffFor(p) } } });
   };
+  const placeLogo = async (p, place, scope) => {
+    const own = ((p.channelOptions || {})._brand || {}).logo;
+    if (scope === "post") return editPostFields(p.id, { channelOptions: { ...(p.channelOptions || {}), _brand: { logo: place } } });
+    await api.saveNetworkLogo(p.channel, place);
+    window.dispatchEvent(new Event("aivhub:brand-kit"));
+    if (own && !(await editPostFields(p.id, { channelOptions: { ...(p.channelOptions || {}), _brand: { logo: null } } }))) return false;
+    showToast(place ? `Logo saved for all ${channelTitle(p.channel)} posts.` : `${channelTitle(p.channel)} posts use your usual logo spot again.`);
+    return true;
+  };
   const runDeckAction = (a, send) => {
     if (a.ask && a.fresh) {
       pickDeck(deckCtx ? { type: "channel", channel: deckCtx.channel } : null);
@@ -4525,7 +4550,7 @@ export function SocialWorkspace({
               onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} brandKit={brandKit} onBrandToggle={toggleBrand} onBrandLook={() => goPage("theme")} accounts={accountsLoaded ? accounts : null} handleFor={deckHandleFor} genProgress={genProgress}
               busyId={publishing} imageBusy={imageBusy} selection={deckCtx} onSelect={pickDeck}
               openId={deckOpenId} onOpenChange={setDeckOpenId} onCalendar={() => setPlanView("calendar")} onAskAi={openAiWithPrompt}
-              onApproveAll={() => approveAllDrafts()} onApproveChannel={(ch) => approveAllDrafts(ch)} onApprove={(p) => approveOne(p)}
+              onApproveList={approvePicked} isBlocked={blocked} onLogoPlace={placeLogo} onApprove={(p) => approveOne(p)}
               onPostNow={postNowFromDeck} onEdit={editPostFields} onReschedule={updateSchedule} onRedraw={(p) => regenImage(p)} onDelete={deleteFromDeck} />
           </>
         ) : (

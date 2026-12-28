@@ -535,3 +535,71 @@ async def test_a_post_preview_shows_its_own_picture_with_the_saved_kit_and_chang
     assert _px(still, (500, 975))[1] > 140
     assert (await client.post("/api/scheduler/posts/bp2/brand-preview")).status_code == 422
     assert (await client.post("/api/scheduler/posts/nope/brand-preview")).status_code == 404
+
+
+SPOT = {"x": 50, "y": 50, "size": 20, "opacity": 100, "backed": False}
+
+
+def test_a_logo_dragged_by_hand_lands_there_on_any_picture_shape():
+    kit = {"template": "logo", "logoUrl": "/x.png", "logoAt": SPOT}
+    for size in ((1000, 1000), (1600, 900), (900, 1600)):
+        out = BK.compose(_jpg(size), _png(), kit)
+        assert _px(out, (size[0] // 2, size[1] // 2))[0] > 180 and _px(out, (5, 5))[0] < 140
+    corner = BK.compose(_jpg(), _png(), {**kit, "logoAt": {**SPOT, "x": 100, "y": 100}})
+    assert _px(corner, (990, 990))[0] > 180
+    faint = BK.compose(_jpg(), _png(), {**kit, "logoAt": {**SPOT, "opacity": 30}})
+    assert 130 < _px(faint, (500, 500))[0] < 165
+
+
+def test_a_spot_is_cleaned_and_nonsense_is_refused():
+    assert BK.clean_place({"x": -5, "y": 400, "size": 900, "opacity": 1}) == {"x": 0, "y": 100, "size": 60, "opacity": 10, "backed": False}
+    for bad in (None, {}, {"x": "left", "y": 1}, {"x": float("nan"), "y": 1}):
+        assert BK.clean_place(bad) is None
+    assert BK.clean({"networks": {"linkedin": SPOT, "myspace": SPOT}})["networks"].keys() == {"linkedin"}
+
+
+def test_the_posts_own_spot_wins_over_the_networks():
+    kit = {"networks": {"linkedin": SPOT}}
+    own = {**SPOT, "x": 10.0}
+    assert BK.kit_for(kit, {"_brand": {"logo": own}}, "linkedin")["logoAt"]["x"] == 10
+    assert BK.kit_for(kit, {}, "linkedin")["logoAt"]["x"] == 50 and BK.kit_for(kit, None, "x")["logoAt"] is None
+
+
+@pytest.mark.parametrize("template, position", [("logo", "top_right"), ("footer", "bottom_left"), ("banner", "bottom_right"), ("frame", "middle_center")])
+def test_opening_the_logo_mover_starts_where_the_logo_is(template, position):
+    kit = {"template": template, "logoUrl": "/x.png", "logoPosition": position, "primary": "#112233"}
+    now = BK.compose(_jpg(), _png(), kit)
+    layout = BK.logo_layout(_jpg(), _png(), kit)
+    same = BK.compose(_jpg(), _png(), {**kit, "logoAt": layout["place"]})
+    from PIL import ImageChops
+    with Image.open(io.BytesIO(now)) as a, Image.open(io.BytesIO(same)) as b:
+        box = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).point(lambda v: 255 if v > 60 else 0).getbbox()
+    assert box is None or min(box[2] - box[0], box[3] - box[1]) <= 4  # at most a rounding line
+
+
+async def test_each_network_gets_its_own_logo_spot_when_the_post_goes_out(monkeypatch):
+    seen = []
+
+    async def fake_copy(url, kit, public_base=None):
+        seen.append(kit["logoAt"])
+        return "https://cdn.test/b.jpg"
+
+    async def fake_publish(*_a, **_k):
+        return {"ok": True}
+
+    monkeypatch.setattr(BK, "branded_copy", fake_copy)
+    monkeypatch.setattr(P, "publish_to_account", fake_publish)
+    monkeypatch.setattr(P, "account_for_post", lambda *_a: (SimpleNamespace(id="a", handle="h"), ""))
+    await P.publish_post_to_accounts(_post(channels=["linkedin", "x", "facebook"]), [], brand={"enabled": True, "networks": {"linkedin": SPOT}})
+    assert [s and s["x"] for s in seen] == [50, None]  # X and Facebook share one drawing
+
+
+def test_a_post_keeps_its_spot_when_branding_is_switched_and_a_move_needs_approval_again():
+    from app.api import scheduler as S
+
+    moved = S._clean_channel_options({"_brand": {"logo": SPOT}}, {})
+    off = S._clean_channel_options({"_brand": {"off": True}}, moved)
+    assert off["_brand"]["off"] and off["_brand"]["logo"]["x"] == 50
+    assert S._clean_channel_options({"_brand": {"off": False, "logo": None}}, off) == {}
+    slot = lambda opts: S._slot_of(SimpleNamespace(due_at_ms=1, channels=["x"], first_comment=None, alt_text=None, channel_options=opts))  # noqa: E731
+    assert slot({}) != slot(moved)

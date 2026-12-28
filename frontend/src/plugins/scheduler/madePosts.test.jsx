@@ -5,7 +5,7 @@ import { NO_MADE, isLoading, madeFirst, madeLabel, madeReady, nextMade } from ".
 import { SocialCarousel } from "./SocialCarousel";
 
 vi.mock("./SocialWorkspace", () => ({
-  EditableText: () => null, GenProgressBar: () => null, dayLabel: (d) => d, isPastSlot: () => false, postDueMs: () => 0,
+  EditableText: () => null, GenProgressBar: () => null, dayLabel: (d) => d, isPastSlot: () => false, todayIso: () => "2030-01-01", postDueMs: () => 0,
   queueProgress: (p) => (["queued", "writing", "imaging"].includes(p.genState) ? { pct: 45, label: "Writing the caption…" } : null),
 }));
 

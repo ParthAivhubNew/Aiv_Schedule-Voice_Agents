@@ -58,6 +58,23 @@ async def brand_kit_put(payload: Dict[str, Any], db: AsyncSession = Depends(get_
         raise HTTPException(status_code=400, detail=str(err))
 
 
+@router.put("/brand-kit/networks/{platform}")
+async def brand_kit_network(platform: str, payload: Dict[str, Any], db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """Where the logo sits on every coming post of one network; {"logo": null} goes back to the company's spot."""
+    from app.services import brand_kit as BK
+    from app.services.social_publisher import TITLES, normalize_platform
+
+    plat = normalize_platform(platform)
+    if plat not in TITLES:
+        raise HTTPException(status_code=404, detail="That network is not known.")
+    if payload.get("logo") is not None and not BK.clean_place(payload["logo"]):
+        raise HTTPException(status_code=422, detail="That logo position could not be read.")
+    try:
+        return {"kit": await BK.save_network(db, plat, payload.get("logo"))}
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
 @router.post("/brand-kit/website")
 async def brand_kit_from_website(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Reads the company's website for its name, colour, logo and a footer line. Nothing is saved: the person checks it and saves."""
@@ -114,19 +131,16 @@ async def brand_kit_preview(payload: Dict[str, Any], db: AsyncSession = Depends(
     return {"image": "data:image/jpeg;base64," + base64.b64encode(done).decode()}
 
 
-@router.post("/posts/{post_id}/brand-preview")
-async def post_brand_preview(post_id: str, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
-    """This post's own first picture with the saved kit on it, the way it will go out. Display only: the post is not changed."""
-    import base64
-
+async def _post_brand_parts(post_id: str, db: AsyncSession):
+    """(picture, logo, kit) for a post's own first picture, with the kit as it applies to that post."""
     from app.services import brand_kit as BK
     from app.services.media_store import local_media_bytes
-    from app.services.social_publisher import fetch_image_bytes, post_media
+    from app.services.social_publisher import fetch_image_bytes, normalize_platform, post_media
 
     post = (await db.execute(select(SocialPost).where(SocialPost.id == post_id))).scalars().first()
     if not post:
         raise HTTPException(status_code=404, detail="That post was not found.")
-    kit = await BK.load(db)
+    kit = BK.kit_for(await BK.load(db), post.channel_options, normalize_platform((post.channels or ["linkedin"])[0]))
     first = next((m for m in post_media(post) if m["kind"] == "image"), None)
     if not first:
         raise HTTPException(status_code=422, detail="This post has no picture.")
@@ -134,10 +148,35 @@ async def post_brand_preview(post_id: str, db: AsyncSession = Depends(get_db)) -
     if not pic:
         raise HTTPException(status_code=422, detail="That picture could not be read.")
     logo, _ = local_media_bytes(kit["logoUrl"]) if kit["logoUrl"] else (None, "")
-    done = BK.compose(pic, logo, kit)
+    return pic, logo, kit
+
+
+@router.post("/posts/{post_id}/brand-preview")
+async def post_brand_preview(post_id: str, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """This post's own first picture with the saved kit on it, the way it will go out. Display only: the post is not changed."""
+    import base64
+
+    from app.services import brand_kit as BK
+
+    done = BK.compose(*await _post_brand_parts(post_id, db))
     if not done:
         raise HTTPException(status_code=422, detail="That picture could not be read.")
     return {"image": "data:image/jpeg;base64," + base64.b64encode(done).decode()}
+
+
+@router.post("/posts/{post_id}/brand-layout")
+async def post_brand_layout(post_id: str, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """What the screen needs to let the person drag the logo on this post's picture. Nothing is changed."""
+    import base64
+
+    from app.services import brand_kit as BK
+
+    parts = await _post_brand_parts(post_id, db)
+    out = BK.logo_layout(*parts)
+    if not out:
+        raise HTTPException(status_code=422, detail="Add your logo under Brand look first.")
+    return {**out, "base": "data:image/jpeg;base64," + base64.b64encode(out["base"]).decode(),
+            "logo": "data:image/png;base64," + base64.b64encode(out["logo"]).decode()}
 
 
 # ── Media library ───────────────────────────────────────────────────────────
