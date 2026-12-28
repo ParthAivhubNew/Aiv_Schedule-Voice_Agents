@@ -477,3 +477,55 @@ async def test_a_run_with_a_live_loop_is_not_started_twice(monkeypatch):
     monkeypatch.setattr(DS, "_people_loop", loop)
     monkeypatch.setattr(DS, "_live_people", {"r1"})
     await DS.run_people("r1")
+
+
+@pytest.mark.db
+async def test_the_store_is_searched_once_for_many_batches_and_every_company_is_read_once(db, monkeypatch, quick):
+    await _setup(db, [_company(f"000000{i:02d}", f"Co {i}", 100 - i) for i in range(1, 61)])
+    searches, seen = [], []
+    real = DS._people_todo
+
+    def todo(*a, **k):
+        searches.append(1)
+        return real(*a, **k)
+
+    async def fake(source, number, **kw):
+        seen.append(number)
+        return {"officers": [{"name": "A, B", "role": "director"}]}
+
+    monkeypatch.setattr(DS, "_people_todo", todo)
+    monkeypatch.setattr(connector, "fetch_people", fake)
+    run_id = await _start(db, limit=100)
+    await DS.run_people(run_id)
+    assert seen == [f"000000{i:02d}" for i in range(1, 61)]
+    assert len(searches) == 2  # one that found all 60, one that found nothing left
+    assert (await _run_row(db, run_id)).records_found == 60
+
+
+@pytest.mark.db
+async def test_a_users_lookup_uses_the_second_key_and_the_job_the_first(db, monkeypatch, quick):
+    from app.services import business_records
+
+    await _setup(db, [_company("00000001", "One", 50)])
+    source = (await db.execute(select(DataSource))).scalars().one()
+    source.config = {**CFG, "lookup_api_key": "users-key"}
+    await db.commit()
+    used = {}
+
+    async def search(src, query, *a, **k):
+        used["user"] = src.api_key
+        return []
+
+    async def fake(src, number, **kw):
+        used["job"] = src.api_key
+        return {"officers": []}
+
+    async def nothing(*a, **k):
+        return None
+
+    monkeypatch.setattr(connector, "search", search)
+    monkeypatch.setattr(connector, "fetch_people", fake)
+    monkeypatch.setattr(business_records, "lookup_scrape", nothing)
+    await business_records.lookup(db, registration_number="09999999")
+    await DS.run_people(await _start(db, limit=10))
+    assert used == {"user": "users-key", "job": "k"}

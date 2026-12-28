@@ -589,7 +589,9 @@ async def lookup(db: AsyncSession, *, name: str = "", domain: str = "", registra
         select(DataSource).where(DataSource.kind == "api", DataSource.status == "active")
     )).scalars().all()
     from app.services import data_source_connector as connector
+    from app.services.company_check import with_own_register_key
 
+    sources = await with_own_register_key(list(sources))
     for source in sources:
         if not (source.provides_fields or source.config):
             continue

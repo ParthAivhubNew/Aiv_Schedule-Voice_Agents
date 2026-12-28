@@ -256,6 +256,7 @@ async def run_bulk(run_id: str) -> None:
 
 # ── The people job: read each company's directors (and owners) from the registry in the background ──────────────
 PEOPLE_BATCH = 25
+PEOPLE_QUEUE = 500  # companies found per search of the store: the search is slow on millions of rows, so it is not made for every batch
 PEOPLE_MAX_LIMIT = 6_000_000
 REGISTRY_CALLS_PER_5_MIN = 600  # Companies House's own limit for one key
 
@@ -407,6 +408,7 @@ async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
     from app.services import company_contacts as CC
     from app.services import data_source_connector as connector
     from app.services import registry_docs
+    from app.models.models import BusinessRecord
 
     with system_scope():
         async with AsyncSessionLocal() as db:
@@ -423,6 +425,7 @@ async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
         skip: set = state["skip"]
         unreached: set = set()  # companies in the current streak of failures that never got through to the registry
         outages = 0
+        queue: list = []
         priority = list(cursor.get("priority") or [])  # districts to read first (for example the BN areas)
         in_a_row = 0
         note = str(cursor.get("note") or "")  # the registry's latest reply that mattered, shown on the page
@@ -444,15 +447,23 @@ async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
                 live = (await db.execute(select(DataSourceRun).where(DataSourceRun.id == run_id))).scalars().first()
                 if not live or live.status != "running":
                     return  # paused or stopped elsewhere
-                size = 1 if state["single"] else PEOPLE_BATCH
-                rows = (await db.execute(_people_todo(skip, priority or None, extras).limit(min(size, limit - done)))).scalars().all()
-                state["batch"] = [b.id for b in rows]
-                if not rows and priority:
+                if not queue:
+                    queue = list((await db.execute(_people_todo(skip, priority or None, extras).with_only_columns(BusinessRecord.id)
+                                                   .limit(min(PEOPLE_QUEUE, limit - done)))).scalars().all())
+                if not queue and priority:
                     priority = []  # every company in the chosen districts is read: carry on with the best-ranked companies everywhere
                     note = f"{datetime.utcnow():%H:%M} UTC: the chosen districts are done, now reading the best-ranked companies everywhere"
                     continue
-                if not rows:
+                if not queue:
                     break  # nothing left to read
+                size = min(1 if state["single"] else PEOPLE_BATCH, limit - done)
+                ids, queue = queue[:size], queue[size:]
+                state["batch"] = ids
+                unread = BusinessRecord.registry_read_at.is_(None) if extras else BusinessRecord.people_checked_at.is_(None)
+                found = {b.id: b for b in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(ids), unread))).scalars().all()}
+                rows = [found[i] for i in ids if i in found]  # one a user opened since the search is already read
+                if not rows:
+                    continue
                 # Companies are read side by side; the pacer hands out call slots evenly, so a slow reply never holds up the next call.
                 # Once the registry says slow down or rejects the key, the pacer is halted and calls not yet made give up.
                 if pacer.halted:
@@ -520,6 +531,8 @@ async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
                     skip -= unreached
                     unreached.clear()
                     note = f"{datetime.utcnow():%H:%M} UTC: the registry can't be reached, trying again in {int(wait)}s"
+                if wait:
+                    queue = []  # companies not reached before the wait are found again
                 live.records_found, live.records_new, live.records_updated = done, with_people, none_found
                 live.cursor = {**cursor, "failed": failed, "current": last or (cursor.get("current") or ""), "waiting": "the registry to answer again" if outage else "the registry's limit" if wait else "", "note": note}
                 live.updated_at = datetime.utcnow()

@@ -11,8 +11,8 @@ import { Loader, Spinner } from "../../app/Loader";
 import { GoogleG } from "./SourceMark";
 import {
   AirtableLogo, ApolloLogo, AwsS3Logo, BigQueryLogo, CharityCommissionLogo, CompaniesHouseLogo, CqcLogo, CsvLogo, CustomLlmLogo, DeepSeekLogo, DirectorMatchLogo, DossierAiLogo, DynamicsLogo,
-  BLabLogo, DunBradstreetLogo, ExperianLogo, FsaLogo, GenderPayGapLogo, HubspotLogo, IcoLogo, InboundIntentLogo, MarketLocationLogo, NhsLogo, OpenAiLogo, OrdnanceSurveyLogo, OscrLogo, PipedriveLogo, PostgresLogo,
-  SalesforceLogo, SnowflakeLogo, TavilyLogo, TpsLogo, WebCrawlerLogo, ZohoLogo, letterLogo,
+  BLabLogo, BetterContactLogo, DunBradstreetLogo, ExperianLogo, FindymailLogo, FsaLogo, GenderPayGapLogo, HubspotLogo, HunterLogo, IcoLogo, IcypeasLogo, InboundIntentLogo, LeadMagicLogo, MarketLocationLogo, NhsLogo, OpenAiLogo, OrdnanceSurveyLogo, OscrLogo, PipedriveLogo, PostgresLogo, ProveroLogo,
+  SalesforceLogo, SnowflakeLogo, TavilyLogo, TelnyxLogo, TpsLogo, WebCrawlerLogo, ZohoLogo, letterLogo,
 } from "./ConnectorLogos";
 import { byGroup, countLine, filterConnectors, kindLabels, savedShareText, shortDate, summary, TONE_COLOURS, toneOf, withCounts } from "./connectorsLogic";
 
@@ -30,18 +30,10 @@ const LOGOS = {
   dynamics365: DynamicsLogo, zoho_crm: ZohoLogo, pipedrive: PipedriveLogo, bigquery: BigQueryLogo, postgres: PostgresLogo, snowflake: SnowflakeLogo,
   s3_lake: AwsS3Logo, airtable: AirtableLogo, apollo: ApolloLogo, tavily: TavilyLogo, openai: OpenAiLogo, deepseek: DeepSeekLogo,
 };
-// The e-mail finders we run for the client. A coloured tile with the service's initial, until its official mark is added.
-const mark = (letters, bg, fg = C.onAccent) => function MarkLogo({ size = 24 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label={letters} xmlns="http://www.w3.org/2000/svg">
-      <rect width="32" height="32" rx="7" fill={bg} />
-      <text x="16" y="21.5" textAnchor="middle" fontSize="15" fontWeight="700" fill={fg} fontFamily="Arial, sans-serif">{letters}</text>
-    </svg>
-  );
-};
+// The services we run for the client, by their own marks (owner request 2026-12-07 and 2026-12-28).
 const FINDER_LOGOS = {
-  hunter: mark("H", C.red), findymail: mark("F", C.teal), icypeas: mark("I", C.cobalt), leadmagic: mark("L", C.pillSoonInk), bettercontact: mark("B", C.ink),
-  telnyx: mark("T", C.green), provero: mark("P", C.cobaltDeep), // the number check and TPS screening services, named to clients (owner request 2026-12-07)
+  hunter: HunterLogo, findymail: FindymailLogo, icypeas: IcypeasLogo, leadmagic: LeadMagicLogo, bettercontact: BetterContactLogo,
+  telnyx: TelnyxLogo, provero: ProveroLogo,
 };
 LOGOS.telnyx = FINDER_LOGOS.telnyx;
 LOGOS.provero = FINDER_LOGOS.provero;
@@ -109,7 +101,7 @@ function Card({ c, onOpen, saved }) {
         </span>
         <ArrowRight size={14} aria-hidden="true" style={{ color: C.slateLight, flexShrink: 0 }} />
       </span>
-      {Array.isArray(c.via) && c.via.length ? (
+      {Array.isArray(c.via) && c.via.some((v) => v.id !== c.logo) ? (
         <span style={{ display: "flex", alignItems: "center", gap: 4 }} aria-label={`Running through ${c.via.map((v) => v.name).join(", ")}`}>
           {c.via.map((v) => { const L = FINDER_LOGOS[v.id] || BLANK_LOGO; return <span key={v.id} title={v.name} style={{ display: "inline-flex" }}><L size={20} /></span>; })}
         </span>

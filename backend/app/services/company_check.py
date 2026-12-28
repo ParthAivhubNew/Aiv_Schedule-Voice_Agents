@@ -1097,7 +1097,7 @@ async def with_own_register_key(sources: List[Any]) -> List[Any]:
     from app.services.secret_box import open_secret
 
     mine = await own_register_key()
-    keep = ("id", "name", "kind", "base_url", "auth_type", "config", "min_delay_ms")
+    keep = ("id", "name", "kind", "base_url", "auth_type", "config", "min_delay_ms", "provides_fields")
     out = []
     for s in sources:
         if s.id != CH_SOURCE:
