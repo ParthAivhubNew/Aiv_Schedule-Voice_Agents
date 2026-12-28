@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, Pill, btn, cell, input, mono, th } from "./ui";
+import { askYes } from "../utils/ask";
 
 const sizeLabel = (n) => (n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const ACCEPT = ".csv,.tsv,.txt,.json,.jsonl,.ndjson,.zip";
@@ -50,7 +51,7 @@ export function DataSourceFiles({ source, canEdit, onChanged }) {
   };
 
   const remove = async (name) => {
-    if (!window.confirm(`Delete ${name} from the server? Records already imported from it stay.`)) return;
+    if (!(await askYes(`Delete ${name} from the server? Records already imported from it stay.`))) return;
     try {
       await adminApi.deleteDataSourceFile(source.id, name);
       setPreview(null);

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, Pill, btn, card, input, useAction, useLoad } from "./ui";
+import { askYes } from "../utils/ask";
 
 // How long personal data and supplier logs are kept (backend/app/services/data_retention.py). Nothing is deleted until a staff admin
 // switches retention on; until then each rule shows, as a dry run, what it would remove. The raw register data is reported only.
@@ -18,12 +19,12 @@ export function Retention({ canEdit }) {
 
   const changed = data.rules.some((r) => Number(days[r.id]) !== r.days);
   const save = (on) => run(() => adminApi.saveRetention({ on, days }), on ? "Retention is on: it runs once a day." : "Retention is off: nothing is deleted.");
-  const switchOn = () => {
+  const switchOn = async () => {
     const due = data.rules.reduce((n, r) => n + r.dueNow, 0);
-    if (window.confirm(`Switch retention on? It deletes for good, once a day. ${fmt(due)} item${due === 1 ? "" : "s"} would go at the next run.`)) save(true);
+    if (await askYes(`Switch retention on? It deletes for good, once a day. ${fmt(due)} item${due === 1 ? "" : "s"} would go at the next run.`)) save(true);
   };
-  const runNow = () => {
-    if (window.confirm("Run retention now? What is listed as due is deleted or blanked for good.")) run(() => adminApi.runRetention(), "Retention ran.");
+  const runNow = async () => {
+    if (await askYes("Run retention now? What is listed as due is deleted or blanked for good.")) run(() => adminApi.runRetention(), "Retention ran.");
   };
   const last = data.lastRun;
   return (

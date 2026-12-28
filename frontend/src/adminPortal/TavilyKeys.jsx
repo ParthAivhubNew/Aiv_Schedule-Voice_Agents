@@ -4,6 +4,7 @@ import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { CallLog, LOG_PAGE_SIZE } from "./CallLog";
 import { Note, Pill, Table, btn, card, cell, fmt, input, mono, useAction, when } from "./ui";
+import { askYes } from "../utils/ask";
 
 const PURPOSE = { search: "Web search", search_advanced: "Deep web search", news: "News search" };
 const OUTCOME = {
@@ -67,7 +68,7 @@ export function TavilyKeys({ canEdit }) {
             <td style={cell}>{when(k.lastUsed)}</td>
             <td style={{ ...cell, textAlign: "right" }}>
               {canEdit && !k.main ? (
-                <button type="button" style={btn(false)} aria-label={`Remove ${k.label}`} onClick={() => { if (window.confirm(`Remove ${k.label}?`)) run(() => adminApi.removeTavilyKey(k.id), "Key removed."); }}><Trash2 size={13} /> Remove</button>
+                <button type="button" style={btn(false)} aria-label={`Remove ${k.label}`} onClick={async () => { if (await askYes(`Remove ${k.label}?`)) run(() => adminApi.removeTavilyKey(k.id), "Key removed."); }}><Trash2 size={13} /> Remove</button>
               ) : null}
             </td>
           </tr>

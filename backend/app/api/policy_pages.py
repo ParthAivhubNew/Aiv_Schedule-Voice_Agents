@@ -17,7 +17,7 @@ router = APIRouter(tags=["Legal"])
 
 COMPANY = "AIVHUB LTD"
 SUPPORT = "support@aivhub.com"
-UPDATED = "24 December 2026"
+UPDATED = "28 December 2026"
 MAIL = f'<a href="mailto:{SUPPORT}">{SUPPORT}</a>'
 
 _PAGE = """<!doctype html>
@@ -78,6 +78,27 @@ async def privacy() -> HTMLResponse:
 <li><b>Comments and replies:</b> where the network allows it, the public comments on your posts, with the commenter's name or username. They are shown to you, and you can choose to save a commenter as a contact in your own Outreach account.</li>
 </ul>
 <p>We do not post anything you have not approved, or set up to be approved automatically. We do not sell data from these networks or use it for advertising.</p>
+
+<h2 id="extension">The Outreach browser extension</h2>
+<p>The extension shows you who is behind the page you have open, so you can save them to Outreach and follow up. It reads nothing until you agree in its side panel. After that, it reads these details from pages you open yourself:</p>
+<ul>
+<li><b>Company websites:</b> the site's address, page title and main heading, the company's name and registered number, and any text you select.</li>
+<li><b>LinkedIn:</b> on profile, search and staff pages, people's names, headlines, job titles, companies, locations and profile addresses. On company pages, the company's details. The About text, work history and education on a profile are shown in the panel and are not sent to us.</li>
+<li><b>Gmail:</b> the name and email address of the person who sent the email you have open, and its subject. We do not read the message, and the subject is not sent to us.</li>
+<li><b>Google Calendar:</b> the title and time of the meeting you have open, and its guests' names and email addresses.</li>
+<li><b>Your CRM:</b> the name, email address and website on the contact or company record you have open.</li>
+</ul>
+<p>The details are read in your browser and sent to us while the side panel is open, to find the matching company or person. The extension also keeps your settings and sign-in in your browser. If you have desktop notices on, it checks once a minute for replies to your emails and visits to your site from them.</p>
+<p><b>LinkedIn details are shared between our customers.</b> We keep people's names, headlines, job titles, companies, locations and profile addresses in one database that all Outreach customers can use, so a person is recognised when another customer opens their profile. We delete a profile that no customer has opened for two years. Anyone can ask to be removed: see <a href="{notice_url}">how we use business contact details</a>.</p>
+<p>You can turn off Gmail, Calendar and CRM reading, or leave out any site, in the extension's settings. "Stop reading pages" there withdraws your agreement, and removing the extension stops it completely.</p>
+<h3>Limited use</h3>
+<p>Our use of information received from the extension follows the <a href="https://developer.chrome.com/docs/webstore/program-policies/user-data-faq">Chrome Web Store User Data Policy</a>, including the Limited Use requirements:</p>
+<ul>
+<li>We use it only to provide and improve the features described above.</li>
+<li>We pass it on only as described above, to suppliers who need it to run those features, to keep the service secure, or where the law requires it.</li>
+<li>We never use it for advertising, or to judge anyone's creditworthiness, and we never pass it to advertisers or data brokers.</li>
+<li>Our staff read it only with your agreement, to keep the service secure or investigate abuse, or where the law requires it.</li>
+</ul>
 
 <h2>WhatsApp</h2>
 <p>If you turn on WhatsApp for your number, we handle your WhatsApp business account and phone number details, the phone numbers and names of the people you message, the messages themselves, and message templates. We use them to send, receive and show your conversations.</p>

@@ -52,7 +52,6 @@ import { FindLeadsView } from "./FindLeadsView";
 import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "./AssistantPanel";
 import { WORKFLOWS_HEADER, workflowsOpenNow } from "../../workflows/openWorkflows";
 import { ListsView, useLeadLists } from "./Lists";
-import { DialogHost } from "./Dialogs";
 import { NewCampaign } from "./CampaignSimple";
 import { JourneysView } from "./JourneysView";
 import { InboundFormsView } from "./InboundForms";
@@ -574,7 +573,6 @@ export default function LeadGenerationPlugin({
       {showAddModal && <AddAccountForm store={store} list={addToList} lists={listsStore.lists} onClose={() => setShowAddModal(false)} />}
 
       {/* Toast */}
-      <DialogHost />
       <Toast message={toastMessage?.text} tone={toastMessage?.tone} onClose={() => setToastMessage(null)} />
 
     </div>

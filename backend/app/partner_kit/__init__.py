@@ -150,3 +150,18 @@ def build_own_extension(*, host: str, client_id: str = "pk_outreach_own") -> byt
         for name, data in own_extension_files(client_id=client_id, host=host).items():
             z.writestr("extension/" + name, data)
     return out.getvalue()
+
+
+def build_store_extension(*, host: str) -> bytes:
+    """Our own extension as the Chrome Web Store takes it: manifest.json at the top of the zip, and no "key" (the store gives the id)."""
+    import json
+
+    files = own_extension_files(host=host)
+    manifest = json.loads(files["manifest.json"])
+    manifest.pop("key", None)
+    files["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return out.getvalue()

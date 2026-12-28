@@ -9,6 +9,7 @@ import { C, FONT_DISPLAY, FONT_BODY, FONT_MONO } from "../tokens";
 import { api } from "../api/apiClient";
 import { useFlash } from "../components/useFlash";
 import { AdminCrown } from "../components/AdminCrown";
+import { askYes } from "../utils/ask";
 
 export const LEVEL_LABELS = { none: "No access", view: "View only", full: "Full access" };
 const LEVELS = ["none", "view", "full"];
@@ -323,7 +324,7 @@ function RolesTab({ roles, sections, reload, isAdmin, flash }) {
             </div>
             <span style={{ fontSize: 12, color: C.slate }}>{r.users} user{r.users === 1 ? "" : "s"}</span>
             <button type="button" style={btn(false)} onClick={() => setEditing({ ...r })} disabled={r.is_admin && !isAdmin}>Edit</button>
-            {!r.is_system && <button type="button" style={btn(false)} onClick={() => { if (window.confirm(`Delete the role ${r.name}?${r.users ? ` ${r.users} user${r.users === 1 ? "" : "s"} lose${r.users === 1 ? "s" : ""} it.` : ""}`)) remove(r); }} title="Delete role"><Trash2 size={14} /></button>}
+            {!r.is_system && <button type="button" style={btn(false)} onClick={async () => { if (await askYes(`Delete the role ${r.name}?${r.users ? ` ${r.users} user${r.users === 1 ? "" : "s"} lose${r.users === 1 ? "s" : ""} it.` : ""}`)) remove(r); }} title="Delete role"><Trash2 size={14} /></button>}
           </div>
         ))}
       </div>

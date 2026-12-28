@@ -4,6 +4,8 @@
 // map that onto the real path, so the rest of the code did not need to change shape.
 // Old "#/..." links (bookmarks, emails) are rewritten to the clean path on load.
 
+import { leaveFirst } from "./leaveGuard";
+
 export const ROUTE_EVENT = "outreach-route";
 
 function notify() {
@@ -31,7 +33,10 @@ function toPath(hashLike) {
 }
 
 export function navigateHash(hashLike) {
-  const path = toPath(hashLike);
+  leaveFirst(() => goTo(toPath(hashLike)));
+}
+
+function goTo(path) {
   if (virtualPath !== null) {
     if (virtualPath !== path) {
       virtualPath = path;

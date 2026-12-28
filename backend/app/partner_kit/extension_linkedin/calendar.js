@@ -36,9 +36,10 @@
   root.__outreachCalendarOn = true;
 
   let lastKey = "";
-  let off = false;
-  chrome.storage.local.get("calendarOff").then((s) => { off = !!s.calendarOff; }).catch(() => {});
-  chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && c.calendarOff) { off = !!c.calendarOff.newValue; lastKey = ""; } });
+  let off = true; // until the user has agreed in the panel, and while switched off in its settings
+  const setOff = () => chrome.storage.local.get(["calendarOff", "consent1"]).then((s) => { off = !!s.calendarOff || !s.consent1; lastKey = ""; }).catch(() => {});
+  setOff();
+  chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && (c.calendarOff || c.consent1)) setOff(); });
   chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === "calendar-read-now") lastKey = ""; });
   setInterval(() => {
     if (off || document.visibilityState !== "visible") return;

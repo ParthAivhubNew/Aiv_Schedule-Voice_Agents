@@ -152,6 +152,38 @@ def test_listening_topics_are_checked():
     assert LS._excluded("We love Acme jobs", ["jobs"]) and not LS._excluded("We love Acme", ["jobs"])
 
 
+def test_a_topic_keeps_its_kind_and_refuses_an_unknown_one():
+    assert LS.clean_topic({"keywords": "acme", "kind": "buy"})["kind"] == "buy"
+    assert LS.clean_topic({"keywords": "acme", "kind": "nonsense"})["kind"] == ""
+
+
+def test_phrases_come_from_products_or_from_what_the_ai_wrote():
+    assert LS.buyer_phrases(["Payroll", "VAT returns", "A very long product name nobody types"]) == \
+        ["looking for payroll", "looking for VAT returns", "recommend payroll", "recommend VAT returns"]
+    assert LS.phrases_in('1. Recommend an accountant\n- "need a bookkeeper"\nneed a bookkeeper\nHere are some phrases that a buyer might type\ntax') == \
+        ["recommend an accountant", "need a bookkeeper"]
+
+
+async def test_networks_say_whether_they_can_be_searched(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services import social_oauth
+
+    apps = {"reddit": False, "x": True, "threads": True, "instagram": True}
+
+    async def fake_app(db, platform):
+        return {"configured": apps[platform]}
+
+    monkeypatch.setattr(social_oauth, "get_oauth_app", fake_app)
+    monkeypatch.setattr(LS, "pick_account_for_channel", lambda accounts, s: SimpleNamespace(id="a") if s in accounts else None)
+    monkeypatch.delenv("THREADS_KEYWORD_SEARCH", raising=False)
+    monkeypatch.delenv("INSTAGRAM_HASHTAG_SEARCH", raising=False)
+    assert await LS.source_states(None, ["threads"]) == {"reddit": "soon", "threads": "soon", "instagram": "soon", "x": "connect"}
+    monkeypatch.setenv("THREADS_KEYWORD_SEARCH", "true")
+    apps["reddit"] = True
+    assert await LS.source_states(None, ["threads", "x"]) == {"reddit": "on", "threads": "on", "instagram": "soon", "x": "on"}
+
+
 def test_learned_rules_are_parsed_from_json_or_a_list():
     assert brand_voice.parse_rules('Sure! {"rules": ["Open with a number.", "No emojis.", "No emojis."]}') == \
         ["Open with a number.", "No emojis."]

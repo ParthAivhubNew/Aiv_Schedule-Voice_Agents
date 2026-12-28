@@ -39,9 +39,10 @@
   root.__outreachCrmOn = true;
 
   let lastKey = "";
-  let off = false;
-  chrome.storage.local.get("crmOff").then((s) => { off = !!s.crmOff; }).catch(() => {});
-  chrome.storage.onChanged.addListener((ch, area) => { if (area === "local" && ch.crmOff) { off = !!ch.crmOff.newValue; lastKey = ""; } });
+  let off = true; // until the user has agreed in the panel, and while switched off in its settings
+  const setOff = () => chrome.storage.local.get(["crmOff", "consent1"]).then((s) => { off = !!s.crmOff || !s.consent1; lastKey = ""; }).catch(() => {});
+  setOff();
+  chrome.storage.onChanged.addListener((ch, area) => { if (area === "local" && (ch.crmOff || ch.consent1)) setOff(); });
   chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === "crm-read-now") lastKey = ""; });
   setInterval(() => {
     if (off || document.visibilityState !== "visible") return;

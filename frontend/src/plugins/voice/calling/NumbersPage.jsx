@@ -3,6 +3,7 @@ import { Loader, Spinner, Dotted } from "../../../app/Loader";
 import { BadgeCheck, Building2, CheckCircle2, Clock, FileUp, Info, MapPin, Phone, Search, ShieldAlert, ShoppingCart, User, XCircle } from "lucide-react";
 import { C, FONT_BODY, FONT_DISPLAY, FONT_MONO } from "../../../tokens";
 import { api } from "../../../api/apiClient";
+import { askYes } from "../../../utils/ask";
 
 const card = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 16, padding: "18px 20px" };
 const input = { width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.border}`, fontSize: 13.5, fontFamily: FONT_BODY, background: C.surface };
@@ -293,7 +294,7 @@ function BuyNumber({ verified, hasVerification, onOrdered }) {
 
   const buy = async (n) => {
     const price = Number(n.monthlyCredits || 0) > 0 ? ` It costs ${numberPrice(n).toLowerCase()} from your Voice credits.` : "";
-    if (!window.confirm(`Buy ${n.phoneNumber}?${price}`)) return;
+    if (!(await askYes(`Buy ${n.phoneNumber}?${price}`))) return;
     setBusy(n.phoneNumber);
     setError("");
     try {
@@ -546,13 +547,13 @@ export function NumbersPage() {
               {(n.capabilities.includes("whatsapp") || n.capabilities.includes("whatsapp_requested")) && (
                 <button type="button" style={btn(false)} onClick={async () => {
                   const live = n.capabilities.includes("whatsapp");
-                  if (live && !window.confirm(`Turn off WhatsApp on ${n.e164}? Messages to it will not show in Outreach until you turn it on again.`)) return;
+                  if (live && !(await askYes(`Turn off WhatsApp on ${n.e164}? Messages to it will not show in Outreach until you turn it on again.`))) return;
                   try { await api.whatsappOff(n.id); setNote(live ? `WhatsApp is off for ${n.e164}.` : "WhatsApp request cancelled."); load(); } catch (err) { setError(err.message); }
                 }}>{n.capabilities.includes("whatsapp") ? "Turn off WhatsApp" : "Cancel request"}</button>
               )}
               {n.provider === "telnyx" && (
                 <button type="button" style={{ ...btn(false), color: C.red }} onClick={async () => {
-                  if (!window.confirm(`Release ${n.e164}? You lose the number and it cannot be undone.`)) return;
+                  if (!(await askYes(`Release ${n.e164}? You lose the number and it cannot be undone.`))) return;
                   try { await api.releaseNumber(n.id); load(); } catch (err) { setError(err.message); }
                 }}>Release</button>
               )}

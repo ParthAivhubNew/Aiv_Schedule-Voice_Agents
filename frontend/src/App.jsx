@@ -31,6 +31,7 @@ import { CalcomAdminModal } from "./plugins/calendar/CalcomAdminModal";
 import { CommonAiConfigModal } from "./settings/CommonAiConfigModal";
 import { InstallPrompt } from "./components/InstallPrompt";
 import { ROUTE_EVENT, navigateHash, onRouteChange, replaceHash, routeHash } from "./utils/route";
+import { leaveFirst } from "./utils/leaveGuard";
 import { isDomMoveError } from "./utils/domGuard";
 import { isRegionalManagerOnly } from "./plugins/leadgen/team/teamLogic";
 
@@ -363,7 +364,10 @@ function MainApp({ onSignedOut }) {
   // Only resume a plugin when the URL itself names one (e.g. a bookmarked/shared
   // #/voice/list link). A bare link with no hash always opens the clean hub,
   // even if this browser previously used a plugin.
-  const [plugin, setPlugin] = useState(() => parseRoute().plugin);
+  const [plugin, showPlugin] = useState(() => parseRoute().plugin);
+  const pluginRef = useRef(plugin);
+  pluginRef.current = plugin;
+  const setPlugin = useCallback((next) => (next === pluginRef.current ? undefined : leaveFirst(() => showPlugin(next))), []);
 
   const [visitedPlugins, setVisitedPlugins] = useState(() => {
     const init = parseRoute().plugin;
@@ -829,9 +833,11 @@ function MainApp({ onSignedOut }) {
     setVisitedPlugins([]);
     setReturnPlugin(null);
     setOperator(null);
-    setPlugin(null);
+    showPlugin(null);
     onSignedOut();
   };
+
+  const askLogout = () => leaveFirst(handleLogout);
 
   const handleBackToHub = () => {
     try {
@@ -932,7 +938,7 @@ function MainApp({ onSignedOut }) {
       setNotifications={setNotifications}
       onNavigate={openNotification}
       menu={{
-        onLogout: handleLogout,
+        onLogout: askLogout,
         commonAi,
         onOpenCommonAi: platformOrg ? (tab) => { if (tab) setCommonAiTab(tab); setCommonAiScope(null); setShowCommonAiModal(true); } : null,
         onOpenTeamUsers: openTeamSettings,
@@ -969,7 +975,7 @@ function MainApp({ onSignedOut }) {
           <AppHome
             operator={operator}
             onPick={handlePickPlugin}
-            onLogout={handleLogout}
+            onLogout={askLogout}
             commonAi={commonAi}
             onOpenCommonAi={platformOrg ? (tab) => { if (tab) setCommonAiTab(tab); setCommonAiScope(null); setShowCommonAiModal(true); } : null}
             onOpenProfileSettings={openProfileSettings}
@@ -998,7 +1004,7 @@ function MainApp({ onSignedOut }) {
                 setNotifications={setNotifications}
                 operator={operator}
                 onBackToHub={handleBackToHub}
-                onLogout={handleLogout}
+                onLogout={askLogout}
                 profile={profile}
                 commonAi={commonAi}
               />
@@ -1013,7 +1019,7 @@ function MainApp({ onSignedOut }) {
                 setNotifications={setNotifications}
                 operator={operator}
                 onBackToHub={handleBackToHub}
-                onLogout={handleLogout}
+                onLogout={askLogout}
                 profile={profile}
                 setProfile={setProfile}
                 knowledgeSources={knowledgeSources}
@@ -1031,7 +1037,7 @@ function MainApp({ onSignedOut }) {
                 setNotifications={setNotifications}
                 operator={operator}
                 onBackToHub={handleBackToHub}
-                onLogout={handleLogout}
+                onLogout={askLogout}
                 profile={profile}
                 setProfile={setProfile}
                 knowledgeSources={knowledgeSources}
@@ -1060,7 +1066,7 @@ function MainApp({ onSignedOut }) {
                 setNotifications={setNotifications}
                 operator={operator}
                 onBackToHub={handleBackToHub}
-                onLogout={handleLogout}
+                onLogout={askLogout}
                 profile={profile}
                 commonAi={commonAi}
                 onOpenCommonAi={() => { setCalcomInitialTab("settings"); setShowCalcomAdminModal(true); }}

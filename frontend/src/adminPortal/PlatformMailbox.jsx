@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, Pill, btn, card, heading, input, useAction, useLoad } from "./ui";
+import { askYes } from "../utils/ask";
 
 const blank = { email: "", from_name: "Outreach by Aivhub", preset: "one.com", password: "", smtp_host: "", smtp_port: "", smtp_security: "", imap_host: "", imap_port: "", username: "" };
 const label = { fontSize: 12, fontWeight: 600, color: C.slate, display: "grid", gap: 4 };
@@ -62,8 +63,8 @@ export function PlatformMailbox({ canEdit }) {
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" style={btn(true)} onClick={save}>Test and save</button>
             {data?.configured && <button type="button" style={btn(false)} onClick={() => run(() => adminApi.testPlatformMailbox().then((r) => r), "Test email sent to you.")}>Send me a test email</button>}
-            {data?.configured && <button type="button" style={btn(false)} onClick={() => {
-              if (window.confirm("Remove the platform mailbox? System email falls back to the server settings and warmup loses its partner.")) {
+            {data?.configured && <button type="button" style={btn(false)} onClick={async () => {
+              if (await askYes("Remove the platform mailbox? System email falls back to the server settings and warmup loses its partner.")) {
                 run(() => adminApi.clearPlatformMailbox().then(() => setForm(blank)), "Removed.");
               }
             }}>Remove</button>}

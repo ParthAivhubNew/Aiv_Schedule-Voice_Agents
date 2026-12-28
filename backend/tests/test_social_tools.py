@@ -176,7 +176,7 @@ async def test_listening_saves_mentions_and_makes_leads(client, db, monkeypatch)
                 {"remote": "t3_b", "author": "u/bob", "title": "Acme jobs", "text": "hiring", "url": "u", "at": None}]
 
     monkeypatch.setattr(LS, "search_reddit", fake_reddit)
-    res = await client.post("/api/scheduler/listening/topics", json={"keywords": "acme", "exclude": "jobs", "sources": ["reddit", "x"]})
+    res = await client.post("/api/scheduler/listening/topics", json={"keywords": "acme", "exclude": "jobs", "sources": ["reddit", "x"], "kind": "rival"})
     assert res.status_code == 200, res.text
     topic = res.json()["topic"]
     assert res.json()["found"] == 1 and "X account" in topic["errors"]["x"]
@@ -191,6 +191,10 @@ async def test_listening_saves_mentions_and_makes_leads(client, db, monkeypatch)
     assert m.lead_id and m.status == "seen"
     over = (await client.get("/api/scheduler/listening")).json()
     assert over["topics"][0]["newCount"] == 0 and over["sources"]["x"] is False
+    assert over["topics"][0]["kind"] == "rival" and over["ready"] is True
+    page = (await client.get("/api/scheduler/listening/mentions?kind=rival&limit=1&offset=0")).json()
+    assert page["total"] == 1 and page["byTopic"] == {topic["id"]: 1}
+    assert (await client.get("/api/scheduler/listening/mentions?kind=buy")).json()["total"] == 0
 
 
 async def test_listening_mark_all_takes_every_match_not_one_page(client, db):

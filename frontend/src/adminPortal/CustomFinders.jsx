@@ -3,6 +3,7 @@ import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, Pill, Table, btn, cell, heading, input, useAction, useLoad } from "./ui";
 import { BLANK, fromForm, idFromName, toForm } from "./customFinderLogic";
+import { askYes } from "../utils/ask";
 
 // E-mail finders set up here, with no code (backend/app/providers/generic_http.py): describe a plain JSON API, paste its key, press
 // Test. It joins the e-mail finder order straight away, with its price on Model Pricing, and every call goes through the provider
@@ -41,8 +42,8 @@ export function CustomFinders() {
     const out = await run(() => adminApi.saveCustomProvider(body), `${form.name} is saved and joins the e-mail finder order.`);
     if (out) setForm(null);
   };
-  const remove = (p) => {
-    if (!window.confirm(`Remove ${p.name}? It stops being asked straight away.`)) return;
+  const remove = async (p) => {
+    if (!(await askYes(`Remove ${p.name}? It stops being asked straight away.`))) return;
     run(() => adminApi.removeCustomProvider(p.id), `${p.name} is removed.`);
   };
   const test = async (p) => {

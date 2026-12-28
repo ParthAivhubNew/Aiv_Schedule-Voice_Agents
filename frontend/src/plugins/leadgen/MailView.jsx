@@ -11,6 +11,7 @@ import { notice } from "../../utils/notice";
 import { ConnectMailboxForm, DoNotEmailView, RepliesList, ReplyWithTimes, SentList } from "./OutreachViews";
 import { bulkDoneText, conversations, deliverability, deliverabilityChecks, DMARC_NOTE, MAIL_SELECT_CAP, MORE_FOLDERS, REPLY_CHIP, replyNextStep } from "./mailBulk";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
+import { askYes, askText } from "../../utils/ask";
 
 const FOLDERS = [
   ["inbox", "Inbox", Inbox], ["sent", "Sent", Send], ["drafts", "Drafts", FileText],
@@ -159,7 +160,17 @@ export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
     onClose(false);
   };
   const cmd = (name, arg) => { editor.current?.focus(); document.execCommand(name, false, arg); dirty.current = true; setSaved(""); };
-  const link = () => { const u = window.prompt("Link address (https://…)"); if (u && /^https?:\/\//i.test(u)) cmd("createLink", u); };
+  const link = async () => {
+    const sel = window.getSelection();
+    const spot = sel && sel.rangeCount && editor.current?.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+    const u = await askText({ title: "Add a link", label: "Link address", placeholder: "https://…", confirm: "Add link", maxLength: 2000 });
+    if (!u || !/^https?:\/\//i.test(u)) return;
+    window.setTimeout(() => { // once the dialog has closed and given the focus back
+      editor.current?.focus();
+      if (spot) { sel.removeAllRanges(); sel.addRange(spot); }
+      cmd("createLink", u);
+    }, 0);
+  };
   const addFiles = (e) => { setFiles((f) => [...f, ...Array.from(e.target.files || [])].slice(0, 10)); e.target.value = ""; };
   const row = { display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${C.borderLight}`, padding: "4px 0" };
 
@@ -530,7 +541,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
                 {inTrash ? (
                   <>
                     <button type="button" className="ml-ibtn" title={`Move ${chosenWord} back to Inbox`} onClick={() => act(chosen, "inbox", "", true)}><Inbox size={15} /> Restore</button>
-                    <button type="button" className="ml-ibtn" style={{ color: C.red }} onClick={() => { if (window.confirm(`Delete ${chosenWord} for good? This cannot be undone.`)) act(chosen, "delete_forever", "", true); }}><Trash2 size={15} /> Delete forever</button>
+                    <button type="button" className="ml-ibtn" style={{ color: C.red }} onClick={async () => { if (await askYes(`Delete ${chosenWord} for good? This cannot be undone.`)) act(chosen, "delete_forever", "", true); }}><Trash2 size={15} /> Delete forever</button>
                   </>
                 ) : (
                   <>
@@ -597,7 +608,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
                 {inTrash ? (
                   <>
                     <button type="button" className="ml-ibtn" onClick={() => act(thread.map((m) => m.id), "inbox", "Moved to Inbox")}><Inbox size={15} /> Restore</button>
-                    <button type="button" className="ml-ibtn" style={{ color: C.red }} onClick={() => { if (window.confirm("Delete this conversation for good? This cannot be undone.")) act(thread.map((m) => m.id), "delete_forever", "Deleted for good"); }}><Trash2 size={15} /> Delete forever</button>
+                    <button type="button" className="ml-ibtn" style={{ color: C.red }} onClick={async () => { if (await askYes("Delete this conversation for good? This cannot be undone.")) act(thread.map((m) => m.id), "delete_forever", "Deleted for good"); }}><Trash2 size={15} /> Delete forever</button>
                   </>
                 ) : (
                   <>

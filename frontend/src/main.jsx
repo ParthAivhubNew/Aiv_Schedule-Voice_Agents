@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { Tooltips } from './components/Tooltips';
+import { DialogHost } from './plugins/leadgen/Dialogs';
 import { BrandProvider } from './brand/BrandContext';
 import './app/global.css';
 import { upgradeLegacyHashUrl } from './utils/route';
@@ -137,6 +138,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       <BrandProvider>
         <App />
       </BrandProvider>
+      <DialogHost />
       <Tooltips />
       <UpdateNotice />
     </RootErrorBoundary>

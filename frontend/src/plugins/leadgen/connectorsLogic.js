@@ -11,7 +11,7 @@ export const STATUS_TONE = {
   off: "muted",
   not_in_plan: "muted",
   not_connected: "muted",
-  coming_soon: "soon",
+  coming_soon: "muted",
 };
 
 export const TONE_COLOURS = {
@@ -95,13 +95,13 @@ export function byGroup(list, groups) {
   return (groups || []).map((g) => ({ ...g, items: (list || []).filter((c) => c.group === g.id) })).filter((g) => g.items.length);
 }
 
-// The figures over the header: what works, what needs a look, what isn't built yet.
+// The figures over the header: what works, what needs a look, what isn't connected.
 export function summary(list) {
   const out = { connected: 0, attention: 0, soon: 0, other: 0 };
   (list || []).forEach((c) => {
     if (c.status === "connected") out.connected += 1;
     else if (["paused", "stale", "error", "no_credit"].includes(c.status)) out.attention += 1;
-    else if (c.status === "coming_soon") out.soon += 1;
+    else if (c.status === "coming_soon" || c.status === "not_connected") out.soon += 1;
     else out.other += 1;
   });
   return out;

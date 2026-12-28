@@ -50,7 +50,7 @@ def _turn(message):
     return said
 
 
-def _run(monkeypatch, message, approvers, plan):
+def _run(monkeypatch, message, approvers, plan, pinned=()):
     async def fake_plan(_payload, _db):
         return {"status": "ok", "reply": "ok", "plan": plan}
 
@@ -60,6 +60,7 @@ def _run(monkeypatch, message, approvers, plan):
     monkeypatch.setattr(S, "chat_plan", fake_plan)
     monkeypatch.setattr(org_settings, "load_org", org)
     t = _turn(message)
+    t.workspace["pinnedDates"] = list(pinned)
     asyncio.run(PA._plan_posts(t, {"request": "New Year posts"}))
     return t
 
@@ -77,6 +78,14 @@ def test_the_card_asks_for_more_and_says_who_gets_the_mail(monkeypatch):
 def test_an_address_outside_an_approval_request_is_not_mentioned(monkeypatch):
     t = _run(monkeypatch, "a post telling people to write to hi@example.com", [], _plan(False, "linkedin"))
     assert "Approval" not in t.cards[0][1]
+
+
+def test_the_card_names_the_pinned_day_and_the_chat_offers_the_next_one(monkeypatch):
+    t = _run(monkeypatch, "a new year post", [], _plan(False, "linkedin", date="2027-01-01"), ["2027-01-04", "2027-01-01"])
+    assert "Uses your pinned day: Fri 1 Jan." in t.cards[0][1]
+    assert "They also pinned Mon 4 Jan" in t.notes[0]
+    t = _run(monkeypatch, "a post on 5 January", [], _plan(False, "linkedin", date="2027-01-05"), ["2027-01-01"])
+    assert "pinned" not in t.cards[0][1] and "pinned" not in t.notes[0]
 
 
 def test_an_old_pinned_day_is_ignored(monkeypatch):

@@ -7,6 +7,7 @@ import { EmbedSnippets, SecretKeyBox, ThemeBox } from "./PartnerEmbed";
 import { PeopleUsage } from "../team/PeopleUsage";
 import { useFlash } from "../components/useFlash";
 import { failText } from "../components/flash";
+import { askYes } from "../utils/ask";
 
 const field = { width: "100%", padding: "8px 11px", borderRadius: 8, border: `1px solid ${C.border}`, fontSize: 13, fontFamily: FONT_BODY, boxSizing: "border-box", background: C.surface };
 const label = { display: "block", fontSize: 12, fontWeight: 600, color: C.textInk, margin: "12px 0 4px" };
@@ -477,7 +478,7 @@ export function PartnerProgram() {
                         ) : (
                           <button type="button" disabled={busy} style={button(false, busy)} onClick={() => setGiving({ id: l.id, wallet: "leadgen", amount: "" })}>Allocate credits</button>
                         )}
-                        <button type="button" disabled={busy} style={button(false, busy)} onClick={() => window.confirm("Disconnect this account?") && act(() => api.disconnectPartnerLink(l.id), "Account disconnected.")}>Disconnect</button>
+                        <button type="button" disabled={busy} style={button(false, busy)} onClick={async () => (await askYes("Disconnect this account?")) && act(() => api.disconnectPartnerLink(l.id), "Account disconnected.")}>Disconnect</button>
                       </div>
                     )}
                   </div>
@@ -501,7 +502,7 @@ export function PartnerProgram() {
                     <code style={{ fontFamily: FONT_MONO, fontSize: 12, background: C.paperSoft, padding: "4px 8px", borderRadius: 6 }}>{showSecret ? partner.webhookSecret : "whsec_••••••••••••••••"}</code>
                     <button type="button" style={button(false)} onClick={() => setShowSecret(!showSecret)}>{showSecret ? "Hide" : "Show"}</button>
                     <CopyText text={partner.webhookSecret} />
-                    <button type="button" disabled={busy} style={button(false, busy)} onClick={() => window.confirm("Rotate the webhook signing secret? Update your server immediately.") && act(() => api.rotatePartnerWebhookSecret(), "New webhook secret created.")}>Rotate</button>
+                    <button type="button" disabled={busy} style={button(false, busy)} onClick={async () => (await askYes("Rotate the webhook signing secret? Update your server immediately.")) && act(() => api.rotatePartnerWebhookSecret(), "New webhook secret created.")}>Rotate</button>
                   </div>
                 )}
                 <div style={{ marginTop: 14 }}><button type="submit" disabled={busy} style={button(true, busy)}>Save Webhook</button></div>
@@ -573,7 +574,7 @@ curl -X POST ${window.location.origin}/api/v1/run \\
                 <div style={{ fontWeight: 600, fontSize: 13 }}>{c.partner}</div>
                 <div style={hint}>Connected {when(c.connectedAt)}{c.createdAccount ? " · Created via integration" : ""}</div>
               </div>
-              <button type="button" disabled={busy} style={button(false, busy)} onClick={() => window.confirm(`Disconnect ${c.partner}?`) && act(() => api.disconnectPartnerConnection(c.id), `${c.partner} disconnected.`)}>Disconnect</button>
+              <button type="button" disabled={busy} style={button(false, busy)} onClick={async () => (await askYes(`Disconnect ${c.partner}?`)) && act(() => api.disconnectPartnerConnection(c.id), `${c.partner} disconnected.`)}>Disconnect</button>
             </div>
           ))}
         </div>

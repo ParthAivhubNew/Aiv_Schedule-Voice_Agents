@@ -3,6 +3,7 @@ import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, Pill, btn, card, input, mono, useAction, useLoad } from "./ui";
 import { Retention } from "./Retention";
+import { askYes } from "../utils/ask";
 
 const FIELDS = [
   ["controller", "Who is responsible", "The company name the notice speaks for, as registered."],
@@ -77,7 +78,7 @@ export function DataCompliance({ canEdit }) {
             <span style={{ color: C.slate }}>{o.createdAt ? new Date(o.createdAt).toLocaleDateString() : ""}</span>
             {canEdit && (
               <button type="button" style={{ ...btn(false), marginLeft: "auto" }}
-                onClick={() => { if (window.confirm("Only remove this if the person asked to be added back. Their cleared details are not restored.")) run(() => adminApi.removeOptOut(o.id).then(() => loadList()), "Removed."); }}>Remove</button>
+                onClick={async () => { if (await askYes("Remove this opt-out? Only do it if the person asked to be added back. Their cleared details are not restored.")) run(() => adminApi.removeOptOut(o.id).then(() => loadList()), "Removed."); }}>Remove</button>
             )}
           </div>
         ))}

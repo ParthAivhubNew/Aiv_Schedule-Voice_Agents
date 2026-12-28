@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import httpx
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -165,7 +166,7 @@ async def refresh_post(db: AsyncSession, post: SocialPost) -> Dict[str, Any]:
     if new:
         from app.services import feed
 
-        feed.add(db, f"{feed.plural(new, 'new person', 'new people')} commented on or replied to “{(post.title or 'your post')[:60]}”. See who engaged under Audience & ideas.", "info")
+        feed.add(db, f"{feed.plural(new, 'new person', 'new people')} commented on or replied to “{(post.title or 'your post')[:60]}”. See who commented under Comments & ideas.", "info")
     return {"new": new, "errors": errors}
 
 
@@ -173,6 +174,22 @@ def view(e: SocialEngager) -> Dict[str, Any]:
     return {"id": e.id, "post_id": e.post_id, "network": e.network, "handle": e.handle, "name": e.name, "company": e.company,
             "profile_url": e.profile_url, "kind": e.kind, "text": e.text, "lead_id": e.lead_id or "",
             "at": e.at.isoformat() + "Z" if e.at else None}
+
+
+async def summary(db: AsyncSession) -> Dict[str, Any]:
+    """Per post: how many people commented, how many comments, and the latest one. A person who comments twice counts once."""
+    who = SocialEngager.network + "|" + func.lower(SocialEngager.handle)
+    posts = {pid: {"people": int(people), "comments": int(n), "names": [], "latest": ""} for pid, people, n in (await db.execute(
+        select(SocialEngager.post_id, func.count(func.distinct(who)), func.count(SocialEngager.id)).group_by(SocialEngager.post_id))).all()}
+    nth = func.row_number().over(partition_by=SocialEngager.post_id, order_by=SocialEngager.at.desc()).label("nth")
+    recent = select(SocialEngager.post_id, SocialEngager.name, SocialEngager.text, nth).subquery()
+    for pid, name, text, _ in (await db.execute(select(recent).where(recent.c.nth <= 8).order_by(recent.c.post_id, recent.c.nth))).all():
+        row = posts[pid]
+        row["latest"] = row["latest"] or (text or "")[:160]
+        if name and name not in row["names"] and len(row["names"]) < 3:
+            row["names"].append(name)
+    total = (await db.execute(select(func.count(func.distinct(who))))).scalar() or 0
+    return {"posts": posts, "people": int(total)}
 
 
 async def link_warm(db: AsyncSession, post_id: str) -> int:

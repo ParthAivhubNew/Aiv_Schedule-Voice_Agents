@@ -4,6 +4,7 @@ import { C, FONT_DISPLAY } from "../tokens";
 import { adminApi } from "./adminApi";
 import { AwardsTable } from "./GiveCredits";
 import { AivhubToggle, Note, PageTitle, Table, btn, card, cell, fmt, heading, input, mono, money, useAction, useLoad } from "./ui";
+import { askYes } from "../utils/ask";
 
 const right = { ...cell, textAlign: "right", ...mono, whiteSpace: "nowrap" };
 const amounts = (byCurrency) => {
@@ -237,7 +238,7 @@ function FixedCosts({ month, canEdit }) {
             <td style={cell}>{f.startsOn}</td>
             <td style={cell}>{f.endsOn || "—"}</td>
             <td style={right}>{gbp((data.month.items.find((m) => m.id === f.id) || {}).monthlyGbp ?? 0)}</td>
-            <td style={cell}>{canEdit && <button type="button" style={btn(false)} onClick={() => window.confirm(`Remove ${f.vendor}?`) && run(() => adminApi.removeFixedCost(f.id), "Removed.")}>Remove</button>}</td>
+            <td style={cell}>{canEdit && <button type="button" style={btn(false)} onClick={async () => (await askYes(`Remove ${f.vendor}?`)) && run(() => adminApi.removeFixedCost(f.id), "Removed.")}>Remove</button>}</td>
           </tr>
         ))}
       </Table>

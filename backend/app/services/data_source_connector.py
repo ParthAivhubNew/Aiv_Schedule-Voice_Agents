@@ -114,6 +114,10 @@ class RateLimited(ConnectorError):
         self.wait = wait
 
 
+class Unreachable(ConnectorError):
+    """The call never got an answer: the network, the name lookup or the provider is down."""
+
+
 class KeyRejected(ConnectorError):
     """No key, or the key was refused (401/403): nothing more can be read until it is fixed."""
 
@@ -198,7 +202,7 @@ async def fetch_registry(source, company_number: str, kinds, *, pacer: Optional[
             try:
                 resp = await client.get(endpoint.format(id=company_number))
             except httpx.HTTPError as err:
-                raise ConnectorError(f"Couldn't reach {source.base_url}: {err}") from err
+                raise Unreachable(f"Couldn't reach {source.base_url}: {err}") from err
             if resp.status_code == 429:
                 raise RateLimited(_retry_after(resp))
             if resp.status_code in (401, 403):

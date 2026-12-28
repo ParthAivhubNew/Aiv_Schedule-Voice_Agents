@@ -1,3 +1,4 @@
+import { mentionsReady } from "../plugins/scheduler/mentionWords";
 import { settingsGroups } from "./settingsPages";
 
 // What ⌘K can open without asking the server (plan 13, step 7): every page of every app, and every Settings section this person
@@ -28,8 +29,8 @@ const APP_PAGES = [
   ["Social", [
     ["plan", "Post calendar", "Plan posts with the AI and see what goes out"],
     ["insights", "Post results", "How your posts did"],
-    ["audience", "Audience & ideas", "Who you're talking to and what to post"],
-    ["listening", "Mentions", "Where your business is mentioned"],
+    ["audience", "Comments & ideas", "Who commented on your posts, and ideas for new ones"],
+    ["listening", "Mentions", "Public posts about you, your competitors or what you sell"],
     ["library", "Library", "Posts and templates you keep"],
     ["media", "Pictures & videos", "Your images and videos"],
     ["accounts", "Social accounts", "Social settings: the accounts your posts go to"],
@@ -47,7 +48,8 @@ const EXTRAS = [
 
 export function commandItems(operator, { installable = false } = {}) {
   const out = EXTRAS.map((it) => ({ ...it, group: "Go to" }));
-  for (const [app, pages] of APP_PAGES) out.push(...pages.map((p) => ({ ...p, group: app })));
+  const mentions = Boolean(operator?.is_platform_org) || mentionsReady();
+  for (const [app, pages] of APP_PAGES) out.push(...pages.filter((p) => p.id !== "scheduler:listening" || mentions).map((p) => ({ ...p, group: app })));
   for (const g of settingsGroups(operator, { installable })) {
     for (const it of g.items) {
       if (it.open === "calendar") out.push({ id: `settings:${it.id}`, label: it.label, hint: it.title, group: "Settings", go: "calendar" });

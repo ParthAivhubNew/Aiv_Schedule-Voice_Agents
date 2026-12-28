@@ -2,6 +2,7 @@ import React from "react";
 import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, PageTitle, Pill, Table, btn, cell, heading, mono, useAction, useLoad, when } from "./ui";
+import { askYes } from "../utils/ask";
 
 // Every customer API key and webhook. Staff can look; admins can switch one off. Secrets are never shown.
 export function ApiAccess({ canEdit }) {
@@ -27,7 +28,7 @@ export function ApiAccess({ canEdit }) {
                 <td style={cell}><Pill tone={k.active ? "green" : "slate"}>{k.active ? "On" : "Off"}</Pill></td>
                 <td style={cell}>
                   {canEdit && k.active && (
-                    <button type="button" style={btn(false)} onClick={() => window.confirm(`Switch off the key "${k.name}" for ${k.orgName || k.orgId}?`) && run(() => adminApi.revokeKey(k.id), "Key switched off.")}>
+                    <button type="button" style={btn(false)} onClick={async () => (await askYes(`Switch off the key "${k.name}" for ${k.orgName || k.orgId}?`)) && run(() => adminApi.revokeKey(k.id), "Key switched off.")}>
                       Switch off
                     </button>
                   )}
@@ -47,7 +48,7 @@ export function ApiAccess({ canEdit }) {
                 <td style={cell}><Pill tone={w.active ? "green" : "slate"}>{w.active ? "On" : "Off"}</Pill></td>
                 <td style={cell}>
                   {canEdit && w.active && (
-                    <button type="button" style={btn(false)} onClick={() => window.confirm(`Switch off this webhook for ${w.orgName || w.orgId}?`) && run(() => adminApi.disableWebhook(w.id), "Webhook switched off.")}>
+                    <button type="button" style={btn(false)} onClick={async () => (await askYes(`Switch off this webhook for ${w.orgName || w.orgId}?`)) && run(() => adminApi.disableWebhook(w.id), "Webhook switched off.")}>
                       Switch off
                     </button>
                   )}

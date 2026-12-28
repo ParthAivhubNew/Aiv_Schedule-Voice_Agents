@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Download, FileSpreadsheet, Info, Upload } from "l
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER } from "../../tokens";
 import { formatOrgTime, useOrg } from "../../org/orgSettings";
+import { askYes } from "../../utils/ask";
 
 // Bulk import: many posts from one CSV or Excel file. The file is checked first and every problem
 // is shown on its row; only rows that pass are imported, and they go through approval as usual.
@@ -79,7 +80,7 @@ export function ImportPage({ showToast, onOpenApprovals, onOpenCalendar }) {
   const commit = async () => {
     const ready = checked.rows.filter((r) => !r.issues.length);
     const n = checked.summary.posts;
-    if (approve && !window.confirm(`Import and approve ${n} post${n === 1 ? "" : "s"}? Posts with text go out at their set time without another check. Posts the AI writes still wait for approval.`)) return;
+    if (approve && !(await askYes(`Import and approve ${n} post${n === 1 ? "" : "s"}? Posts with text go out at their set time without another check. Posts the AI writes still wait for approval.`))) return;
     setBusy("import");
     try {
       const res = await api.commitImport(ready, approve);

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, Pill, btn, card, input, useAction, useLoad, when } from "./ui";
+import { askYes } from "../utils/ask";
 
 // The key for the TPS and CTPS screening service (Provero). Staff save it here once; after that users can check their numbers (Leads lists,
 // Voice call lists) and the checks are charged in credits by the rate card ("TPS/CTPS check"). The key is never shown again, only its last four characters.
@@ -50,7 +51,7 @@ export function TpsScreening({ canEdit }) {
             title="Makes one real check of a number reserved for test use. It uses one check from the balance."
             onClick={() => run(adminApi.testTpsScreening, "Test finished.")}>Test the key</button>
           {data.configured ? (
-            <button type="button" style={btn(false)} onClick={() => { if (window.confirm("Remove the key? Users will not be able to check numbers until a new one is saved.")) run(adminApi.clearTpsScreening, "Key removed."); }}>Remove</button>
+            <button type="button" style={btn(false)} onClick={async () => { if (await askYes("Remove the key? Users will not be able to check numbers until a new one is saved.")) run(adminApi.clearTpsScreening, "Key removed."); }}>Remove</button>
           ) : null}
         </form>
       ) : null}

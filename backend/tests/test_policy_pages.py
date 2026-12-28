@@ -39,3 +39,10 @@ def test_saved_address_and_ico_number_show_escaped(monkeypatch):
     monkeypatch.setattr(PP, "load_notice", lambda _db: asyncio.sleep(0, notice))
     page = _get("/privacy").text
     assert "1 High St &lt;b&gt;" in page and "number ZA1." in page
+
+
+def test_the_privacy_page_covers_the_extension(monkeypatch):
+    monkeypatch.setattr(PP, "_company_details", lambda: asyncio.sleep(0, ""))
+    page = _get("/privacy").text
+    for said in ('id="extension"', "Gmail", "Google Calendar", "shared between our customers", "Limited Use requirements"):
+        assert said in page, said

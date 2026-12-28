@@ -448,7 +448,7 @@ export function panelWidth(win, { wide = false, slim = false } = {}) {
   return wide ? Math.round(Math.min(720, Math.max(least, win * 0.41))) : least;
 }
 
-export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, footerTop, wide = false, intro = null }) {
+export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, footerTop, boxNote = null, wide = false, intro = null }) {
   const cfg = PLUGINS[plugin] || PLUGINS.leads;
   const sh = storeFor(cfg.id);
   const [render, setRender] = useState(open);
@@ -1128,6 +1128,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                 {chips.map((c) => <button key={c} type="button" className="as-chip" title={c} disabled={busy} onClick={() => send(c)}>{c}</button>)}
               </div>
             ) : null}
+            {boxNote}
             {cfg.id === "social" ? <PictureStrip pics={pics} onRemove={(id) => setPics(pics.filter((p) => p.id !== id))} /> : null}
             <div className="as-box">
               {cfg.id === "social" ? <PicturesButton pics={pics} setPics={setPics} disabled={busy} /> : null}

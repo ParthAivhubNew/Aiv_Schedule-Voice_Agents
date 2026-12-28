@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from "react";
 import { setVirtualRoute } from "../utils/route";
+import { leaveFirst } from "../utils/leaveGuard";
 
 const LeadGenerationPlugin = lazy(() => import("../plugins/leadgen/LeadGenerationPlugin"));
 const SocialWorkspaceGate = lazy(() => import("../plugins/scheduler/SocialWorkspace").then((m) => ({ default: m.SocialWorkspaceGate })));
@@ -32,10 +33,10 @@ const css = `
 export default function WorkspaceScreen({ props, tabs: asked }) {
   const tabs = tabsFor(asked);
   const [tab, setTab] = useState(tabs[0].id);
-  const pick = (t) => {
+  const pick = (t) => leaveFirst(() => {
     setVirtualRoute(t.start); // an app opens where its own start page is
     setTab(t.id);
-  };
+  });
   const shown = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
   useEffect(() => {
     // Outreach.find(company) from the page: open Leads, which picks the company up from window.__outreachFind

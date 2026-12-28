@@ -23,7 +23,7 @@ export const socialConnectDoc = {
           type: "table",
           headers: ["Network", "Supported Account Types", "Authentication Protocol"],
           rows: [
-            ["LinkedIn", "Personal profiles, and company or showcase pages you manage once 'Connect company pages' shows on the LinkedIn card.", "Official LinkedIn OAuth 2.0."],
+            ["LinkedIn", "Personal profiles, and company or showcase pages you manage once 'Company page' shows on the LinkedIn card.", "Official LinkedIn OAuth 2.0."],
             ["X (Twitter)", "Brand Accounts and Personal Handles.", "X OAuth 2.0 User Context with tweet.read, tweet.write, and users.read scopes."],
             ["Facebook", "Verified Business Pages.", "Meta Graph API with pages_manage_posts and pages_read_engagement permissions."],
             ["Instagram", "Professional / Business Accounts linked to a Facebook Page.", "Instagram Graph API with instagram_content_publish permissions."],
@@ -41,18 +41,18 @@ export const socialConnectDoc = {
         {
           type: "steps",
           items: [
-            "Open the 'Accounts' tab inside Social.",
-            "Find the target network card (e.g. LinkedIn) and click 'Connect Account'.",
+            "Open 'Social accounts' inside Social.",
+            "Find the network below your accounts (e.g. LinkedIn) and click 'Connect' or 'Add'.",
             "A secure pop-up window directs you to the network's official sign-in page.",
             "Log in and click 'Authorize Outreach' to grant publishing permissions.",
-            "The pop-up closes automatically, and the card updates to green 'Connected' displaying your handle or page name.",
+            "The pop-up closes automatically, and the account appears under 'Your accounts' as 'Ready to post'.",
           ],
         },
         {
           type: "callout",
           tone: "tip",
           title: "More than one account on a network",
-          text: "You can connect several accounts on the same network, for example two people's LinkedIn profiles or several Facebook Pages. To add another LinkedIn profile, first sign in to linkedin.com as that person in the same browser, then click 'Add account'.",
+          text: "You can connect several accounts on the same network, for example two people's LinkedIn profiles or several Facebook Pages. To add another LinkedIn profile, first sign in to linkedin.com as that person in the same browser, then click 'Add'.",
         },
       ],
     },
@@ -65,7 +65,7 @@ export const socialConnectDoc = {
           type: "steps",
           items: [
             "Open the post and pick the account under 'Post as'. If the post was already approved, it needs approving again.",
-            "To change where posts go when no account is picked, open 'Accounts' and click 'Make default' on the account you want.",
+            "To change where posts go when no account is picked, open 'Social accounts' and click 'Make default' on the account you want.",
             "Posts that were already approved stay on the account they were approved for. Change 'Post as' on a post to move it.",
           ],
         },
@@ -80,7 +80,7 @@ export const socialConnectDoc = {
         {
           type: "steps",
           items: [
-            "Open 'Accounts' and click 'Connect company pages' on the LinkedIn card. If the card says pages can't be connected yet, this is not switched on for your platform.",
+            "Open 'Social accounts' and click 'Company page' on the LinkedIn card. If the card says company pages are coming soon, this is not switched on for your platform.",
             "Sign in to LinkedIn as someone who is a super admin or content admin of the pages.",
             "Tick the pages you want, and pick the one posts go out from.",
             "To send one post from another page, open it and change 'Post as'.",
@@ -112,7 +112,7 @@ export const socialConnectDoc = {
         {
           type: "steps",
           items: [
-            "Enable Link Tracking: Switch on 'Automatic UTM Tagging' under Accounts settings.",
+            "Enable Link Tracking: Switch on 'Count clicks on links' under Social accounts, 'Links and testing', and press 'Save changes'.",
             "Standard Parameter Injection: Whenever you include a link to your website in a caption, Outreach automatically appends standard Google Analytics parameters: utm_source (e.g. linkedin), utm_medium (social), and utm_campaign (your campaign theme).",
             "Clean Short Links: Links are automatically shortened using your custom domain or Outreach shortener to save character space.",
           ],

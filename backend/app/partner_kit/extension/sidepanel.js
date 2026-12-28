@@ -7,6 +7,11 @@
   const host = String(cfg.host || "").replace(/\/+$/, "");
   if (cfg.linkedin) await import(chrome.runtime.getURL("page_hosts.js"));
   if (cfg.tool) { document.body.classList.add("tool"); chrome.storage.local.set({ outreachHost: host }).catch(() => {}); } // the page button stays off our own app
+  if (cfg.tool) { // nothing is read or sent before the user agrees
+    await import(chrome.runtime.getURL("consent.js"));
+    await OutreachConsent.ask(host);
+    OutreachConsent.reloadWhenWithdrawn();
+  }
   const frame = document.getElementById("frame");
   const connectBox = document.getElementById("connect");
   const connectText = document.getElementById("connect-text");
@@ -595,7 +600,8 @@
     try {
       if (!(await signedInOr(() => lookupPerson(li)))) return;
       keepRules();
-      const out = await run("linkedin.person", li);
+      const { about, experience, education, ...sent } = li; // shown in the panel only
+      const out = await run("linkedin.person", sent);
       if (mine === cardSeq) showPerson(out.person, li);
     } catch (e) {
       if (mine !== cardSeq) return;
@@ -2459,6 +2465,10 @@
         const parts = (w.wallets || []).map((x) => x.label + ": " + Math.max(0, Math.round(x.balance)) + (x.low ? " (running low)" : ""));
         if (parts.length) credits.textContent = "Credits left · " + parts.join(" · ");
       }).catch(() => {});
+      const stopReading = el("button", "co-quiet", "Stop reading pages");
+      stopReading.type = "button";
+      stopReading.addEventListener("click", () => OutreachConsent.withdraw());
+      kids.push(el("small", "set-label", "You agreed that Outreach reads the pages you open. If you stop, you are signed out here and asked again next time."), stopReading);
       kids.push(credits, el("p", "set-note", "Drag the button to move it along either edge. Press × on it to hide it on that site."));
       box.replaceChildren(...kids);
     };

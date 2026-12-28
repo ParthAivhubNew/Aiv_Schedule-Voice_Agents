@@ -3,6 +3,7 @@ import { Plus, RefreshCw } from "lucide-react";
 import { C, FONT_BODY } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, PageTitle, Table, btn, cell, fmt, heading, input, mono, money, useAction, when } from "./ui";
+import { askText } from "../utils/ask";
 
 const WALLETS = [["voice", "Voice"], ["leadgen", "Leads"], ["email", "Email"], ["scheduler", "Social"]];
 const WALLET_ORDER = WALLETS.map(([w]) => w);
@@ -25,7 +26,7 @@ async function withMarginCheck(save) {
   } catch (err) {
     if (err.status !== 409 || err.info?.code !== "margin_floor") throw err;
     const needs = (err.info.items || []).filter((i) => i.creditsNeeded).map((i) => `${i.label}: at least ${i.creditsNeeded} credits`).join("; ");
-    const reason = window.prompt(`${err.message}${needs ? `\n\nTo meet the floor: ${needs}.` : ""}\n\nTo save anyway, say why (kept in the audit log):`);
+    const reason = await askText({ title: "Save below the margin floor?", label: `${err.message}${needs ? ` To meet the floor: ${needs}.` : ""} To save anyway, say why. It is kept in the audit log.`, confirm: "Save anyway", multiline: true });
     if (!reason) throw new Error("Not saved: it would sell below the margin floor.");
     return save({ override: true, reason });
   }

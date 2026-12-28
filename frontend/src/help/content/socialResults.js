@@ -17,8 +17,8 @@ export const socialResultsDoc = {
           headers: ["Screen", "Primary Purpose", "Key Metrics Tracked"],
           rows: [
             ["Post Results", "Quantitative performance of published social content across all networks.", "Impressions, engagement rates, reactions, comments, reposts, and link clicks."],
-            ["Audience & Ideas", "AI-generated content suggestions based on top-performing topics and trending industry queries.", "Content gap analysis, topic resonance scores, and weekly outline recommendations."],
-            ["Mentions & Listening", "Real-time feed tracking brand mentions, executive names, and designated industry keywords.", "Brand sentiment, prospective inbound questions, and competitor discussions."],
+            ["Comments & ideas", "See who commented on your posts, and get ideas for new ones.", "People who commented, and meetings booked from your posts."],
+            ["Mentions", "Public posts about you, your competitors or what you sell.", "New posts to reply to or add to your leads."],
           ],
         },
       ],
@@ -41,30 +41,29 @@ export const socialResultsDoc = {
     },
     {
       id: "audience-and-ideas",
-      heading: "Audience Insights & Content Ideation",
+      heading: "Comments & ideas",
       blocks: [
-        p("Never run out of strategic topics to post about. The Audience & Ideas engine continuously analyzes your business profile and audience response:"),
+        p("The page has two tabs:"),
         {
           type: "steps",
           items: [
-            "Topic Resonance: Highlights which subjects (e.g. 'regulatory compliance updates' vs 'customer success stories') generate the highest comment velocity.",
-            "Industry Question Extraction: Identifies common pain points and queries asked by business directors in your target sectors.",
-            "One-Click Plan Injection: Click 'Turn Idea into Post' beside any recommended concept to immediately queue it into your calendar with draft captions.",
+            "People who commented: open a published post to see who commented or replied, and add them to your leads. You can also copy a booking link for the post, or email the post to one of your lead lists.",
+            "Ideas for new posts: ideas from your saved companies, your calls, your events and your meetings. Press “Write a draft” and the AI writes it. It waits under “Posts to approve” until you approve it.",
           ],
         },
       ],
     },
     {
       id: "social-listening",
-      heading: "Social Listening & Keyword Monitoring",
+      heading: "Mentions",
       blocks: [
-        p("Stay informed whenever key commercial topics or brand terms are discussed publicly:"),
+        p("“Mentions” looks for public posts on Reddit, Threads, X and Instagram hashtags. It appears once at least one network can be searched."),
         {
           type: "steps",
           items: [
-            "Brand Monitoring: Tracks direct @mentions and public shares of your company name across X and LinkedIn.",
-            "Industry Keyword Streams: Set up custom search monitors for strategic industry phrases (e.g. 'UK haulage regulations', 'commercial property tax').",
-            "Inbound Opportunity Alerts: Identifies prospective buyers asking for supplier recommendations, flagging them as potential high-intent leads.",
+            "Wants to buy: posts with phrases a buyer might write, such as “recommend an accountant”.",
+            "About you: posts that mention your business or products.",
+            "About a competitor: posts that mention the names you choose.",
           ],
         },
       ],

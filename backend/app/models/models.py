@@ -2274,6 +2274,7 @@ class SocialListenTopic(Base):
 
     id = Column(String, primary_key=True)
     name = Column(String, default="")
+    kind = Column(String, default="")  # buy (wants what we sell) | you (our brand) | rival | "" (made before kinds)
     keywords = Column(JSON, default=list)
     exclude = Column(JSON, default=list)
     sources = Column(JSON, default=lambda: ["reddit"])  # reddit | x | threads | instagram

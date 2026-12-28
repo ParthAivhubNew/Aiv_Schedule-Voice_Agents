@@ -21,9 +21,10 @@
   root.__outreachGmailOn = true;
 
   let lastKey = "";
-  let off = false; // switched off in the panel's settings
-  chrome.storage.local.get("gmailOff").then((s) => { off = !!s.gmailOff; }).catch(() => {});
-  chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && c.gmailOff) { off = !!c.gmailOff.newValue; lastKey = ""; } });
+  let off = true; // until the user has agreed in the panel, and while switched off in its settings
+  const setOff = () => chrome.storage.local.get(["gmailOff", "consent1"]).then((s) => { off = !!s.gmailOff || !s.consent1; lastKey = ""; }).catch(() => {});
+  setOff();
+  chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && (c.gmailOff || c.consent1)) setOff(); });
   chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === "mail-read-now") lastKey = ""; });
   setInterval(() => {
     if (off || document.visibilityState !== "visible") return;

@@ -4,6 +4,7 @@ import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { AccountPick } from "./AccountPick";
 import { LogoMover } from "./LogoMover";
+import { PinStrip } from "./PinnedDays";
 import { FilterBar, PostFilter } from "./PostFilter";
 import { approvalGroups, dotWindow } from "./approvePick";
 import { NO_MADE, isLoading, madeFirst, madeLabel, madeReady } from "./madePosts";
@@ -844,7 +845,7 @@ function startIndex(list) {
   return i < 0 ? Math.max(0, list.length - 1) : i;
 }
 
-export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, accounts, handleFor = () => "", genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveList, isBlocked, onLogoPlace, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
+export function SocialCarousel({ pins, onUnpin, onUnpinAll, made = NO_MADE, onSeen, onRetry, posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, accounts, handleFor = () => "", genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveList, isBlocked, onLogoPlace, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
   const groups = madeFirst(deckGroups(posts, hidden), made);
   const ready = madeReady(posts || [], made);
   const scrollRef = useRef(null);
@@ -912,6 +913,7 @@ export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden,
               {viewSwitch}
             </div>
           </div>
+          <PinStrip days={pins} onUnpin={onUnpin} onClear={onUnpinAll} />
           {ready ? <div role="status" className="sd-made"><Sparkles size={14} aria-hidden="true" /> {ready}</div> : null}
           <div className="sd-scroll" ref={scrollRef}>
             {rows.length ? rows.map((g) => {

@@ -160,3 +160,16 @@ def test_only_our_build_is_a_tool_and_partner_builds_keep_their_screens():
 
     assert json.loads(K.own_extension_files(host="https://app.example/")["config.json"])["tool"] is True
     assert "tool" not in json.loads((K._EXTENSION / "config.json").read_text(encoding="utf-8"))
+
+
+def test_the_store_zip_meets_the_store_rules():
+    import io
+    import json
+    import zipfile
+
+    from app import partner_kit as K
+
+    z = zipfile.ZipFile(io.BytesIO(K.build_store_extension(host="https://app.example/")))
+    manifest = json.loads(z.read("manifest.json"))
+    assert "key" not in manifest and len(manifest["description"]) <= 132
+    assert json.loads(z.read("config.json"))["host"] == "https://app.example"

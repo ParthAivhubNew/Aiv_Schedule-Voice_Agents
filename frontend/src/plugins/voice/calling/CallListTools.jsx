@@ -6,6 +6,7 @@ import { C, FONT_BODY } from "../../../tokens";
 import { navigateHash } from "../../../utils/route";
 import { OUTCOME_WORD, STAGES, StageBadge } from "../../leadgen/LeadActivity";
 import { CHIPS, MORE, TABS, countCalls, detailsTip, listDetails, readViews, rowAsAccount, withView, writeViews } from "./callListLogic";
+import { askText } from "../../../utils/ask";
 
 // The extra tools on the Voice call list, the same kind the Leads list has: cards and chips for where each contact stands, a search box with
 // saved views, bulk actions on the ticked rows, and a side panel with one contact's calls, stage and notes.
@@ -33,8 +34,8 @@ function ViewsMenu({ status, q, onApply, onToast }) {
   const [active, setActive] = useState("");
   const box = useAway(open, setOpen);
   const keep = (next) => { setViews(next); writeViews(next); };
-  const save = () => {
-    const name = window.prompt("A name for this filter, for example Ready to call", "");
+  const save = async () => {
+    const name = await askText({ title: "Save this filter", label: "Name", placeholder: "e.g. Ready to call", maxLength: 40 });
     if (!name || !name.trim()) return;
     keep(withView(views, { name, status, q }));
     setActive(name.trim().slice(0, 40));

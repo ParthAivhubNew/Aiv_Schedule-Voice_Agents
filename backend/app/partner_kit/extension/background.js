@@ -18,6 +18,7 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 async function readFor(tab) {
+  if (OWN && !((await chrome.storage.local.get("consent1").catch(() => ({}))) || {}).consent1) return; // our own build reads nothing until the user agrees
   if (/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/sales\/(lead|company)\//i.test(String(tab.url || ""))) { // only the reader can read these
     chrome.tabs.sendMessage(tab.id, { type: "linkedin-read-now" }).catch(() => {});
     return;

@@ -27,8 +27,8 @@ async function checkActivity() {
   const cfg = await ownConfig();
   if (!cfg.tool) return;
   const host = String(cfg.host || "").replace(/\/+$/, "");
-  const set = (await chrome.storage.local.get(["notifyOff", "notifyOpens", "notifySince"]).catch(() => ({}))) || {};
-  if (set.notifyOff) return;
+  const set = (await chrome.storage.local.get(["notifyOff", "notifyOpens", "notifySince", "consent1"]).catch(() => ({}))) || {};
+  if (set.notifyOff || !set.consent1) return;
   const token = await noticeToken(cfg, host);
   if (!token) return;
   let out;

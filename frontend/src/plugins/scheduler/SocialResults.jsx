@@ -1,19 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { GridTools } from "../../components/GridTools";
 import { Loader } from "../../app/Loader";
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, ExternalLink, Pencil, Plug, RefreshCw, Send, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Clock, Pencil, Plug, RefreshCw, X } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER, HEX } from "../../tokens";
 import { formatOrgTime, orgDateTime, useOrg } from "../../org/orgSettings";
 import { StatTile } from "../../app/ui";
+import { PostResultsDialog, TopPosts } from "./TopPosts";
 
 // Overview (what needs the user today) and Insights (how published posts did). Every number shown
 // comes from the networks; a figure a network does not share is left out, never shown as zero.
 
 const TITLES = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit", telegram: "Telegram" };
-const title = (id) => TITLES[String(id || "").toLowerCase()] || id || "";
-const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString());
+export const title = (id) => TITLES[String(id || "").toLowerCase()] || id || "";
+export const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString());
 // Network errors often arrive as raw JSON; show a plain sentence and keep the detail in the tooltip.
 export const plainError = (e) => (!e ? "" : /[{[]/.test(e) ? "The network no longer accepts the saved login." : e);
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -27,14 +28,14 @@ const btn = {
   border: `1px solid ${C.border}`, background: C.surface, color: C.ink, fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: FONT_BODY,
 };
 
-function when(ms, org) {
+export function when(ms, org) {
   if (!ms) return "No date";
   const at = orgDateTime(ms, org.timezone);
   const d = new Date(at.date + "T12:00:00");
   return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) + " · " + formatOrgTime(at.time, org.timeFormat);
 }
 
-function Loading({ what }) {
+export function Loading({ what }) {
   return <Loader label={`Loading ${what}`} />;
 }
 
@@ -380,7 +381,7 @@ function InsightsBody({ data, onOpenPost, loading, single, onPickChannel, showTo
   );
 }
 
-const DOTS = { linkedin: "#0A66C2", x: "#14171A", facebook: "#1877F2", instagram: "#E1306C", threads: "#5B5F66", reddit: "#FF4500" };
+export const DOTS = { linkedin: "#0A66C2", x: "#14171A", facebook: "#1877F2", instagram: "#E1306C", threads: "#5B5F66", reddit: "#FF4500" };
 
 // A drop-down that holds several choices. Nothing chosen means everything; unticking one keeps the rest.
 function Picker({ label, allLabel, noun, options, value, onChange }) {
@@ -445,252 +446,6 @@ function Picker({ label, allLabel, noun, options, value, onChange }) {
           })}
         </div>
       ) : null}
-    </div>
-  );
-}
-
-// The best two posts of each network. "More" opens every post, a page at a time, so nothing needs scrolling.
-const PER_PAGE = 8;
-function PostRow({ p, onOpen, showNetwork }) {
-  const metric = (label, v, tone) => (
-    <div style={{ minWidth: 64, textAlign: "right" }}>
-      <div style={{ fontSize: 14, fontWeight: 700, color: tone || C.ink, fontVariantNumeric: "tabular-nums" }}>{fmt(v)}</div>
-      <div style={{ fontSize: 11, color: C.slate }}>{label}</div>
-    </div>
-  );
-  return (
-    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 18px", padding: "10px 0", borderTop: `1px solid ${C.border}` }}>
-      <div style={{ flex: "1 1 220px", minWidth: 0 }}>
-        <button type="button" onClick={() => onOpen(p)} className="ui-link" title="See this post's numbers and share them"
-          style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", fontWeight: 600, color: C.ink, textAlign: "left", fontFamily: FONT_BODY, fontSize: 13, overflowWrap: "anywhere" }}>
-          {p.title || "Post"}
-        </button>
-        {showNetwork ? <div style={{ fontSize: 11, color: C.slate }}>{title(p.channel)}</div> : null}
-      </div>
-      <div style={{ display: "flex", gap: 14 }}>
-        {metric("Reach", p.reach != null ? p.reach : p.impressions)}
-        {metric("Engagements", p.engagements)}
-        {metric("Clicks", p.clicks)}
-      </div>
-      <button type="button" style={btn} onClick={() => onOpen(p)} title="See this post's numbers and share them">Numbers</button>
-    </div>
-  );
-}
-
-function TopPosts({ posts: byPost, onOpen }) {
-  const [all, setAll] = useState(false);
-  const [pg, setPg] = useState(0);
-  // A post that went to several networks counts under each one, with that network's own numbers.
-  const posts = [];
-  byPost.forEach((p) => {
-    (p.channels && p.channels.length ? p.channels : [p.channel]).forEach((n) => {
-      const m = (p.perChannel || {})[n];
-      posts.push(m ? { ...p, channel: n, ...m } : { ...p, channel: n });
-    });
-  });
-  posts.sort((a, b) => (b.engagements || 0) - (a.engagements || 0) || ((b.reach || b.impressions || 0) - (a.reach || a.impressions || 0)));
-  useEffect(() => { setPg(0); }, [all, byPost]);
-  const groups = [];
-  posts.forEach((p) => {
-    let g = groups.find((x) => x.channel === p.channel);
-    if (!g) { g = { channel: p.channel, rows: [] }; groups.push(g); }
-    g.rows.push(p);
-  });
-  const shown = groups.reduce((n, g) => n + Math.min(2, g.rows.length), 0);
-  const more = posts.length - shown;
-  const pages = Math.max(1, Math.ceil(posts.length / PER_PAGE));
-  const slice = posts.slice(pg * PER_PAGE, pg * PER_PAGE + PER_PAGE);
-  return (
-    <section style={card} aria-labelledby="in-top">
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
-        <h2 id="in-top" style={{ ...h2, margin: 0 }}>{all ? "All posts" : "Top posts"}</h2>
-        {all ? <button type="button" style={{ ...btn, marginLeft: "auto" }} onClick={() => setAll(false)}>Back to the top 2 of each</button> : null}
-      </div>
-      <div style={{ ...muted, marginBottom: 6 }}>
-        {all ? "Best first. Pick a post to see its numbers and share them." : "The best two posts of each network. Pick a post to see its numbers and share them."}
-      </div>
-      {!posts.length ? <div style={muted}>No posts with numbers in this period.</div> : null}
-      {all ? (
-        <>
-          {slice.map((p) => <PostRow key={p.id + p.channel} p={p} onOpen={onOpen} showNetwork />)}
-          {pages > 1 ? (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, paddingTop: 12, borderTop: `1px solid ${C.border}` }}>
-              <button type="button" style={btn} disabled={pg === 0} onClick={() => setPg(pg - 1)} aria-label="Previous page"><ChevronLeft size={14} /> Previous</button>
-              <span style={{ fontSize: 12.5, color: C.slate }}>Page {pg + 1} of {pages}</span>
-              <button type="button" style={btn} disabled={pg >= pages - 1} onClick={() => setPg(pg + 1)} aria-label="Next page">Next <ChevronRight size={14} /></button>
-            </div>
-          ) : null}
-        </>
-      ) : (
-        <>
-          {groups.map((g) => (
-            <div key={g.channel} style={{ marginTop: 10 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, fontWeight: 700, color: C.ink }}>
-                <span style={{ width: 9, height: 9, borderRadius: 99, background: DOTS[g.channel] || C.slate }} />
-                {title(g.channel)}
-                <span style={{ fontWeight: 400, color: C.slate }}>· top {Math.min(2, g.rows.length)} of {g.rows.length} post{g.rows.length === 1 ? "" : "s"}</span>
-              </div>
-              {g.rows.slice(0, 2).map((p) => <PostRow key={p.id + p.channel} p={p} onOpen={onOpen} />)}
-            </div>
-          ))}
-          {more > 0 ? (
-            <div style={{ paddingTop: 12, borderTop: `1px solid ${C.border}`, marginTop: 10 }}>
-              <button type="button" style={btn} onClick={() => setAll(true)} title="Open every post, a page at a time">More · {more} more post{more === 1 ? "" : "s"}</button>
-            </div>
-          ) : null}
-        </>
-      )}
-    </section>
-  );
-}
-
-// One post's numbers in full, with ways to share them. A shared link is live; an email is a copy made at that moment and says so.
-function PostResultsDialog({ post, onClose, onOpenPost, showToast }) {
-  const org = useOrg();
-  // The window can be dragged by its title bar, so it never has to cover the numbers behind it.
-  const [pos, setPos] = useState({ x: 0, y: 0 });
-  const drag = useRef(null);
-  const startDrag = (e) => {
-    if (e.target.closest("button, a, input, textarea")) return;
-    drag.current = { sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-  const moveDrag = (e) => {
-    const d = drag.current;
-    if (!d) return;
-    const maxX = window.innerWidth / 2 - 60;
-    const maxY = window.innerHeight / 2 - 40;
-    setPos({ x: Math.max(-maxX, Math.min(maxX, d.ox + e.clientX - d.sx)), y: Math.max(-maxY, Math.min(maxY, d.oy + e.clientY - d.sy)) });
-  };
-  const endDrag = () => { drag.current = null; };
-  const [data, setData] = useState(null);
-  const [state, setState] = useState("loading");
-  const [to, setTo] = useState("");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState("");
-  const day = (iso) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-  useEffect(() => {
-    let live = true;
-    api.getPostResults(post.id).then((d) => { if (live) { setData(d); setState("ok"); } }).catch(() => { if (live) setState("error"); });
-    return () => { live = false; };
-  }, [post.id]);
-  useEffect(() => {
-    const esc = (e) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [onClose]);
-  const asOf = data && data.asOf ? `${when(Date.parse(data.asOf), org)} (${org.timezone})` : "";
-  const totals = (data && data.totals) || {};
-  const fields = [["reach", "Reach"], ["impressions", "Views"], ["likes", "Likes"], ["comments", "Comments"], ["shares", "Shares"], ["saves", "Saves"], ["clicks", "Clicks"]]
-    .filter(([k]) => totals[k] != null);
-  const extra = data ? [["linkClicks", "Tracked link clicks"], ["leads", "Leads"], ["meetings", "Meetings booked"]].filter(([k]) => data[k]) : [];
-  const copy = async () => {
-    setBusy("link");
-    try {
-      const r = await api.postResultsLink(post.id);
-      await navigator.clipboard.writeText(r.link);
-      showToast(`Link copied. Anyone with it can see this post's numbers until ${day(r.expiresAt)}.`);
-    } catch (e) {
-      showToast(e.message || "Could not make a link right now.");
-    } finally {
-      setBusy("");
-    }
-  };
-  const send = async (e) => {
-    e.preventDefault();
-    if (!to.trim()) return;
-    setBusy("mail");
-    try {
-      const r = await api.sendPostResults(post.id, { to, note });
-      showToast(`Sent to ${r.sent} ${r.sent === 1 ? "person" : "people"}.`);
-      setTo(""); setNote("");
-    } catch (err) {
-      showToast(err.message || "The email could not be sent.");
-    } finally {
-      setBusy("");
-    }
-  };
-  return (
-    <div role="dialog" aria-modal="true" aria-label={`Numbers for ${post.title || "post"}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(18,20,28,.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div style={{ ...card, width: "min(640px, 100%)", maxHeight: "calc(100vh - 32px)", overflowY: "auto", padding: 20, transform: `translate(${pos.x}px, ${pos.y}px)`, boxShadow: "0 18px 48px rgba(20,24,40,.28)" }}>
-        <div onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} title="Drag to move this window"
-          style={{ display: "flex", alignItems: "flex-start", gap: 10, cursor: "grab", touchAction: "none", margin: "-20px -20px 0", padding: "20px 20px 6px" }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <h2 style={{ ...h2, margin: 0, overflowWrap: "anywhere" }}>{post.title || "Post"}</h2>
-            <div style={muted}>{data && (data.channels || []).length ? data.channels.map((c) => title(c.platform)).join(", ") : title(post.channel)}{post.publishedAt ? ` · published ${new Date(post.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : ""}</div>
-          </div>
-          <button type="button" style={{ ...btn, width: 32, padding: 0, justifyContent: "center" }} onClick={onClose} aria-label="Close" title="Close"><X size={14} /></button>
-        </div>
-
-        {state === "loading" ? <Loading what="this post's numbers" /> : null}
-        {state === "error" ? <div style={{ ...muted, padding: "14px 0" }}>The numbers could not be loaded. Try again in a moment.</div> : null}
-        {state === "ok" && data.test ? <div style={{ ...muted, padding: "14px 0" }}>Posted in test mode: it was not sent to any network, so it has no results.</div> : null}
-        {state === "ok" && !data.test ? (
-          <>
-            {fields.length || extra.length ? (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))", gap: 10, margin: "14px 0 6px" }}>
-                {fields.map(([k, label]) => (
-                  <div key={k} style={{ background: "#F4F6FB", borderRadius: 10, padding: "9px 12px" }}>
-                    <div style={{ fontSize: 18, fontWeight: 700, color: C.ink, fontVariantNumeric: "tabular-nums" }}>{fmt(totals[k])}</div>
-                    <div style={{ fontSize: 11.5, color: C.slate }}>{label}</div>
-                  </div>
-                ))}
-                {extra.map(([k, label]) => (
-                  <div key={k} style={{ background: "#EAF6F4", borderRadius: 10, padding: "9px 12px" }}>
-                    <div style={{ fontSize: 18, fontWeight: 700, color: C.teal, fontVariantNumeric: "tabular-nums" }}>{fmt(data[k])}</div>
-                    <div style={{ fontSize: 11.5, color: C.slate }}>{label}</div>
-                  </div>
-                ))}
-              </div>
-            ) : <div style={{ ...muted, padding: "14px 0" }}>No numbers yet. They are read from the network every few hours after the post goes live.</div>}
-            {(data.channels || []).length > 1 ? (
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, marginTop: 8 }}>
-                <thead><tr style={{ color: C.slate }}>{["Network", "Reach", "Engagements", "Clicks"].map((h, i) => <th key={h} scope="col" style={{ fontWeight: 600, padding: "6px 8px", borderBottom: `1px solid ${C.border}`, textAlign: i ? "right" : "left" }}>{h}</th>)}</tr></thead>
-                <tbody>
-                  {data.channels.map((c) => (
-                    <tr key={c.platform}>
-                      <td style={{ padding: "7px 8px", borderBottom: `1px solid ${C.border}` }}>{title(c.platform)}</td>
-                      {[c.reach != null ? c.reach : c.impressions, c.engagements, c.clicks].map((v, i) => <td key={i} style={{ padding: "7px 8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmt(v)}</td>)}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : null}
-            <div style={{ ...muted, marginTop: 10 }}>
-              {asOf ? `Numbers as of ${asOf}, the last time they were read from the network. They keep changing, so refresh Insights for the latest.` : "Nothing has been read from the network for this post yet."}
-            </div>
-            {(data.links || []).filter((l) => l.url).length ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-                {data.links.filter((l) => l.url).map((l) => (
-                  <a key={l.url} href={l.url} target="_blank" rel="noreferrer" title={`Open the post on ${title(l.platform)}`}
-                    style={{ ...btn, textDecoration: "none" }}>
-                    View on {title(l.platform)} <ExternalLink size={12} />
-                  </a>
-                ))}
-              </div>
-            ) : null}
-          </>
-        ) : null}
-
-        <div style={{ borderTop: `1px solid ${C.border}`, marginTop: 16, paddingTop: 14 }}>
-          <h3 style={{ margin: "0 0 4px", fontSize: 13.5, color: C.ink, fontFamily: FONT_DISPLAY }}>Share these numbers</h3>
-          <div style={muted}>
-            A link always shows the latest numbers whenever it is opened, needs no sign-in, and stops working 120 days after you make it. An email is a copy made now: it states when the numbers are from, when its link stops working, and links to the live page.
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-            <button type="button" style={btn} onClick={copy} disabled={busy === "link"} title="Copy a link anyone can open to see this post's latest numbers"><Copy size={13} /> {busy === "link" ? "Making link…" : "Copy live link"}</button>
-            {onOpenPost ? <button type="button" style={btn} onClick={() => { onClose(); onOpenPost(post.id); }} title="Open the post itself">Open the post</button> : null}
-          </div>
-          <form onSubmit={send} style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
-            <input value={to} onChange={(e) => setTo(e.target.value)} aria-label="Email addresses" placeholder="Email addresses, separated by commas" title="Who should get these numbers by email"
-              style={{ height: 36, borderRadius: 8, border: `1px solid ${C.border}`, padding: "0 10px", fontFamily: FONT_BODY, fontSize: 13 }} />
-            <textarea value={note} onChange={(e) => setNote(e.target.value)} aria-label="Message (optional)" placeholder="A message to go with it (optional)" rows={2} maxLength={1000}
-              style={{ borderRadius: 8, border: `1px solid ${C.border}`, padding: 10, fontFamily: FONT_BODY, fontSize: 13, resize: "vertical" }} />
-            <div><button type="submit" style={{ ...btn, background: C.ink, color: C.onAccent, borderColor: C.ink }} disabled={!to.trim() || busy === "mail"} title="Email these numbers"><Send size={13} /> {busy === "mail" ? "Sending…" : "Email these numbers"}</button></div>
-          </form>
-        </div>
-      </div>
     </div>
   );
 }

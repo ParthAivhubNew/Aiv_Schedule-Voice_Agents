@@ -108,7 +108,7 @@ const SERVER = {
   connectors: [
     { id: "ds_companies_house", name: "Companies House (UK)", group: "registers", status: "paused", statusLabel: "Updates paused", logo: "companies_house",
       statusText: "Its records are searchable. New updates are paused.", desc: "Every UK registered company.", provides: ["company"], records: 71797, leads: 12 },
-    { id: "experian", name: "Experian", group: "data", status: "coming_soon", statusLabel: "Coming soon", logo: "experian", desc: "Company credit and business data.",
+    { id: "experian", name: "Experian", group: "data", status: "coming_soon", statusLabel: "Not connected", logo: "experian", desc: "Company credit and business data.",
       provides: ["credit"], askable: true, pricing: "experian" },
     { id: "email_finders", name: "E-mail finder (verified)", group: "services", status: "connected", statusLabel: "Connected", logo: "email",
       desc: "Finds a work e-mail.", provides: ["email"], testable: true, uses30d: 40 },
@@ -121,7 +121,7 @@ describe("the Connectors screen", () => {
   it("shows the server's statuses and counts, and nothing made up", () => {
     expect(html).toContain("Updates paused");
     expect(html).toContain("71,797 records · 12 of your saved companies");
-    expect(html).toContain("Coming soon");
+    expect(html).toContain("Not connected");
     expect(html).toContain("1 connected");
     expect(html).toContain("1 need a look");
     expect(html).not.toMatch(/Authentication verified|\d+ms|5,200,000|Connected &amp; Active/);

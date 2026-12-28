@@ -1,8 +1,7 @@
 import React, { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ProfileTabs } from "../../components/ProfileTabs";
 import { Loader } from "../../app/Loader";
 import { useBrand } from "../../brand/BrandContext";
-import { aiImagesOff, allowedChannels, connectedNetworks, networkOptions, networksLimited, RULE_NOTES } from "./socialRulesUi";
+import { aiImagesOff, allowedChannels, connectedNetworks, networkOptions, RULE_NOTES } from "./socialRulesUi";
 import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "../leadgen/AssistantPanel";
 import { WORKFLOWS_HEADER, openWorkflows, workflowsOpenNow } from "../../workflows/openWorkflows";
 import { createPortal } from "react-dom";
@@ -28,7 +27,6 @@ import {
   Sparkles,
   Trash2,
   BookOpen,
-  Globe,
   Users,
   X,
   Ear,
@@ -67,11 +65,15 @@ import { DayAgenda, OtherAppsMarks, useMonthAgenda } from "../../components/DayA
 import { buildMonthCells, weekdayHeaders } from "../../utils/calendarGrid";
 import { MediaLibraryPage, MediaPicker, MediaThumb, VideoMaker } from "./SocialMedia";
 import { ImportPage } from "./SocialImport";
-import { PictureSettings } from "./SocialPictures";
+import { AccountsPage } from "./SocialAccounts";
+import { leaveFirst } from "../../utils/leaveGuard";
 import { VideoPanel } from "./SocialVideoPanel";
 import { ReportsPage } from "./SocialReports";
 import { ListeningPage } from "./SocialListening";
+import { rememberReady } from "./mentionWords";
 import { ThemePage } from "./SocialTheme";
+import { PinNote } from "./PinnedDays";
+import { comingPins, listDays, usedPins } from "./pinDays";
 import { NO_MADE, nextMade } from "./madePosts";
 import { approvalBatch, approvalQuestion } from "./approveAll";
 import { NOTICE_EVENT, notice } from "../../utils/notice";
@@ -80,6 +82,7 @@ import { AccountPick } from "./AccountPick";
 import { LinkedinPagePicker } from "./LinkedinPagePicker";
 import { accountFor, savedNotice, sentAs } from "./savedNotice";
 import { BrandedImg, DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, brandOffFor, deckSuggestions, useBrandKit } from "./SocialCarousel";
+import { askYes } from "../../utils/ask";
 
 const LS_POSTS = "aivhub_social_v2_posts";
 const LS_PLAN = "aivhub_social_v2_plan";
@@ -1522,9 +1525,9 @@ function ApprovalsBoard({
                             <button
                               type="button"
                               disabled={dimmed}
-                              onClick={(e) => {
+                              onClick={async (e) => {
                                 e.stopPropagation();
-                                if (window.confirm("Delete this post? It will leave the schedule.")) {
+                                if (await askYes("Delete this post? It will leave the schedule.")) {
                                   deletePost(p.id);
                                 }
                               }}
@@ -2105,8 +2108,8 @@ function ApprovalsBoard({
                 {deletePost && !isLocked(expandedPost.status) ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (window.confirm("Delete this post? It will leave the schedule.")) {
+                    onClick={async () => {
+                      if (await askYes("Delete this post? It will leave the schedule.")) {
                         deletePost(expandedPost.id);
                         setExpandedId("");
                       }
@@ -2454,509 +2457,9 @@ function defaultPublicApiUrl() {
   return "";
 }
 
-function SimpleCompanyKnowledge({ profile, setProfile, knowledgeSources, setKnowledgeSources, showToast }) {
-  const [draft, setDraft] = useState({
-    name: (profile && profile.name) || "",
-    pitch: (profile && profile.pitch) || "",
-    industry: (profile && profile.industry) || "",
-    website: (profile && profile.website) || "",
-    social: (profile && profile.social) || "",
-    tone: (profile && profile.tone) || "",
-  });
-  const [tab, setTab] = useState("about");
-  const [saving, setSaving] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [newSrc, setNewSrc] = useState({ name: "", value: "" });
-  const sources = Array.isArray(knowledgeSources) ? knowledgeSources : [];
-
-  useEffect(() => {
-    setDraft({
-      name: (profile && profile.name) || "",
-      pitch: (profile && profile.pitch) || "",
-      industry: (profile && profile.industry) || "",
-      website: (profile && profile.website) || "",
-      social: (profile && profile.social) || "",
-      tone: (profile && profile.tone) || "",
-    });
-  }, [profile]);
-
-  useEffect(() => {
-    api.getSources()
-      .then((s) => { if (Array.isArray(s) && setKnowledgeSources) setKnowledgeSources(s); })
-      .catch(() => {});
-  }, [setKnowledgeSources]);
-
-  const setField = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
-
-  const saveProfile = async () => {
-    const next = { ...(profile || {}), ...draft };
-    if (setProfile) setProfile(next);
-    try { localStorage.setItem("aivhub_company_profile", JSON.stringify(next)); } catch (_) {}
-    setSaving(true);
-    try {
-      await api.updateProfile(next);
-      showToast("Company knowledge saved. Posts use this profile.");
-    } catch (e) {
-      showToast(e.message || "Saved locally only.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const addSource = async () => {
-    if (!newSrc.name.trim() || !newSrc.value.trim()) {
-      showToast("Source title and URL/notes required.");
-      return;
-    }
-    const item = { id: "k_" + Date.now(), name: newSrc.name.trim(), type: "Website URL", value: newSrc.value.trim(), status: "crawling", synced: "just now", chunkCount: 0 };
-    if (setKnowledgeSources) {
-      setKnowledgeSources((xs) => {
-        const next = [item, ...(xs || [])];
-        try { localStorage.setItem("aivhub_sources", JSON.stringify(next)); } catch (_) {}
-        return next;
-      });
-    }
-    setNewSrc({ name: "", value: "" });
-    setAdding(false);
-    try {
-      await api.addSource(item);
-      showToast("Indexing “" + item.name + "”.");
-      window.setTimeout(async () => {
-        try {
-          const fresh = await api.getSources();
-          if (Array.isArray(fresh) && setKnowledgeSources) setKnowledgeSources(fresh);
-        } catch (_) {}
-      }, 3500);
-    } catch (e) {
-      showToast(e.message || "Could not add source.");
-    }
-  };
-
-  const removeSource = async (id) => {
-    if (setKnowledgeSources) {
-      setKnowledgeSources((xs) => {
-        const next = (xs || []).filter((s) => s.id !== id);
-        try { localStorage.setItem("aivhub_sources", JSON.stringify(next)); } catch (_) {}
-        return next;
-      });
-    }
-    try {
-      await api.deleteSource(id);
-      showToast("Source removed.");
-    } catch (_) {
-      showToast("Removed here, but the server copy could not be deleted.");
-    }
-  };
-
-  const field = (label, key, extra) => (
-    <div style={{ marginBottom: extra && extra.textarea ? 12 : 10 }}>
-      <label style={labelStyle}>{label}</label>
-      {extra && extra.textarea ? (
-        <textarea
-          value={draft[key] || ""}
-          onChange={(e) => setField(key, e.target.value)}
-          rows={3}
-          placeholder={extra.placeholder || ""}
-          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 8, border: `1px solid ${C.border}`, fontSize: 13, fontFamily: FONT_BODY, resize: "vertical" }}
-        />
-      ) : (
-        <input
-          value={draft[key] || ""}
-          onChange={(e) => setField(key, e.target.value)}
-          placeholder={(extra && extra.placeholder) || ""}
-          style={{ width: "100%", boxSizing: "border-box", padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.border}`, fontSize: 13, fontFamily: FONT_BODY }}
-        />
-      )}
-    </div>
-  );
-
-  const aboutDone = Boolean((profile && profile.name) && (profile && profile.pitch));
-  const sections = [
-    { id: "about", title: "Basics", purpose: "Name, pitch and tone your posts are written from", state: { done: aboutDone, label: aboutDone ? "Done" : "To do" } },
-    { id: "sources", title: "What the AI knows", purpose: "Websites it reads so posts match your business", state: sources.length ? { done: true, label: `${sources.length} ${sources.length === 1 ? "source" : "sources"}` } : { done: false, label: "To do" } },
-  ];
-  return (
-    <div style={{ marginBottom: 22 }}>
-      <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16, marginBottom: 10 }}>Company profile</div>
-      <ProfileTabs intro="The company details your posts are written from. Leads and Voice use the same details." sections={sections} active={tab} onChange={setTab} label="Social company profile sections">
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 16, padding: 20 }}>
-      {tab === "about" ? (
-        <>
-      {field("Company name", "name", { placeholder: "Your company name" })}
-      {field("Pitch", "pitch", { textarea: true, placeholder: "What you actually sell, in one short paragraph." })}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        {field("Industry", "industry", { placeholder: "Business intelligence" })}
-        {field("Website", "website", { placeholder: "https://aivhub.com" })}
-      </div>
-      {field("LinkedIn / social", "social", { placeholder: "linkedin.com/company/…" })}
-      {field("Tone", "tone", { placeholder: "Professional, concise, no slogans" })}
-      <button type="button" onClick={saveProfile} disabled={saving} style={{ ...priBtn, background: C.teal, height: 38, marginBottom: 18 }}>
-        {saving ? "Saving…" : "Save company knowledge"}
-      </button>
-        </>
-      ) : (
-        <>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
-        <div style={{ fontWeight: 700, fontSize: 14 }}>Knowledge sources ({sources.length})</div>
-        {!adding ? (
-          <button type="button" onClick={() => setAdding(true)} style={{ ...secBtn, height: 32 }}>
-            <Plus size={13} /> Add source
-          </button>
-        ) : null}
-      </div>
-      {adding ? (
-        <div style={{ background: HUB_PAPER, border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, marginBottom: 10 }}>
-          <input
-            value={newSrc.name}
-            onChange={(e) => setNewSrc((s) => ({ ...s, name: e.target.value }))}
-            placeholder="Source title"
-            style={{ width: "100%", boxSizing: "border-box", marginBottom: 8, padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.border}`, fontSize: 13, fontFamily: FONT_BODY }}
-          />
-          <input
-            value={newSrc.value}
-            onChange={(e) => setNewSrc((s) => ({ ...s, value: e.target.value }))}
-            placeholder="https://… or notes to index"
-            style={{ width: "100%", boxSizing: "border-box", marginBottom: 8, padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.border}`, fontSize: 13, fontFamily: FONT_BODY }}
-          />
-          <div style={{ display: "flex", gap: 8 }}>
-            <button type="button" onClick={addSource} style={{ ...priBtn, height: 32, background: C.teal }}>Index</button>
-            <button type="button" onClick={() => setAdding(false)} style={{ ...secBtn, height: 32 }}>Cancel</button>
-          </div>
-        </div>
-      ) : null}
-      {sources.length ? sources.map((s) => (
-        <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderTop: `1px solid ${C.border}` }}>
-          <Globe size={14} color={C.teal} />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 700, fontSize: 13 }}>{s.name}</div>
-            <div style={{ fontSize: 12, color: C.slate, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.value || s.type}</div>
-          </div>
-          <button type="button" onClick={() => removeSource(s.id)} style={{ ...secBtn, height: 30, width: 30, padding: 0, justifyContent: "center" }} title="Remove">
-            <Trash2 size={13} />
-          </button>
-        </div>
-      )) : (
-        <div style={{ fontSize: 12.5, color: C.slate }}>No sources yet. Add the company site so posts ground in real pages.</div>
-      )}
-        </>
-      )}
-      </div>
-      </ProfileTabs>
-    </div>
-  );
-}
-
-// Test mode (the whole flow, nothing posted) and the account-wide default for tracked links.
-function SocialExtrasPanel({ extras, onChange, showToast }) {
-  const [busy, setBusy] = useState(false);
-  if (!extras) return null;
-  const save = async (body) => {
-    setBusy(true);
-    try {
-      onChange(await api.saveSocialExtras(body));
-      if (body.testMode && "on" in body.testMode) showToast(body.testMode.on ? "Test mode on. Nothing is sent to any network." : "Test mode off. Approved posts go live.");
-      else if ("trackLinks" in body) showToast(body.trackLinks ? "Links in new posts are tracked." : "Links in new posts are not tracked.");
-      else showToast("Saved.");
-    } catch (e) {
-      showToast(e.message || "Could not save.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const tm = extras.testMode || { on: false, outcome: "ok" };
-  const box = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 16 };
-  return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 12, marginBottom: 22 }}>
-      <section style={{ ...box, borderColor: tm.on ? C.amber : C.border }} aria-labelledby="tm-h">
-        <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
-          <input type="checkbox" checked={tm.on} disabled={busy} onChange={(e) => save({ testMode: { on: e.target.checked } })} style={{ marginTop: 3 }} />
-          <span>
-            <span id="tm-h" style={{ fontWeight: 700, fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}><FlaskConical size={14} /> Test mode</span>
-            <span style={{ display: "block", fontSize: 12, color: C.slate, lineHeight: 1.45, marginTop: 2 }}>
-              Try the whole flow (approval, scheduling, publishing, alerts) without posting anything. No account needs to be connected, and test posts are left out of Insights.
-            </span>
-          </span>
-        </label>
-        {tm.on ? (
-          <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: C.slate, marginTop: 10 }}>
-            When a post goes out
-            <select value={tm.outcome} disabled={busy} onChange={(e) => save({ testMode: { outcome: e.target.value } })}
-              style={{ display: "block", width: "100%", height: 34, marginTop: 4, borderRadius: 8, border: `1px solid ${C.border}`, padding: "0 8px", fontFamily: FONT_BODY, fontSize: 13, background: C.surface }}>
-              <option value="ok">It posts (pretend)</option>
-              <option value="login">The network refuses the login</option>
-              <option value="busy">The network is busy (tests automatic retries)</option>
-              <option value="refused">The network refuses the post</option>
-            </select>
-          </label>
-        ) : null}
-      </section>
-      <section style={box} aria-labelledby="tl-h">
-        <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
-          <input type="checkbox" checked={!!extras.trackLinks} disabled={busy} onChange={(e) => save({ trackLinks: e.target.checked })} style={{ marginTop: 3 }} />
-          <span>
-            <span id="tl-h" style={{ fontWeight: 700, fontSize: 14 }}>Track clicks on links</span>
-            <span style={{ display: "block", fontSize: 12, color: C.slate, lineHeight: 1.45, marginTop: 2 }}>
-              Links in posts go out as short links ({String(extras.shortLinkBase || "").replace(/^https?:\/\//, "")}/…) with UTM tags.
-              Clicks show in Results; visits show in your own analytics. You can switch it off for any post.
-            </span>
-          </span>
-        </label>
-      </section>
-    </div>
-  );
-}
-
 function keptNote(res) {
   const n = (res && res.keptPosts) || 0;
   return n ? ` ${n} approved post${n === 1 ? " still goes" : "s still go"} out as ${res.keptOn || "the old default"}. Change "Post as" on a post to move it.` : "";
-}
-
-function SimpleAccountsPage({
-  accounts,
-  connecting,
-  onConnect,
-  onDisconnect,
-  onMakeDefault,
-  showToast,
-  profile,
-  setProfile,
-  knowledgeSources,
-  setKnowledgeSources,
-  operator,
-  extras,
-  onExtrasChange,
-  onOpenTheme,
-  onAccountsChanged,
-}) {
-  const { social } = useBrand();
-  const [telegramOpen, setTelegramOpen] = useState(false);
-  const connect = (id) => (id === "telegram" ? setTelegramOpen(true) : onConnect(id));
-  // Whether each network's shared app (Client ID/Secret) is set up -- read-only here. Staff set
-  // that up once for the whole platform from the owner portal's Social OAuth Apps screen;
-  // regular organisations only ever see this yes/no status, never the credentials themselves.
-  const [oauthApps, setOauthApps] = useState([]);
-
-  const loadApps = useCallback(() => {
-    api.getSocialOauthApps()
-      .then((data) => setOauthApps(data.apps || []))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => { loadApps(); }, [loadApps]);
-
-  const appFor = (plat) => oauthApps.find((a) => a.platform === plat) || {};
-
-  const displayName = (a) => {
-    const h = String((a && a.handle) || "").trim();
-    const lab = String((a && a.label) || "").replace(/^(LinkedIn|X|Facebook|Instagram|Threads|Reddit|Telegram)\s*[·•-]\s*/i, "").trim();
-    return h || lab;
-  };
-
-  const isPage = (a) => (a.extra || {}).authorType === "organization";
-  const accountsFor = (id) => (accounts || []).filter((a) => String(a.platform || "").toLowerCase() === id);
-  const statusLabel = (a) => {
-    if (!a) return "";
-    if (a.status === "connected") return "Live";
-    if (a.status === "expired") return "Needs reconnect";
-    if (a.status === "error") return a.lastError ? "Error" : "Needs reconnect";
-    return a.status || "Saved";
-  };
-
-  return (
-    <div style={{ flex: 1, overflowY: "auto", padding: "22px 28px 48px", background: HUB_PAPER }}>
-      <div style={{ maxWidth: 980, margin: "0 auto" }}>
-        <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 22, color: C.ink, marginBottom: 4 }}>Accounts</div>
-        <div style={{ fontSize: 13, color: C.slate, marginBottom: 20, lineHeight: 1.45 }}>
-          1. Connect the networks you post to. 2. Choose the AI that writes and draws. 3. Tell it about your company.
-          Everything here is saved on the server, so it works in any browser and posts go out even when this tab is closed.
-        </div>
-
-        <div style={{ fontWeight: 700, fontSize: 14, color: C.ink, marginBottom: 10 }}>Posting accounts</div>
-        {networksLimited(social) ? <div style={{ fontSize: 12.5, color: C.slate, marginBottom: 10 }}>{RULE_NOTES.networks}</div> : null}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 12, marginBottom: 22 }}>
-          {allowedChannels(CHANNELS, social).map((ch) => {
-            const app = appFor(ch.id);
-            const rows = accountsFor(ch.id);
-            const liveCount = rows.filter((a) => a.status === "connected").length;
-            const hasAny = rows.length > 0;
-            return (
-              <div key={ch.id} style={{ background: C.surface, border: `1px solid ${liveCount ? C.teal : hasAny ? "#F59E0B" : C.border}`, borderRadius: 14, padding: 16 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: hasAny ? 12 : 10 }}>
-                  <div style={{ width: 34, height: 34, borderRadius: 9, background: ch.soft, color: ch.color, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 12 }}>
-                    {ch.mark}
-                  </div>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 14 }}>{ch.label}</div>
-                    <div style={{ fontSize: 11, color: liveCount ? C.teal : hasAny ? "#B45309" : C.slate }}>
-                      {liveCount
-                        ? liveCount + " connected"
-                        : hasAny
-                          ? "Needs reconnect"
-                          : app.configured ? "Ready to connect" : "App not set up"}
-                    </div>
-                  </div>
-                </div>
-                {hasAny ? (
-                  <>
-                    {rows.map((acc) => {
-                      const live = acc.status === "connected";
-                      return (
-                        <div key={acc.id} style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontSize: 12.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {displayName(acc) || ch.label}
-                            </div>
-                            <div style={{ fontSize: 10.5, color: live ? C.teal : C.warning }}>{ch.id === "linkedin" ? (isPage(acc) ? "Company page · " : "Personal profile · ") : ""}{statusLabel(acc)}{rows.length > 1 && acc.isDefault ? " · Default" : ""}</div>
-                            {rows.length > 1 && !acc.isDefault ? (
-                              <button type="button" onClick={() => onMakeDefault(acc.id)} title="Posts with no account picked go out from the default account"
-                                style={{ border: "none", background: "none", padding: 0, fontSize: 11, fontWeight: 700, color: C.teal, cursor: "pointer", fontFamily: FONT_BODY }}>
-                                Make default
-                              </button>
-                            ) : null}
-                            {acc.followers != null ? (
-                              <div style={{ fontSize: 10.5, color: C.slate }}>
-                                {Number(acc.followers).toLocaleString()} followers
-                                {acc.followersChange30d ? ` (${acc.followersChange30d > 0 ? "+" : ""}${acc.followersChange30d.toLocaleString()} in 30 days)` : ""}
-                              </div>
-                            ) : null}
-                            {!live && acc.lastError ? (
-                              <div style={{ fontSize: 10.5, color: C.slate, lineHeight: 1.35, marginTop: 2 }} title={acc.lastError}>
-                                {plainError(acc.lastError)}
-                              </div>
-                            ) : null}
-                          </div>
-                          {!live ? (
-                            <button
-                              type="button"
-                              onClick={() => connect(isPage(acc) ? "linkedin_page" : ch.id)}
-                              disabled={connecting === ch.id}
-                              style={{ ...priBtn, height: 30, padding: "0 10px", fontSize: 11, background: ch.color }}
-                            >
-                              {connecting === ch.id ? "…" : "Reconnect"}
-                            </button>
-                          ) : null}
-                          <button type="button" onClick={() => onDisconnect(acc.id)} style={{ ...secBtn, height: 30, padding: "0 10px", fontSize: 11 }}>
-                            Disconnect
-                          </button>
-                        </div>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      onClick={() => connect(ch.id)}
-                      disabled={connecting === ch.id}
-                      style={{ ...priBtn, width: "100%", justifyContent: "center", background: ch.color }}
-                    >
-                      {connecting === ch.id ? "Opening…" : ch.id === "linkedin" ? "Add personal profile" : "Add account"}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => connect(ch.id)}
-                    disabled={connecting === ch.id}
-                    style={{ ...priBtn, width: "100%", justifyContent: "center", background: ch.color }}
-                  >
-                    {connecting === ch.id ? "Opening…" : ch.id === "linkedin" ? "Connect personal profile" : "Connect " + ch.label}
-                  </button>
-                )}
-                {ch.id === "linkedin" ? (appFor("linkedin_page").configured ? (
-                  <button type="button" onClick={() => connect("linkedin_page")} disabled={connecting === "linkedin_page"}
-                    style={{ ...secBtn, width: "100%", justifyContent: "center", marginTop: 8 }}>
-                    {connecting === "linkedin_page" ? "Opening…" : "Connect company pages"}
-                  </button>
-                ) : <div style={{ fontSize: 11.5, color: C.slate, marginTop: 8 }}>Company pages can't be connected yet.</div>) : null}
-              </div>
-            );
-          })}
-        </div>
-
-        {telegramOpen ? (
-          <TelegramConnect
-            onClose={() => setTelegramOpen(false)}
-            onConnected={() => { setTelegramOpen(false); showToast("Telegram channel connected."); if (onAccountsChanged) onAccountsChanged(); }}
-          />
-        ) : null}
-
-        <PictureSettings showToast={showToast} onOpenTheme={onOpenTheme} />
-
-        <div style={{ fontWeight: 700, fontSize: 14, color: C.ink, marginBottom: 10 }}>Testing and links</div>
-        <SocialExtrasPanel extras={extras} onChange={onExtrasChange} showToast={showToast} />
-
-        <SimpleCompanyKnowledge
-          profile={profile}
-          setProfile={setProfile}
-          knowledgeSources={knowledgeSources}
-          setKnowledgeSources={setKnowledgeSources}
-          showToast={showToast}
-        />
-
-      </div>
-    </div>
-  );
-}
-
-function TelegramConnect({ onClose, onConnected }) {
-  const [setup, setSetup] = useState(null);
-  const [channel, setChannel] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    api.getTelegramSetup().then(setSetup).catch((e) => setError(e.message || "Could not load the Telegram setup."));
-  }, []);
-
-  const verify = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const res = await api.connectTelegram(channel.trim());
-      if (res && res.ok) onConnected();
-      else setError((res && res.error) || "Could not connect this channel.");
-    } catch (e) {
-      setError(e.message || "Could not connect this channel.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const bot = setup && setup.botUsername ? "@" + setup.botUsername : "our bot";
-  const step = { fontSize: 12.5, color: C.ink, lineHeight: 1.5, marginBottom: 6 };
-  return (
-    <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 18, marginBottom: 22 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-        <div style={{ fontWeight: 700, fontSize: 14 }}>Connect a Telegram channel</div>
-        <button type="button" onClick={onClose} style={{ ...secBtn, height: 28, padding: "0 10px", fontSize: 11 }}>Close</button>
-      </div>
-      {setup && !setup.configured ? (
-        <div style={{ fontSize: 12.5, color: C.slate }}>Telegram is not set up on this platform yet. Ask your administrator.</div>
-      ) : (
-        <>
-          <div style={step}>1. In Telegram, open your channel, go to Administrators, and add <b>{bot}</b> with permission to post messages.</div>
-          <div style={step}>
-            2. Put this code anywhere in the channel description and save: <b style={{ fontFamily: "monospace" }}>{setup ? setup.code : "…"}</b>.
-            It proves the channel is yours; you can remove it after connecting.
-          </div>
-          <div style={step}>3. Type the channel's @username or t.me link (private channels: its numeric ID) and click Verify.</div>
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            <input
-              aria-label="Telegram channel"
-              placeholder="@yourchannel"
-              value={channel}
-              onChange={(e) => setChannel(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && channel.trim() && !busy) verify(); }}
-              style={{ flex: 1, height: 36, border: `1px solid ${C.border}`, borderRadius: 8, padding: "0 10px", fontSize: 13 }}
-            />
-            <button type="button" onClick={verify} disabled={!channel.trim() || busy || !setup}
-              style={{ ...priBtn, height: 36, background: "#229ED9" }}>
-              {busy ? "Checking…" : "Verify"}
-            </button>
-          </div>
-          {error ? <div style={{ fontSize: 12, color: C.warning, marginTop: 8, lineHeight: 1.45 }}>{error}</div> : null}
-        </>
-      )}
-    </div>
-  );
 }
 
 function looksLikeSlopPost(p) {
@@ -3005,6 +2508,9 @@ export function SocialWorkspace({
     const saved = readJson(LS_PINS, []);
     return Array.isArray(saved) ? saved.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= todayIso()) : [];
   });
+  const pins = comingPins(pinnedDates, todayIso());
+  const [skipPins, setSkipPins] = useState(false); // for the next chat message only
+  const unpinAll = () => { setPinnedDates([]); setFocusDate(""); setDateDraft(todayIso()); };
   const [dateDraft, setDateDraft] = useState(todayIso());
   const [toast, setToast] = useState("");
   const [selectedId, setSelectedId] = useState(null);
@@ -3012,7 +2518,11 @@ export function SocialWorkspace({
   // Home links straight to /scheduler/subscription.
   // Settings → Social settings opens /scheduler/accounts, so the setup pages can be named in the address too.
   const routePage = () => { const m = routeHash().match(/^#\/scheduler\/(subscription|accounts|theme|plan|insights|audience|listening|library|media)\b/); return m ? m[1] : ""; };
-  const [page, setPage] = useState(() => (new URLSearchParams(window.location.search).has("billing") ? "subscription" : routePage() || "plan"));
+  const [page, showPage] = useState(() => (new URLSearchParams(window.location.search).has("billing") ? "subscription" : routePage() || "plan"));
+  const [accountsTab, setAccountsTab] = useState({ id: "accounts" });
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const setPage = (next) => (next === pageRef.current ? undefined : leaveFirst(() => { showPage(next); if (next === "accounts") setAccountsTab({ id: "accounts" }); }));
   const nav = useMobileNav(page);
   // Phones: a tap shows that day's posts under the month (no pinning, no double-tap).
   const phone = usePhone();
@@ -3024,6 +2534,8 @@ export function SocialWorkspace({
     const next = routePage();
     if (next) setPage(next);
   }), []);
+  const [mentionsOn, setMentionsOn] = useState(false); // clients see Mentions once a network can be searched
+  useEffect(() => { if (!pluginLocked) api.getListening().then((d) => { setMentionsOn(Boolean(d.ready)); rememberReady(d.ready); }).catch(() => {}); }, [pluginLocked]);
   const [accounts, setAccounts] = useState([]);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [connecting, setConnecting] = useState("");
@@ -3309,7 +2821,7 @@ export function SocialWorkspace({
   // did not mention are never touched.
   const applyPlan = (incoming, share = true, sameDays = false, ask = "") => {
     if (!incoming) return { created: [], updated: [], deleted: [] };
-    const pinFallback = pinnedDates[pinnedDates.length - 1] || dateDraft || todayIso();
+    const pinFallback = pins[0] || (dateDraft >= todayIso() ? dateDraft : todayIso());
     const stamp = "b_" + Date.now();
     const created = [];
     const updated = [];
@@ -3383,6 +2895,11 @@ export function SocialWorkspace({
     if (first) {
       setSelectedId(first.id);
       showMade(created, updated);
+    }
+    const used = usedPins(pins, created);
+    if (used.length) {
+      setPinnedDates((prev) => prev.filter((d) => !used.includes(d)));
+      showToast((created.length === 1 ? "Post" : created.length + " posts") + " added. " + listDays(used.map(dayLabel)) + (used.length === 1 ? " is" : " are") + " no longer pinned.");
     }
     return { created, updated, deleted };
   };
@@ -3921,7 +3438,7 @@ export function SocialWorkspace({
       showToast(batch.skipped ? "No draft can be approved yet. Fix the text on each one first." : "No drafts to approve.");
       return;
     }
-    if (!window.confirm(approvalQuestion(batch, Boolean(extras && extras.testMode && extras.testMode.on)))) return;
+    if (!(await askYes(approvalQuestion(batch, Boolean(extras && extras.testMode && extras.testMode.on))))) return;
     await approveEach(list, batch.skipped);
   };
   // Missed posts come with their new date and time.
@@ -3931,7 +3448,7 @@ export function SocialWorkspace({
       return p && date ? { ...p, date, time, status: "draft" } : p;
     }).filter(Boolean);
     const batch = approvalBatch(list, { isBlocked: blocked, dueMs: postDueMs });
-    if (list.length > 1 && !window.confirm(approvalQuestion(batch, Boolean(extras && extras.testMode && extras.testMode.on)))) return;
+    if (list.length > 1 && !(await askYes(approvalQuestion(batch, Boolean(extras && extras.testMode && extras.testMode.on))))) return;
     await approveEach(batch.ready, batch.skipped);
   };
   const approveEach = async (list, skipped = 0) => {
@@ -3960,15 +3477,18 @@ export function SocialWorkspace({
 
   // What the open screen shows, sent with every question to the assistant so it plans on the real calendar.
   const workspaceNow = () => {
+    setSkipPins(false);
     const live = (accounts || []).filter((a) => a && a.status === "connected").map((a) => String(a.platform || "").toLowerCase()).filter((c) => CHANNELS.some((x) => x.id === c));
     return {
       screen: workflowsOpenNow() ? WORKFLOWS_HEADER[0] : (topTitle?.[0] || ""),
       posts: posts.map((p) => ({ id: p.id, date: p.date, time: p.time, channel: p.channel, headline: p.headline, caption: p.id === focusPostId ? p.caption : "", status: p.status, editedByUser: !!p.editedByUser })),
-      pinnedDates,
+      pinnedDates: skipPins ? [] : pins,
       channels: [...new Set(live)].length === 1 ? [...new Set(live)] : [], // with several networks connected the AI picks, and the card shows which
       focusPostId: focusPostId || "",
     };
   };
+
+  const pinNote = <PinNote days={pins} off={skipPins} onToggle={() => setSkipPins(!skipPins)} />;
 
   // The person pressed "Write these posts" on the assistant's outline: put it on the calendar and start the writing.
   const applyOutline = async (incoming, text = "") => {
@@ -3997,7 +3517,8 @@ export function SocialWorkspace({
     setApprovalOpen(true);
   };
 
-  const openApprovals = (id, targetDate) => {
+  const openApprovals = (id, targetDate) => leaveFirst(() => showApprovals(id, targetDate));
+  const showApprovals = (id, targetDate) => {
     if (pluginLocked) {
       showToast("Choose a plan or buy a top-up to unlock Social.");
       return;
@@ -4238,12 +3759,12 @@ export function SocialWorkspace({
     setDeckOpenId(p.id);
   });
   const deckHandleFor = (p) => (sentAs(p, String(p.channel || "").toLowerCase()) || accountFor(accounts, p.channel, p) || {}).handle;
-  const postNowFromDeck = (p) => {
-    if (!window.confirm("Post this now? It goes out straight away instead of at " + dayLabel(p.date) + " " + (p.time || "09:00") + ".")) return;
+  const postNowFromDeck = async (p) => {
+    if (!(await askYes("Post this now? It goes out straight away instead of at " + dayLabel(p.date) + " " + (p.time || "09:00") + "."))) return;
     updateSchedule(p.id, { date: p.date, time: p.time, postNow: true });
   };
-  const deleteFromDeck = (id) => {
-    if (!window.confirm("Delete this post? It will leave the schedule.")) return;
+  const deleteFromDeck = async (id) => {
+    if (!(await askYes("Delete this post? It will leave the schedule."))) return;
     setDeckOpenId("");
     setDeckCtx(null);
     deletePost(id);
@@ -4305,6 +3826,7 @@ export function SocialWorkspace({
       refreshPosts();
     }
   };
+  const showMentions = Boolean(operator?.is_platform_org) || mentionsOn || page === "listening";
   const navGroups = [
     { label: "Posts", items: [
       { id: "plan", label: "Post calendar", short: "Calendar", icon: CalendarDays, active: (page === "plan" || page === "overview") && !approvalOpen, locked: pluginLocked, onClick: () => goPage("plan") },
@@ -4312,8 +3834,8 @@ export function SocialWorkspace({
       { id: "insights", label: "Results & ideas", short: "Results", icon: BarChart3, active: (page === "insights" || page === "reports" || page === "audience" || page === "listening") && !approvalOpen, locked: pluginLocked, onClick: () => goPage("insights"),
         children: [
           { id: "insights", label: "Post results", icon: BarChart3, title: "How your published posts did, and reports to share", active: (page === "insights" || page === "reports") && !approvalOpen, onClick: () => goPage("insights") },
-          { id: "audience", label: "Audience & ideas", icon: Users, title: "Who you are talking to, and what to post about", active: page === "audience" && !approvalOpen, onClick: () => goPage("audience") },
-          { id: "listening", label: "Mentions", icon: Ear, title: "Public posts that mention your brand, products or competitors", active: page === "listening" && !approvalOpen, onClick: () => goPage("listening") },
+          { id: "audience", label: "Comments & ideas", icon: Users, title: "See who commented on your posts, and get ideas for new ones", active: page === "audience" && !approvalOpen, onClick: () => goPage("audience") },
+          ...(showMentions ? [{ id: "listening", label: "Mentions", icon: Ear, title: "Public posts about you, your competitors or what you sell", active: page === "listening" && !approvalOpen, onClick: () => goPage("listening") }] : []),
         ] },
       { id: "library", label: "Library", icon: ImageIcon, active: (page === "media" || page === "import") && !approvalOpen, locked: pluginLocked, onClick: () => goPage("media"),
         children: [
@@ -4334,15 +3856,15 @@ export function SocialWorkspace({
     overview: ["Post calendar", "Plan posts with the AI, see what needs you and what goes out next, and publish."],
     insights: ["Post results", "How your published posts did, and reports to share with clients or your manager."],
     reports: ["Post results", "How your published posts did, and reports to share with clients or your manager."],
-    listening: ["Mentions", "Public posts that mention your brand, products or competitors."],
+    listening: ["Mentions", "Public posts about you, your competitors or what you sell."],
     media: ["Pictures & videos", "Pictures and videos to reuse in posts."],
     import: ["Import posts", "Add many posts at once from a CSV or Excel file."],
     assistant: ["AI Assistant", "Ask in plain words. It reads your posts, results and accounts, and plans, rewrites and moves posts for you to confirm, and nothing is added until you press the button."],
     plan: ["Post calendar", "Plan posts with the AI, see what needs you and what goes out next, and publish."],
     approvals: ["Posts to approve", "Posts waiting for your yes before they go out."],
-    accounts: ["Social accounts", "The social accounts your posts go to."],
+    accounts: ["Social accounts", "Where your posts go, and how the AI makes them."],
     theme: ["Brand look", "Your logo, colours and what your business does, used in every post."],
-    audience: ["Audience & ideas", "Who you are talking to, and what to post about."],
+    audience: ["Comments & ideas", "See who commented on your posts, and get ideas for new ones."],
     subscription: ["Plan & credits", "Your Social plan, credits and top-ups."],
   };
   const topTitle = topTitles[approvalOpen ? "approvals" : page] || ["Social", ""];
@@ -4365,7 +3887,7 @@ export function SocialWorkspace({
           <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "10px 16px 0", padding: "8px 12px", borderRadius: 10, border: `1px solid ${C.amber}`, background: C.amberSoft || C.amberSoft, fontSize: 12.5, color: C.ink }}>
             <FlaskConical size={14} aria-hidden="true" />
             <span style={{ flex: "1 1 240px", minWidth: 0 }}><b>Test mode is on.</b> Posts go through approval and publishing, but nothing is sent to any network.</span>
-            <button type="button" style={{ ...secBtn, height: 28, fontSize: 11.5 }} onClick={() => goPage("accounts")}>Change</button>
+            <button type="button" style={{ ...secBtn, height: 28, fontSize: 11.5 }} onClick={() => { goPage("accounts"); setAccountsTab({ id: "links" }); }}>Change</button>
           </div>
         ) : null}
         {approvalOpen && !pluginLocked ? (
@@ -4454,7 +3976,7 @@ export function SocialWorkspace({
           </div>
         ) : page === "assistant" && !pluginLocked ? (
           <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-            <AssistantPanel page plugin="social" workspace={workspaceNow} onPlanOutline={applyOutline} open onClose={() => goPage("plan")} />
+            <AssistantPanel page plugin="social" boxNote={pinNote} workspace={workspaceNow} onPlanOutline={applyOutline} open onClose={() => goPage("plan")} />
           </div>
         ) : page === "accounts" ? (
           <>
@@ -4462,7 +3984,8 @@ export function SocialWorkspace({
             <LinkedinPagePicker key={pageChoice} choice={pageChoice} onClose={() => setPageChoice("")}
               onDone={(res) => { setPageChoice(""); showToast(`${res.connected} LinkedIn page${res.connected === 1 ? "" : "s"} connected.${keptNote(res)}`); refreshAccounts(); refreshPosts(); }} />
           ) : null}
-          <SimpleAccountsPage
+          <AccountsPage
+            startTab={accountsTab}
             accounts={accounts}
             connecting={connecting}
             onConnect={connectOauth}
@@ -4515,7 +4038,7 @@ export function SocialWorkspace({
                 {serverDown ? "Can't reach the server. Changes stay in this browser and are saved once it is back." : "Some changes are not saved to the server yet. Retrying automatically."}
               </div>
             ) : null}
-            <SocialCarousel made={made} onSeen={markSeen} onRetry={retryGeneration} posts={posts} hidden={deckHidden} viewSwitch={viewSwitch} onHide={hideFromDeck} onShowHidden={() => saveHidden([])}
+            <SocialCarousel pins={pins} onUnpin={unpinDate} onUnpinAll={unpinAll} made={made} onSeen={markSeen} onRetry={retryGeneration} posts={posts} hidden={deckHidden} viewSwitch={viewSwitch} onHide={hideFromDeck} onShowHidden={() => saveHidden([])}
               onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} brandKit={brandKit} onBrandToggle={toggleBrand} onBrandLook={() => goPage("theme")} accounts={accountsLoaded ? accounts : null} handleFor={deckHandleFor} genProgress={genProgress}
               busyId={publishing} imageBusy={imageBusy} selection={deckCtx} onSelect={pickDeck}
               openId={deckOpenId} onOpenChange={setDeckOpenId} onCalendar={() => setPlanView("calendar")} onAskAi={openAiWithPrompt}
@@ -4600,10 +4123,10 @@ export function SocialWorkspace({
                 {viewSwitch}
               </div>
             </div>
-            {pinnedDates.length ? (
+            {pins.length ? (
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
                 <span style={{ fontSize: 11, fontWeight: 700, color: C.slateLight }}>PINNED</span>
-                {pinnedDates.map((d) => (
+                {pins.map((d) => (
                   <button
                     key={d}
                     type="button"
@@ -4615,7 +4138,7 @@ export function SocialWorkspace({
                     {dayLabel(d)} <X size={11} />
                   </button>
                 ))}
-                <button type="button" onClick={() => { setPinnedDates([]); setFocusDate(""); setDateDraft(todayIso()); }} style={{ ...secBtn, height: 28, fontSize: 11 }}>
+                <button type="button" onClick={unpinAll} style={{ ...secBtn, height: 28, fontSize: 11 }}>
                   Unpin all
                 </button>
               </div>
@@ -4748,9 +4271,9 @@ export function SocialWorkspace({
                           <button
                             type="button"
                             title="Delete post"
-                            onClick={(e) => {
+                            onClick={async (e) => {
                               e.stopPropagation();
-                              if (window.confirm("Delete this post from the schedule?")) deletePost(p.id);
+                              if (await askYes("Delete this post from the schedule?")) deletePost(p.id);
                             }}
                             style={{
                               border: "none",
@@ -4833,7 +4356,7 @@ export function SocialWorkspace({
           </div>
         </div>
       ) : null}
-      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} open={assistantOpen}
+      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" boxNote={pinNote} workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} open={assistantOpen}
         wide={showDeck && !!deckOpenPost} intro={showDeck && deckOpenPost ? ({ busy, send }) => <DeckChatIntro post={deckOpenPost} brandKit={brandKit} busy={busy} onAsk={send} onFix={() => openApprovals(deckOpenPost.id)} /> : null}
         footerTop={showDeck ? ({ busy, send }) => <DeckSuggestions rec={deckSuggestions(deckCtx, posts, brandKit)} busy={busy} onPick={(a) => runDeckAction(a, send)} onReset={deckCtx ? () => pickDeck(null) : null} /> : null} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
       {!pluginLocked && page !== "assistant" && !assistantOpen ? (

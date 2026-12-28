@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Phone, Plus, Star, Trash2 } from "lucide-react";
 import { C, FONT_BODY, FONT_MONO } from "../tokens";
 import { api } from "../api/apiClient";
+import { askYes } from "../utils/ask";
 
 const input = { padding: "8px 12px", borderRadius: 8, border: `1px solid ${C.border}`, fontSize: 13, fontFamily: FONT_BODY, background: "#fff", boxSizing: "border-box" };
 const btn = (primary) => ({
@@ -76,7 +77,7 @@ export function NumbersTab({ flash = () => {} }) {
               )}
               <span style={{ fontSize: 12, color: n.shared ? C.teal : C.slate }}>{n.shared ? "Shared with everyone" : `Reserved for ${n.assignedTo.length}`}</span>
               <div style={{ flex: 1 }} />
-              <button type="button" title="Remove number" style={btn(false)} onClick={() => window.confirm(`Remove ${n.e164}?`) && act(() => api.deleteNumber(n.id), `${n.e164} removed.`)}>
+              <button type="button" title="Remove number" style={btn(false)} onClick={async () => (await askYes(`Remove ${n.e164}?`)) && act(() => api.deleteNumber(n.id), `${n.e164} removed.`)}>
                 <Trash2 size={13} />
               </button>
             </div>

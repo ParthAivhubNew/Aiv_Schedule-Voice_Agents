@@ -533,18 +533,37 @@ async def report_view(t: str = "") -> HTMLResponse:
 @router.get("/listening")
 async def listening_overview(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     from app.models.models import SocialAccount
-    from app.services.social_oauth import get_oauth_app
-    from app.services.social_publisher import pick_account_for_channel
 
     topics = (await db.execute(select(SocialListenTopic).order_by(SocialListenTopic.created_at))).scalars().all()
     counts = dict((await db.execute(select(SocialMention.topic_id, func.count(SocialMention.id))
                                     .where(SocialMention.status == "new").group_by(SocialMention.topic_id))).all())
     accounts = (await db.execute(select(SocialAccount))).scalars().all()
-    reddit_app = (await get_oauth_app(db, "reddit")).get("configured")
-    sources = {s: bool(pick_account_for_channel(accounts, s)) for s in LS.SOURCES}
-    sources["reddit"] = sources["reddit"] or bool(reddit_app)
-    return {"topics": [LS.topic_view(t, counts.get(t.id, 0)) for t in topics], "sources": sources,
-            "maxTopics": LS.MAX_TOPICS}
+    states = await LS.source_states(db, accounts)
+    return {"topics": [LS.topic_view(t, counts.get(t.id, 0)) for t in topics], "sources": {s: v == "on" for s, v in states.items()},
+            "states": states, "maxTopics": LS.MAX_TOPICS, "starters": await LS.starters(db) if len(topics) < LS.MAX_TOPICS else {},
+            "ready": bool(topics) or "on" in states.values()}
+
+
+@router.post("/listening/phrases")
+async def listening_phrases(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    try:
+        phrases = await LS.suggest_phrases(db)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    if not phrases:
+        raise HTTPException(status_code=503, detail="The AI could not suggest phrases just now. Try again, or type your own.")
+    return {"phrases": phrases}
+
+
+@router.post("/listening/mentions/{mention_id}/reply")
+async def listening_reply(mention_id: str, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    m = await db.get(SocialMention, mention_id)
+    if not m:
+        raise HTTPException(status_code=404, detail="That post is not here any more.")
+    reply = await LS.suggest_reply(db, m)
+    if not reply:
+        raise HTTPException(status_code=503, detail="The AI could not write a reply just now. Try again, or write your own.")
+    return {"reply": reply}
 
 
 @router.post("/listening/topics")
@@ -600,25 +619,29 @@ async def listening_check(topic_id: str, db: AsyncSession = Depends(get_db)) -> 
 MARK_ALL_CAP = 5000
 
 
-def _mention_filter(q, topic: str = "", source: str = "", status: str = ""):
+def _mention_filter(q, topic: str = "", source: str = "", status: str = "", kind: str = ""):
     """The mentions a list shows: the same filter for the list, its count and "mark all"."""
     if topic:
         q = q.where(SocialMention.topic_id == topic)
     if source:
         q = q.where(SocialMention.source == source)
+    if kind:
+        q = q.where(SocialMention.topic_id.in_(select(SocialListenTopic.id).where(SocialListenTopic.kind == kind)))
     if status in ("new", "seen", "ignored"):
         return q.where(SocialMention.status == status)
     return q.where(SocialMention.status != "ignored")
 
 
 @router.get("/listening/mentions")
-async def listening_mentions(topic: str = "", source: str = "", status: str = "", limit: int = 100,
-                             db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
-    q = _mention_filter(select(SocialMention), topic, source, status)
-    q = q.order_by(SocialMention.posted_at.desc().nullslast(), SocialMention.found_at.desc())
-    rows = (await db.execute(q.limit(max(1, min(limit, 300))))).scalars().all()
-    total = (await db.execute(_mention_filter(select(func.count(SocialMention.id)), topic, source, status))).scalar() or 0
-    return {"mentions": [LS.view(m) for m in rows], "total": int(total)}
+async def listening_mentions(topic: str = "", source: str = "", status: str = "", kind: str = "", limit: int = 100,
+                             offset: int = 0, db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    q = _mention_filter(select(SocialMention), topic, source, status, kind)
+    q = q.order_by(SocialMention.posted_at.desc().nullslast(), SocialMention.found_at.desc(), SocialMention.id)
+    rows = (await db.execute(q.offset(max(0, offset)).limit(max(1, min(limit, 300))))).scalars().all()
+    total = (await db.execute(_mention_filter(select(func.count(SocialMention.id)), topic, source, status, kind))).scalar() or 0
+    per_topic = (await db.execute(_mention_filter(select(SocialMention.topic_id, func.count(SocialMention.id)), topic, source, status)
+                                  .group_by(SocialMention.topic_id))).all()
+    return {"mentions": [LS.view(m) for m in rows], "total": int(total), "byTopic": {t: int(n) for t, n in per_topic}}
 
 
 @router.post("/listening/mentions/status")
@@ -629,7 +652,7 @@ async def listening_mark(payload: Dict[str, Any], db: AsyncSession = Depends(get
     if payload.get("all"):
         # Every mention the list's filter matches, not just the page on screen. Capped so one click stays quick.
         q = _mention_filter(select(SocialMention), str(payload.get("topic") or ""), str(payload.get("source") or ""),
-                            str(payload.get("from_status") or ""))
+                            str(payload.get("from_status") or ""), str(payload.get("kind") or ""))
         rows = (await db.execute(q.limit(MARK_ALL_CAP))).scalars().all()
         for m in rows:
             m.status = status
@@ -723,6 +746,14 @@ async def extras_put(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err))
     return await extras_get(db)
+
+
+@router.get("/settings/look-examples")
+async def look_examples_get() -> Dict[str, Any]:
+    from app.services import look_examples as LE
+
+    LE.start_if_needed()
+    return {"looks": LE.ready()}
 
 
 @router.post("/brand-voice/learn")

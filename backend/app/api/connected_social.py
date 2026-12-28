@@ -35,7 +35,9 @@ from app.models.models import (
 from app.public_api import book_page
 from app.services import connection_handlers as H
 from app.services import connections as C
+from app.services import post_ideas as PI
 from app.services import social_engagement as SE
+from app.services.icp import _sic_label
 from app.services.identity import lead_phone
 
 router = APIRouter(tags=["Connections"])
@@ -71,6 +73,11 @@ async def refresh_engagers(post_id: str, db: AsyncSession = Depends(get_db)) -> 
     out = await SE.refresh_post(db, post)
     await db.commit()
     return out
+
+
+@router.get("/social/engagers/summary")
+async def engagers_summary(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    return await SE.summary(db)
 
 
 class PersonIn(BaseModel):
@@ -146,7 +153,7 @@ async def post_bookings(post_id: str, db: AsyncSession = Depends(get_db)) -> Dic
 async def booking_credit(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """Meetings credited to each post, most first."""
     rows = (await db.execute(select(Meeting.source_post_id, func.count(Meeting.id)).where(Meeting.source_post_id.is_not(None)).group_by(Meeting.source_post_id)
-                             .order_by(func.count(Meeting.id).desc()).limit(20))).all()
+                             .order_by(func.count(Meeting.id).desc()).limit(1000))).all()
     titles = {p.id: p.title for p in (await db.execute(select(SocialPost).where(SocialPost.id.in_([r[0] for r in rows])))).scalars().all()} if rows else {}
     return {"posts": [{"post_id": pid, "title": titles.get(pid, ""), "meetings": int(n)} for pid, n in rows]}
 
@@ -333,38 +340,6 @@ async def topic_post(body: TopicPostIn, request: Request, db: AsyncSession = Dep
 
 
 # ── Topic ideas and best times (SL-4, SV-6) ─────────────────────────────────
-async def _sector_names(db: AsyncSession, raws: List[str]) -> Dict[str, str]:
-    """Industry codes saved on leads (e.g. 45212) as the words the company register uses
-    ("Sale of used cars and light motor vehicles"). Text that is not a code is kept as it is."""
-    import re
-
-    from app.models.models import BusinessRecord
-
-    out: Dict[str, str] = {}
-    for raw in raws:
-        code = raw.strip()
-        if not re.fullmatch(r"\d{4,5}", code):
-            out[raw] = raw
-            continue
-        try:
-            text = (await db.execute(select(BusinessRecord.sic_text).where(BusinessRecord.sic_codes.like(f"%|{code}|%"))
-                                     .limit(1))).scalar() or ""
-        except Exception:
-            text = ""
-        m = re.search(code + r"\s*-\s*([^|;,\d][^|;\d]*)", text)
-        out[raw] = m.group(1).strip().rstrip(".") if m else ""
-    return out
-
-
-def _short(name: str) -> str:
-    """A register description short enough for a headline: the part before any "and"/"other" tail."""
-    name = name.strip()
-    for cut in (" n.e.c", " not elsewhere", ", except", " (", " except "):
-        if cut in name:
-            name = name.split(cut)[0]
-    return name[:60].strip(" ,")
-
-
 def _words(text: str) -> set:
     return {w for w in re.findall(r"[a-z]{4,}", (text or "").lower())}
 
@@ -372,17 +347,6 @@ def _words(text: str) -> set:
 def _similar(a: str, b: str, bar: float = 0.75) -> bool:
     wa, wb = _words(a), _words(b)
     return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= bar
-
-
-# Headlines that state no fact about the company, so the AI has to fill them from the real profile.
-SECTOR_IDEAS = [
-    "What {s} businesses{where} ask us most",
-    "3 things {s} owners get wrong about following up with customers",
-    "A short checklist for {s} businesses{where}",
-    "Questions {s} owners should ask before choosing a supplier",
-    "How we help {s} businesses{where}",
-]
-TOWN_IDEAS = ["Working with businesses in {t}", "What businesses in {t} ask us most"]
 
 
 @router.get("/social/topic-ideas")
@@ -435,37 +399,39 @@ async def topic_ideas(request: Request, db: AsyncSession = Depends(get_db)) -> D
     leads = (await db.execute(select(LeadAccount))).scalars().all()
     sectors = Counter(a.industry.strip() for a in leads if (a.industry or "").strip())
     regions = Counter(a.region.strip().title() for a in leads if (a.region or "").strip())
-    names = await _sector_names(db, [s for s, _ in sectors.most_common(5)])
     town = regions.most_common(1)[0][0] if regions else ""
     where = f" in {town}" if town else ""
-    audience: List[Dict[str, Any]] = []
-    for raw, n in sectors.most_common(5):
-        name = _short(names.get(raw) or "")
-        if not name:
-            continue  # an industry code we cannot put into words would make a meaningless headline
-        low = name[0].lower() + name[1:] if not name[:2].isupper() else name
-        for tpl in SECTOR_IDEAS:
-            title = tpl.format(s=low, where=where)
-            if not posted(title, key=low):
-                audience.append({"title": title, "why": f"{n} of your saved companies work in {low}.", "sector": name, "kind": "sector", "count": n})
-    for t, n in regions.most_common(2):
-        for tpl in TOWN_IDEAS:
-            title = tpl.format(t=t)
-            if not posted(title, key=t):
-                audience.append({"title": title, "why": f"{n} of your saved companies are in {t}.", "sector": "", "kind": "town", "count": n})
+    known: Counter = Counter()  # codes that mean the same trade count together
+    tags: Dict[str, str] = {}
+    lookups = 0
+    for raw, n in sectors.most_common(12):
+        words = ""
+        if PI.needs_text(raw) and lookups < 5:  # each one can take up to two seconds on the register
+            lookups += 1
+            words = await _sic_label(db, PI.split_industry(raw)[0])
+        name = PI.plain_industry(raw, words)
+        if name:
+            tags.setdefault(name[1], name[0])
+            known[name[1]] += n
 
     # Same order all day, a different one tomorrow, and different for each organisation.
     rng = random.Random(f"{current_org()}:{now.date().isoformat()}")
+    audience: List[Dict[str, Any]] = []
+
+    def add(templates: List[str], key: str, tag: str, why: str, kind: str, count: int, **words: str) -> None:
+        fresh = [t for t in (tpl.format(**words) for tpl in templates) if not posted(t, key=key)]
+        if fresh:
+            rng.shuffle(fresh)
+            audience.append({"title": fresh[0], "titles": fresh, "tag": tag, "why": why, "kind": kind, "count": count})
+
+    for people, n in known.most_common(5):
+        add(PI.SECTOR_IDEAS, people, tags[people], f"{n} of your saved companies {'is' if n == 1 else 'are'} in this industry.", "sector", n, s=people, where=where)
+    for t, n in regions.most_common(2):
+        add(PI.TOWN_IDEAS, t, t, f"{n} of your saved companies {'is' if n == 1 else 'are'} in {t}.", "town", n, t=t)
     rng.shuffle(engaged)
     rng.shuffle(audience)
-    ideas, seen_kind = engaged[:3], Counter()
-    for i in audience:  # no more than two of one kind in a row of results, so the list stays varied
-        key = (i["kind"], i.get("sector") or i["title"].split(" in ")[-1])
-        if seen_kind[key] >= 2:
-            continue
-        seen_kind[key] += 1
-        ideas.append(i)
-    return {"ideas": ideas[:8], "day": now.date().isoformat()}
+    ideas = engaged[:3] + audience
+    return {"ideas": ideas, "day": now.date().isoformat()}
 
 
 @router.get("/social/best-times")

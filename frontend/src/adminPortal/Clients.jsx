@@ -5,6 +5,7 @@ import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { AwardsTable, GiveCredits } from "./GiveCredits";
 import { AivhubToggle, Note, PageTitle, Pill, Table, btn, card, cell, fmt, heading, input, mono, useAction, useLoad, when } from "./ui";
+import { askYes } from "../utils/ask";
 
 
 const WALLETS = ["voice", "leadgen", "scheduler"];
@@ -191,9 +192,9 @@ function ClientDetail({ id, canEdit, back, onDeleted }) {
         right={canEdit && (
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <button type="button" style={{ ...btn(!suspended), background: suspended ? C.teal : C.red, color: "#fff", border: "none" }}
-              onClick={() => {
+              onClick={async () => {
                 const next = suspended ? "active" : "suspended";
-                if (!suspended && !window.confirm(`Suspend ${c.name}? Everyone in it is signed out and cannot sign in until you reactivate it.`)) return;
+                if (!suspended && !(await askYes(`Suspend ${c.name}? Everyone in it is signed out and cannot sign in until you reactivate it.`))) return;
                 run(() => adminApi.setClientStatus(c.id, next), next === "suspended" ? "Suspended. Everyone in it was signed out." : "Active again.");
               }}>
               {suspended ? <Check size={13} /> : <Ban size={13} />} {suspended ? "Reactivate" : "Suspend"}
@@ -369,8 +370,8 @@ function ClientDetail({ id, canEdit, back, onDeleted }) {
             <td style={cell}>{when(u.lastLoginAt)}</td>
             <td style={cell}>
               {canEdit && (
-                <button type="button" style={btn(false)} onClick={() => {
-                  if (!window.confirm(`Reset @${u.username}'s password? They are signed out everywhere.`)) return;
+                <button type="button" style={btn(false)} onClick={async () => {
+                  if (!(await askYes(`Reset @${u.username}'s password? They are signed out everywhere.`))) return;
                   run(async () => setTemp(await adminApi.resetUserPassword(c.id, u.id)), "Password reset.");
                 }}>Reset password</button>
               )}

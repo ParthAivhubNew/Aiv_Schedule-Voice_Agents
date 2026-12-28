@@ -7,6 +7,7 @@ import { Check, Film, Image as ImageIcon, Link2, Search, Trash2, Upload, X } fro
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER } from "../../tokens";
 import { useEscapeLayer } from "./escapeLayers";
+import { askYes } from "../../utils/ask";
 
 // The media library: every picture and video the company uploaded or the AI drew, ready to reuse.
 // MediaLibraryPage manages it; MediaPicker lets the post editor pick files from it (in order).
@@ -185,9 +186,9 @@ function Details({ item, onSaved, onDeleted, onClose, showToast }) {
   };
   const remove = async () => {
     const msg = item.usedBy
-      ? `${item.usedBy} post${item.usedBy === 1 ? "" : "s"} not yet published use this. Delete it from the library anyway? Those posts keep their copy.`
+      ? `Delete this from the library? ${item.usedBy} post${item.usedBy === 1 ? "" : "s"} not yet published use${item.usedBy === 1 ? "s" : ""} it. Those posts keep their copy.`
       : "Delete this from the library? Published posts are not affected.";
-    if (!window.confirm(msg)) return;
+    if (!(await askYes(msg))) return;
     setBusy(true);
     try {
       await api.deleteMedia(item.id, !!item.usedBy);

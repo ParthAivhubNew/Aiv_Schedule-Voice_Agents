@@ -1,32 +1,35 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader, Dotted } from "../../app/Loader";
-import { CalendarDays, ChevronDown, Lightbulb, Lock, Mail, MessageCircle, Phone, RefreshCw, Sparkles, UserPlus, Users } from "lucide-react";
+import { CalendarDays, ChevronDown, Lightbulb, Lock, Mail, Phone, RefreshCw, UserPlus, Users } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER } from "../../tokens";
 import { missingNames, openPlans, useConnection } from "../../hooks/useConnections";
 import { CallDialog } from "../leadgen/CallFlow";
 import { pagePicked, togglePage } from "../../components/bulkSelect";
+import { Pager } from "../../components/Pager";
+import { PostIdeas } from "./PostIdeas";
+import { filterPosts, newComments, peopleIn, peopleWord, readSeen, saveSeen, sharesComments, usePaged } from "./commentCounts";
 
 // Social working with Leads and Voice: who engaged with a post (and turning them into leads), a booking link that credits
 // meetings to a post, sharing a post with a list, and post ideas from your leads and your calls.
 
 // Social's own colours (the same teal the sidebar and buttons use).
-const TEAL = "#0C8C7D";
-const TEAL_SOFT = "#E4F5F2";
-const TEAL_INK = "#065F54";
+export const TEAL = "#0C8C7D";
+export const TEAL_SOFT = "#E4F5F2";
+export const TEAL_INK = "#065F54";
 const ENGAGER_CAP = 500; // the most the server lists per post, and the most one "add to leads" takes
-const NETWORKS = {
+export const NETWORKS = {
   linkedin: ["LinkedIn", "#0A66C2", "#E8F1FA"], x: ["X", "#111827", "#EFEFEF"], facebook: ["Facebook", "#1877F2", "#E7F0FE"],
   instagram: ["Instagram", "#C13584", "#FDECF5"], threads: ["Threads", "#000000", "#F4F4F5"], reddit: ["Reddit", "#D93A00", "#FFF0E8"],
   telegram: ["Telegram", "#229ED9", "#E8F5FC"],
 };
 
-const text = { fontFamily: FONT_BODY };
-const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
-const card = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14 };
-const h3 = { fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15, color: C.ink, margin: 0 };
+export const text = { fontFamily: FONT_BODY };
+export const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
+export const card = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14 };
+export const h3 = { fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15, color: C.ink, margin: 0 };
 
-function when(iso) {
+export function when(iso) {
   if (!iso) return "";
   const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "Z");
   return isNaN(d) ? "" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -37,7 +40,16 @@ function NetworkChip({ id }) {
   return <span style={{ fontSize: 11, fontWeight: 700, color, background: soft, borderRadius: 99, padding: "2px 8px", whiteSpace: "nowrap" }}>{name}</span>;
 }
 
-function Locked({ link, what }) {
+export function Pill({ on, onClick, children }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick}
+      style={{ ...text, fontSize: 12.5, fontWeight: 600, cursor: "pointer", borderRadius: 99, padding: "4px 12px", border: `1px solid ${on ? TEAL : C.border}`, background: on ? TEAL_SOFT : C.surface, color: on ? TEAL_INK : C.slate }}>
+      {children}
+    </button>
+  );
+}
+
+export function Locked({ link, what }) {
   const { available, missing, loading } = useConnection(link);
   if (loading || available) return null;
   return (
@@ -48,15 +60,23 @@ function Locked({ link, what }) {
   );
 }
 
-function IconBadge({ icon: Icon }) {
+function CommentLine({ info, fresh, shares, channels }) {
+  if (!info) return <div style={{ ...muted, marginTop: 3 }}>{shares ? "No comments yet" : `${channels.map((c) => (NETWORKS[String(c).toLowerCase()] || [c])[0]).join(" and ")} does not share who commented. You can add people by hand.`}</div>;
   return (
-    <span aria-hidden="true" style={{ width: 34, height: 34, borderRadius: 10, background: TEAL_SOFT, color: TEAL, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-      <Icon size={17} />
-    </span>
+    <div style={{ ...muted, marginTop: 4, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      {info.names.length ? (
+        <span aria-hidden="true" style={{ display: "inline-flex", paddingLeft: 6 }}>
+          {info.names.map((n) => <span key={n} style={{ ...text, width: 24, height: 24, marginLeft: -6, borderRadius: 99, border: `2px solid ${C.surface}`, background: TEAL_SOFT, color: TEAL_INK, fontSize: 9, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{n.split(/[\s._]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("")}</span>)}
+        </span>
+      ) : null}
+      <b style={{ color: TEAL_INK }}>{peopleWord(info.people)}</b>
+      {fresh ? <span title="Comments since you last opened this post on this device" style={{ fontSize: 11, fontWeight: 700, color: C.onAccent, background: TEAL, borderRadius: 99, padding: "1px 8px" }}>{fresh} new</span> : null}
+      {info.latest ? <span style={{ flex: "1 1 160px", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Latest: “{info.latest}”</span> : null}
+    </div>
   );
 }
 
-function PostRow({ post, toast, lists, meetings }) {
+function PostRow({ post, toast, lists, meetings, counts, seen, onLooked }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
   const [picked, setPicked] = useState(new Set());
@@ -69,8 +89,8 @@ function PostRow({ post, toast, lists, meetings }) {
   const booking = useConnection("post_booking_link");
 
   const load = useCallback(async () => {
-    try { setData(await api.getPostEngagers(post.id)); } catch (e) { toast(e.message || "Couldn't load who engaged."); }
-  }, [post.id, toast]);
+    try { setData(await api.getPostEngagers(post.id)); onLooked(post.id); } catch (e) { toast(e.message || "Couldn't load who commented."); }
+  }, [post.id, toast, onLooked]);
   useEffect(() => { if (open) load(); }, [open, load]);
   const [preview, setPreview] = useState(null);
   const shareList = share && share.listId;
@@ -118,7 +138,14 @@ function PostRow({ post, toast, lists, meetings }) {
 
   const live = (post.publishResults || []).filter((r) => r.ok);
   const channels = post.channels || [];
-  const people = data ? data.engagers.length : null;
+  const people = data ? peopleIn(data.engagers) : null;
+  const info = counts && counts[post.id];
+  const shares = sharesComments(channels);
+  const listed = usePaged(data ? data.engagers : [], 10);
+  const found = preview ? preview.people.filter((p) => !p.skip && `${p.name} ${p.company} ${p.email}`.toLowerCase().includes(((share && share.q) || "").trim().toLowerCase())) : [];
+  const foundPage = usePaged(found, 30);
+  const act = !counts || info ? "See who commented" : shares ? "Check for comments" : "Add someone by hand";
+  const toggle = () => { setOpen(!open); if (!open && counts && !info && shares) refresh(); };
   const addable = data ? data.engagers.filter((e) => !e.lead_id).map((e) => e.id) : [];
   return (
     <article style={{ ...card, borderColor: open ? TEAL : C.border, overflow: "hidden" }}>
@@ -129,24 +156,25 @@ function PostRow({ post, toast, lists, meetings }) {
             <span style={{ ...muted, fontSize: 12 }}>{post.publishedAt ? `Published ${when(post.publishedAt)}` : "Published"}</span>
             {meetings ? (
               <span style={{ fontSize: 11, fontWeight: 700, color: TEAL_INK, background: TEAL_SOFT, borderRadius: 99, padding: "2px 8px" }}>
-                {meetings} meeting{meetings === 1 ? "" : "s"} booked from it
+                {meetings} meeting{meetings === 1 ? "" : "s"} booked from this post
               </span>
             ) : null}
           </div>
           <div style={{ ...text, fontSize: 14, fontWeight: 600, color: C.ink, overflowWrap: "anywhere" }}>{post.title || "Untitled post"}</div>
+          {counts ? <CommentLine info={info} fresh={newComments(info, seen)} shares={shares} channels={channels} /> : null}
         </div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-            <Users size={13} /> See who engaged <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
+          <button type="button" className={`ui-btn ui-btn--sm ${!counts || info ? "ui-btn--primary" : "ui-btn--secondary"}`} aria-expanded={open} onClick={toggle}>
+            <Users size={13} /> {act} <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
           </button>
           {booking.available ? (
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy === "link"} title="A page where people pick a time. Meetings booked through it are credited to this post" onClick={link}>
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy === "link"} title="A link where people pick a time to meet you. Meetings booked with it are counted for this post" onClick={link}>
               <CalendarDays size={13} /> Copy booking link
             </button>
           ) : null}
           {leads.available && live.length ? (
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Email a short note with this post's link to one of your lists" onClick={() => setShare({ listId: lists[0]?.id || "", note: "" })}>
-              <Mail size={13} /> Email to a list
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Email this post's link and a short note to one of your lead lists" onClick={() => setShare({ listId: lists[0]?.id || "", note: "" })}>
+              <Mail size={13} /> Email this post
             </button>
           ) : null}
         </div>
@@ -177,7 +205,7 @@ function PostRow({ post, toast, lists, meetings }) {
                     <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setShare({ ...share, chosen: new Set() })}>None</button>
                   </div>
                   <ul style={{ listStyle: "none", margin: 0, padding: 0, maxHeight: 170, overflowY: "auto", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "2px 10px" }}>
-                    {preview.people.filter((p) => !p.skip && `${p.name} ${p.company} ${p.email}`.toLowerCase().includes((share.q || "").trim().toLowerCase())).map((p) => (
+                    {foundPage.rows.map((p) => (
                       <li key={p.id}>
                         <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5, padding: "3px 2px", cursor: "pointer", minWidth: 0 }}>
                           <input type="checkbox" style={{ accentColor: TEAL }} checked={share.chosen.has(p.id)}
@@ -187,6 +215,7 @@ function PostRow({ post, toast, lists, meetings }) {
                       </li>
                     ))}
                   </ul>
+                  {foundPage.pager ? <Pager {...foundPage.pager} /> : null}
                   {preview.people.some((p) => p.skip) ? <div style={{ ...muted, fontSize: 11.5, marginTop: 6 }}>{preview.people.filter((p) => p.skip).length} left out: no email, duplicate, or do-not-contact.</div> : null}
                 </div>
               ) : null}
@@ -198,14 +227,14 @@ function PostRow({ post, toast, lists, meetings }) {
       {open ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px 14px", borderTop: `1px solid ${C.border}`, background: "#FBFDFC" }}>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy === "refresh"} onClick={refresh}>
+            {shares ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy === "refresh"} onClick={refresh}>
               <RefreshCw size={13} /> {busy === "refresh" ? "Checking…" : "Check the networks for comments"}
-            </button>
+            </button> : null}
             <span style={{ ...muted, fontSize: 12 }}>Only people who commented or replied in public are listed. Tick them, then add them to your leads.</span>
           </div>
           {!data ? <Loader compact label="Loading" /> : !data.engagers.length ? (
             <div style={{ ...muted, background: C.surface, border: `1px dashed ${C.border}`, borderRadius: 10, padding: 12 }}>
-              Nobody yet. Press <b>Check the networks for comments</b>. Some networks do not share who commented, so you can also add someone by hand below.
+              {shares ? <>Nobody yet. Press <b>Check the networks for comments</b> to look again. Some networks do not share who commented, so you can also add someone by hand below.</> : "Nobody yet. This network does not share who commented, so add people by hand below."}
             </div>
           ) : (
             <>
@@ -217,11 +246,11 @@ function PostRow({ post, toast, lists, meetings }) {
                   </label>
                 ) : null}
                 <span style={{ ...muted, fontSize: 12, fontWeight: 600 }}>
-                  {people} {people === 1 ? "person" : "people"}{people >= ENGAGER_CAP ? ` (the latest ${ENGAGER_CAP})` : ""}
+                  {people} {people === 1 ? "person" : "people"}{data.engagers.length > people ? `, ${data.engagers.length} comments` : ""}{data.engagers.length >= ENGAGER_CAP ? ` (the latest ${ENGAGER_CAP})` : ""}
                 </span>
               </div>
               <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-                {data.engagers.map((e) => (
+                {listed.rows.map((e) => (
                   <li key={e.id}>
                     <label style={{ display: "flex", gap: 10, alignItems: "flex-start", ...text, fontSize: 13, background: C.surface, border: `1px solid ${picked.has(e.id) ? TEAL : C.border}`, borderRadius: 10, padding: "8px 10px", cursor: e.lead_id ? "default" : "pointer" }}>
                       <input type="checkbox" style={{ marginTop: 3, accentColor: TEAL }} disabled={Boolean(e.lead_id)} checked={picked.has(e.id)}
@@ -238,6 +267,7 @@ function PostRow({ post, toast, lists, meetings }) {
                   </li>
                 ))}
               </ul>
+              {listed.pager ? <Pager {...listed.pager} /> : null}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {data.can_add_to_leads ? (
                   <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!picked.size || busy === "list"} onClick={() => toList(false)}>
@@ -252,7 +282,7 @@ function PostRow({ post, toast, lists, meetings }) {
               </div>
             </>
           )}
-          <details>
+          <details open={!shares || undefined}>
             <summary style={{ ...muted, cursor: "pointer", fontWeight: 600, color: C.ink }}>Add someone by hand</summary>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
               <input className="ui-input" aria-label="Name" style={{ flex: "1 1 140px" }} placeholder="Name" value={manual.name} onChange={(e) => setManual({ ...manual, name: e.target.value })} />
@@ -268,157 +298,26 @@ function PostRow({ post, toast, lists, meetings }) {
   );
 }
 
-function IdeaCard({ icon, title, about, lockLink, lockWhat, children }) {
+export function Intro({ title, about, points = [], stats = [], children }) {
   return (
-    <section style={{ ...card, padding: 16, display: "flex", flexDirection: "column", gap: 12 }} aria-label={title}>
-      <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-        <IconBadge icon={icon} />
-        <div style={{ minWidth: 0 }}>
-          <h3 style={h3}>{title}</h3>
-          <div style={{ ...muted, fontSize: 12 }}>{about}</div>
+    <div style={{ ...card, background: TEAL_SOFT, padding: "14px 16px", display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
+      <div style={{ flex: "1 1 280px", minWidth: 0 }}>
+        <h2 style={{ ...h3, color: TEAL_INK }}>{title}</h2>
+        <div style={{ ...muted, color: C.ink, marginTop: 2 }}>{about}</div>
+        {points.some(Boolean) ? (
+          <ul style={{ ...muted, color: C.ink, margin: "6px 0 0", paddingLeft: 18 }}>
+            {points.filter(Boolean).map(([name, what]) => <li key={name}><b>{name}:</b> {what}</li>)}
+          </ul>
+        ) : null}
+      </div>
+      {stats.filter(Boolean).map(([n, what]) => (
+        <div key={what}>
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 24, color: TEAL_INK, fontVariantNumeric: "tabular-nums" }}>{n.toLocaleString("en-GB")}</div>
+          <div style={{ ...muted, fontSize: 12 }}>{what}</div>
         </div>
-      </div>
-      <Locked link={lockLink} what={lockWhat} />
+      ))}
       {children}
-    </section>
-  );
-}
-
-function IdeaRow({ title, why, tag, busy, onDraft, label = "Write a draft" }) {
-  return (
-    <div style={{ display: "flex", gap: 10, alignItems: "center", padding: "10px 0", borderTop: `1px solid ${C.border}` }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink }}>{title}</div>
-        <div style={{ ...muted, fontSize: 12 }}>{tag ? <b style={{ color: TEAL_INK, fontWeight: 600 }}>{tag} · </b> : null}{why}</div>
-      </div>
-      <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ flexShrink: 0 }} disabled={busy} onClick={onDraft}>
-        <Sparkles size={13} /> {busy ? "Making…" : label}
-      </button>
     </div>
-  );
-}
-
-function Ideas({ toast, onDrafted, onOpenApprovals }) {
-  const topics = useConnection("social_audience");
-  const voice = useConnection("objections_to_posts");
-  const [ideas, setIdeas] = useState(null);
-  const [objections, setObjections] = useState(null);
-  const [times, setTimes] = useState(null);
-  const [events, setEvents] = useState(null);
-  const [meetings, setMeetings] = useState(null);
-  const [ev, setEv] = useState({ slug: "", when: "" });
-  const [busy, setBusy] = useState("");
-  useEffect(() => { if (topics.available) { api.getTopicIdeas().then((r) => setIdeas(r.ideas)).catch(() => setIdeas([])); } }, [topics.available]);
-  useEffect(() => {
-    if (!voice.available) return;
-    api.getObjections().then((r) => setObjections(r)).catch(() => setObjections({ objections: [], calls: 0 }));
-    api.getBestTimes().then((r) => setTimes(r)).catch(() => setTimes(null));
-    api.getCalcomEventTypes().then((r) => setEvents(Array.isArray(r) ? r : r.eventTypes || [])).catch(() => setEvents([]));
-    api.getMeetings().then((r) => setMeetings((r || []).filter((m) => !/health check|test/i.test(m.prospect || "")).slice(0, 6))).catch(() => setMeetings([]));
-  }, [voice.available]);
-  const [made, setMade] = useState(null);
-  // Every idea becomes a real draft in Approvals; the AI then writes it, which takes a minute or two.
-  const make = async (key, fn, what) => {
-    setBusy(key);
-    try {
-      const r = await fn();
-      setMade({ what, ai: r && r.ai ? r.ai : { started: false, why: "" } });
-      if (onDrafted) onDrafted();
-    } catch (e) { toast(e.message || "Couldn't make the draft."); } finally { setBusy(""); }
-  };
-  const draft = (title, why, postId) => make(`i:${title}`, () => api.makeTopicPost(title, why, postId), "Your draft");
-  return (
-    <>
-    {made ? (
-      <div role="status" style={{ ...card, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 14, background: TEAL_SOFT, borderColor: "#C7E9E3", padding: "10px 14px" }}>
-        <span style={{ ...text, flex: "1 1 260px", minWidth: 0, color: C.ink, fontSize: 13 }}>
-          <b>{made.what} is in Approvals.</b>{" "}
-          {made.ai.started ? "The AI is writing it now; it usually takes a minute or two, and the text appears there when it is ready."
-            : (made.ai.why ? `The AI did not start: ${made.ai.why} The draft has a starting text you can edit.` : "It has a starting text you can edit.")}
-        </span>
-        <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={onOpenApprovals}>Open Post approve</button>
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setMade(null)}>Dismiss</button>
-      </div>
-    ) : null}
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 360px), 1fr))", gap: 14, alignItems: "start" }}>
-      <IdeaCard icon={Lightbulb} title="From the companies you target" about="Fresh each day, from how your posts did, what people said under them, and the industries and towns of your saved companies. Topics you posted lately are left out."
-        lockLink="social_audience" lockWhat="Ideas from your leads">
-        {topics.available ? (!ideas ? <Loader compact label="Loading" /> : !ideas.length ? (
-          <div style={muted}>Save companies in Leads with an industry and a town, and ideas appear here.</div>
-        ) : (
-          <div>
-            {ideas.map((i) => (
-              <IdeaRow key={i.title} title={i.title} why={i.why} tag={{ town: "Town", sector: "Industry", best_post: "Your best post", engagement: "Your audience" }[i.kind] || "Idea"}
-                busy={busy === `i:${i.title}`} onDraft={() => draft(i.title, i.why, i.post_id)} />
-            ))}
-          </div>
-        )) : null}
-      </IdeaCard>
-
-      <IdeaCard icon={MessageCircle} title="From what people say on your calls" about="Questions and doubts that come up again and again on your calls, turned into posts that answer them."
-        lockLink="objections_to_posts" lockWhat="Ideas from your calls">
-        {voice.available ? (!objections ? <Loader compact label="Loading" /> : !objections.objections.length ? (
-          <div style={{ ...muted, background: HUB_PAPER, borderRadius: 10, padding: 12 }}>
-            {objections.calls ? `Looked at ${objections.calls} call${objections.calls === 1 ? "" : "s"} from the last ${objections.days} days. ` : "No calls yet. "}
-            {objections.calls && !objections.talked
-              ? "In none of them did the other person say anything (no answer, voicemail or test calls), so there is nothing to learn from yet. "
-              : objections.talked ? `${objections.talked} had a real conversation, but none raised a common doubt (price, timing, an existing supplier, how it works, trust, results or contracts). ` : ""}
-            Ideas appear here as soon as one is heard on a call.
-          </div>
-        ) : (
-          <div>
-            {objections.objections.map((o) => (
-              <IdeaRow key={o.key} title={o.label} why={o.angle} tag={`${o.calls} call${o.calls === 1 ? "" : "s"}`}
-                busy={busy === o.key} onDraft={() => make(o.key, () => api.makeObjectionPost(o.key), "Your draft")} />
-            ))}
-          </div>
-        )) : null}
-      </IdeaCard>
-
-      <IdeaCard icon={CalendarDays} title="Announce an event" about="A post with a sign-up link to one of your booking events, so people can book straight from it."
-        lockLink="event_post" lockWhat="Event posts">
-        {voice.available ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <label style={{ ...muted, fontWeight: 600, color: C.ink, display: "flex", flexDirection: "column" }}>Event
-              <select className="ui-input" style={{ marginTop: 4, width: "100%" }} value={ev.slug} onChange={(e) => setEv({ ...ev, slug: e.target.value })}>
-                <option value="">Your longest event</option>
-                {(events || []).map((t) => <option key={t.slug || t.id} value={t.slug}>{t.title}</option>)}
-              </select>
-            </label>
-            <label style={{ ...muted, fontWeight: 600, color: C.ink, display: "flex", flexDirection: "column" }}>When (optional)
-              <input className="ui-input" style={{ marginTop: 4, width: "100%" }} placeholder="e.g. every Tuesday in November" maxLength={80} value={ev.when} onChange={(e) => setEv({ ...ev, when: e.target.value })} />
-            </label>
-            <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={busy === "event"}
-              onClick={() => make("event", () => api.makeEventPost(ev), "Your event post")}>
-              <Sparkles size={13} /> {busy === "event" ? "Making…" : "Write the event post"}
-            </button>
-          </div>
-        ) : null}
-      </IdeaCard>
-
-      <IdeaCard icon={Users} title="Thank people after a meeting" about="A short thank-you post after a recent meeting. It never names anyone; add a name only if they have said you may."
-        lockLink="objections_to_posts" lockWhat="Meeting thank-you posts">
-        {voice.available ? (
-          <div>
-            {times?.suggestions?.length ? (
-              <div style={{ marginBottom: 6 }}>
-                <div style={{ ...muted, fontSize: 12, fontWeight: 600, color: C.ink }}>Good times to post (they do not clash with your meetings)</div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
-                  {times.suggestions.map((s) => (
-                    <span key={`${s.day}${s.time}`} style={{ fontSize: 12, fontWeight: 600, color: TEAL_INK, background: TEAL_SOFT, borderRadius: 99, padding: "3px 10px" }}>{s.day} {s.time}</span>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-            {!(meetings || []).length ? <div style={{ ...muted, marginTop: 6 }}>No recent meetings yet.</div> : meetings.map((m) => (
-              <IdeaRow key={m.id} title={m.prospect || "A meeting"} why={m.date ? `Met ${when(m.date + "T12:00:00")}` : ""} label="Write a thank-you"
-                busy={busy === m.id} onDraft={() => make(m.id, () => api.makeRecapPost(m.id, false), "Your thank-you post")} />
-            ))}
-          </div>
-        ) : null}
-      </IdeaCard>
-    </div>
-    </>
   );
 }
 
@@ -438,29 +337,30 @@ export function SocialConnect({ showToast, onDrafted, onOpenApprovals }) {
   const meetingsBy = useMemo(() => Object.fromEntries(((credit && credit.posts) || []).map((p) => [p.post_id, p.meetings])), [credit]);
   const totalMeetings = Object.values(meetingsBy).reduce((a, b) => a + (b || 0), 0);
 
+  const [summary, setSummary] = useState(null);
+  const [seen, setSeen] = useState(readSeen);
+  const [which, setWhich] = useState("all");
+  const loadCounts = useCallback(() => api.getCommentCounts().then((r) => { setSummary(r); return r; }).catch(() => null), []);
+  useEffect(() => { loadCounts(); }, [loadCounts]);
+  const onLooked = useCallback(async (id) => {
+    const r = await loadCounts();
+    if (!r) return;
+    const next = { ...readSeen(), [id]: r.posts[id] ? r.posts[id].comments : 0 };
+    saveSeen(next);
+    setSeen(next);
+  }, [loadCounts]);
+  const counts = summary && summary.posts;
+  const kinds = !counts || !posts ? [] : [["all", "All"], ["with", "With comments"], ["none", "No comments"]].map(([k, l]) => [k, l, filterPosts(posts, counts, k).length]);
+  const listed = usePaged(counts ? filterPosts(posts || [], counts, which) : posts || [], 10);
+
   const tabs = [
-    { id: "audience", label: "Who engaged", icon: Users, count: posts ? posts.length : null },
-    { id: "ideas", label: "Post ideas", icon: Lightbulb },
+    { id: "audience", label: "People who commented", icon: Users },
+    { id: "ideas", label: "Ideas for new posts", icon: Lightbulb },
   ];
   return (
     <div style={{ flex: 1, overflowY: "auto", padding: "22px 28px 48px", background: HUB_PAPER }}>
       <div style={{ maxWidth: 1320, margin: "0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
-        <div style={{ ...card, background: TEAL_SOFT, borderColor: "#C7E9E3", padding: "14px 16px", display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
-          <div style={{ flex: "1 1 360px", minWidth: 0 }}>
-            <div style={{ ...text, fontWeight: 700, fontSize: 14, color: TEAL_INK }}>Turn your posts into customers</div>
-            <div style={{ ...muted, color: C.ink }}>
-              See who commented on your posts and add them to your leads, copy a booking link that credits meetings to a post, and get ideas for what to post next.
-            </div>
-          </div>
-          {booking.available ? (
-            <div style={{ textAlign: "right" }}>
-              <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 24, color: TEAL_INK, fontVariantNumeric: "tabular-nums" }}>{totalMeetings}</div>
-              <div style={{ ...muted, fontSize: 12 }}>meetings booked from posts</div>
-            </div>
-          ) : null}
-        </div>
-
-        <div role="tablist" aria-label="Audience and ideas" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div role="tablist" aria-label="Comments and ideas" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {tabs.map((t) => {
             const on = tab === t.id;
             const Icon = t.icon;
@@ -469,27 +369,48 @@ export function SocialConnect({ showToast, onDrafted, onOpenApprovals }) {
                 style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, cursor: "pointer", fontFamily: FONT_BODY, fontWeight: 700, fontSize: 13,
                   border: `1px solid ${on ? "#12141C" : C.border}`, background: on ? C.ink : C.surface, color: on ? C.onAccent : C.ink }}>
                 <Icon size={14} /> {t.label}
-                {t.count != null ? <span style={{ fontSize: 11, borderRadius: 99, padding: "0 7px", background: on ? "rgba(255,255,255,0.22)" : HUB_PAPER, color: on ? C.onAccent : C.slate }}>{t.count}</span> : null}
               </button>
             );
           })}
         </div>
 
         {tab === "audience" ? (
-          <section role="tabpanel" aria-label="Who engaged" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <section role="tabpanel" aria-label="People who commented" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <Intro title="Find new customers in your post comments" about="Someone who comments on a post may want what you sell. For each post below you can:"
+              points={[
+                ["See who commented", "the people who commented or replied, ready to add to your leads."],
+                booking.available && ["Copy booking link", "a link to put in the post or its comments, so people can book a meeting with you. You see which post each meeting came from."],
+                leads.available && ["Email this post", "send the post to one of your lead lists. You check the email before it goes."],
+              ]}
+              stats={[summary && [summary.people, summary.people === 1 ? "person commented" : "people commented"],
+                booking.available && [totalMeetings, `${totalMeetings === 1 ? "meeting" : "meetings"} booked from your posts`]]} />
             <Locked link="social_audience" what="Turning people into leads" />
             <Locked link="post_booking_link" what="Booking links on posts" />
             {!posts ? <Loader compact label="Loading" /> : !posts.length ? (
               <div style={{ ...card, padding: 28, textAlign: "center", borderStyle: "dashed" }}>
                 <Users size={22} color={C.slate} aria-hidden="true" />
                 <div style={{ fontWeight: 700, marginTop: 8, ...text }}>No published posts yet</div>
-                <div style={{ ...muted, marginTop: 4 }}>Once a post goes live, it shows here and you can see who engaged with it.</div>
+                <div style={{ ...muted, marginTop: 4 }}>Once a post goes live, it shows here and you can see who commented on it.</div>
               </div>
-            ) : posts.map((p) => <PostRow key={p.id} post={p} toast={showToast} lists={lists} meetings={meetingsBy[p.id] || 0} />)}
+            ) : (
+              <>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 6 }}>
+                  <h2 style={{ ...h3, flex: "1 1 220px" }}>Your published posts <span style={{ ...muted, fontWeight: 400 }}>· {posts.length}, newest first</span></h2>
+                  <div role="group" aria-label="Which posts" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {kinds.map(([k, label, n]) => (
+                      <Pill key={k} on={which === k} onClick={() => { setWhich(k); listed.setPage(1); }}>{label} {n}</Pill>
+                    ))}
+                  </div>
+                </div>
+                {listed.rows.map((p) => <PostRow key={p.id} post={p} toast={showToast} lists={lists} meetings={meetingsBy[p.id] || 0} counts={counts} seen={seen[p.id]} onLooked={onLooked} />)}
+                {!listed.rows.length ? <div style={{ ...card, ...muted, padding: 22, textAlign: "center", borderStyle: "dashed" }}>{which === "with" ? "Nobody has commented on your posts yet. When someone does, the post shows here." : "Every post has a comment."}</div> : null}
+                {listed.pager ? <Pager {...listed.pager} unit="Posts" /> : null}
+              </>
+            )}
           </section>
         ) : (
-          <section role="tabpanel" aria-label="Post ideas">
-            <Ideas toast={showToast} onDrafted={onDrafted} onOpenApprovals={onOpenApprovals} />
+          <section role="tabpanel" aria-label="Ideas for new posts" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <PostIdeas toast={showToast} onDrafted={onDrafted} onOpenApprovals={onOpenApprovals} />
           </section>
         )}
       </div>

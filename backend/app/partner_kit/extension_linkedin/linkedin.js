@@ -8,12 +8,14 @@
   const sent = {};
   let lastUrl = "";
   let rules = null;
+  let agreed = false; // nothing is read until the user has agreed in the panel
 
-  chrome.storage.local.get("linkedinRules").then((v) => { rules = (v && v.linkedinRules) || null; }).catch(() => {});
+  chrome.storage.local.get(["linkedinRules", "consent1"]).then((v) => { rules = (v && v.linkedinRules) || null; agreed = Boolean(v && v.consent1); lastUrl = ""; }).catch(() => {});
   chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && changes.linkedinRules) rules = changes.linkedinRules.newValue || null; });
+  chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && changes.consent1) { agreed = Boolean(changes.consent1.newValue); lastUrl = ""; } });
 
   function readWhenShown(url, tries, force) {
-    if (location.href !== url || document.visibilityState !== "visible") return;
+    if (!agreed || location.href !== url || document.visibilityState !== "visible") return;
     let page = globalThis.OutreachLinkedIn.readLinkedIn(document, url, rules);
     if (!page || (page.mismatch && tries > 0) || (page.kind === "person" && !page.headline && tries > 0)) {
       if (tries > 0) setTimeout(() => readWhenShown(url, tries - 1, force), 1000); // the page is still drawing

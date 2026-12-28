@@ -414,6 +414,14 @@ async def _my_accounts(t: Turn, _args: Dict[str, Any]) -> None:
     t.step("Checked your accounts", f"{len(rows)} connected", t0)
 
 
+def _day_name(iso: str) -> str:
+    try:
+        d = datetime.strptime(iso, "%Y-%m-%d")
+    except ValueError:
+        return iso
+    return f"{d:%a} {d.day} {d:%b}"
+
+
 def _outline_line(plan: Dict[str, Any]) -> str:
     """One plain sentence on what an outline would do, from its own numbers."""
     posts = plan.get("posts") or []
@@ -493,7 +501,7 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
         return
     from app.api.scheduler import chat_plan
 
-    pinned = [str(d) for d in (ws.get("pinnedDates") or []) if str(d).strip()][:20]
+    pinned = sorted({str(d) for d in (ws.get("pinnedDates") or []) if str(d).strip()})[:20]
     res = await chat_plan({
         "text": ask, "messages": [{"role": "user", "content": ask}],
         "currentPlan": {"posts": [p for p in (ws.get("posts") or []) if isinstance(p, dict)][:200]},
@@ -518,11 +526,17 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
             line = f"{line.rstrip('.')}. {mail_note}."
         fresh = [p for p in plan.get("posts") or [] if not p.get("existing")]
         ask_more = bool(fresh) and not plan.get("countGiven", True)
+        used = [d for d in pinned if any(p.get("date") == d for p in fresh)]
+        spare = [d for d in pinned if d not in used] if used and ask_more else []
+        if used:
+            line = f"{line.rstrip('.')}. Uses your pinned day{'s' if len(used) > 1 else ''}: {', '.join(_day_name(d) for d in used)}."
         t.propose("plan_outline", "Write this post" if len(plan.get("posts") or []) == 1 else "Write these posts", line, {"plan": plan, "text": ask, "reply": reply})
         t.step("Planned the posts", line[:80], t0)
         t.notes.append(f"An outline is on screen as a card: {line}. Nothing is on the calendar until the person presses its button. Say so in one or two sentences, with the real numbers, and offer one change they could ask for. Do not list the posts."
                        + (" Say which networks were left out because they are not connected; never say posts were made for them." if left_out else "")
                        + (" They gave no number, so only one post was planned. End by asking whether they want more and how many, instead of offering a change." if ask_more else "")
+                       + (f" Say the posts use their pinned day{'s' if len(used) > 1 else ''}: {', '.join(_day_name(d) for d in used)}." if used else "")
+                       + (f" They also pinned {_day_name(spare[0])}: ask whether they want a post there too." if spare else "")
                        + (" Say what the card says about who gets the approval emails." if mail_note else ""))
         return
     t.verbatim.append(reply)

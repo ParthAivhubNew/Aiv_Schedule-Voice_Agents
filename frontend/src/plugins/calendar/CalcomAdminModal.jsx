@@ -48,6 +48,7 @@ import { withToken } from "../../api/authStore";
 import { VideoMeetingApps } from "./VideoMeetingApps";
 import { Toast } from "../../app/ui";
 import { toneOf } from "../../app/notify";
+import { askYes } from "../../utils/ask";
 
 export function CalcomAdminModal({ isOpen, onClose, operator, initialTab = "accounts" }) {
   const [activeTab, setActiveTab] = useState(initialTab || "accounts");
@@ -403,7 +404,7 @@ export function CalcomAdminModal({ isOpen, onClose, operator, initialTab = "acco
   };
 
   const handleDeleteEventType = async (id) => {
-    if (!confirm("Are you sure you want to delete this event type?")) return;
+    if (!(await askYes("Delete this event type? People can no longer book it."))) return;
     try {
       await api.deleteCalcomEventType(id);
       showDone("Meeting type deleted.");

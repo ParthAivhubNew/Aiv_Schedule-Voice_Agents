@@ -34,6 +34,7 @@ import { C, FONT_DISPLAY, FONT_BODY, FONT_MONO, HUB_PAPER, initialsFromName, mee
 import { api } from "../../api/apiClient";
 import { MeetingInvitePreview } from "../../components/MeetingInvitePreview";
 import { useFlash } from "../../components/useFlash";
+import { askYes } from "../../utils/ask";
 
 export function CalcomSchedulerPlugin({ operator, accountBar, onBackToHub, onLogout, profile, commonAi, onOpenCommonAi }) {
   const [activeTab, setActiveTab] = useState("comms"); // email preview only — schedule lives in Calling
@@ -160,7 +161,7 @@ export function CalcomSchedulerPlugin({ operator, accountBar, onBackToHub, onLog
   };
 
   const handleDeleteEventType = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this event type?")) return;
+    if (!(await askYes("Delete this event type? People can no longer book it."))) return;
     try {
       await api.deleteCalcomEventType(id);
       loadData();

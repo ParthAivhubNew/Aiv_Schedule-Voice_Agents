@@ -268,6 +268,22 @@ async def _source_refresh_loop():
         await asyncio.sleep(21600)
 
 
+async def _people_run_watch_loop():
+    """Every 5 minutes: a directors run that says it is running but has died is started again (app.services.data_sources.revive_people_runs)."""
+    from app.services.data_sources import revive_people_runs
+
+    while True:
+        await asyncio.sleep(300)
+        try:
+            revived = await revive_people_runs()
+            if revived:
+                logger.warning(f"[data_sources] {revived} directors run(s) had died and were started again.")
+        except asyncio.CancelledError:
+            raise
+        except Exception as loop_err:
+            logger.warning(f"[data_sources] directors run check failed: {loop_err}")
+
+
 async def _staff_digest_loop():
     """Every few minutes: one email to staff admins with every new alert (app.services.ai_errors.send_digest), not one per alert."""
     from app.services.ai_errors import DIGEST_TICK_SECONDS, send_digest
@@ -1124,6 +1140,7 @@ async def lifespan(app: FastAPI):
     telnyx_floor_task = job("telnyx_floor", _telnyx_floor_loop)
     staff_digest_task = job("staff_digest", _staff_digest_loop)
     source_refresh_task = job("source_refresh", _source_refresh_loop)
+    people_watch_task = job("people_run_watch", _people_run_watch_loop)
     social_token_task = job("social_token_refresh", _social_token_refresh_loop)
     social_results_task = job("social_results", _social_results_loop)
     billing_upkeep_task = job("billing_upkeep", _billing_upkeep_loop)
@@ -1186,6 +1203,7 @@ async def lifespan(app: FastAPI):
     number_health_task.cancel()
     balance_check_task.cancel()
     source_refresh_task.cancel()
+    people_watch_task.cancel()
     telnyx_floor_task.cancel()
     staff_digest_task.cancel()
     social_token_task.cancel()

@@ -6,6 +6,7 @@ import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER } from "../../tokens";
 import { formatOrgTime, orgToday, tzLabel, useOrg } from "../../org/orgSettings";
 import { useEscapeLayer } from "./escapeLayers";
+import { askYes } from "../../utils/ask";
 
 // Schedules: post right now, once, or on a repeating pattern. The server makes the posts a
 // couple of weeks ahead, the AI writes them, and each one still needs approval.
@@ -333,7 +334,7 @@ export function ScheduleWindow({ open, onClose, onChanged, connected = null }) {
 
   const remove = async () => {
     if (!form.id) return;
-    if (!window.confirm("Delete this schedule? Its upcoming posts that nobody approved or edited are removed. Posted, approved and hand-edited posts stay on the calendar.")) return;
+    if (!(await askYes("Delete this schedule? Its upcoming posts that nobody approved or edited are removed. Posted, approved and hand-edited posts stay on the calendar."))) return;
     try {
       const res = await api.deleteSchedule(form.id);
       await loadList();

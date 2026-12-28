@@ -8,6 +8,7 @@ import {
 } from "./numberCheck";
 import { Pill } from "../../../app/ui";
 import { priceWord, useRate } from "../../../app/usePrice";
+import { askYes } from "../../../utils/ask";
 
 const TONE = { ok: "green", warn: "amber", bad: "red", mute: "slate" }; // numberCheck.STATUS tones as the shared Pill's
 
@@ -105,8 +106,8 @@ export function NumberCheckBar({ rows, setRows, selectedIds, setSelectedIds, pho
 
   // What the filter is showing can be ticked for calling or dropped from the list in one go.
   const selectShown = () => setSelectedIds(new Set(shown.filter((r) => phoneOf(r)).map((r) => r.id)));
-  const removeShown = () => {
-    if (!window.confirm(`Remove ${shown.length} row${shown.length === 1 ? "" : "s"} from this list?`)) return;
+  const removeShown = async () => {
+    if (!(await askYes(`Remove ${shown.length} row${shown.length === 1 ? "" : "s"} from this list?`))) return;
     const gone = new Set(shown.map((r) => r.id));
     setRows((prev) => prev.filter((r) => !gone.has(r.id)));
     setSelectedIds((prev) => new Set([...prev].filter((id) => !gone.has(id))));

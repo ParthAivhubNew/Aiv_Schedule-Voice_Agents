@@ -5,6 +5,7 @@ import { Copy, Eye, FileText, Pencil, Plus, Send, Trash2, X } from "lucide-react
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER } from "../../tokens";
 import { useEscapeLayer } from "./escapeLayers";
+import { askYes } from "../../utils/ask";
 
 // Results reports for clients and managers: the Insights numbers as an email and a page that opens
 // with a link (no sign-in). Sent on demand, every Monday or on the 1st of each month.
@@ -148,8 +149,8 @@ export function ReportsPage({ showToast, embedded = false }) {
     setSharing(null);
     load();
   });
-  const remove = (r) => {
-    if (!window.confirm(`Delete the report “${r.name}”? Its link stops working.`)) return;
+  const remove = async (r) => {
+    if (!(await askYes(`Delete the report “${r.name}”? Its link stops working.`))) return;
     act(r.id, "delete", async () => { await api.deleteReport(r.id); showToast("Report deleted."); load(); });
   };
   const mailOff = data && !data.emailReady;

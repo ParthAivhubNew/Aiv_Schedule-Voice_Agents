@@ -13,6 +13,7 @@ import { RegistryFeeds } from "./RegistryFeeds";
 import { CompanyLogos } from "./CompanyLogos";
 import { ConsentDeclarations } from "./ConsentDeclarations";
 import { FitWeights } from "./FitWeights";
+import { askYes, askText } from "../utils/ask";
 
 const NEEDS_PHONE = ["Telephony", "Messaging"];
 const blank = { key: "", model: "", baseUrl: "", phone: "" };
@@ -121,8 +122,8 @@ export function PlatformKeys({ canEdit }) {
             <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
               <button type="button" style={btn(false)} onClick={() => edit(group, it)}>{it.status === "connected" ? "Change" : "Set key"}</button>
               {it.status === "connected" && (
-                <button type="button" style={btn(false)} onClick={() => {
-                  if (window.confirm(`Remove the ${it.name} key? Every client stops using it.`)) clear(it.name, it.id);
+                <button type="button" style={btn(false)} onClick={async () => {
+                  if (await askYes(`Remove the ${it.name} key? Every client stops using it.`)) clear(it.name, it.id);
                 }}>Remove</button>
               )}
             </span>
@@ -149,8 +150,8 @@ export function PlatformKeys({ canEdit }) {
                 {(COPY_SIBLINGS[g.group] || []).map(([fromGroup, label]) => (
                   <button key={fromGroup} type="button" style={{ ...btn(false), fontSize: 11, padding: "3px 8px" }}
                     title={`Copy a saved key from ${label} into this plugin, when you ask for it -- never automatic.`}
-                    onClick={() => {
-                      const provider = window.prompt(`Copy which provider's key from ${label}? (exact name, e.g. OpenAI)`);
+                    onClick={async () => {
+                      const provider = await askText({ title: `Copy a key from ${label}`, label: "Provider, by its exact name", placeholder: "e.g. OpenAI", confirm: "Copy" });
                       if (provider) copyFrom(g.group, fromGroup, provider.trim());
                     }}>
                     Copy from {label}
@@ -575,8 +576,8 @@ function DataSources({ canEdit }) {
     return (id ? adminApi.updateDataSource(id, body) : adminApi.createDataSource(body)).then((r) => { setOpen(""); return r; });
   }, id ? "Saved." : "Added.");
 
-  const remove = (s) => {
-    if (window.confirm(`Remove ${s.name}? Anything already saved from it stays; it just won't be fetched from again.`)) {
+  const remove = async (s) => {
+    if (await askYes(`Remove ${s.name}? Anything already saved from it stays; it just won't be fetched from again.`)) {
       run(() => adminApi.deleteDataSource(s.id), `${s.name} removed.`);
     }
   };
@@ -748,8 +749,8 @@ function DataSources({ canEdit }) {
                 )}
                 {s.runState !== "running" && s.runState !== "paused" && s.runState !== "stuck" && (
                   isBulk(s) ? (
-                    <button type="button" style={btn(true)} onClick={() => {
-                      if (window.confirm(`Import ${s.name}'s whole published dataset? This runs in the background and can take a while -- Pause/Stop work the same as any other run.`)) startRun(s);
+                    <button type="button" style={btn(true)} onClick={async () => {
+                      if (await askYes(`Import ${s.name}'s whole published dataset? This runs in the background and can take a while -- Pause/Stop work the same as any other run.`)) startRun(s);
                     }}>Start full import</button>
                   ) : (
                     <button type="button" style={btn(true)} onClick={() => { setStartOpen(s.id); setStartQueries(""); }}>Start a run</button>
@@ -885,8 +886,8 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
           </label>
           <button type="button" style={btn(true)} disabled={!source.hasKey}
             title={source.hasKey ? "" : "Save this source's API key first"}
-            onClick={() => {
-              if (window.confirm(`Read ${extras ? "everything the registry holds" : "directors"} for up to ${Number(limit).toLocaleString()} companies? About ${days < 1 ? "under a day" : `${days.toFixed(1)} days`} at ${share}% of the limit. You can pause or stop it at any time.`)) {
+            onClick={async () => {
+              if (await askYes(`Read ${extras ? "everything the registry holds" : "directors"} for up to ${Number(limit).toLocaleString()} companies? About ${days < 1 ? "under a day" : `${days.toFixed(1)} days`} at ${share}% of the limit. You can pause or stop it at any time.`)) {
                 run(() => adminApi.startPeopleJob(source.id, { limit: Number(limit), share, owners, extras, priority }), "Started. Watch the progress here, or under Runs.");
               }
             }}>Start reading people</button>

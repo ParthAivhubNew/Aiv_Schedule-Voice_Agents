@@ -159,7 +159,7 @@ async def _drop_retired_table(table: str) -> None:
 async def _repair_social_posts_schema() -> None:
     async with engine.begin() as conn:
         for table, cols in (("social_posts", _SOCIAL_POST_EXTRA_COLS), ("social_schedules", _SOCIAL_SCHEDULE_EXTRA_COLS),
-                            ("social_post_versions", [("media", "JSON")])):
+                            ("social_post_versions", [("media", "JSON")]), ("social_listen_topics", [("kind", "VARCHAR DEFAULT ''")])):
             for col, col_type in cols:
                 try:
                     await add_column(conn, (f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {col_type}"))
@@ -2363,7 +2363,7 @@ def _keep_one_post(plan: Optional[Dict[str, Any]], said: str) -> bool:
     """When the person gave no number, keep one new post (on each network they named). True when posts were taken out."""
     if not plan or plan.get("countGiven", True):
         return False
-    fresh = [p for p in plan["posts"] if not p.get("existing")]
+    fresh = sorted((p for p in plan["posts"] if not p.get("existing")), key=lambda p: str(p.get("date") or ""))
     named = {c for c, words in _NETWORK_WORDS.items() if re.search(words, said or "", re.I)}
     kept: Dict[str, Dict[str, Any]] = {}
     for p in fresh:
@@ -2585,8 +2585,7 @@ async def chat_plan(payload: Dict[str, Any], db: AsyncSession = Depends(get_db))
     org_tz = await org_timezone(db)
     today = datetime.now(tzinfo(org_tz)).strftime("%Y-%m-%d")
     connected = await _connected_networks(db)
-    pinned_dates = [d for d in pinned_dates if d >= today]  # pins stay in the browser after their day has passed
-    target_date = target_date if target_date >= today else ""
+    pinned_dates = sorted({d for d in [*pinned_dates, target_date] if d >= today})  # pins stay in the browser after their day has passed
 
     facts = "\n".join(x for x in (
         ("Company: " + company_name) if company_name else "",
@@ -2681,8 +2680,7 @@ Rules:
 - Write about what the user asked, using only company profile facts. 70% educational, 20% thought leadership, 10% product. No fake statistics.
 - When you change the calendar, keep the spoken reply to 1-3 short sentences. When the user asked a question, answer it fully (see above). Never paste JSON, SQL errors, trace dumps, or DevTools objects. Ignore knowledge that looks like an error log.
 - Do not repeat the openings of recent posts (listed below); find a fresh angle.
-{("Pinned calendar day: " + target_date + ". New or edited posts MUST use this date unless they name another.") if target_date else ""}
-{("Pinned dates: " + ", ".join(pinned_dates) + ". Prefer these dates.") if pinned_dates else ""}
+{("Pinned dates: " + ", ".join(pinned_dates) + ". New posts MUST go on these days, earliest first, even when an occasion falls on another day, unless the user names a day themselves. Several pinned days are not a number of posts. Never move an existing post to a pinned day unless they ask you to move it.") if pinned_dates else ""}
 {("Selected channels: " + ", ".join(selected_channels) + ". Use these platforms unless the user names others.") if selected_channels else ""}
 {("Connected networks: " + (", ".join(sorted(connected)) or "none") + ". When the user names no network, plan only for these. When they name one that is not connected, still list its posts in the block: the app takes them out and tells the user why, so never say those posts were made.") if connected is not None else ""}
 {("Revise post id " + focus_post_id + " in place. Keep its id.") if focus_post_id else ""}

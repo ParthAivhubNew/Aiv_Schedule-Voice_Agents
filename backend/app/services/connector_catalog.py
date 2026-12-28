@@ -129,7 +129,7 @@ STATUS_TEXT = {
     "off": "Switched off",
     "not_in_plan": "Not in your plan",
     "not_connected": "Not connected",
-    "coming_soon": "Coming soon",
+    "coming_soon": "Not connected",
 }
 
 
@@ -586,7 +586,7 @@ async def catalogue(db, org_id: str, staff: bool = False) -> Dict[str, Any]:
     items += await _keys(org_id, uses, staff, empty)
     items += await _yours(by_origin)
     for c in COMING_SOON:
-        items.append(_entry(c["id"], c["name"], c["group"], "coming_soon", c["desc"], statusText="Not built yet. Ask for it and we'll let you know.",
+        items.append(_entry(c["id"], c["name"], c["group"], "coming_soon", c["desc"], statusText="Not connected. We haven't built this link yet. Ask for it and we'll let you know.",
                             provides=list(c["provides"]), logo=c["logo"], pricing=c.get("pricing") or ""))
     for c in NOT_CONNECTED:
         items.append(_entry(c["id"], c["name"], c["group"], "not_connected", c["desc"], statusText="Not connected. Nothing is called and nothing is charged.",

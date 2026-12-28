@@ -20,11 +20,11 @@ export const socialDoc = {
             ["AI Assistant", "Ask in plain words. It reads your posts, results and accounts. It plans, rewrites, moves and removes posts for you to confirm."],
             ["Post calendar", "A month view of every post, with its status. Open a day to see its posts."],
             ["Posts to approve", "Posts waiting for your yes. Edit a post, approve it, or reject it."],
-            ["Results & ideas", "Three pages: “Post results”, “Audience & ideas” and “Mentions”."],
+            ["Results & ideas", "Three pages: “Post results”, “Comments & ideas” and “Mentions”."],
             ["Library", "Two pages: “Pictures & videos” and “Import posts”."],
             ["Workflows", "Do something automatically when a post goes live or something else happens. See the Workflows guide."],
             ["Brand look", "Your logo, colours, what your business does and how your posts sound."],
-            ["Social accounts", "Connect your networks. Test mode and link tracking are here too."],
+            ["Social accounts", "Four tabs: Accounts, AI pictures, Your company, and Links and testing."],
           ],
         },
         p("The plan and credits for Social are under “Plan & credits”, opened from the credits at the bottom of the left menu or from “Manage plan” on the home screen. The Account and billing guide explains plans."),
@@ -38,8 +38,8 @@ export const socialDoc = {
           type: "steps",
           items: [
             "Open Social from the home screen. If your company has no Social plan yet, pages show “Choose a plan or buy a top-up to unlock Social.” Pick a plan under “Plan & credits”.",
-            "Open “Theme” and fill in what your business does. Posts are written from this, so a blank profile gives generic posts.",
-            "Open “Accounts” and connect at least one network.",
+            "Open “Social accounts”, then “Your company”, and fill in what your business does. Posts are written from this, so a blank profile gives generic posts.",
+            "Open “Social accounts” and connect at least one network.",
             "Open “Post approve” and, under the heading, press “Add approvers” if you want approval emails sent to someone.",
           ],
         },
@@ -47,7 +47,7 @@ export const socialDoc = {
           type: "callout",
           tone: "tip",
           title: "Try it without posting",
-          text: "Switch on “Test mode” under Accounts first. You can run the whole flow, from the outline to a published post, and nothing is sent to any network.",
+          text: "Switch on “Test mode” under “Social accounts”, “Links and testing”, and press “Save changes”. You can run the whole flow, from the outline to a published post, and nothing is sent to any network.",
         },
       ],
     },
@@ -55,18 +55,19 @@ export const socialDoc = {
       id: "connecting-accounts",
       heading: "Connecting accounts",
       blocks: [
-        p("Open “Accounts”. Under “Posting accounts” there is one card per network. Each card shows one of these lines."),
+        p("Open “Social accounts”. “Your accounts” has one row for each connected account. Networks you can add are below it. These are the words you will see."),
         {
           type: "table",
-          headers: ["Card shows", "Meaning"],
+          headers: ["Shows", "Meaning"],
           rows: [
-            ["Ready to connect", "The network can be connected now. Press “Connect” and the network's name, for example “Connect LinkedIn”."],
-            ["App not set up", "Connecting for this network is not switched on for your company yet. Contact support from the Support panel."],
-            ["1 connected", "At least one account is live. The number is how many."],
-            ["Needs reconnect", "An account was connected but its login no longer works. Press “Reconnect”."],
+            ["Ready to post", "The account is connected and posts can go out from it."],
+            ["Not working", "The login no longer works. Press “Sign in again”. Posts to that account wait until you do."],
+            ["Not connected", "You can connect this network now. Press “Connect”."],
+            ["Coming soon", "This network cannot be connected yet. We are setting it up."],
+            ["Default", "Posts with no account picked go out from this one. It shows when a network has more than one account."],
           ],
         },
-        p("Press “Connect”. A small window opens on the network's own page, where you sign in and allow access. You can add more than one account for a network with “Add account”. Each account shows its status (“Live”, “Needs reconnect” or “Error”), its follower count when the network reports it, and a plain-words reason if it failed. “Disconnect” removes an account."),
+        p("Press “Connect”. A small window opens on the network's own page, where you sign in and allow access. You can add more than one account for a network with “Add”. Each account shows its status, its follower count when the network reports it, and a plain-words reason if it stopped working. “Disconnect” asks first, then removes the account."),
         {
           type: "callout",
           tone: "note",
@@ -105,7 +106,7 @@ export const socialDoc = {
       heading: "The post calendar and statuses",
       blocks: [
         p("“Post calendar” shows one month at a time. Use the arrows to move between months. Each post shows its network, its time and its status. Times are in your account time zone, shown under the month name. Three buttons sit above the grid: “Brand voice” (how your posts should sound), “Theme”, and “Schedule” (post right now, once, or on a repeating schedule)."),
-        p("Click a day to pin it, and double-click to see every post on that day. A pinned day is where the assistant puts new posts when you do not give a date. Click a pinned day again to unpin it. On a phone, tap a day to see its posts under the month."),
+        p("Click a day to pin it, and double-click to see every post on that day. A pinned day is where the assistant puts new posts when you do not give a date. Your pinned days are also shown above the carousel and above the chat box, where you can unpin them or leave them out of one message. A day is unpinned by itself once a new post is put on it. Click a pinned day again to unpin it. On a phone, tap a day to see its posts under the month."),
         {
           type: "table",
           headers: ["Status on screen", "What it means", "What you do"],
@@ -151,7 +152,7 @@ export const socialDoc = {
           headers: ["Kind of failure", "What Social does", "What you do"],
           rows: [
             ["The network was busy or could not be reached", "It tries again by itself, at least three times, waiting longer each time. It never tries again if any network already took the post, so a post cannot go out twice.", "Wait. If it still fails, press “Retry”."],
-            ["The login no longer works", "It waits for you.", "Open “Accounts”, press “Reconnect” on that account, then retry."],
+            ["The login no longer works", "It waits for you.", "Open “Social accounts”, press “Sign in again”, then retry."],
             ["The network refused the post", "It waits for you.", "Read the reason, change the post, and approve it again."],
           ],
         },
@@ -188,7 +189,7 @@ export const socialDoc = {
       id: "mentions",
       heading: "Mentions",
       blocks: [
-        p("“Mentions” finds public posts that talk about your brand, products or competitors. Press “Listen for something” and fill in the words or phrases, separated by commas. You can also list words to leave out, give the topic a name and choose where to look."),
+        p("“Mentions” finds public posts by people who want what you sell, talk about you, or talk about a competitor. It appears in the menu once at least one network can be searched. Fill in one of the three cards and press “Start looking”. On the first card, “Suggest phrases” lets the AI suggest what a buyer might write."),
         {
           type: "table",
           headers: ["Where", "How it is checked"],
@@ -199,7 +200,7 @@ export const socialDoc = {
             ["X", "Recent posts, once a day. Needs a connected X account."],
           ],
         },
-        p("LinkedIn and Facebook do not let apps search public posts, so they cannot be listened to. Mentions appear under “New”, “All” or “Ignored”. For each one you can “Open on” the network, mark it “Seen”, “Ignore” it, or press “Add to leads” to add the person behind it to Leads. “Search now” on a topic looks straight away."),
+        p("LinkedIn and Facebook do not let apps search public posts, so they are not included. “Write a reply” suggests a reply for you to check, copy and post yourself: nothing is sent for you. You can also add the person to your leads, mark a post as read, or mark it “Not useful”. “What we look for” is where you change your words, leave words out, choose the networks or press “Look now”."),
       ],
     },
     {
@@ -207,6 +208,7 @@ export const socialDoc = {
       heading: "Results and what each number means",
       blocks: [
         p("“Post results” shows how your published posts did. The numbers are read from each network every few hours after a post goes live. Until then the post says “No numbers yet.” A network may not report every number, and Social then shows nothing rather than a guess."),
+        p("“Top posts” shows the best post on each network. Click it to see its numbers for that network, switch to another network or see them all together, and share them by link or email. “Show all posts” lists every post, which you can sort and filter. Threads and X report views instead of reach."),
         {
           type: "table",
           headers: ["Number", "What it means"],
@@ -224,19 +226,19 @@ export const socialDoc = {
         },
         p("The page also shows a “Best times to post” panel, and the numbers by publish day. Posts made in test mode are left out."),
         p("Under “Post results” there is also a Reports panel. Press “New report”, choose a name, a period (last 7, 30 or 90 days), the networks, the email addresses, and how often to send it: “Only when I press Send”, “Every Monday” or “On the 1st of each month”. “Preview” shows it, “Share to somebody” emails it now, and “Copy link” gives a link that shows the latest numbers for 120 days. If email is not set up for your company, you can still share the link."),
-        p("“Audience & ideas” shows who you are talking to and what to post about."),
+        p("“Comments & ideas” has two tabs. “People who commented” lists your published posts. Each shows how many people commented and how many comments are new since you last opened it on that device. For each one you can see who commented and add them to your leads, copy a booking link so meetings are counted for that post, or email the post to one of your lead lists. “Ideas for new posts” shows cards from your industries, your best posts, your calls and your area. Press “Another idea” for a different headline, or “Write a draft” and the AI writes it for you to approve."),
       ],
     },
     {
       id: "tracked-links-and-test-mode",
       heading: "Tracked links and test mode",
       blocks: [
-        p("Under “Accounts”, in “Testing and links”, two switches change how posts behave."),
+        p("Under “Social accounts”, in “Links and testing”, two switches change how posts behave. Press “Save changes” at the bottom of the page for a change to count. If you leave the page first, it asks whether to save."),
         {
           type: "table",
           headers: ["Switch", "What it does"],
           rows: [
-            ["Track clicks on links", "Links in posts go out as short links with tracking tags. Clicks show in Results, and visits show in your own analytics. You can switch it off for any single post."],
+            ["Count clicks on links", "Links in posts go out as short links with tracking tags. Clicks show in Results, and visits show in your own analytics. You can switch it off for any single post."],
             ["Test mode", "You can try the whole flow (approval, scheduling, publishing, alerts) without posting anything. No account needs to be connected. Test posts are left out of the results."],
           ],
         },

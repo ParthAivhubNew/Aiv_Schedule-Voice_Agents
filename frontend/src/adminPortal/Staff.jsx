@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, PageTitle, Pill, Table, btn, card, cell, heading, input, useAction, useLoad, when } from "./ui";
+import { askYes } from "../utils/ask";
 
 const EMPTY = { email: "", name: "", role: "staff_support", password: "" };
 
@@ -96,14 +97,14 @@ export function Staff({ me, canEdit }) {
                       const r = await adminApi.resendInvite(s.id);
                       if (!r.emailSent) throw new Error(r.emailError || "The email was not sent.");
                     }, `Link sent to ${s.email}.`)}>Send link</button>{" "}
-                    <button type="button" style={btn(false)} onClick={() => {
-                      if (window.confirm(`Reset two-factor for ${s.email}? They set it up again at their next sign-in.`)) run(() => adminApi.patchStaff(s.id, { reset2fa: true }), "Two-factor reset.");
+                    <button type="button" style={btn(false)} onClick={async () => {
+                      if (await askYes(`Reset two-factor for ${s.email}? They set it up again at their next sign-in.`)) run(() => adminApi.patchStaff(s.id, { reset2fa: true }), "Two-factor reset.");
                     }}>Reset two-factor</button>{" "}
                     <button type="button" style={btn(false)} onClick={() => run(() => adminApi.patchStaff(s.id, { active: !s.active }), s.active ? "Switched off." : "Switched on.")}>
                       {s.active ? "Switch off" : "Switch on"}
                     </button>{" "}
-                    <button type="button" style={btn(false)} onClick={() => {
-                      if (window.confirm(`Remove ${s.email} for good? They can no longer sign in to the owner portal.`)) run(() => adminApi.removeStaff(s.id), "Removed.");
+                    <button type="button" style={btn(false)} onClick={async () => {
+                      if (await askYes(`Remove ${s.email} for good? They can no longer sign in to the owner portal.`)) run(() => adminApi.removeStaff(s.id), "Removed.");
                     }}>Remove</button>
                   </>
                 )}

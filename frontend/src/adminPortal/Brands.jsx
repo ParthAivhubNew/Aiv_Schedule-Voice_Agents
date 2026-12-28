@@ -5,6 +5,7 @@ import { btn, card, cell, heading, input, Note, PageTitle, Pill, Table, useLoad 
 import { isHost, normaliseAccent } from "../brand/brandLogic";
 import { RulesForm } from "../team/RulesTab";
 import { draftFrom, toPayload } from "../team/rulesLogic";
+import { askYes } from "../utils/ask";
 
 const DENIED = "Only a staff admin can change this";
 const say = (e) => (e && e.status === 403 ? DENIED : (e && e.message) || "Something went wrong.");
@@ -84,20 +85,20 @@ function Editor({ brand, orgs, canEdit, onChanged, onClosed }) {
     const pol = policyBody();
     if (pol) run(() => adminApi.setBrandPolicy(brand.id, pol), "Rules saved.");
   };
-  const remove = () => {
-    if (!window.confirm(`Delete the brand "${brand.name}"? Its web addresses stop showing it.`)) return;
+  const remove = async () => {
+    if (!(await askYes(`Delete the brand "${brand.name}"? Its web addresses stop showing it.`))) return;
     run(async () => { await adminApi.deleteBrand(brand.id); onClosed(""); }, "");
   };
   const addDomain = () => {
     if (!isHost(host)) { fail("Enter a web address like outreach.example.com (no https://, no path)."); return; }
     run(async () => { await adminApi.addBrandDomain(brand.id, host); setHost(""); }, "Address added.");
   };
-  const removeDomain = (d) => { if (window.confirm(`Remove ${d.host} from this brand?`)) run(() => adminApi.removeBrandDomain(brand.id, d.id), "Address removed."); };
-  const unlink = (o) => { if (window.confirm(`Take ${o.name} off this brand? It loses the brand's rules.`)) run(() => adminApi.unlinkBrandOrg(brand.id, o.id), "Organisation unlinked."); };
-  const link = () => {
+  const removeDomain = async (d) => { if (await askYes(`Remove ${d.host} from this brand?`)) run(() => adminApi.removeBrandDomain(brand.id, d.id), "Address removed."); };
+  const unlink = async (o) => { if (await askYes(`Remove ${o.name} from this brand? It loses the brand's rules.`)) run(() => adminApi.unlinkBrandOrg(brand.id, o.id), "Organisation unlinked."); };
+  const link = async () => {
     const o = orgs.find((x) => x.id === pick);
     if (!o) return;
-    if (o.brandId && o.brandId !== brand.id && !window.confirm(`${o.name} follows ${o.brandName}. Move it to this brand?`)) return;
+    if (o.brandId && o.brandId !== brand.id && !(await askYes(`Move ${o.name} to this brand? It follows ${o.brandName} now.`))) return;
     run(async () => { await adminApi.linkBrandOrg(brand.id, o.id); setPick(""); }, "Organisation linked.");
   };
 

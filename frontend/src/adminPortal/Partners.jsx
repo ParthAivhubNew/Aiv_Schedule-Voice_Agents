@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { C } from "../tokens";
 import { adminApi } from "./adminApi";
 import { Note, PageTitle, Pill, Table, btn, cell, heading, input, mono, useAction, useLoad, when } from "./ui";
+import { askYes } from "../utils/ask";
 
 const TONE = { pending: "amber", approved: "green", rejected: "red", sandbox: "blue", live: "green", suspended: "red" };
 
@@ -45,7 +46,7 @@ export function Partners({ canEdit }) {
                       <input aria-label={`Note for ${a.company}`} placeholder="Note (optional)" value={note(a.id)} style={{ ...input, width: 150 }}
                         onChange={(e) => setNotes({ ...notes, [a.id]: e.target.value })} />
                       <button type="button" style={btn(true)} onClick={() => run(() => adminApi.approvePartnerApplication(a.id, note(a.id)), `${a.company} approved.`)}>Approve</button>
-                      <button type="button" style={btn(false)} onClick={() => window.confirm(`Reject the application from ${a.company}?`) && run(() => adminApi.rejectPartnerApplication(a.id, note(a.id)), `${a.company} rejected.`)}>Reject</button>
+                      <button type="button" style={btn(false)} onClick={async () => (await askYes(`Reject the application from ${a.company}?`)) && run(() => adminApi.rejectPartnerApplication(a.id, note(a.id)), `${a.company} rejected.`)}>Reject</button>
                     </div>
                   )}
                 </td>
@@ -77,16 +78,16 @@ export function Partners({ canEdit }) {
                   {canEdit && (
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {p.status === "sandbox" && (
-                        <button type="button" style={btn(true)} onClick={() => window.confirm(`Switch ${p.name} to live? New accounts will get live keys.`) && run(() => adminApi.setPartnerStatus(p.id, "live"), `${p.name} is live.`)}>Go live</button>
+                        <button type="button" style={btn(true)} onClick={async () => (await askYes(`Switch ${p.name} to live? New accounts will get live keys.`)) && run(() => adminApi.setPartnerStatus(p.id, "live"), `${p.name} is live.`)}>Go live</button>
                       )}
                       <button type="button" style={btn(false)} title="Users, phone numbers, plans and API keys inside the partner's page, for an admin who signs in with their password"
-                        onClick={() => (p.adminScreens
+                        onClick={async () => (p.adminScreens
                           ? run(() => adminApi.setPartnerAdminScreens(p.id, false), `Account screen is off for ${p.name}.`)
-                          : window.confirm(`Turn on the Account screen for ${p.name}? An admin of any account connected through them could then change users, phone numbers, plans and API keys from ${p.name}'s page.`) && run(() => adminApi.setPartnerAdminScreens(p.id, true), `Account screen is on for ${p.name}.`))}>
+                          : (await askYes(`Turn on the Account screen for ${p.name}? An admin of any account connected through them could then change users, phone numbers, plans and API keys from ${p.name}'s page.`)) && run(() => adminApi.setPartnerAdminScreens(p.id, true), `Account screen is on for ${p.name}.`))}>
                         {p.adminScreens ? "Turn off Account screen" : "Turn on Account screen"}
                       </button>
                       {p.status !== "suspended" && (
-                        <button type="button" style={btn(false)} onClick={() => window.confirm(`Pause ${p.name}? Every key it holds stops working.`) && run(() => adminApi.setPartnerStatus(p.id, "suspended"), `${p.name} paused.`)}>Pause</button>
+                        <button type="button" style={btn(false)} onClick={async () => (await askYes(`Pause ${p.name}? Every key it holds stops working.`)) && run(() => adminApi.setPartnerStatus(p.id, "suspended"), `${p.name} paused.`)}>Pause</button>
                       )}
                       {p.status === "suspended" && (
                         <button type="button" style={btn(false)} onClick={() => run(() => adminApi.setPartnerStatus(p.id, "sandbox"), `${p.name} is back in the sandbox.`)}>Resume in sandbox</button>

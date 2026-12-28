@@ -344,3 +344,136 @@ async def test_an_api_lookup_keeps_the_register_row_and_saves_the_replies(db):
     assert row.id == "br_x" and row.raw_data["ds_companies_house"]["Mortgages.NumMortCharges"] == "2"
     saved = (await db.execute(select(RegistryDoc))).scalars().all()
     assert [(d.kind, d.payload["has_charges"]) for d in saved] == [("profile", True)]
+
+
+# ── keeping it going ─────────────────────────────────────────────────────────────────────────────────
+@pytest.fixture
+def quick(monkeypatch):
+    waited = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds):
+        waited.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(DS, "people_interval", lambda share: 0)
+    monkeypatch.setattr(DS.asyncio, "sleep", sleep)
+    return waited
+
+
+async def _run_row(db, run_id):
+    db.expire_all()
+    return (await db.execute(select(DataSourceRun).where(DataSourceRun.id == run_id))).scalars().first()
+
+
+@pytest.mark.db
+async def test_an_outage_is_waited_out_and_no_company_is_lost(db, monkeypatch, quick):
+    await _setup(db, [_company(f"000000{i:02d}", f"Co {i}", 100 - i) for i in range(1, 13)])
+
+    async def fake(source, number, **kw):
+        if quick.count(60) + quick.count(120) < 2:
+            raise connector.Unreachable("Couldn't reach the registry: name resolution")
+        return {"officers": [{"name": "A, B", "role": "director"}]}
+
+    monkeypatch.setattr(connector, "fetch_people", fake)
+    run_id = await _start(db, limit=100)
+    await DS.run_people(run_id)
+    run = await _run_row(db, run_id)
+    assert run.status == "done" and run.records_found == 12 and run.cursor["failed"] == 0
+    assert 60 in quick and 120 in quick
+
+
+@pytest.mark.db
+async def test_companies_the_registry_always_fails_on_do_not_block_the_rest(db, monkeypatch, quick):
+    await _setup(db, [_company(f"000000{i:02d}", f"Co {i}", 100 - i) for i in range(1, 41)])
+
+    async def fake(source, number, **kw):
+        if int(number) <= 26:
+            raise connector.ConnectorError("500 from the registry")
+        return {"officers": [{"name": "A, B", "role": "director"}]}
+
+    monkeypatch.setattr(connector, "fetch_people", fake)
+    run_id = await _start(db, limit=100)
+    await DS.run_people(run_id)
+    run = await _run_row(db, run_id)
+    assert run.status == "done" and run.records_found == 14 and run.cursor["failed"] == 26
+
+
+@pytest.mark.db
+async def test_a_database_error_is_tried_again_with_the_right_counts(db, monkeypatch, quick):
+    from sqlalchemy.exc import OperationalError
+
+    from app.services import registry_docs
+
+    await _setup(db, [_company(f"0000000{i}", f"Co {i}", 100 - i) for i in range(1, 6)])
+    calls = {"n": 0}
+
+    async def fake(source, number, **kw):
+        return {"officers": [{"name": "A, B", "role": "director"}]}
+
+    async def save(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise OperationalError("INSERT", {}, Exception("deadlock detected"))
+        return 0
+
+    monkeypatch.setattr(connector, "fetch_people", fake)
+    monkeypatch.setattr(registry_docs, "save", save)
+    run_id = await _start(db, limit=100)
+    await DS.run_people(run_id)
+    run = await _run_row(db, run_id)
+    assert run.status == "done" and (run.records_found, run.records_new) == (5, 5) and DS.CRASH_WAIT in quick
+    assert run_id not in DS._live_people
+
+
+@pytest.mark.db
+async def test_a_company_the_database_refuses_is_passed_over(db, monkeypatch, quick):
+    from sqlalchemy.exc import DataError
+
+    from app.services import registry_docs
+
+    await _setup(db, [_company(f"0000000{i}", f"Co {i}", 100 - i) for i in range(1, 6)])
+
+    async def fake(source, number, **kw):
+        return {"officers": [{"name": "A, B", "role": "director"}]}
+
+    async def save(_db, number, *a, **k):
+        if number == "00000002":
+            raise DataError("INSERT", {}, Exception("bad character"))
+        return 0
+
+    monkeypatch.setattr(connector, "fetch_people", fake)
+    monkeypatch.setattr(registry_docs, "save", save)
+    run_id = await _start(db, limit=100)
+    await DS.run_people(run_id)
+    run = await _run_row(db, run_id)
+    assert run.status == "done" and run.records_found == 4
+
+
+@pytest.mark.db
+async def test_only_a_dead_running_directors_run_is_started_again(db, monkeypatch):
+    await _setup(db, [_company("00000001", "One", 50)])
+    for rid, status, cursor in [("dead", "running", {"people": True}), ("alive", "running", {"people": True}), ("bulk", "running", {"bulk": True}),
+                                ("stopped", "done", {"people": True}), ("paused", "paused", {"people": True}),
+                                ("failed", "error", {"people": True}), ("stuck", "stuck", {"people": True})]:
+        db.add(DataSourceRun(id=rid, source_id="ds_companies_house", status=status, cursor=cursor))
+    await db.commit()
+    started = []
+
+    async def fake_run(run_id):
+        started.append(run_id)
+
+    monkeypatch.setattr(DS, "run_people", fake_run)
+    monkeypatch.setattr(DS, "_live_people", {"alive"})
+    assert await DS.revive_people_runs() == 1
+    await asyncio.sleep(0)
+    assert started == ["dead"]
+
+
+async def test_a_run_with_a_live_loop_is_not_started_twice(monkeypatch):
+    async def loop(*a):
+        raise AssertionError("must not run")
+
+    monkeypatch.setattr(DS, "_people_loop", loop)
+    monkeypatch.setattr(DS, "_live_people", {"r1"})
+    await DS.run_people("r1")

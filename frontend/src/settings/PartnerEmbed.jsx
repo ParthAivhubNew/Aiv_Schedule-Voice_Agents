@@ -3,6 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { C, FONT_BODY, FONT_MONO } from "../tokens";
 import { api } from "../api/apiClient";
 import { COLOR_KEYS, FONTS, MAX_NAME, MAX_RADIUS, cleanAppearance, themeVars } from "../embed/theme";
+import { askYes } from "../utils/ask";
 
 const hint = { fontSize: 12, color: C.slate, marginTop: 3 };
 const box = { border: `1px solid ${C.border}`, borderRadius: 12, padding: 16, background: "#fff", marginBottom: 16 };
@@ -62,7 +63,7 @@ export function SecretKeyBox({ partner, busy, act, bare = false }) {
           <code style={{ fontFamily: FONT_MONO, fontSize: 13 }}>{partner.secretKeyPrefix ? `${partner.secretKeyPrefix}••••••••` : "none yet"}</code>
         )}
         <button type="button" disabled={busy || partner.status === "suspended"} style={button(!partner.secretKeyPrefix, busy)}
-          onClick={() => (!partner.secretKeyPrefix || window.confirm("Make a new secret key? The old one stops working at once. Update your server straight after.")) && make()}>
+          onClick={async () => (!partner.secretKeyPrefix || (await askYes("Make a new secret key? The old one stops working at once. Update your server straight after."))) && make()}>
           {partner.secretKeyPrefix ? "Make a new key" : "Make a secret key"}
         </button>
       </div>

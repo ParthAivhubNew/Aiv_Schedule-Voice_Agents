@@ -177,6 +177,9 @@ async def test_engagers_become_leads_in_a_social_audience_list(db):
         assert added["added"] == 2
         listing = (await c.get("/api/social/posts/post_1/engagers")).json()
         assert listing["can_add_to_leads"] is True and len(listing["engagers"]) == 2
+        await c.post("/api/social/posts/post_1/engagers", json={"people": [{"name": "Sam Hart", "text": "One more question", "network": "linkedin"}]})
+        counts = (await c.get("/api/social/engagers/summary")).json()
+        assert counts["people"] == counts["posts"]["post_1"]["people"] == 2 and counts["posts"]["post_1"]["comments"] == 3
         known = [e for e in listing["engagers"] if e["name"] == "Maria Lopez"][0]
         assert known["lead_id"] == "la_known"  # already a lead: shows on its timeline as engaged
         new = [e for e in listing["engagers"] if e["name"] == "Sam Hart"][0]

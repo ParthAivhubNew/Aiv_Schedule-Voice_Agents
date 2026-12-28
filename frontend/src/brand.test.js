@@ -77,6 +77,7 @@ const CLIENT_FILES = [
   "plugins/leadgen/SummaryParts.jsx",
   "plugins/scheduler/SocialConnect.jsx",
   "plugins/scheduler/SocialResults.jsx",
+  "plugins/scheduler/TopPosts.jsx",
   "plugins/scheduler/SocialMedia.jsx",
   "plugins/scheduler/SocialPictures.jsx",
   "plugins/scheduler/SocialImport.jsx",

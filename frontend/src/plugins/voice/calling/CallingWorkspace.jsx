@@ -119,6 +119,7 @@ import { watchTooltips } from "../../../utils/autoTooltips";
 import { CALL_LIST_STAGED, peekCallList, setOpenList, stageCallList, takeCallList } from "../../../utils/leadToVoice";
 import { useConnection } from "../../../hooks/useConnections";
 import { openLead } from "../../../connections/ConnectedHome";
+import { askYes, askText } from "../../../utils/ask";
 
 // `section` = which permission section must be at least "view" to see the page.
 const PAGES = [
@@ -1834,19 +1835,15 @@ export function CallingWorkspace({
       return;
     }
     const suggested = fileName || "Untitled list";
-    let name = suggested;
-    try {
-      const typed = window.prompt("Name for this list", suggested);
-      if (typed === null) return;
-      name = String(typed || "").trim() || suggested;
-    } catch (_) {}
+    const name = await askText({ title: "Save this list", label: "Name", initial: suggested });
+    if (name === null) return;
     const saved = await persistList(name, headers, rows);
     if (saved) setFileName(saved.name);
   };
 
-  const newList = ({ name, confirm = true, silent = false } = {}) => {
+  const newList = async ({ name, confirm = true, silent = false } = {}) => {
     if (confirm && rows.length) {
-      const ok = window.confirm("Start a blank list? Unsaved rows on the current list will be cleared from this view (saved lists stay).");
+      const ok = (await askYes("Start a blank list? Unsaved rows on the current list will be cleared from this view (saved lists stay)."));
       if (!ok) return false;
     }
     const label = String(name || "").trim() || `List ${new Date().toLocaleDateString("en-GB")}`;
@@ -1864,11 +1861,11 @@ export function CallingWorkspace({
   };
 
   // Put the list away to work with another one. A list that is not saved asks first; saved lists stay.
-  const closeList = () => {
+  const closeList = async () => {
     if (!rows.length) return;
     const kept = savedLists.find((l) => l.name === fileName);
     if (!(kept && kept.count === rows.length)
-      && !window.confirm(`Close ${fileName ? `“${fileName}”` : "this list"}? Its ${rows.length.toLocaleString()} contacts are not saved. Choose Save list first to keep them.`)) return;
+      && !(await askYes(`Close ${fileName ? `“${fileName}”` : "this list"}? Its ${rows.length.toLocaleString()} contacts are not saved. Choose Save list first to keep them.`))) return;
     setFileName("");
     setWorkbookSheets(null);
     setAvailableSheets([]);
@@ -2196,7 +2193,7 @@ export function CallingWorkspace({
   };
 
   const renameSavedList = async (l) => {
-    const typed = window.prompt("New name for this list", l.name);
+    const typed = await askText({ title: "Rename this list", label: "New name", initial: l.name });
     if (typed === null || !String(typed).trim() || String(typed).trim() === l.name) return;
     try {
       const res = await api.updateCallList(l.id, { name: String(typed).trim() });
@@ -2211,7 +2208,7 @@ export function CallingWorkspace({
     try { await api.duplicateCallList(l.id); await refreshLists(); showToast(`Copied “${l.name}”.`); } catch (e) { showToast(e.message || "Could not copy the list."); }
   };
   const deleteSavedList = async (l) => {
-    if (!window.confirm(`Delete “${l.name}” and its ${l.count.toLocaleString()} contacts? This cannot be undone.`)) return;
+    if (!(await askYes(`Delete “${l.name}” and its ${l.count.toLocaleString()} contacts? This cannot be undone.`))) return;
     try { await api.deleteCallList(l.id); await refreshLists(); showToast(`Deleted “${l.name}”.`); } catch (e) { showToast(e.message || "Could not delete the list."); }
   };
 
@@ -2464,7 +2461,7 @@ export function CallingWorkspace({
     if (isNewListCommand(text)) {
       const listName = parseNewListName(text);
       const onlyCommand = !/\b(find|search|discover|look up|get me|companies|leads|prospects|firms)\b/i.test(text);
-      startedFresh = newList({ name: listName || undefined, confirm: rows.length > 0, silent: true });
+      startedFresh = await newList({ name: listName || undefined, confirm: rows.length > 0, silent: true });
       if (!startedFresh && onlyCommand) return;
       if (onlyCommand) {
         setChat((c) => [...c, {
@@ -2594,7 +2591,7 @@ export function CallingWorkspace({
     if (prospects.length > 1) {
       const wallet = await api.getWalletGlance("voice").catch(() => null);
       const perMinute = wallet ? Number((wallet.rates && wallet.rates.voice_minute && wallet.rates.voice_minute.credits) || 0) : null;
-      if (!window.confirm(bulkCallPrompt({ count: prospects.length, cap, perMinute, balance: wallet ? wallet.balance : null }))) return;
+      if (!(await askYes(bulkCallPrompt({ count: prospects.length, cap, perMinute, balance: wallet ? wallet.balance : null })))) return;
     }
     if (callVia === "assistant") {
       const queue = prospects.map((p) => ({ phone: p.phone, name: p.name, contact: p.contact, leadId: p.lead_id }));

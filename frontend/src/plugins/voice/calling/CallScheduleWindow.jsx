@@ -7,6 +7,7 @@ import { useEscapeLayer } from "../../scheduler/escapeLayers";
 import {
   Chips, DAY_NAMES, Field, Note, Row, Segmented, WEEK_ORDER, dayText, dialog, input, longDay, overlay, priBtn, secBtn,
 } from "../../scheduler/ScheduleWindow";
+import { askYes } from "../../../utils/ask";
 
 // Call schedules: dial a Call list right now, once, or on a repeating pattern, at one or more times a day.
 // The server starts each run at its time, so nothing has to stay open in a browser.
@@ -181,7 +182,7 @@ export function CallScheduleWindow({ open, onClose, onChanged }) {
 
   const remove = async () => {
     if (!form.id) return;
-    if (!window.confirm("Delete this schedule? Calls already placed stay in your call log; no more are placed.")) return;
+    if (!(await askYes("Delete this schedule? Calls already placed stay in your call log; no more are placed."))) return;
     try {
       const res = await api.deleteCallSchedule(form.id);
       await loadList();

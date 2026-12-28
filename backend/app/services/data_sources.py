@@ -167,6 +167,15 @@ async def _alert_failed(name: str, run_id: str, reason: str) -> None:
         logger.warning(f"[data_sources] could not alert staff about the failed update of {name}: {err}")
 
 
+async def _alert_people_stopped(name: str, run_id: str, reason: str) -> None:
+    try:
+        from app.services.ai_errors import alert_staff
+
+        await alert_staff("DS-01", f"{name}: reading directors stopped. {reason[:300]} Fix the cause, then start it again on Data sources.", ref=run_id)
+    except Exception as err:  # the alert is a convenience; the failed state is already saved
+        logger.warning(f"[data_sources] could not alert staff that {name} stopped: {err}")
+
+
 async def run_bulk(run_id: str) -> None:
     """The background loop for a bulk-file source: streams every row the provider's own download
     publishes, in batches, with no company name ever typed by staff. Checks its own row's status
@@ -340,7 +349,55 @@ def _people_todo(skip: set, districts: Optional[list] = None, extras: bool = Fal
     return q.order_by(B.rank_score.desc().nullslast(), B.id)
 
 
+OUTAGE_WAITS = (60, 120, 300)  # seconds between tries while the registry can't be reached; the last one repeats
+CRASH_WAIT = 30
+_live_people: set = set()  # run ids with a loop in this process
+
+
+def _refused_by_database(err: Exception) -> bool:
+    """The database answered and refused the data, as opposed to being away, restarting or deadlocked."""
+    from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
+
+    return isinstance(err, DBAPIError) and not isinstance(err, (OperationalError, InterfaceError)) and not err.connection_invalidated
+
+
 async def run_people(run_id: str) -> None:
+    """Keeps one people run going until it is finished, paused or stopped. An unexpected error (a database restart, a deadlock) starts the loop
+    again from the saved counts. After one, companies are read singly for a while so a company the database refuses is found and passed over."""
+    if run_id in _live_people:
+        return
+    _live_people.add(run_id)
+    state: Dict[str, Any] = {"skip": set(), "batch": [], "single": 0}
+    try:
+        while True:
+            try:
+                await _people_loop(run_id, state)
+                return
+            except Exception as err:
+                logger.error(f"[data_sources] people run {run_id} hit an error and tries again in {CRASH_WAIT}s: {err}")
+                if len(state["batch"]) == 1 and _refused_by_database(err):
+                    state["skip"].update(state["batch"])
+                state["batch"], state["single"] = [], PEOPLE_BATCH
+                await asyncio.sleep(CRASH_WAIT)
+    finally:
+        _live_people.discard(run_id)
+
+
+async def revive_people_runs() -> int:
+    """Starts the loop again for a people run that says "running" but has no loop in this process. Paused, stopped, failed and stuck runs are left alone."""
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            runs = (await db.execute(select(DataSourceRun).where(DataSourceRun.status == "running"))).scalars().all()
+            dead = [r.id for r in runs if (r.cursor or {}).get("people") and r.id not in _live_people]
+        for run_id in dead:
+            spawn(run_people(run_id))
+    return len(dead)
+
+
+async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
     """The background loop for the people job. Reads one company at a time at a steady pace under the registry's limit, saves its officers
     (and owners) on the company, and marks it read even when it had none. Checks the run's status before every batch, so Pause and Stop
     work within seconds; starting again carries on from the next unread company because the mark on each company is the checkpoint."""
@@ -363,7 +420,9 @@ async def run_people(run_id: str) -> None:
         limit, owners, extras = int(cursor.get("limit") or 0), bool(cursor.get("owners")), bool(cursor.get("extras"))
         interval = people_interval(cursor.get("share") or 75)  # per call: the pacer spaces every call, however many a company needs
         done, with_people, none_found, failed = int(run.records_found or 0), int(run.records_new or 0), int(run.records_updated or 0), int(cursor.get("failed") or 0)
-        skip: set = set()
+        skip: set = state["skip"]
+        unreached: set = set()  # companies in the current streak of failures that never got through to the registry
+        outages = 0
         priority = list(cursor.get("priority") or [])  # districts to read first (for example the BN areas)
         in_a_row = 0
         note = str(cursor.get("note") or "")  # the registry's latest reply that mattered, shown on the page
@@ -385,7 +444,9 @@ async def run_people(run_id: str) -> None:
                 live = (await db.execute(select(DataSourceRun).where(DataSourceRun.id == run_id))).scalars().first()
                 if not live or live.status != "running":
                     return  # paused or stopped elsewhere
-                rows = (await db.execute(_people_todo(skip, priority or None, extras).limit(min(PEOPLE_BATCH, limit - done)))).scalars().all()
+                size = 1 if state["single"] else PEOPLE_BATCH
+                rows = (await db.execute(_people_todo(skip, priority or None, extras).limit(min(size, limit - done)))).scalars().all()
+                state["batch"] = [b.id for b in rows]
                 if not rows and priority:
                     priority = []  # every company in the chosen districts is read: carry on with the best-ranked companies everywhere
                     note = f"{datetime.utcnow():%H:%M} UTC: the chosen districts are done, now reading the best-ranked companies everywhere"
@@ -430,12 +491,13 @@ async def run_people(run_id: str) -> None:
                         failed += 1
                         in_a_row += 1
                         skip.add(biz.id)
+                        if isinstance(err, connector.Unreachable):
+                            unreached.add(biz.id)
                         note = f"{datetime.utcnow():%H:%M} UTC: {biz.registration_number} failed: {str(err)[:120]}"
                         logger.warning(f"[data_sources] people run {run_id}: {biz.registration_number} failed: {err}")
-                        if in_a_row >= 10 and not fatal:
-                            fatal = f"Ten calls in a row failed, so the job stopped. Last error: {err}"
                         continue
-                    in_a_row = 0
+                    in_a_row = outages = 0
+                    unreached.clear()
                     if "officers" in got:
                         for o in got["officers"]:
                             o["v"] = CC.PEOPLE_V
@@ -451,16 +513,25 @@ async def run_people(run_id: str) -> None:
                     done += 1
                     with_people, none_found = with_people + (1 if people else 0), none_found + (0 if people else 1)
                     last = biz.name
+                outage = in_a_row >= 10 and not fatal
+                if outage:  # the registry or the network is down: wait and read them again, a real outage never costs a company its turn
+                    wait = max(wait, OUTAGE_WAITS[min(outages, len(OUTAGE_WAITS) - 1)])
+                    outages, in_a_row, failed = outages + 1, 0, failed - len(unreached)
+                    skip -= unreached
+                    unreached.clear()
+                    note = f"{datetime.utcnow():%H:%M} UTC: the registry can't be reached, trying again in {int(wait)}s"
                 live.records_found, live.records_new, live.records_updated = done, with_people, none_found
-                live.cursor = {**cursor, "failed": failed, "current": last or (cursor.get("current") or ""), "waiting": "the registry's limit" if wait else "", "note": note}
+                live.cursor = {**cursor, "failed": failed, "current": last or (cursor.get("current") or ""), "waiting": "the registry to answer again" if outage else "the registry's limit" if wait else "", "note": note}
                 live.updated_at = datetime.utcnow()
                 await db.commit()
+                state["single"] = max(0, state["single"] - 1)
             if fatal:
                 logger.error(f"[data_sources] people run {run_id} stopped after {done} read: {fatal}")
                 await _finish("error", fatal)
+                await _alert_people_stopped(source.name, run_id, fatal)
                 return
             if wait:
-                logger.warning(f"[data_sources] people run {run_id}: at the registry's limit, waiting {wait:.0f}s")
+                logger.warning(f"[data_sources] people run {run_id}: {'the registry cannot be reached' if outage else 'at the registry limit'}, waiting {wait:.0f}s")
                 await asyncio.sleep(wait)
             if done and done % 1000 < PEOPLE_BATCH:
                 logger.warning(f"[data_sources] people run {run_id}: {done} of {limit} read")

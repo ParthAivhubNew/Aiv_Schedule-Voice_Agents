@@ -13,6 +13,7 @@ import { postEventStream } from "./sseStream";
 import { announceDuplicates } from "../utils/duplicateNotice";
 import { announceCompanyChanged } from "./companySync";
 import { isNetworkError, networkErrorText, statusErrorText } from "./errorText";
+import { askConfirm } from "../utils/ask";
 
 const API_BASE = "/api";
 
@@ -155,7 +156,7 @@ const confirmShortCall = (send) => async (payload) => {
     return await send(payload);
   } catch (e) {
     if (e.code !== 'LOW_MINUTES' || typeof window === 'undefined') throw e;
-    if (!window.confirm(e.message)) {
+    if (!(await askConfirm({ title: "Call anyway?", body: e.message, confirm: "Call anyway" }))) {
       const stop = new Error('Call not placed. Top up Voice credits in Plans & credits for longer calls.');
       stop.code = 'CANCELLED';
       throw stop;
@@ -636,11 +637,12 @@ export const api = {
   bookFromLead: (body) => apiRequest('/meetings/from-lead', { method: 'POST', body }),
   markNoShow: (meetingId) => apiRequest(`/meetings/${encodeURIComponent(meetingId)}/no-show`, { method: 'POST' }),
   getProofBlocks: () => apiRequest('/leads/proof-blocks'),
-  getPostEngagers: (postId) => apiRequest(`/social/posts/${encodeURIComponent(postId)}/engagers`),
+  getPostEngagers: (postId) => apiRequest(`/social/posts/${encodeURIComponent(postId)}/engagers`, { timeoutMs: 30000 }),
   refreshPostEngagers: (postId) => apiRequest(`/social/posts/${encodeURIComponent(postId)}/engagers/refresh`, { method: 'POST', timeoutMs: 60000 }),
   addPostEngagers: (postId, people) => apiRequest(`/social/posts/${encodeURIComponent(postId)}/engagers`, { method: 'POST', body: { people } }),
   engagersToList: (ids, listName) => apiRequest('/social/engagers/to-list', { method: 'POST', body: { ids, list_name: listName } }),
   getAudience: () => apiRequest('/social/audience'),
+  getCommentCounts: () => apiRequest('/social/engagers/summary', { timeoutMs: 30000 }),
   getPostBookingLink: (postId, slug) => apiRequest(`/social/posts/${encodeURIComponent(postId)}/booking-link`, { method: 'POST', body: slug ? { slug } : {} }),
   getPostBookings: (postId) => apiRequest(`/social/posts/${encodeURIComponent(postId)}/bookings`),
   getBookingCredit: () => apiRequest('/social/booking-credit'),
@@ -778,16 +780,20 @@ export const api = {
   previewReport: (id) => apiRequest(`/scheduler/reports/${encodeURIComponent(id)}/preview`, { timeoutMs: 60000 }),
   sendReport: (id, to) => apiRequest(`/scheduler/reports/${encodeURIComponent(id)}/send`, { method: 'POST', body: to ? { to } : {}, timeoutMs: 120000 }),
   // Listening
-  getListening: () => apiRequest('/scheduler/listening'),
+  // A timeout makes a read fresh: without one, the same read within a second gets the earlier answer.
+  getListening: () => apiRequest('/scheduler/listening', { timeoutMs: 30000 }),
   createListenTopic: (body) => apiRequest('/scheduler/listening/topics', { method: 'POST', body, timeoutMs: 90000 }),
   saveListenTopic: (id, body) => apiRequest(`/scheduler/listening/topics/${encodeURIComponent(id)}`, { method: 'PUT', body }),
   deleteListenTopic: (id) => apiRequest(`/scheduler/listening/topics/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   checkListenTopic: (id) => apiRequest(`/scheduler/listening/topics/${encodeURIComponent(id)}/check`, { method: 'POST', timeoutMs: 90000 }),
-  getMentions: ({ topic = '', source = '', status = '' } = {}) => apiRequest(`/scheduler/listening/mentions?topic=${encodeURIComponent(topic)}&source=${source}&status=${status}`),
+  getMentions: ({ kind = '', status = '', limit = 10, offset = 0 } = {}) => apiRequest(`/scheduler/listening/mentions?kind=${kind}&status=${status}&limit=${limit}&offset=${offset}`, { timeoutMs: 30000 }),
+  suggestListenPhrases: () => apiRequest('/scheduler/listening/phrases', { method: 'POST', timeoutMs: 60000 }),
+  suggestMentionReply: (id) => apiRequest(`/scheduler/listening/mentions/${encodeURIComponent(id)}/reply`, { method: 'POST', timeoutMs: 60000 }),
   markMentions: (ids, status) => apiRequest('/scheduler/listening/mentions/status', { method: 'POST', body: { ids, status } }),
-  markAllMentions: ({ topic = '', source = '', fromStatus = '' } = {}, status) => apiRequest('/scheduler/listening/mentions/status', { method: 'POST', body: { all: true, topic, source, from_status: fromStatus, status } }),
+  markAllMentions: ({ topic = '', source = '', kind = '', fromStatus = '' } = {}, status) => apiRequest('/scheduler/listening/mentions/status', { method: 'POST', body: { all: true, topic, source, kind, from_status: fromStatus, status } }),
   mentionsToLeads: (ids) => apiRequest('/scheduler/listening/mentions/leads', { method: 'POST', body: { ids } }),
   // Tracked links, test mode, learned style
+  getLookExamples: () => apiRequest('/scheduler/settings/look-examples'),
   getSocialExtras: () => apiRequest('/scheduler/settings/extras'),
   saveSocialExtras: (body) => apiRequest('/scheduler/settings/extras', { method: 'PUT', body }),
   learnBrandStyle: () => apiRequest('/scheduler/brand-voice/learn', { method: 'POST', timeoutMs: 120000 }),

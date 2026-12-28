@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { Loader } from "../../app/Loader";
-import { Check, Image as ImageIcon } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { api } from "../../api/apiClient";
-import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
+import { useSaveSection } from "./PageSaver";
 
 // How this company's AI pictures look: a ready look or their own description, the shape and the quality.
 // The picture AI itself is chosen by Outreach; these choices only shape what it is asked to draw.
@@ -19,84 +19,90 @@ export const LOOKS = [
 export const SHAPES = [["4:5", "Portrait", "Instagram, Facebook, LinkedIn"], ["1:1", "Square", "Every network"], ["9:16", "Tall", "Stories and Reels"], ["16:9", "Wide", "X and LinkedIn links"]];
 export const QUALITIES = [["standard", "Standard", "Faster"], ["high", "High", "Sharper detail, takes longer"]];
 
-const choiceBtn = (on) => ({
-  border: `1.5px solid ${on ? C.teal : C.border}`, background: on ? (C.tealSoft || "#E4F5F2") : C.surface, borderRadius: 10,
-  padding: "9px 10px", cursor: "pointer", fontFamily: FONT_BODY, textAlign: "left", minWidth: 0,
-});
+const DRAWN = import.meta.glob("./looks/*.svg", { eager: true, query: "?url", import: "default" });
 
-function Choices({ legend, items, value, onChange, columns = "repeat(auto-fill, minmax(150px, 1fr))" }) {
-  return (
-    <fieldset style={{ border: "none", padding: 0, margin: "14px 0 0" }}>
-      <legend style={{ fontSize: 11.5, fontWeight: 700, color: C.slate, marginBottom: 6 }}>{legend}</legend>
-      <div style={{ display: "grid", gridTemplateColumns: columns, gap: 8 }}>
-        {items.map(([id, name, note]) => (
-          <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)} style={choiceBtn(value === id)}>
-            <div style={{ fontWeight: 700, fontSize: 12.5, color: C.ink, display: "flex", alignItems: "center", gap: 6 }}>
-              {value === id ? <Check size={13} color={C.teal} aria-hidden="true" /> : null}{name}
-            </div>
-            <div style={{ fontSize: 11, color: C.slate, marginTop: 2 }}>{note}</div>
-          </button>
-        ))}
-      </div>
-    </fieldset>
-  );
+// A real picture in that look once the server has one, else a drawing of it.
+function LookPicture({ look, examples }) {
+  const [broken, setBroken] = useState("");
+  const drawn = DRAWN[`./looks/${look}.svg`];
+  const real = examples[look];
+  if (!drawn) return <span className="sa-own"><Pencil size={22} aria-hidden="true" /></span>;
+  return <img src={real && broken !== real ? real : drawn} alt="" onError={() => setBroken(real)} />;
 }
 
-// The company-wide picture settings (Accounts page).
-export function PictureSettings({ showToast, onOpenTheme }) {
+const PICTURE_KEYS = ["style", "styleCustom", "aspectRatio", "quality"];
+
+export function PictureSettings({ saver, onOpenTheme }) {
   const [s, setS] = useState(null);
   const [saved, setSaved] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [examples, setExamples] = useState({});
+  useEffect(() => { api.getLookExamples().then((d) => setExamples(d.looks || {})).catch(() => {}); }, []);
   useEffect(() => { api.getImageSettings().then((d) => { setS(d); setSaved(d); }).catch(() => setS(false)); }, []);
+  const save = async () => {
+    if (s.style === "custom" && (s.styleCustom || "").trim().length < 5) throw new Error("describe your look in a few words first.");
+    const d = await api.saveImageSettings(Object.fromEntries(PICTURE_KEYS.map((k) => [k, s[k]])));
+    setSaved(d);
+    setS((now) => (now === s ? d : now));
+  };
+  useSaveSection(saver, "pictures", {
+    label: "AI pictures", dirty: Boolean(s && saved && PICTURE_KEYS.some((k) => (s[k] ?? "") !== (saved[k] ?? ""))), save, undo: () => setS(saved),
+  });
   if (s === false) return null;
   if (!s) return <Loader compact label="Loading picture settings" />;
   const set = (k, v) => setS((o) => ({ ...o, [k]: v }));
-  const changed = saved && ["style", "styleCustom", "aspectRatio", "quality"].some((k) => (s[k] ?? "") !== (saved[k] ?? ""));
-  const save = async () => {
-    setBusy(true);
-    try {
-      const d = await api.saveImageSettings({ style: s.style, styleCustom: s.styleCustom, aspectRatio: s.aspectRatio, quality: s.quality });
-      setS(d);
-      setSaved(d);
-      showToast("Picture settings saved. New pictures use them.");
-    } catch (e) {
-      showToast(e.message || "Could not save the picture settings.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const shape = SHAPES.find((x) => x[0] === s.aspectRatio) || SHAPES[0];
+  const [w, h] = shape[0].split(":").map(Number);
+  const fit = (maxW, maxH) => { const m = Math.min(maxW / w, maxH / h); return { width: w * m, height: h * m }; };
+  const look = LOOKS.find((x) => x[0] === s.style) || LOOKS[0];
   return (
-    <section aria-labelledby="pics-h" style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 16, marginBottom: 22 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <ImageIcon size={16} color={C.teal} aria-hidden="true" />
-        <h3 id="pics-h" style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15, margin: 0, color: C.ink }}>AI pictures</h3>
+    <div className="sa-pics">
+      <div className="sa-card sa-pad" style={{ display: "grid", gap: 22 }}>
+        <section aria-labelledby="sa-look">
+          <h2 id="sa-look">Look</h2>
+          <div className="sa-s">The style of every picture the AI draws. You can still ask for something else in a single post.</div>
+          <div className="sa-looks">
+            {LOOKS.map(([id, name, note]) => (
+              <button key={id} type="button" className="sa-look" aria-pressed={s.style === id} onClick={() => set("style", id)}>
+                <LookPicture look={id} examples={examples} />
+                <span><b>{name}</b><small>{note}</small></span>
+              </button>
+            ))}
+          </div>
+          {s.style === "custom" ? (
+            <label className="sa-f" style={{ marginTop: 12 }}>Describe your look
+              <textarea value={s.styleCustom || ""} maxLength={400} rows={3} onChange={(e) => set("styleCustom", e.target.value)}
+                placeholder="e.g. Watercolour, soft pastel colours, lots of white space" />
+            </label>
+          ) : null}
+        </section>
+        <section aria-labelledby="sa-shape">
+          <h2 id="sa-shape">Shape</h2>
+          <div className="sa-shapes">
+            {SHAPES.map(([id, name, note]) => {
+              const [a, b] = id.split(":").map(Number);
+              const m = 46 / Math.max(a, b);
+              return (
+                <button key={id} type="button" className="sa-shape" aria-pressed={s.aspectRatio === id} onClick={() => set("aspectRatio", id)}>
+                  <em aria-hidden="true"><i style={{ width: a * m, height: b * m }} /></em><b>{name}</b><small>{note}</small>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+        <section className="sa-row sa-between" aria-labelledby="sa-quality">
+          <div><h2 id="sa-quality">Quality</h2><div className="sa-s">High has sharper detail and takes longer.</div></div>
+          <div className="sa-seg">
+            {QUALITIES.map(([id, name]) => <button key={id} type="button" aria-pressed={s.quality === id} onClick={() => set("quality", id)}>{name}</button>)}
+          </div>
+        </section>
       </div>
-      <div style={{ fontSize: 12.5, color: C.slate, marginTop: 2, lineHeight: 1.45 }}>
-        Your defaults for the pictures the AI draws. If a post request or picture prompt asks for something else, such as "cinematic" or "square", that wins. You can also pick the look, shape and quality for any single picture in the post editor.
-      </div>
-      <Choices legend="Look" items={LOOKS} value={s.style} onChange={(v) => set("style", v)} />
-      {s.style === "custom" ? (
-        <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: C.slate, marginTop: 10 }}>Describe your look
-          <textarea value={s.styleCustom || ""} maxLength={400} onChange={(e) => set("styleCustom", e.target.value)}
-            placeholder="e.g. Watercolour with soft pastel colours and lots of white space, our brand blue #1F4FD8 as the accent"
-            style={{ display: "block", width: "100%", boxSizing: "border-box", minHeight: 70, marginTop: 4, borderRadius: 8, border: `1px solid ${C.border}`, padding: 8, fontFamily: FONT_BODY, fontSize: 13, resize: "vertical" }} />
-        </label>
-      ) : null}
-      <Choices legend="Shape" items={SHAPES} value={s.aspectRatio} onChange={(v) => set("aspectRatio", v)} />
-      <Choices legend="Quality" items={QUALITIES} value={s.quality} onChange={(v) => set("quality", v)} columns="repeat(auto-fill, minmax(180px, 1fr))" />
-      <div style={{ margin: "14px 0 0", padding: "10px 12px", background: C.paper, borderRadius: 10, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <div style={{ flex: "1 1 240px", fontSize: 12.5, color: C.slate, lineHeight: 1.45 }}>
-          <strong style={{ color: C.ink }}>Your logo, colours and footer</strong> are set once under Theme, and go on every post picture.
-        </div>
-        {onOpenTheme ? <button type="button" onClick={onOpenTheme} style={{ ...choiceBtn(false), fontSize: 12.5, fontWeight: 700, color: C.ink, minHeight: 40 }}>Open Theme</button> : null}
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
-        <button type="button" disabled={busy || !changed || (s.style === "custom" && (s.styleCustom || "").trim().length < 5)} onClick={save}
-          style={{ height: 34, padding: "0 14px", borderRadius: 8, border: "none", background: C.teal, color: C.onAccent, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: FONT_BODY, opacity: busy || !changed ? 0.6 : 1 }}>
-          {busy ? "Saving…" : "Save picture settings"}
-        </button>
-        {!changed ? <span style={{ fontSize: 12, color: C.slate }}>Saved</span> : null}
-      </div>
-    </section>
+      <aside className="sa-card sa-pad sa-prev" aria-label="Preview">
+        <h2>Preview</h2>
+        <div className="sa-frame"><div style={fit(230, 276)}><LookPicture look={s.style} examples={examples} /></div></div>
+        <b>{look[1]}, {shape[1].toLowerCase()}</b>
+        <p className="sa-s" style={{ margin: "2px 0 12px" }}>{s.style === "custom" ? "Your own look has no example. The AI follows your description." : "An example of the style. Your posts get their own pictures."}</p>
+        {onOpenTheme ? <button type="button" className="ui-btn ui-btn--secondary" onClick={onOpenTheme}>Set logo and colours</button> : null}
+      </aside>
+    </div>
   );
 }

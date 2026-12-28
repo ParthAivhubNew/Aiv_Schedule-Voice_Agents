@@ -304,7 +304,7 @@ export function ConnectorsView({ initialData = null }) {
           <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", fontSize: 12.5, padding: "10px 14px", background: C.neutralBg, borderRadius: 8, border: `1px solid ${C.borderLight}` }}>
             <span style={{ color: TONE_COLOURS.good.ink, fontWeight: 600 }}>{totals.connected} connected</span>
             {totals.attention ? <span style={{ color: TONE_COLOURS.warn.ink, fontWeight: 600 }}>{totals.attention} need a look</span> : null}
-            <span style={{ color: C.slate }}>{totals.soon} coming soon</span>
+            <span style={{ color: C.slate }}>{totals.soon} not connected</span>
             <span style={{ color: C.slateLight, marginLeft: "auto" }}>{data.countsAt ? `Counts from ${shortDate(data.countsAt)}` : "Record counts are being worked out"}</span>
           </div>
         ) : null}
