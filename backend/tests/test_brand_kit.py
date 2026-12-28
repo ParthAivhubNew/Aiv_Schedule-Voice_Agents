@@ -221,6 +221,8 @@ async def test_the_branded_copy_is_a_new_stored_picture_and_the_original_stays(t
     assert _px(branded, (500, 975))[0] > 150 and _px(branded, (500, 975))[1] < 90
     still, _ = MS.local_media_bytes(original)
     assert _px(still, (500, 975))[1] > 140
+    assert await BK.branded_copy(original, kit, "https://x.test") == out and len(list(tmp_path.iterdir())) == 3  # drawn once
+    assert await BK.branded_copy(original, {**kit, "footerText": "New line"}, "https://x.test") != out
     assert await BK.branded_copy("/api/scheduler/media/" + "f" * 16 + ".jpg", kit, "https://x.test") is None  # a picture that is not there is left alone
 
 
@@ -535,6 +537,26 @@ async def test_a_post_preview_shows_its_own_picture_with_the_saved_kit_and_chang
     assert _px(still, (500, 975))[1] > 140
     assert (await client.post("/api/scheduler/posts/bp2/brand-preview")).status_code == 422
     assert (await client.post("/api/scheduler/posts/nope/brand-preview")).status_code == 404
+
+
+async def test_approvers_see_the_kit_on_every_post_except_one_that_opted_out(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from app.services import approval_mail as AM
+    from app.services import media_store as MS
+
+    monkeypatch.setattr(MS, "MEDIA_DIR", tmp_path)
+    pic = MS.store_image_bytes(_jpg(), "image/jpeg")
+
+    async def kit(_db):
+        return BK.clean({"enabled": True, "template": "footer", "primary": "#C81E3C", "footerText": "Oak Street Cafe"})
+
+    monkeypatch.setattr(BK, "load", kit)
+    post = lambda i, st, opts=None: NS(id=i, status=st, channels=["linkedin"], image_url=pic, media=None, alt_text=None, channel_options=opts)  # noqa: E731
+    shown = await BK.shown_media(None, [post("a", "awaiting_approval"), post("b", "rejected"), post("c", "awaiting_approval", {"_brand": {"off": True}})], "https://x.test")
+    assert shown["a"][0]["url"].startswith("https://x.test/") and shown["a"][0]["url"] == shown["b"][0]["url"]
+    assert shown["c"][0]["url"] == pic
+    assert shown["a"][0]["url"] in AM._media_html(shown["a"])
 
 
 SPOT = {"x": 50, "y": 50, "size": 20, "opacity": 100, "backed": False}

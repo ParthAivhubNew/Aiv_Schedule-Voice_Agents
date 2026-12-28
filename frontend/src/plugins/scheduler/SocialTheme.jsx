@@ -3,6 +3,8 @@ import { Check, Globe, RotateCcw, Trash2, Upload } from "lucide-react";
 import { Loader } from "../../app/Loader";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
+import { notice } from "../../utils/notice";
+import { keepDraft, sameKit, withDraft } from "./themeDraft";
 
 // Theme: the company's look and what it does, kept once and used in every post. It can be read from the company's website (name, logos,
 // colours, what the business sells) and changed by hand. The colours and logo go on each post picture just before it goes out (see
@@ -77,7 +79,10 @@ const CSS = `
 .bk-switch{display:flex;align-items:flex-start;gap:10px;font-size:14px;font-weight:600;cursor:pointer}
 .bk-switch input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:${C.teal}}
 .bk-switch small{display:block;font-weight:400;font-size:12.5px;color:${C.slate};margin-top:2px}
+.bk-unsaved{position:sticky;bottom:12px;z-index:20;margin:0 clamp(16px,2.5vw,40px) 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;background:${C.surface};border:1px solid ${C.amber};border-left-width:4px;border-radius:12px;box-shadow:0 12px 32px rgba(15,23,42,.18);font:13px/1.4 ${FONT_BODY};color:${C.ink}}
+.bk-unsaved>span{flex:1 1 220px;min-width:0}
 @container (max-width:900px){
+  .bk-unsaved{margin:0 12px 12px;bottom:72px}
   .bk{grid-template-columns:minmax(0,1fr);padding:12px 12px 88px;gap:14px}
   .bk-side{position:static;order:-1}
   .bk-main{grid-template-columns:minmax(0,1fr)}
@@ -104,10 +109,11 @@ function Thumb({ id, colour }) {
 
 const Swatches = ({ colours }) => <span className="bk-sw" aria-hidden="true">{colours.map((c, i) => <i key={i} style={{ background: c }} />)}</span>;
 
-export function ThemePage({ showToast, onOpenVoice }) {
+export function ThemePage({ showToast, onOpenVoice, orgId = "" }) {
   const [meta, setMeta] = useState(null);
   const [kit, setKit] = useState(null);
   const [saved, setSaved] = useState(null);
+  const [start, setStart] = useState(null); // what the page opened with; a first-time theme differs from `saved` before any edit
   const [site, setSite] = useState("");
   const [reading, setReading] = useState(false);
   const [found, setFound] = useState(null);
@@ -122,7 +128,7 @@ export function ThemePage({ showToast, onOpenVoice }) {
   const fileRef = useRef(null);
 
   useEffect(() => {
-    api.getBrandKit().then((d) => { setMeta(d); setKit(d.saved ? d.kit : { ...d.kit, enabled: true }); setSaved(d.kit); setSite(d.kit.website || ""); }).catch((e) => setError(e.message || "Could not load your theme."));
+    api.getBrandKit().then((d) => { const first = d.saved ? d.kit : { ...d.kit, enabled: true }; setMeta(d); setStart(first); setKit(withDraft(orgId, first)); setSaved(d.kit); setSite(d.kit.website || ""); }).catch((e) => setError(e.message || "Could not load your theme."));
   }, []);
 
   useEffect(() => {
@@ -133,12 +139,24 @@ export function ThemePage({ showToast, onOpenVoice }) {
     return () => window.clearTimeout(t);
   }, [kit]);
 
+  const edited = !!kit && !sameKit(kit, start);
+  useEffect(() => { if (kit) keepDraft(orgId, kit, start); }, [orgId, kit, start]);
+  useEffect(() => {
+    if (!edited) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [edited]);
+  const editedRef = useRef(false);
+  editedRef.current = edited;
+  useEffect(() => () => { if (editedRef.current) notice("Your Brand look changes are not saved yet. Go back to Brand look and press Save theme to keep them."); }, []);
+
   if (error && !kit) return <div role="alert" style={{ padding: 24, color: C.red }}>{error}</div>;
   if (!kit || !meta) return <Loader compact label="Loading your theme" />;
   const set = (k, v) => setKit((o) => ({ ...o, [k]: v }));
   const setBusiness = (k, v) => setKit((o) => ({ ...o, business: { ...o.business, [k]: v } }));
   const setColour = (role, value) => setKit((o) => ({ ...o, preset: "custom", colours: { ...o.colours, [role]: value }, primary: role === "primary" ? value : o.primary }));
-  const changed = JSON.stringify(kit) !== JSON.stringify(saved);
+  const changed = !sameKit(kit, saved);
   const lines = (v) => (Array.isArray(v) ? v.join("\n") : "");
   const presetColours = (id) => (meta.presets.find((p) => p.id === id) || meta.presets[0]).colours;
 
@@ -204,7 +222,7 @@ export function ThemePage({ showToast, onOpenVoice }) {
     setBusy(true); setError("");
     try {
       const r = await api.saveBrandKit(kit);
-      setKit(r.kit); setSaved(r.kit);
+      setKit(r.kit); setSaved(r.kit); setStart(r.kit);
       window.dispatchEvent(new Event("aivhub:brand-kit"));
       showToast && showToast(r.kit.enabled ? "Theme saved. Every post picture now carries it." : "Theme saved. It is not on posts until you switch it on.");
     } catch (err) { setError(err.message || "Could not save."); }
@@ -416,15 +434,23 @@ export function ThemePage({ showToast, onOpenVoice }) {
         <div className="bk-card">
           <label className="bk-switch">
             <input type="checkbox" checked={kit.enabled} onChange={(e) => set("enabled", e.target.checked)} />
-            <span>Put my theme on every post picture<small>Added just before a post goes out. You can turn it off for a single post in the post editor.</small></span>
+            <span>Put my theme on every post picture<small>Added just before a post goes out. You can turn it off for a single post, under its picture in the carousel.</small></span>
           </label>
           {error ? <div role="alert" className="bk-note" style={{ color: C.red }}>{error}</div> : null}
           <div className="bk-row">
             <button type="button" className="ui-btn ui-btn--primary" disabled={busy || !changed} onClick={save}>{busy ? "Saving…" : "Save theme"}</button>
-            <span className="bk-note" role="status">{changed ? "You have changes to save." : "Saved."}</span>
+            <span className="bk-note" role="status">{edited ? "You have changes to save." : changed ? "Not saved yet." : "Saved."}</span>
           </div>
         </div>
       </aside>
-    </div></div>
+    </div>
+      {edited ? (
+        <div className="bk-unsaved" role="status">
+          <span><b>You have changes that are not saved.</b> Save them to keep them and use them on your posts.{error ? <span style={{ display: "block", color: C.red }}>{error}</span> : null}</span>
+          <button type="button" className="ui-btn ui-btn--secondary" disabled={busy} onClick={() => { setKit(start); setError(""); }}>Undo changes</button>
+          <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save theme"}</button>
+        </div>
+      ) : null}
+    </div>
   );
 }

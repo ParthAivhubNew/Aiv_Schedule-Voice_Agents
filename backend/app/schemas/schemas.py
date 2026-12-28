@@ -280,7 +280,7 @@ class SchedulerAiConfigSchema(BaseModel):
     api_key: Optional[str] = None
     model: str = "deepseek-chat"
     base_url: Optional[str] = None
-    image_style: str = "modern_saas"
+    image_style: str = "editorial"
 
 class SocialEmailSchema(BaseModel):
     id: Optional[str] = None

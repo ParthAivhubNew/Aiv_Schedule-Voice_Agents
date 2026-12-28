@@ -4,13 +4,15 @@ import { approvalGroups, dotWindow, newTimes } from "./approvePick";
 const posts = [
   { id: "a", status: "draft", channel: "x" }, { id: "b", status: "draft", channel: "x", past: true }, { id: "c", status: "missed", channel: "x", past: true },
   { id: "d", status: "scheduled", channel: "x" }, { id: "e", status: "posted", channel: "x", past: true }, { id: "f", status: "draft", channel: "x", busy: true },
+  { id: "g", status: "rejected", channel: "x", past: true },
 ];
 
-describe("the approve menu", () => {
+describe("the carousel filters", () => {
   it("keeps posts in time apart from missed ones", () => {
     const g = approvalGroups(posts, { isPast: (p) => !!p.past, isBusy: (p) => !!p.busy });
     expect(g.waiting.map((p) => p.id)).toEqual(["a"]);
     expect(g.missed.map((p) => p.id)).toEqual(["b", "c"]);
+    expect(g.rejected.map((p) => p.id)).toEqual(["g"]);
   });
 
   it("spreads missed posts one a day per network, across a year end", () => {

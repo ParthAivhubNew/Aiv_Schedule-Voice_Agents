@@ -8,8 +8,8 @@ import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 // The picture AI itself is chosen by Outreach; these choices only shape what it is asked to draw.
 
 export const LOOKS = [
-  ["modern_saas", "Modern illustration", "Flat shapes, soft gradients, calm colours"],
-  ["editorial", "Natural photo", "Real people and places in daylight"],
+  ["editorial", "Natural photo", "Real moments in daylight, like a magazine"],
+  ["modern_saas", "Modern illustration", "Bold shapes, few colours, light grain"],
   ["minimalist_3d", "Soft 3D", "Clay-like 3D with gentle light"],
   ["cinematic", "Cinematic", "Film-still light and colour"],
   ["b2b_ad", "Bold poster", "Strong shapes, high contrast"],

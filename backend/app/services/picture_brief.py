@@ -28,6 +28,7 @@ The request may cover several posts, dates, channels or approvals. Use only what
 Never invent products, results or details that contradict the request or the business facts.
 No stock clichés (people around a laptop, handshakes, light bulbs, rockets, puzzle pieces, glowing dashboards) unless that is the actual topic.
 If the topic is abstract, turn it into a real moment this business's customers would recognise.
+Make it worth stopping for: a specific, slightly unexpected moment, angle or object, with one clear action and light that comes from somewhere. People are busy with what they do, never posing or smiling at the viewer. Do not fall back on someone standing in an office or kitchen with a mug, phone or laptop, or on a tidy desk with a plant and a notebook, unless the topic is exactly that. A telling close-up of hands, tools, a product or a place is often stronger than a person.
 
 "scene": 60 to 120 words. The first sentence plainly says who or what is seen, doing what, where. Then the details that tie it to the topic, the setting, light and mood. One place at one moment, with one main subject: never two scenes. Describe only what is visible. Do not name an art style, camera, lens, picture shape or size, and do not mention text, logos, charts or screens with writing.
 "words": only when the user asked for words ON the picture, those exact words; otherwise "".

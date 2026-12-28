@@ -64,7 +64,7 @@ def safe_media_path(filename: str) -> Optional[Path]:
     return path if path.is_file() else None
 
 
-def store_image_bytes(raw: bytes, mime: str = "image/jpeg") -> Optional[str]:
+def store_image_bytes(raw: bytes, mime: str = "image/jpeg", name: Optional[str] = None) -> Optional[str]:
     if not raw or len(raw) < 200:
         return None
     ext = "jpg"
@@ -73,7 +73,7 @@ def store_image_bytes(raw: bytes, mime: str = "image/jpeg") -> Optional[str]:
         ext = "png"
     elif "webp" in lower:
         ext = "webp"
-    fid = uuid.uuid4().hex[:16]
+    fid = name or uuid.uuid4().hex[:16]
     path = MEDIA_DIR / f"{fid}.{ext}"
     path.write_bytes(raw)
     return f"{MEDIA_URL_PREFIX}/{fid}.{ext}"

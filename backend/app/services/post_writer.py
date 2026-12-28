@@ -57,13 +57,17 @@ Banned: delve, game-changer, revolutionary, synergy, leverage, unlock, in today'
 
 # One coherent look per style (the post's scene comes first; this only sets how it is drawn).
 IMAGE_STYLES = {
-    "modern_saas": "Style: clean modern flat illustration with soft gradients, simple confident shapes, crisp edges and a calm, limited colour palette.",
-    "editorial": "Style: natural editorial photograph, real people and places, soft daylight, shallow depth of field, 35mm lens, true-to-life colour.",
-    "minimalist_3d": "Style: soft 3D render, matte clay materials, gentle studio light, few props, pastel colours.",
-    "neon_tech": "Style: dark moody scene with glowing accent light, sleek and futuristic, deep shadows.",
-    "b2b_ad": "Style: bold graphic poster look, strong simple shapes, high contrast, lots of empty space.",
-    "cinematic": "Style: cinematic film still, dramatic natural light, depth of field, rich colour grading.",
+    "editorial": ("Style: natural editorial photograph, as a skilled photographer would shoot it for a good magazine. A candid moment caught mid-action, "
+                  "nobody posing or looking at the camera. Soft directional daylight with real shadows, true-to-life colour, real skin, fabric and surface "
+                  "texture, shallow depth of field. Not an illustration, not a 3D render, not a glossy stock photo."),
+    "modern_saas": ("Style: polished magazine illustration, bold simplified shapes, one strong focal point, confident use of empty space, three or four "
+                    "harmonious colours and a light paper grain. Not semi-realistic, not a cartoon, not generic stock vector art."),
+    "minimalist_3d": "Style: refined 3D render, matte clay and soft plastic materials, large soft studio light, gentle contact shadows, few props, a plain backdrop and a restrained pastel palette.",
+    "neon_tech": "Style: dark moody photograph lit by one or two glowing accent colours, deep clean shadows, crisp reflections, sleek and believable rather than science fiction.",
+    "b2b_ad": "Style: award-quality graphic poster, one bold simple image, strong geometry, two or three high-contrast colours and lots of empty space.",
+    "cinematic": "Style: cinematic film still, dramatic motivated light, layered depth, rich but natural colour grading, fine film grain. A real moment, not a posed one.",
 }
+DEFAULT_STYLE = "editorial"
 NO_TEXT = "No text, letters, numbers, captions, logos or watermarks anywhere in the image."
 _WANTS_TEXT = re.compile(r"(?i)(\btext\b|\bwords?\b|\bsays\b|\bwritten\b|\blettering\b|\btypograph|\bheadline\b|\bcaption\b|\boverlay\b|\bfont\b|[\"“].{2,40}[\"”])")
 
@@ -396,15 +400,14 @@ def style_text(style: str) -> str:
     s = (style or "").strip()
     if s.startswith(CUSTOM_STYLE) and s[len(CUSTOM_STYLE):].strip():
         return "Style: " + s[len(CUSTOM_STYLE):].strip().rstrip(".") + "."
-    return IMAGE_STYLES.get(s, IMAGE_STYLES["modern_saas"])
+    return IMAGE_STYLES.get(s, IMAGE_STYLES[DEFAULT_STYLE])
 
 
 def finish_prompt(prompt: str, style: str) -> str:
     """Add the chosen look and the no-text rule once, unless the prompt already has them (or asks for words)."""
     out = (prompt or "").strip().rstrip(".") + "."
-    look = style_text(style)
     if "Style:" not in out:
-        out += " " + look
+        out = f"{style_text(style)} {out}"  # first: models weigh the start most, and some engines cut long prompts
     if NO_TEXT not in out and not _WANTS_TEXT.search(prompt or ""):
         out += " " + NO_TEXT
     return out
@@ -494,12 +497,12 @@ def _fallback_linkedin_package(topic: str, company: str, pitch: str = "") -> Dic
     return chosen
 
 
-def create_topic_image_prompt(title: str, angle: str = "", theme: str = "Operations", style: str = "modern_saas") -> str:
+def create_topic_image_prompt(title: str, angle: str = "", theme: str = "Operations", style: str = DEFAULT_STYLE) -> str:
     """An image prompt from a post title alone (redraws and posts drawn just before publishing)."""
     base_concept = title.replace("Why ", "").replace("How ", "").replace("?", "").strip()
     return linkedin_image_prompt({"imageConcept": f"{base_concept}, shown as {pick_image_scene(base_concept)}"}, base_concept, "")
 
-def generate_image_url(prompt: str, style: str = "modern_saas", width: int = 1200, height: int = 675, aspect_ratio: str = "16:9", **_kwargs) -> str:
+def generate_image_url(prompt: str, style: str = DEFAULT_STYLE, width: int = 1200, height: int = 675, aspect_ratio: str = "16:9", **_kwargs) -> str:
     """Generates an instant high-resolution AI image URL using Pollinations FLUX/AI image service."""
     clean_prompt = prompt.strip()
     if not clean_prompt:
@@ -705,7 +708,7 @@ async def generate_image_with_provider(
     api_key: Optional[str] = None,
     model: Optional[str] = None,
     base_url: Optional[str] = None,
-    style: str = "modern_saas",
+    style: str = DEFAULT_STYLE,
     aspect_ratio: str = "16:9",
     width: Optional[int] = None,
     height: Optional[int] = None,
@@ -764,7 +767,7 @@ async def _generate_image_with_provider(
     api_key: Optional[str] = None,
     model: Optional[str] = None,
     base_url: Optional[str] = None,
-    style: str = "modern_saas",
+    style: str = DEFAULT_STYLE,
     aspect_ratio: str = "16:9",
     width: Optional[int] = None,
     height: Optional[int] = None,
@@ -858,7 +861,7 @@ async def _generate_image_with_provider(
     # 2. Stability AI (SDXL)
     elif ("stability" in prov or "sdxl" in prov) and api_key and api_key.strip():
         try:
-            sd_w, sd_h = (1216, 832) if aspect_ratio == "16:9" else ((832, 1216) if aspect_ratio == "9:16" else (1024, 1024))
+            sd_w, sd_h = (1216, 832) if aspect_ratio == "16:9" else ((832, 1216) if aspect_ratio in ("4:5", "9:16") else (1024, 1024))
             target_url = (base_url or "https://api.stability.ai").rstrip("/") + "/v1/generation/stable-diffusion-xl-1024-v1-0/text-to-image"
             headers = {
                 "Authorization": f"Bearer {api_key.strip()}",
@@ -942,7 +945,9 @@ async def _generate_image_with_provider(
                 headers["Authorization"] = f"Bearer {api_key.strip()}"
             raw_url = base_url.strip().rstrip("/")
             looks_openai = any(x in raw_url.lower() for x in ("openai", "/v1/image", "images/generations"))
-            dalle_size = "1792x1024" if aspect_ratio == "16:9" else ("1024x1792" if aspect_ratio == "9:16" else "1024x1024")
+            is_gpt = (model or "gpt-image").startswith("gpt-image")
+            tall_size, wide_size = ("1024x1536", "1536x1024") if is_gpt else ("1024x1792", "1792x1024")
+            custom_size = wide_size if aspect_ratio == "16:9" else tall_size if aspect_ratio in ("4:5", "9:16") else "1024x1024"
             urls = [raw_url]
             if looks_openai or (model or "").startswith("gpt-image") or (model or "").startswith("dall-e"):
                 if raw_url.endswith("/v1"):
@@ -956,10 +961,12 @@ async def _generate_image_with_provider(
             urls = [u for u in urls if u and not (u in seen or seen.add(u))]
             openai_body = {
                 "model": model or "gpt-image-2.5-flare",
-                "prompt": full_prompt[:1000],
+                "prompt": full_prompt[:3900],
                 "n": 1,
-                "size": dalle_size,
+                "size": custom_size,
             }
+            if quality == "high" and is_gpt:
+                openai_body["quality"] = "high"
             generic_body = {
                 "prompt": full_prompt,
                 "model": model or "custom",
@@ -1081,7 +1088,7 @@ async def generate_complete_social_package(
     image_provider: Optional[str] = None,
     image_model: Optional[str] = None,
     image_base_url: Optional[str] = None,
-    style: str = "modern_saas",
+    style: str = DEFAULT_STYLE,
     aspect_ratio: str = "4:5",
     adapt_per_channel: bool = False,
     skip_image: bool = False,
@@ -1339,7 +1346,7 @@ async def render_package_image(
     image_api_key: Optional[str] = None,
     image_model: Optional[str] = None,
     image_base_url: Optional[str] = None,
-    style: str = "modern_saas",
+    style: str = DEFAULT_STYLE,
     aspect_ratio: str = "4:5",
     db: Any = None,
     quality: str = "standard",

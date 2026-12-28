@@ -79,7 +79,7 @@ import { creditWord, priceWord, useRate } from "../../app/usePrice";
 import { AccountPick } from "./AccountPick";
 import { LinkedinPagePicker } from "./LinkedinPagePicker";
 import { accountFor, savedNotice, sentAs } from "./savedNotice";
-import { DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, brandOffFor, deckSuggestions, useBrandKit } from "./SocialCarousel";
+import { BrandedImg, DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, brandOffFor, deckSuggestions, useBrandKit } from "./SocialCarousel";
 
 const LS_POSTS = "aivhub_social_v2_posts";
 const LS_PLAN = "aivhub_social_v2_plan";
@@ -860,42 +860,6 @@ function PostExtras({ post, canEdit, onSave, trackDefault }) {
   );
 }
 
-// Whether the theme goes on this post's picture, and how it will look. The theme itself is set on the Theme page.
-function BrandOnPost({ post, canEdit, onSave, showToast }) {
-  const [kit, setKit] = useState(null);
-  const [shown, setShown] = useState({ key: "", image: "", busy: false });
-  useEffect(() => {
-    const read = () => api.getBrandKit().then((d) => setKit(d && d.kit && d.kit.enabled ? d.kit : null)).catch(() => {});
-    read();
-    window.addEventListener("aivhub:brand-kit", read);
-    return () => window.removeEventListener("aivhub:brand-kit", read);
-  }, []);
-  const first = (post.media && post.media.length ? post.media : (post.imageUrl ? [{ url: post.imageUrl, kind: "image" }] : [])).find((m) => m.kind !== "video");
-  if (!kit || !first) return null;
-  const on = !((post.channelOptions || {})._brand || {}).off;
-  const key = `${post.id}|${first.url}|${JSON.stringify(kit)}|${JSON.stringify((post.channelOptions || {})._brand || {})}`;
-  const look = async () => {
-    setShown({ key, image: "", busy: true });
-    try { const r = await api.previewPostBrand(post.id); setShown({ key, image: r.image, busy: false }); }
-    catch (err) { setShown({ key: "", image: "", busy: false }); showToast(err.message || "The preview could not be drawn."); }
-  };
-  return (
-    <div style={{ marginTop: 12, background: C.surface, border: `1px solid ${C.border}`, borderRadius: 12, padding: "12px 14px", display: "grid", gap: 8 }}>
-      <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13, fontWeight: 600, color: C.ink, cursor: canEdit ? "pointer" : "default" }}>
-        <input type="checkbox" style={{ marginTop: 2, accentColor: C.teal }} checked={on} disabled={!canEdit}
-          onChange={(e) => onSave({ channelOptions: { _brand: { off: !e.target.checked } } })} />
-        <span>Theme on this picture
-          <span style={{ display: "block", fontWeight: 400, fontSize: 12, color: C.slate, marginTop: 2 }}>
-            {on ? "Your logo, colour and footer line are added just before it goes out. Your picture itself stays as it is." : "This post goes out with its picture as it is."}
-          </span>
-        </span>
-      </label>
-      {on ? <button type="button" style={{ ...secBtn, height: 32, fontSize: 12, justifySelf: "start" }} disabled={shown.busy} onClick={look}><Palette size={13} /> {shown.busy ? "Drawing…" : "Preview with theme"}</button> : null}
-      {on && shown.image && shown.key === key ? <img src={shown.image} alt="This picture with your theme on it" style={{ width: "100%", maxWidth: 360, borderRadius: 8, border: `1px solid ${C.border}` }} /> : null}
-    </div>
-  );
-}
-
 // The post's pictures and videos in posting order: add from the media library, reorder, remove.
 function MediaStrip({ post, canEdit, onSave, showToast, onRefresh }) {
   const [picker, setPicker] = useState(false);
@@ -1075,6 +1039,7 @@ function ApprovalsBoard({
   const { social } = useBrand(); // the company's Social rules: networks and AI pictures (socialRulesUi.js)
   const imagePrice = creditOnly(useRate("ai_image", "scheduler")); // prices from the rate card, shown on the buttons that spend them
   const postPrice = creditOnly(useRate("ai_post", "scheduler"));
+  const brandKit = useBrandKit();
   const allPosts = useMemo(() => [...(waitingList || []), ...(doneList || [])], [waitingList, doneList]);
   const dateTabs = useMemo(() => {
     const map = {};
@@ -1534,7 +1499,7 @@ function ApprovalsBoard({
                           >
                             <div style={{ width: 44, height: 44, borderRadius: 8, overflow: "hidden", background: ch.soft, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
                               {p.imageUrl ? (
-                                <img src={p.imageUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                                <BrandedImg post={p} kit={brandKit} fallback={p.imageUrl} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                               ) : p.media && p.media[0] && p.media[0].kind === "video" ? (
                                 <Film size={16} color={C.slate} aria-label="Video" />
                               ) : (
@@ -1794,9 +1759,10 @@ function ApprovalsBoard({
                               1 of {mediaCount}
                             </span>
                           ) : null}
-                          <img
-                            src={expandedPost.imageUrl}
-                            alt=""
+                          <BrandedImg
+                            post={expandedPost}
+                            kit={brandKit}
+                            fallback={expandedPost.imageUrl}
                             style={{
                               width: "100%",
                               height: "auto",
@@ -1914,7 +1880,6 @@ function ApprovalsBoard({
                   </div>
 
                   <MediaStrip post={expandedPost} canEdit={canType} onSave={saveField} showToast={showToast} onRefresh={onRefresh} />
-                  <BrandOnPost post={expandedPost} canEdit={canType} onSave={saveField} showToast={showToast} />
                   <PostExtras post={expandedPost} canEdit={canType} onSave={saveField} trackDefault={trackDefault} />
                   {expandedPost.status === "posted" ? <PostResults post={expandedPost} /> : null}
 
@@ -2203,9 +2168,10 @@ function ApprovalsBoard({
                   >
                     <X size={20} />
                   </button>
-                  <img
-                    src={expandedPost.imageUrl}
-                    alt=""
+                  <BrandedImg
+                    post={expandedPost}
+                    kit={brandKit}
+                    fallback={expandedPost.imageUrl}
                     draggable={false}
                     onClick={(e) => e.stopPropagation()}
                     style={{
@@ -3958,11 +3924,16 @@ export function SocialWorkspace({
     if (!window.confirm(approvalQuestion(batch, Boolean(extras && extras.testMode && extras.testMode.on)))) return;
     await approveEach(list, batch.skipped);
   };
-  // The approve menu's choice: missed posts come with their new date and time.
-  const approvePicked = (picked) => approveEach(picked.map(({ id, date, time }) => {
-    const p = posts.find((x) => x.id === id);
-    return p && date ? { ...p, date, time, status: "draft" } : p;
-  }).filter(Boolean));
+  // Missed posts come with their new date and time.
+  const approvePicked = async (picked) => {
+    const list = picked.map(({ id, date, time }) => {
+      const p = posts.find((x) => x.id === id);
+      return p && date ? { ...p, date, time, status: "draft" } : p;
+    }).filter(Boolean);
+    const batch = approvalBatch(list, { isBlocked: blocked, dueMs: postDueMs });
+    if (list.length > 1 && !window.confirm(approvalQuestion(batch, Boolean(extras && extras.testMode && extras.testMode.on)))) return;
+    await approveEach(batch.ready, batch.skipped);
+  };
   const approveEach = async (list, skipped = 0) => {
     setPublishing("all");
     const missing = [];
@@ -4301,8 +4272,6 @@ export function SocialWorkspace({
     if (a.run === "approve" && p) approveOne(p);
     else if (a.run === "redraw" && p) regenImage(p);
     else if (a.run === "approveChannel" && deckCtx) approveAllDrafts(deckCtx.channel);
-    else if (a.run === "brandToggle" && p) toggleBrand(p);
-    else if (a.run === "brandLook") goPage("theme");
   };
   // Leaving the full-screen assistant for another page docks it in the right corner, so the chat carries on beside the page.
   const lastPage = useRef(page);
@@ -4513,7 +4482,7 @@ export function SocialWorkspace({
           </>
         ) : page === "theme" ? (
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: HUB_PAPER }}>
-            <ThemePage showToast={showToast} onOpenVoice={() => setVoiceOpen(true)} />
+            <ThemePage orgId={operator?.org_id || ""} showToast={showToast} onOpenVoice={() => setVoiceOpen(true)} />
           </div>
         ) : page === "media" || page === "import" ? (
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: HUB_PAPER }}>
@@ -4865,7 +4834,7 @@ export function SocialWorkspace({
         </div>
       ) : null}
       {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} open={assistantOpen}
-        wide={showDeck && !!deckOpenPost} intro={showDeck && deckOpenPost ? ({ busy, send }) => <DeckChatIntro post={deckOpenPost} busy={busy} onAsk={send} onFix={() => openApprovals(deckOpenPost.id)} /> : null}
+        wide={showDeck && !!deckOpenPost} intro={showDeck && deckOpenPost ? ({ busy, send }) => <DeckChatIntro post={deckOpenPost} brandKit={brandKit} busy={busy} onAsk={send} onFix={() => openApprovals(deckOpenPost.id)} /> : null}
         footerTop={showDeck ? ({ busy, send }) => <DeckSuggestions rec={deckSuggestions(deckCtx, posts, brandKit)} busy={busy} onPick={(a) => runDeckAction(a, send)} onReset={deckCtx ? () => pickDeck(null) : null} /> : null} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
       {!pluginLocked && page !== "assistant" && !assistantOpen ? (
         <aside

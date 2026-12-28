@@ -3,6 +3,7 @@ test mode and the learned brand style. The public pieces (short-link redirect, s
 public_router: they need no sign-in."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import datetime
@@ -158,7 +159,7 @@ async def post_brand_preview(post_id: str, db: AsyncSession = Depends(get_db)) -
 
     from app.services import brand_kit as BK
 
-    done = BK.compose(*await _post_brand_parts(post_id, db))
+    done = await asyncio.to_thread(BK.compose, *await _post_brand_parts(post_id, db))
     if not done:
         raise HTTPException(status_code=422, detail="That picture could not be read.")
     return {"image": "data:image/jpeg;base64," + base64.b64encode(done).decode()}

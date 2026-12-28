@@ -3,9 +3,9 @@ import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, Move, Palet
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { AccountPick } from "./AccountPick";
-import { ApproveMenu } from "./ApproveMenu";
 import { LogoMover } from "./LogoMover";
-import { dotWindow } from "./approvePick";
+import { FilterBar, PostFilter } from "./PostFilter";
+import { approvalGroups, dotWindow } from "./approvePick";
 import { NO_MADE, isLoading, madeFirst, madeLabel, madeReady } from "./madePosts";
 import { EditableText, GenProgressBar, dayLabel, isPastSlot, postDueMs, queueProgress } from "./SocialWorkspace";
 
@@ -58,13 +58,22 @@ export function brandState(kit, p) {
 
 const brandedCache = new Map();
 const brandedWaiting = new Map();
+const turns = [];
+let drawing = 0;
+function nextTurn() {
+  if (drawing >= 3 || !turns.length) return;
+  drawing += 1;
+  turns.shift()().finally(() => { drawing -= 1; nextTurn(); });
+}
+const inTurn = (work) => new Promise((done, fail) => { turns.push(() => work().then(done, fail)); nextTurn(); });
 function fetchBranded(key, postId) {
   if (brandedCache.has(key)) return Promise.resolve(brandedCache.get(key));
   if (!brandedWaiting.has(key)) {
-    brandedWaiting.set(key, api.previewPostBrand(postId)
-      .then((r) => (r && r.image) || "")
+    // A failure is not kept, so the next look at the post tries again.
+    brandedWaiting.set(key, inTurn(() => api.previewPostBrand(postId))
+      .then((r) => { const img = (r && r.image) || ""; brandedCache.set(key, img); return img; })
       .catch(() => "")
-      .then((img) => { brandedCache.set(key, img); brandedWaiting.delete(key); return img; }));
+      .finally(() => brandedWaiting.delete(key)));
   }
   return brandedWaiting.get(key);
 }
@@ -85,6 +94,21 @@ function useBrandedPicture(p, kit, active) {
   if (!key) return { image: "", busy: false };
   const image = shown.key === key ? shown.image : (brandedCache.get(key) || "");
   return { image, busy: shown.key !== key && !brandedCache.has(key) };
+}
+
+// The post's first picture as it will go out. Drawn once it is on screen, so a long list does not ask for every picture at once.
+export function BrandedImg({ post, kit, fallback, ...img }) {
+  const ref = useRef(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen || !ref.current) return undefined;
+    if (typeof IntersectionObserver === "undefined") { setSeen(true); return undefined; }
+    const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) setSeen(true); });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [seen]);
+  const { image } = useBrandedPicture(post, kit, seen);
+  return <img ref={ref} alt="" {...img} src={image || fallback || (firstImage(post) || {}).url} />;
 }
 
 export function deckGroups(posts, hidden) {
@@ -133,11 +157,9 @@ export function deckSuggestions(ctx, posts, kit) {
   // `fresh` asks are sent without the selected post, which the AI would otherwise rewrite in place.
   const followUp = { label: "Write a follow-up post", ask: `Write a new ${name} post that follows up on "${head}"`, fresh: true };
   const bestTimes = { label: `Best times on ${name}`, ask: `What are the best times to post on ${name}?`, fresh: true };
-  const brand = firstImage(p) && !isDone(p) ? { state: brandState(kit, p) } : null;
   if (ctx.element === "picture") {
     return {
       title: `Picture · ${name}`,
-      brand,
       tip: "A clear subject and strong contrast stop the scroll better than a busy scene.",
       actions: [
         { label: "Make a stronger picture", ask: "Make a stronger picture for this post" },
@@ -169,7 +191,6 @@ export function deckSuggestions(ctx, posts, kit) {
   }
   return {
     title: `${name} · "${head.length > 28 ? head.slice(0, 28) + "…" : head}"`,
-    brand,
     tip: isWaiting(p) ? "This draft is waiting for you. Polish it or approve it." : isDone(p) ? "This post has gone out. Write a follow-up or reuse the idea." : needsFix(p) ? "This post did not go out. Fix it in Posts to approve, or polish it here first." : "This post is scheduled. You can still change it or write a follow-up.",
     actions: [
       { label: "Make it punchier", ask: `Rewrite this ${name} post to be punchier` },
@@ -183,7 +204,7 @@ export function deckSuggestions(ctx, posts, kit) {
 export function DeckSuggestions({ rec, busy, onPick, onReset }) {
   return (
     <div className="sd-rec" role="group" aria-label="Suggestions for what you picked">
-      <style>{REC_CSS + BRAND_CSS}</style>
+      <style>{REC_CSS}</style>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <strong style={{ fontSize: 12, color: C.teal, display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           <Sparkles size={12} aria-hidden="true" /> {rec.title}
@@ -191,7 +212,6 @@ export function DeckSuggestions({ rec, busy, onPick, onReset }) {
         {onReset ? <button type="button" className="sd-rec-reset" onClick={onReset}>Reset</button> : null}
       </div>
       <div style={{ fontSize: 11.5, color: C.slate, lineHeight: 1.4 }}>{rec.tip}</div>
-      {rec.brand ? <BrandRow state={rec.brand.state} onToggle={() => onPick({ run: "brandToggle" })} onLook={() => onPick({ run: "brandLook" })} /> : null}
       <div className="sd-rec-grid">
         {rec.actions.map((a) => (
           <button key={a.label} type="button" className="sd-rec-btn" disabled={busy && !!a.ask} onClick={() => onPick(a)}>
@@ -288,7 +308,7 @@ const TONES = {
   done: { bg: "#F1F5F9", line: "#E2E8F0", fg: "#334155" },
 };
 
-export function DeckChatIntro({ post, busy, onAsk, onFix }) {
+export function DeckChatIntro({ post, brandKit, busy, onAsk, onFix }) {
   const n = net(String(post.channel || "").toLowerCase());
   const head = String(post.headline || "this post");
   const st = statusLine(post);
@@ -306,7 +326,7 @@ export function DeckChatIntro({ post, busy, onAsk, onFix }) {
       <style>{INTRO_CSS}</style>
       <div style={{ display: "flex", gap: 11, alignItems: "center" }}>
         {media && media.kind !== "video"
-          ? <img src={media.url} alt="" style={{ width: 52, height: 52, borderRadius: 10, objectFit: "cover", flex: "none", border: `1px solid ${C.border}` }} />
+          ? <BrandedImg post={post} kit={brandKit} style={{ width: 52, height: 52, borderRadius: 10, objectFit: "cover", flex: "none", border: `1px solid ${C.border}` }} />
           : <span aria-hidden="true" style={{ width: 52, height: 52, borderRadius: 10, background: n.color, color: "#fff", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 15, flex: "none" }}>{n.mark}</span>}
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 700, color: C.ink, lineHeight: 1.3, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{head}</div>
@@ -495,6 +515,10 @@ function NativePost({ p, brandName, handle, compact, onPart, branded }) {
   );
 }
 
+function BrandedPost({ active, brandKit, ...rest }) {
+  return <NativePost {...rest} branded={useBrandedPicture(rest.p, brandKit, active).image} />;
+}
+
 // Oldest on the left, latest on the right. The row does not wrap round, so nothing is right of the latest post.
 export function slot(i, ix) {
   if (i === ix) return { cls: "center", tr: "translateX(-50%) scale(1.02)" };
@@ -552,10 +576,9 @@ function StuckPost({ p, onRetry }) {
   );
 }
 
-function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handleFor, brandKit, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveList, isBlocked, onHide }) {
+function ChannelCarousel({ made, onRetry, group, all, review, filter, onFilter, onFix, ix, setIx, brandName, handleFor, brandKit, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveList, isBlocked, onHide }) {
   const { channel, posts } = group;
   const total = posts.length;
-  const front = useBrandedPicture(posts[ix], brandKit, true);
   const vpRef = useRef(null);
   const [height, setHeight] = useState(0);
   const move = (d) => { const to = ix + d; if (to >= 0 && to < total) setIx(to); };
@@ -630,7 +653,7 @@ function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handleFor
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <strong style={{ fontSize: 13.5, color: C.ink }}>{net(channel).label}</strong>
-          <span className="sd-count">{total} {total === 1 ? "post" : "posts"}</span>
+          <span className="sd-count">{all} {all === 1 ? "post" : "posts"}</span>
           {total > 1 ? <span style={{ fontSize: 11.5, color: C.slate }}>{ix + 1} of {total}</span> : null}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }} onClick={(e) => e.stopPropagation()}>
@@ -643,9 +666,14 @@ function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handleFor
               <button type="button" className="sd-btn sd-btn--icon" aria-label="Next post" disabled={ix === total - 1} onClick={() => move(1)}><ChevronRight size={14} /></button>
             </>
           ) : null}
-          <ApproveMenu label={`Approve ${net(channel).label}`} posts={posts} isBusy={(p) => !!progressOf(p, genProgress)} isBlocked={isBlocked} disabled={!!busyId} onApprove={onApproveList} />
+          <PostFilter label={`Show ${net(channel).label} posts`} total={all} groups={review} value={filter} onChange={onFilter} />
         </div>
       </div>
+      {filter ? (
+        <div onClick={(e) => e.stopPropagation()}>
+          <FilterBar filter={filter} posts={posts} front={posts[ix]} isBlocked={isBlocked} disabled={!!busyId} onApprove={onApproveList} onFix={onFix} />
+        </div>
+      ) : null}
       <div ref={vpRef} className="sd-viewport" style={{ height: height || 300 }}
         tabIndex={total > 1 ? 0 : undefined}
         onKeyDown={(e) => { if (e.key === "ArrowLeft") { e.preventDefault(); move(-1); } else if (e.key === "ArrowRight") { e.preventDefault(); move(1); } }}>
@@ -680,7 +708,7 @@ function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handleFor
                 </div>
                 {p.genState === "failed" || p.genState === "paused" ? <StuckPost p={p} onRetry={onRetry} /> : null}
                 {prog && !loading ? <div style={{ padding: "6px 10px" }}><GenProgressBar pct={prog.pct} label={prog.label} compact /></div> : null}
-                {loading ? <LoadingPost p={p} prog={prog} /> : <NativePost p={p} brandName={brandName} handle={handleFor(p)} compact branded={i === ix ? front.image : ""} />}
+                {loading ? <LoadingPost p={p} prog={prog} /> : <BrandedPost p={p} brandName={brandName} handle={handleFor(p)} compact brandKit={brandKit} active={cls !== "far"} />}
               </div>
             </div>
           );
@@ -823,6 +851,18 @@ export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden,
   const [ixBy, setIxBy] = useState({});
   const open = openId ? (posts || []).find((p) => p.id === openId) : null;
   const shown = groups.flatMap((g) => g.posts);
+  const [filters, setFilters] = useState({});
+  const review = (list) => approvalGroups(list, { isPast: (p) => isPastSlot(p.date, p.time), isBusy: (p) => !!progressOf(p, genProgress) });
+  const allReview = review(shown);
+  const everyFilter = filters.every && allReview[filters.every].length ? filters.every : "";
+  const rows = groups.map((g) => {
+    const mine = review(g.posts);
+    const own = filters[g.channel];
+    const want = own ?? everyFilter;
+    const list = want ? mine[want] : g.posts;
+    if (list.length) return { ...g, posts: list, all: g.posts.length, review: mine, filter: want };
+    return own ? { ...g, all: g.posts.length, review: mine, filter: "" } : null;
+  }).filter(Boolean);
   const hiddenCount = (hidden || []).filter((id) => (posts || []).some((p) => p.id === id)).length;
   const loaded = (posts || []).length > 0;
 
@@ -833,6 +873,7 @@ export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden,
   // New posts come to the front of their network, and the page goes up to them.
   useEffect(() => {
     if (!made.key) return;
+    setFilters({});
     setIxBy((m) => {
       const next = { ...m };
       groups.forEach((g) => { const p = g.posts.find((x) => made.ids.includes(x.id)); if (p) next[g.channel] = p.id; });
@@ -867,17 +908,17 @@ export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden,
               </div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              <ApproveMenu label="Approve" posts={shown} showNetwork nameOf={(ch) => net(ch).label} isBusy={(p) => !!progressOf(p, genProgress)} isBlocked={isBlocked} disabled={!!busyId} onApprove={onApproveList} />
+              {shown.length ? <PostFilter label="Show posts on every network" total={shown.length} groups={allReview} value={everyFilter} onChange={(v) => setFilters({ every: v })} /> : null}
               {viewSwitch}
             </div>
           </div>
           {ready ? <div role="status" className="sd-made"><Sparkles size={14} aria-hidden="true" /> {ready}</div> : null}
           <div className="sd-scroll" ref={scrollRef}>
-            {groups.length ? groups.map((g) => {
+            {rows.length ? rows.map((g) => {
               const at = g.posts.findIndex((p) => p.id === ixBy[g.channel]); // kept by post, so a refresh that reorders the row does not swap the front one
               const ix = at >= 0 ? at : startIndex(g.posts);
               return (
-                <ChannelCarousel key={g.channel} made={made} onRetry={onRetry} group={g} ix={ix} setIx={(i) => setIxBy((m) => ({ ...m, [g.channel]: g.posts[i].id }))}
+                <ChannelCarousel key={g.channel} made={made} onRetry={onRetry} group={g} all={g.all} review={g.review} filter={g.filter} onFilter={(v) => setFilters((m) => ({ ...m, [g.channel]: v }))} onFix={onFix} ix={ix} setIx={(i) => setIxBy((m) => ({ ...m, [g.channel]: g.posts[i].id }))}
                   brandName={brandName} handleFor={handleFor} brandKit={brandKit} genProgress={genProgress} selection={selection} busyId={busyId}
                   onSelect={onSelect} onOpen={openPost} onApprove={onApprove} onApproveList={onApproveList} isBlocked={isBlocked} onHide={onHide} />
               );

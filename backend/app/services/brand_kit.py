@@ -10,7 +10,9 @@ The picture AI never draws the logo or the words: they are put on afterwards fro
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
+import json
 import logging
 import math
 import re
@@ -497,8 +499,13 @@ def compose(picture: bytes, logo: Optional[bytes], kit: Dict[str, Any]) -> Optio
 
 async def branded_copy(url: str, kit: Dict[str, Any], public_base: Optional[str] = None) -> Optional[str]:
     """A public address of this picture with the kit on it, kept in our media store; None (use the picture as it is) when it can't be done."""
-    from app.services.media_store import MEDIA_URL_PREFIX, local_media_bytes, persist_image_url, store_image_bytes
+    from app.services.media_store import MEDIA_URL_PREFIX, local_media_bytes, local_media_path, persist_image_url, store_image_bytes
     from app.services.social_publisher import fetch_image_bytes
+
+    # Our stored pictures never change under one name, so the same picture with the same kit is drawn once.
+    name = hashlib.sha256(f"{url}|{json.dumps(kit, sort_keys=True)}".encode()).hexdigest()[:16] if local_media_path(url) else None
+    if name and local_media_path(f"{MEDIA_URL_PREFIX}/{name}.jpg"):
+        return persist_image_url(f"{MEDIA_URL_PREFIX}/{name}.jpg", public_base)
 
     logo = None
     if kit.get("logoUrl"):
@@ -506,11 +513,35 @@ async def branded_copy(url: str, kit: Dict[str, Any], public_base: Optional[str]
     raw, _ = await fetch_image_bytes(url)
     if not raw:
         return None
-    done = compose(raw, logo, kit)
+    done = await asyncio.to_thread(compose, raw, logo, kit)
     if not done:
         return None
-    stored = store_image_bytes(done, "image/jpeg")
+    stored = store_image_bytes(done, "image/jpeg", name)
     return persist_image_url(stored, public_base) if stored else None
+
+
+async def shown_media(db, posts: List[Any], public_base: Optional[str] = None) -> Dict[str, List[Dict[str, Any]]]:
+    """Each post's pictures and videos as they will go out, for the people who approve them. A picture the kit can't go on is shown as it is."""
+    from app.services.social_publisher import brand_off, normalize_platform, post_media
+
+    try:
+        kit = await load(db)
+    except Exception as err:
+        logger.warning(f"[brand_kit] approvers see plain pictures, the kit could not be read: {err}")
+        kit = {}
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for post in posts:
+        items = post_media(post)
+        if kit.get("enabled") and not brand_off(post):
+            own = kit_for(kit, getattr(post, "channel_options", None), normalize_platform((post.channels or ["linkedin"])[0]))
+            for m in items:
+                if m["kind"] == "image":
+                    try:
+                        m["url"] = await branded_copy(m["url"], own, public_base) or m["url"]
+                    except Exception as err:
+                        logger.info(f"[brand_kit] approver sees the plain picture: {err}")
+        out[post.id] = items
+    return out
 
 
 def preview_backdrop(kit: Dict[str, Any], width: int = 1080, height: int = 1350) -> bytes:

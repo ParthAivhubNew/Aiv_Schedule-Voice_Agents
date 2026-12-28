@@ -419,7 +419,7 @@ DEFAULT_AI_SETTINGS: Dict[str, Any] = {
     "textModel": "",
     "imageProvider": "auto",
     "imageModel": "",
-    "imageStyle": "modern_saas",
+    "imageStyle": "editorial",
     "imageAspectRatio": "4:5",
     "imageQuality": "standard",
     "imageStyleCustom": "",
@@ -546,10 +546,10 @@ def _style_choice(payload: Dict[str, Any], prefs: Dict[str, Any]) -> str:
     """A preset look, or "custom:<the company's own description>" when they wrote one."""
     from app.services.post_writer import CUSTOM_STYLE
 
-    style = payload.get("style") or payload.get("imageStyle") or prefs.get("imageStyle") or "modern_saas"
+    style = payload.get("style") or payload.get("imageStyle") or prefs.get("imageStyle") or "editorial"
     if style == "custom":
         text = str(payload.get("styleCustom") or prefs.get("imageStyleCustom") or "").strip()
-        return CUSTOM_STYLE + text if text else "modern_saas"
+        return CUSTOM_STYLE + text if text else "editorial"
     return style
 
 
@@ -639,7 +639,7 @@ async def get_image_settings(db: AsyncSession = Depends(get_db)) -> Dict[str, An
 
     prefs = await _load_ai_settings(db)
     logo = await _logo_settings(db)
-    return {"style": prefs.get("imageStyle") or "modern_saas", "styleCustom": prefs.get("imageStyleCustom") or "",
+    return {"style": prefs.get("imageStyle") or "editorial", "styleCustom": prefs.get("imageStyleCustom") or "",
             "aspectRatio": prefs.get("imageAspectRatio") or "4:5", "quality": prefs.get("imageQuality") or "standard",
             "styles": list(IMAGE_STYLES) + ["custom"], "aspectRatios": list(ASPECT_RATIOS), "qualities": list(IMAGE_QUALITIES),
             "logoOn": logo["on"], "logoUrl": logo["url"], "logoCorner": logo["corner"], "logoSize": logo["size"]}
@@ -649,7 +649,7 @@ async def get_image_settings(db: AsyncSession = Depends(get_db)) -> Dict[str, An
 async def put_image_settings(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     from app.services.post_writer import ASPECT_RATIOS, IMAGE_STYLES
 
-    style = str(payload.get("style") or "modern_saas")
+    style = str(payload.get("style") or "editorial")
     custom = str(payload.get("styleCustom") or "").strip()[:400]
     if style not in IMAGE_STYLES and style != "custom":
         raise HTTPException(status_code=400, detail="Pick one of the looks, or describe your own.")
@@ -755,7 +755,7 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
     if not prompt and title:
         prompt = create_topic_image_prompt(title, theme=theme, style=style)
     elif not prompt:
-        prompt = f"Modern professional illustration representing {theme}, clean vector style, high quality"
+        prompt = create_topic_image_prompt(theme, style=style)
 
     if payload.get("fromPost"):  # the post has no picture prompt yet: think one out from the post itself
         from app.services.picture_brief import write_picture_prompt

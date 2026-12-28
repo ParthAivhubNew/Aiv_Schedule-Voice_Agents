@@ -348,7 +348,10 @@ async def request_approvals(db: AsyncSession, now_ms: float, due_of: Callable[[S
         days = _days_to_send(ready, writing_days, now_ms, due_of, tz)
     company = await _company_name(db)
     sent = 0
+    from app.services import brand_kit
+
     for day in days:
+        shown = await brand_kit.shown_media(db, day, public_base)
         stamp = datetime.utcnow().replace(microsecond=0)
         # Claimed and saved before sending, so two rounds at once or a crash midway never mail the same post twice.
         mine = []
@@ -371,7 +374,7 @@ async def request_approvals(db: AsyncSession, now_ms: float, due_of: Callable[[S
             req_id = f"apr_{uuid.uuid4().hex[:16]}"
             token = sign({"r": req_id, "m": email, "x": int(time.time()) + LINK_TTL_S})
             link = f"{public_base.rstrip('/')}/api/scheduler/review?t={token}"
-            subject, html_body, text_body = _approval_email(company, posts, link, org, due_of)
+            subject, html_body, text_body = _approval_email(company, posts, link, org, due_of, shown)
             res = await _send(db, email, subject, html_body, text_body)
             db.add(_log_row(req_id, "approval", email, subject, [p.id for p in posts], res, {"requestedAt": stamp.isoformat()}))
             await db.commit()
@@ -381,7 +384,7 @@ async def request_approvals(db: AsyncSession, now_ms: float, due_of: Callable[[S
     return sent
 
 
-def _approval_email(company: str, posts: List[SocialPost], link: str, org: Dict[str, Any], due_of) -> tuple:
+def _approval_email(company: str, posts: List[SocialPost], link: str, org: Dict[str, Any], due_of, shown: Dict[str, List[Dict[str, Any]]]) -> tuple:
     """(subject, html, text) for one posting day."""
     n = len(posts)
     one = n == 1
@@ -400,8 +403,9 @@ def _approval_email(company: str, posts: List[SocialPost], link: str, org: Dict[
         meta = f"{_channel(p)} · {_post_when(p, due_of(p), org)}"
         copy = str(p.copy or "").strip()
         copy = _excerpt(copy) if not one else copy if len(copy) <= 3000 else copy[:2999].rstrip() + "…"
-        img = (f'<img src="{html.escape(p.image_url)}" alt="" width="{320 if one else 160}" style="width:100%;max-width:{320 if one else 160}px;border-radius:8px;display:block;margin:10px 0">'
-               if (p.image_url or "").startswith("http") else "")
+        pic = next((str(m["url"]) for m in shown.get(p.id) or [] if m["kind"] == "image"), "")
+        img = (f'<img src="{html.escape(pic)}" alt="" width="{320 if one else 160}" style="width:100%;max-width:{320 if one else 160}px;border-radius:8px;display:block;margin:10px 0">'
+               if pic.startswith("http") else "")
         blocks.append(
             f'<div style="border:1px solid #E3E7F2;border-radius:12px;padding:14px 16px;margin:0 0 12px">'
             f'<div style="font-size:12px;color:#6B7280">{html.escape(meta)}</div>'
@@ -507,11 +511,9 @@ def _review_form(token: str, post_id: str, action: str, inner: str) -> str:
             f'<input type="hidden" name="post" value="{html.escape(post_id)}"><input type="hidden" name="action" value="{action}">{inner}</form>')
 
 
-def _media_html(post: SocialPost) -> str:
-    from app.services.social_publisher import post_media
-
+def _media_html(media: List[Dict[str, Any]]) -> str:
     big, small = "", []
-    for m in post_media(post):
+    for m in media:
         url = str(m["url"])
         if not url.startswith(("http", "/")):
             continue
@@ -525,11 +527,11 @@ def _media_html(post: SocialPost) -> str:
     return big + (f'<div class="more">{"".join(small)}</div>' if small else "")
 
 
-def _waiting_card(post: SocialPost, token: str, when: str) -> str:
+def _waiting_card(post: SocialPost, token: str, when: str, media: List[Dict[str, Any]]) -> str:
     comment = (post.first_comment or "").strip()
     return (
         f'<div class="card"><div class="meta">{html.escape(_channel(post))} · {html.escape(when)}</div>'
-        f'<div class="head">{html.escape(post.title or "Post")}</div>{_media_html(post)}'
+        f'<div class="head">{html.escape(post.title or "Post")}</div>{_media_html(media)}'
         f'<div class="cap">{html.escape(post.copy or "")}</div>'
         + (f'<div class="fc"><strong>First comment</strong><br>{html.escape(comment)}</div>' if comment else "")
         + '<div class="act">' + _review_form(token, post.id, "approve", '<button class="ok" type="submit">Approve</button>')
@@ -554,7 +556,9 @@ async def review_page(db: AsyncSession, token: str, due_of, notice: str = "") ->
     waiting = [p for p in posts if state[p.id] == "waiting"]
     handled = [p for p in posts if state[p.id] != "waiting"]
     n = len(waiting)
+    from app.services import brand_kit
 
+    shown = await brand_kit.shown_media(db, waiting)
     days: Dict[str, List[SocialPost]] = {}
     for p in waiting:
         days.setdefault(_day_key(p, due_of(p), org["timezone"]), []).append(p)
@@ -565,7 +569,7 @@ async def review_page(db: AsyncSession, token: str, due_of, notice: str = "") ->
     # Emails sent before they were grouped by day can hold several days.
     lists = "".join(
         (f"<h2>{html.escape(_day_label(key))}</h2>" if len(days) > 1 else "")
-        + "".join(_waiting_card(p, token, _post_when(p, due_of(p), org)) for p in group)
+        + "".join(_waiting_card(p, token, _post_when(p, due_of(p), org), shown.get(p.id) or []) for p in group)
         for key, group in days.items())
     approve_all = ""
     if n > 1:

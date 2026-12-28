@@ -1,11 +1,12 @@
 const WAITING = (p) => !p.status || p.status === "draft";
 
-// What the approve menu lists: posts still in time, and posts whose time passed with nobody approving them.
+// The carousel filters: posts still in time, posts whose time passed with nobody approving them, and rejected ones.
 export function approvalGroups(posts, { isPast, isBusy = () => false }) {
   const free = (posts || []).filter((p) => !isBusy(p));
   return {
     waiting: free.filter((p) => WAITING(p) && !isPast(p)),
     missed: free.filter((p) => p.status === "missed" || (WAITING(p) && isPast(p))),
+    rejected: free.filter((p) => p.status === "rejected"),
   };
 }
 
