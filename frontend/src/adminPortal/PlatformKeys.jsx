@@ -841,6 +841,7 @@ function PeopleJob({ source, canEdit, latest, onStarted }) {
       <div style={{ fontSize: 12, color: C.slate }}>
         Reads each company's directors from the registry, best-ranked companies first, and saves them on the company. Companies already read are skipped,
         so stopping and starting again carries on where it left off. It runs under the registry's limit of 600 calls per 5 minutes and leaves room for the app.
+        When every company's directors are read, the full details (profile, filing history, charges and insolvency) start by themselves.
       </div>
       {status && (
         <div style={{ fontSize: 12 }}>

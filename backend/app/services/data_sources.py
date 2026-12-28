@@ -398,6 +398,35 @@ async def revive_people_runs() -> int:
     return len(dead)
 
 
+async def start_full_read_when_due() -> int:
+    """Once a directors run has read every waiting company, starts the full read (profile, filing history, charges, insolvency) by itself.
+    A run that was stopped, or that ended at its chosen number, starts nothing. If the full read can't start, staff are told and it is tried again."""
+    from app.core.tenancy import system_scope
+    from app.database import AsyncSessionLocal
+
+    started: List[str] = []
+    with system_scope():
+        async with AsyncSessionLocal() as db:
+            sources = (await db.execute(select(DataSource).where(DataSource.kind == "api", DataSource.status == "active"))).scalars().all()
+            for source in [s for s in sources if (s.config or {}).get("officers_endpoint")]:
+                runs = (await db.execute(select(DataSourceRun).where(DataSourceRun.source_id == source.id)
+                                         .order_by(DataSourceRun.started_at.desc()).limit(20))).scalars().all()
+                last = next((r for r in runs if (r.cursor or {}).get("people")), None)
+                if not last or last.status != "done" or not last.cursor.get("all_read") or last.cursor.get("extras") or runs[0].status in ACTIVE_STATUSES:
+                    continue
+                try:
+                    run = await start_people_run(db, source, limit=PEOPLE_MAX_LIMIT, share=last.cursor.get("share") or 75,
+                                                 priority=" ".join(last.cursor.get("priority") or []), extras=True)
+                except ValueError as err:
+                    await _alert_people_stopped(source.name, last.id, f"The directors are all read, but the full details could not start: {err}")
+                    continue
+                started.append(run.id)
+            await db.commit()
+        for run_id in started:
+            spawn(run_people(run_id))
+    return len(started)
+
+
 async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
     """The background loop for the people job. Reads one company at a time at a steady pace under the registry's limit, saves its officers
     (and owners) on the company, and marks it read even when it had none. Checks the run's status before every batch, so Pause and Stop
@@ -430,10 +459,13 @@ async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
         in_a_row = 0
         note = str(cursor.get("note") or "")  # the registry's latest reply that mattered, shown on the page
 
+        all_read = False
+
         async def _finish(status: str, error: str = "") -> None:
             async with AsyncSessionLocal() as fdb:
                 live = (await fdb.execute(select(DataSourceRun).where(DataSourceRun.id == run_id))).scalars().first()
                 if live:
+                    live.cursor = {**(live.cursor or {}), "all_read": all_read}
                     live.status, live.error_message, live.finished_at = status, error[:500], datetime.utcnow()
                 src = (await fdb.execute(select(DataSource).where(DataSource.id == source.id))).scalars().first()
                 if src:
@@ -455,7 +487,8 @@ async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
                     note = f"{datetime.utcnow():%H:%M} UTC: the chosen districts are done, now reading the best-ranked companies everywhere"
                     continue
                 if not queue:
-                    break  # nothing left to read
+                    all_read = True
+                    break
                 size = min(1 if state["single"] else PEOPLE_BATCH, limit - done)
                 ids, queue = queue[:size], queue[size:]
                 state["batch"] = ids

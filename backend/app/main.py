@@ -269,8 +269,9 @@ async def _source_refresh_loop():
 
 
 async def _people_run_watch_loop():
-    """Every 5 minutes: a directors run that says it is running but has died is started again (app.services.data_sources.revive_people_runs)."""
-    from app.services.data_sources import revive_people_runs
+    """Every 5 minutes: a directors run that says it is running but has died is started again, and the full-details read is started once every
+    company's directors are read (app.services.data_sources)."""
+    from app.services.data_sources import revive_people_runs, start_full_read_when_due
 
     while True:
         await asyncio.sleep(300)
@@ -278,6 +279,8 @@ async def _people_run_watch_loop():
             revived = await revive_people_runs()
             if revived:
                 logger.warning(f"[data_sources] {revived} directors run(s) had died and were started again.")
+            if await start_full_read_when_due():
+                logger.warning("[data_sources] every company's directors are read; the full-details read has started.")
         except asyncio.CancelledError:
             raise
         except Exception as loop_err:

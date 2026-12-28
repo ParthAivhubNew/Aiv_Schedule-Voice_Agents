@@ -529,3 +529,61 @@ async def test_a_users_lookup_uses_the_second_key_and_the_job_the_first(db, monk
     await business_records.lookup(db, registration_number="09999999")
     await DS.run_people(await _start(db, limit=10))
     assert used == {"user": "users-key", "job": "k"}
+
+
+async def _runs(db):
+    db.expire_all()
+    return (await db.execute(select(DataSourceRun).order_by(DataSourceRun.started_at))).scalars().all()
+
+
+@pytest.mark.db
+async def test_the_full_read_starts_by_itself_once_and_only_when_every_company_is_read(db, monkeypatch, quick):
+    await _setup(db, [_company(f"0000000{i}", f"Co {i}", 100 - i) for i in range(1, 4)])
+
+    async def fake(source, number, **kw):
+        out = {"docs": {"profile": {"status": 200, "json": {}}} if kw.get("extras") else {}}
+        return {**out, "officers": [{"name": "A, B", "role": "director"}]} if kw.get("officers", True) else out
+
+    monkeypatch.setattr(connector, "fetch_people", fake)
+    await DS.run_people(await _start(db, limit=2))
+    assert await DS.start_full_read_when_due() == 0  # it ended at its number, one company is still waiting
+
+    await DS.run_people(await _start(db, limit=100, share=100))
+    assert await DS.start_full_read_when_due() == 1
+    assert await DS.start_full_read_when_due() == 0  # already running
+    await asyncio.gather(*list(DS._background_tasks))
+    full = (await _runs(db))[-1]
+    assert full.status == "done" and full.cursor["extras"] is True and full.cursor["share"] == 100 and full.records_found == 3
+    assert await DS.start_full_read_when_due() == 0  # finished: not started again
+
+
+@pytest.mark.db
+async def test_a_stopped_directors_run_never_starts_the_full_read(db):
+    await _setup(db, [_company("00000001", "One", 50)])
+    await _start(db, limit=10)
+    source = (await db.execute(select(DataSource))).scalars().one()
+    await DS.stop_run(db, source)
+    await db.commit()
+    assert await DS.start_full_read_when_due() == 0
+
+
+@pytest.mark.db
+async def test_staff_are_told_when_the_full_read_cannot_start_and_it_is_tried_again(db, monkeypatch, quick):
+    from app.services import ai_errors
+
+    await _setup(db, [])
+    await DS.run_people(await _start(db, limit=10))
+    told = []
+
+    async def alert(code, detail, **kw):
+        told.append(detail)
+
+    async def refuse(*a, **k):
+        raise ValueError("The full-read queue index is not built yet.")
+
+    monkeypatch.setattr(ai_errors, "alert_staff", alert)
+    with monkeypatch.context() as m:
+        m.setattr(DS, "start_people_run", refuse)
+        assert await DS.start_full_read_when_due() == 0 and "index" in told[0]
+    assert await DS.start_full_read_when_due() == 1
+    await asyncio.gather(*list(DS._background_tasks))
