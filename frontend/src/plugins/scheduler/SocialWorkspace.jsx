@@ -76,7 +76,9 @@ import { NO_MADE, nextMade } from "./madePosts";
 import { approvalBatch, approvalQuestion } from "./approveAll";
 import { NOTICE_EVENT, notice } from "../../utils/notice";
 import { creditWord, priceWord, useRate } from "../../app/usePrice";
-import { savedNotice } from "./savedNotice";
+import { AccountPick } from "./AccountPick";
+import { LinkedinPagePicker } from "./LinkedinPagePicker";
+import { accountFor, savedNotice, sentAs } from "./savedNotice";
 import { DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, brandOffFor, deckSuggestions, useBrandKit } from "./SocialCarousel";
 
 const LS_POSTS = "aivhub_social_v2_posts";
@@ -1067,6 +1069,7 @@ function ApprovalsBoard({
   trackDefault,
   onRefresh,
   connectedTo = null,
+  accounts = null,
   asPage = false,
 }) {
   const { social } = useBrand(); // the company's Social rules: networks and AI pictures (socialRulesUi.js)
@@ -1758,6 +1761,7 @@ function ApprovalsBoard({
                           <div style={{ fontWeight: 700, fontSize: 13, color: C.ink }}>{chMeta.label}</div>
                         )}
                         <div style={{ fontSize: 11, color: C.slate }}>{dayLabel(expandedPost.date)} · {expandedPost.time || "09:00"}</div>
+                        <AccountPick post={expandedPost} accounts={accounts} canEdit={canEdit && canType} onSave={saveField} />
                       </div>
                     </div>
 
@@ -2736,11 +2740,17 @@ function SocialExtrasPanel({ extras, onChange, showToast }) {
   );
 }
 
+function keptNote(res) {
+  const n = (res && res.keptPosts) || 0;
+  return n ? ` ${n} approved post${n === 1 ? " still goes" : "s still go"} out as ${res.keptOn || "the old default"}. Change "Post as" on a post to move it.` : "";
+}
+
 function SimpleAccountsPage({
   accounts,
   connecting,
   onConnect,
   onDisconnect,
+  onMakeDefault,
   showToast,
   profile,
   setProfile,
@@ -2776,6 +2786,7 @@ function SimpleAccountsPage({
     return h || lab;
   };
 
+  const isPage = (a) => (a.extra || {}).authorType === "organization";
   const accountsFor = (id) => (accounts || []).filter((a) => String(a.platform || "").toLowerCase() === id);
   const statusLabel = (a) => {
     if (!a) return "";
@@ -2829,7 +2840,13 @@ function SimpleAccountsPage({
                             <div style={{ fontSize: 12.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                               {displayName(acc) || ch.label}
                             </div>
-                            <div style={{ fontSize: 10.5, color: live ? C.teal : C.warning }}>{statusLabel(acc)}</div>
+                            <div style={{ fontSize: 10.5, color: live ? C.teal : C.warning }}>{ch.id === "linkedin" ? (isPage(acc) ? "Company page · " : "Personal profile · ") : ""}{statusLabel(acc)}{rows.length > 1 && acc.isDefault ? " · Default" : ""}</div>
+                            {rows.length > 1 && !acc.isDefault ? (
+                              <button type="button" onClick={() => onMakeDefault(acc.id)} title="Posts with no account picked go out from the default account"
+                                style={{ border: "none", background: "none", padding: 0, fontSize: 11, fontWeight: 700, color: C.teal, cursor: "pointer", fontFamily: FONT_BODY }}>
+                                Make default
+                              </button>
+                            ) : null}
                             {acc.followers != null ? (
                               <div style={{ fontSize: 10.5, color: C.slate }}>
                                 {Number(acc.followers).toLocaleString()} followers
@@ -2845,7 +2862,7 @@ function SimpleAccountsPage({
                           {!live ? (
                             <button
                               type="button"
-                              onClick={() => connect(ch.id)}
+                              onClick={() => connect(isPage(acc) ? "linkedin_page" : ch.id)}
                               disabled={connecting === ch.id}
                               style={{ ...priBtn, height: 30, padding: "0 10px", fontSize: 11, background: ch.color }}
                             >
@@ -2864,7 +2881,7 @@ function SimpleAccountsPage({
                       disabled={connecting === ch.id}
                       style={{ ...priBtn, width: "100%", justifyContent: "center", background: ch.color }}
                     >
-                      {connecting === ch.id ? "Opening…" : "Add account"}
+                      {connecting === ch.id ? "Opening…" : ch.id === "linkedin" ? "Add personal profile" : "Add account"}
                     </button>
                   </>
                 ) : (
@@ -2874,9 +2891,15 @@ function SimpleAccountsPage({
                     disabled={connecting === ch.id}
                     style={{ ...priBtn, width: "100%", justifyContent: "center", background: ch.color }}
                   >
-                    {connecting === ch.id ? "Opening…" : "Connect " + ch.label}
+                    {connecting === ch.id ? "Opening…" : ch.id === "linkedin" ? "Connect personal profile" : "Connect " + ch.label}
                   </button>
                 )}
+                {ch.id === "linkedin" ? (appFor("linkedin_page").configured ? (
+                  <button type="button" onClick={() => connect("linkedin_page")} disabled={connecting === "linkedin_page"}
+                    style={{ ...secBtn, width: "100%", justifyContent: "center", marginTop: 8 }}>
+                    {connecting === "linkedin_page" ? "Opening…" : "Connect company pages"}
+                  </button>
+                ) : <div style={{ fontSize: 11.5, color: C.slate, marginTop: 8 }}>Company pages can't be connected yet.</div>) : null}
               </div>
             );
           })}
@@ -3146,6 +3169,7 @@ export function SocialWorkspace({
   const [extras, setExtras] = useState(null);
   useEffect(() => { api.getSocialExtras().then(setExtras).catch(() => {}); }, []);
 
+  const [pageChoice, setPageChoice] = useState("");
   const refreshAccounts = useCallback((syncNames = false) => {
     api.getSocialAccounts(syncNames)
       .then((data) => { if (Array.isArray(data)) { setAccounts(data); setAccountsLoaded(true); } })
@@ -3157,17 +3181,22 @@ export function SocialWorkspace({
     const onMsg = (e) => {
       const d = e && e.data;
       if (!d || d.type !== "aivhub-social-oauth") return;
-      const name = d.platform ? channelTitle(d.platform) : "The account";
+      if (d.ok && d.choose) {
+        setApprovalOpen(false);
+        setPage("accounts");
+        setPageChoice(d.choose);
+        return;
+      }
+      const name = d.platform === "linkedin_page" ? "LinkedIn pages" : d.platform ? channelTitle(d.platform) : "The account";
       showToast(d.ok ? `${name} connected${d.handle ? " as @" + String(d.handle).replace(/^@/, "") : ""}.` : `${name} did not connect${d.error ? ": " + d.error : "."}`);
       refreshAccounts(true);
     };
     window.addEventListener("message", onMsg);
-    // With pop-ups blocked the sign-in comes back as a whole page: #/scheduler/channels?oauth=ok&platform=...
-    const hash = window.location.hash || "";
-    const back = hash.includes("?") ? new URLSearchParams(hash.slice(hash.indexOf("?") + 1)) : null;
-    if (back && back.get("oauth")) {
-      onMsg({ data: { type: "aivhub-social-oauth", ok: back.get("oauth") === "ok", platform: back.get("platform") || "", handle: back.get("handle") || "", error: back.get("error") || "" } });
-      try { window.history.replaceState(null, "", window.location.pathname + window.location.search + hash.slice(0, hash.indexOf("?"))); } catch (_) { /* the toast just shows again on reload */ }
+    // With pop-ups blocked the sign-in comes back as a whole page: /scheduler/accounts?oauth=ok&platform=...
+    const back = new URLSearchParams(window.location.search);
+    if (back.get("oauth")) {
+      onMsg({ data: { type: "aivhub-social-oauth", ok: back.get("oauth") === "ok", platform: back.get("platform") || "", handle: back.get("handle") || "", error: back.get("error") || "", choose: back.get("choose") || "" } });
+      try { window.history.replaceState(null, "", window.location.pathname); } catch (_) { /* the toast just shows again on reload */ }
     }
     return () => window.removeEventListener("message", onMsg);
   }, [refreshAccounts]);
@@ -4078,11 +4107,24 @@ export function SocialWorkspace({
 
   const disconnectAccount = async (id) => {
     try {
-      await api.deleteSocialAccount(id);
-      showToast("Account disconnected.");
+      const res = await api.deleteSocialAccount(id);
+      const n = (res && res.keptPosts) || 0;
+      showToast(n ? `Account disconnected. ${n} approved post${n === 1 ? " was" : "s were"} set to go out from it: pick another account on ${n === 1 ? "it" : "them"}.` : "Account disconnected.");
       refreshAccounts();
+      if (n) refreshPosts();
     } catch (e) {
       showToast(e.message || "Remove failed");
+    }
+  };
+
+  const makeDefaultAccount = async (id) => {
+    try {
+      const res = await api.makeDefaultSocialAccount(id);
+      showToast("Default account changed." + keptNote(res));
+      refreshAccounts();
+      if (res && res.keptPosts) refreshPosts();
+    } catch (e) {
+      showToast(e.message || "Could not change the default account.");
     }
   };
 
@@ -4208,11 +4250,7 @@ export function SocialWorkspace({
     pickDeck({ type: "post", element: "post", channel: p.channel, postId: p.id });
     setDeckOpenId(p.id);
   });
-  const deckHandles = useMemo(() => {
-    const m = {};
-    connected.forEach((a) => { const ch = String(a.platform || "").toLowerCase(); if (!m[ch] && a.handle) m[ch] = a.handle; });
-    return m;
-  }, [connected]);
+  const deckHandleFor = (p) => (sentAs(p, String(p.channel || "").toLowerCase()) || accountFor(accounts, p.channel, p) || {}).handle;
   const postNowFromDeck = (p) => {
     if (!window.confirm("Post this now? It goes out straight away instead of at " + dayLabel(p.date) + " " + (p.time || "09:00") + ".")) return;
     updateSchedule(p.id, { date: p.date, time: p.time, postNow: true });
@@ -4355,6 +4393,7 @@ export function SocialWorkspace({
               <ApprovalsBoard
                 asPage
                 connectedTo={connectedTo}
+                accounts={accountsLoaded ? accounts : null}
                 waitingList={waitingList}
                 doneList={doneList}
                 expandedId={expandedApprovalId}
@@ -4424,12 +4463,18 @@ export function SocialWorkspace({
             <AssistantPanel page plugin="social" workspace={workspaceNow} onPlanOutline={applyOutline} open onClose={() => goPage("plan")} />
           </div>
         ) : page === "accounts" ? (
+          <>
+          {pageChoice ? (
+            <LinkedinPagePicker key={pageChoice} choice={pageChoice} onClose={() => setPageChoice("")}
+              onDone={(res) => { setPageChoice(""); showToast(`${res.connected} LinkedIn page${res.connected === 1 ? "" : "s"} connected.${keptNote(res)}`); refreshAccounts(); refreshPosts(); }} />
+          ) : null}
           <SimpleAccountsPage
             accounts={accounts}
             connecting={connecting}
             onConnect={connectOauth}
             onAccountsChanged={() => refreshAccounts()}
             onDisconnect={disconnectAccount}
+            onMakeDefault={makeDefaultAccount}
             showToast={showToast}
             profile={profile}
             setProfile={setProfile}
@@ -4440,6 +4485,7 @@ export function SocialWorkspace({
             onExtrasChange={setExtras}
             onOpenTheme={() => goPage("theme")}
           />
+          </>
         ) : page === "theme" ? (
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: HUB_PAPER }}>
             <ThemePage showToast={showToast} onOpenVoice={() => setVoiceOpen(true)} />
@@ -4476,7 +4522,7 @@ export function SocialWorkspace({
               </div>
             ) : null}
             <SocialCarousel made={made} onSeen={markSeen} onRetry={retryGeneration} posts={posts} hidden={deckHidden} viewSwitch={viewSwitch} onHide={hideFromDeck} onShowHidden={() => saveHidden([])}
-              onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} brandKit={brandKit} onBrandToggle={toggleBrand} onBrandLook={() => goPage("theme")} handles={deckHandles} genProgress={genProgress}
+              onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} brandKit={brandKit} onBrandToggle={toggleBrand} onBrandLook={() => goPage("theme")} accounts={accountsLoaded ? accounts : null} handleFor={deckHandleFor} genProgress={genProgress}
               busyId={publishing} imageBusy={imageBusy} selection={deckCtx} onSelect={pickDeck}
               openId={deckOpenId} onOpenChange={setDeckOpenId} onCalendar={() => setPlanView("calendar")} onAskAi={openAiWithPrompt}
               onApproveAll={() => approveAllDrafts()} onApproveChannel={(ch) => approveAllDrafts(ch)} onApprove={(p) => approveOne(p)}

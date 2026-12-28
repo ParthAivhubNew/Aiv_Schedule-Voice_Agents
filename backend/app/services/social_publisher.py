@@ -270,6 +270,10 @@ async def test_account(account) -> Dict[str, Any]:
 
 
 async def _test_linkedin(account, token: str) -> Dict[str, Any]:
+    from app.services import linkedin_pages
+
+    if linkedin_pages.is_page(account):  # the login is a person's: asking who it is would rename the page after them
+        return await linkedin_pages.test_page(account, token)
     headers = {"Authorization": f"Bearer {token}"}
     async with httpx.AsyncClient(timeout=20.0) as client:
         res = await client.get("https://api.linkedin.com/v2/userinfo", headers=headers)
@@ -567,11 +571,13 @@ async def _post_first_comment(account, token: str, platform: str, res: Dict[str,
             r = await client.post(f"https://graph.facebook.com/v21.0/{remote}/comments",
                                   data={"message": text[:8000], "access_token": token})
         elif platform == "linkedin":
-            actor = _linkedin_author(account)
+            from app.services import linkedin_pages
+
+            page = linkedin_pages.is_page(account)
             r = await client.post(
-                f"https://api.linkedin.com/v2/socialActions/{urllib.parse.quote(remote, safe='')}/comments",
-                headers={"Authorization": f"Bearer {token}", "X-Restli-Protocol-Version": "2.0.0"},
-                json={"actor": actor, "message": {"text": text[:1250]}},
+                f"https://api.linkedin.com/{'rest' if page else 'v2'}/socialActions/{urllib.parse.quote(remote, safe='')}/comments",
+                headers=linkedin_pages.headers(token) if page else {"Authorization": f"Bearer {token}", "X-Restli-Protocol-Version": "2.0.0"},
+                json={"actor": _linkedin_author(account), **({"object": remote} if page else {}), "message": {"text": text[:1250]}},
             )
         elif platform == "x":
             return await _publish_x(account, token, text[:280], [], reply_to=remote)
@@ -651,6 +657,10 @@ async def _publish_linkedin(account, token: str, text: str, items: List[Dict[str
         if not tested.get("ok"):
             return {"ok": False, "platform": "linkedin", "error": tested.get("error") or "Could not resolve LinkedIn author URN."}
         author = _linkedin_author(account)
+    from app.services import linkedin_pages
+
+    if linkedin_pages.is_page(account):
+        return await linkedin_pages.publish(author, token, scrub_image_urls_from_text(text), items, MEDIA_RULES["linkedin"]["images"])
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
@@ -1313,6 +1323,39 @@ def pick_account_for_channel(accounts: List[Any], channel: str) -> Optional[Any]
     return defaults[0] if defaults else matches[0]
 
 
+def _usable(acc: Any) -> bool:
+    return acc.status in ("connected", "ok") or bool((acc.access_token or "").strip())
+
+
+def chosen_account(post, platform: str) -> Dict[str, Any]:
+    """The account picked for this post on this network: {id, remote, name}, or {} when it follows the default."""
+    return channel_options(post, "_accounts").get(normalize_platform(platform)) or {}
+
+
+def account_for_post(post, accounts: List[Any], platform: str) -> Tuple[Optional[Any], str]:
+    """(account, why not). Never falls back to another account: a post on the wrong page is worse than one not sent."""
+    plat = normalize_platform(platform)
+    title = TITLES.get(plat, plat)
+    rows = [a for a in accounts if normalize_platform(a.platform) == plat]
+    pick = chosen_account(post, plat)
+    if pick:
+        # Disconnecting and connecting again makes a new row, so the network's own id is matched too.
+        acc = next((a for a in rows if a.id == pick.get("id")), None) or next(
+            (a for a in rows if pick.get("remote") and a.account_id == pick["remote"]), None)
+        if acc and _usable(acc):
+            return acc, ""
+        return None, f"No connected {title} account named {pick.get('name') or 'as picked for this post'}. Reconnect it under Accounts, or pick another account on the post."
+    if not any(_usable(a) for a in rows):
+        return None, f"No connected {title} account. Connect it under Accounts."
+    defaults = [a for a in rows if a.is_default]
+    acc = defaults[0] if len(defaults) == 1 else rows[0] if len(rows) == 1 else None
+    if acc is None:
+        return None, f"Several {title} accounts are connected and none is the default. Pick the account on the post, or make one the default under Accounts."
+    if not _usable(acc):
+        return None, f"No connected {title} account named {acc.handle or acc.label or 'as the default'}. Reconnect it under Accounts, or pick another account on the post."
+    return acc, ""
+
+
 # Test mode: nothing leaves the app. Outcomes a user can rehearse, and the error each one gives.
 TEST_OUTCOMES = {
     "login": "401: Test mode: the network refused the login (a test of what a disconnected account looks like).",
@@ -1378,13 +1421,9 @@ async def publish_post_to_accounts(post, accounts: List[Any], public_base: Optio
         if test is not None:
             results.append(_test_result(plat, text, str(test.get("outcome") or "ok")))
             continue
-        acc = pick_account_for_channel(accounts, plat)
+        acc, why = account_for_post(post, accounts, plat)
         if not acc:
-            results.append({
-                "ok": False,
-                "platform": plat,
-                "error": f"No connected {TITLES.get(plat, plat)} account. Connect it under Accounts.",
-            })
+            results.append({"ok": False, "platform": plat, "error": why})
             continue
         result = await publish_to_account(acc, text, media=[dict(m) for m in send],
                                           alt_text=getattr(post, "alt_text", None) or "", first_comment=first_comment,

@@ -25,9 +25,12 @@ from app.services.social_publisher import (
     channel_issues,
     failure_kind,
     test_account,
+    channel_options,
+    chosen_account,
     publish_post_to_accounts,
     normalize_platform,
 )
+from app.services import linkedin_pages
 from app.services.social_oauth import (
     APP_PLATFORMS as OAUTH_PLATFORMS,
     get_oauth_app,
@@ -330,7 +333,54 @@ async def _apply_extras(db: AsyncSession, post: SocialPost, payload: Dict[str, A
     if "trackLinks" in payload:
         post.track_links = None if payload.get("trackLinks") is None else bool(payload.get("trackLinks"))
     if "channelOptions" in payload:
-        post.channel_options = _clean_channel_options(payload.get("channelOptions"), post.channel_options)
+        raw = payload.get("channelOptions")
+        post.channel_options = _clean_channel_options(raw, post.channel_options)
+        if isinstance(raw, dict) and isinstance(raw.get("_accounts"), dict):
+            await _apply_account_picks(db, post, raw["_accounts"])
+
+
+def _with_account(post: SocialPost, plat: str, pick: Optional[Dict[str, str]]) -> None:
+    opts = dict(post.channel_options or {})
+    picks = dict(opts.get("_accounts") or {})
+    if pick:
+        picks[plat] = pick
+    else:
+        picks.pop(plat, None)
+    opts["_accounts"] = picks
+    if not picks:
+        opts.pop("_accounts")
+    post.channel_options = opts
+
+
+def _pick_of(acc: SocialAccount) -> Dict[str, str]:
+    return {"id": acc.id, "remote": acc.account_id or "", "name": acc.handle or acc.label or ""}
+
+
+async def _apply_account_picks(db: AsyncSession, post: SocialPost, picks: Dict[str, Any]) -> None:
+    """Which connected account each network's copy goes out from. An empty value goes back to the default account."""
+    for ch, raw in picks.items():
+        plat = normalize_platform(ch)
+        wanted = str((raw.get("id") if isinstance(raw, dict) else raw) or "").strip()
+        if wanted == (chosen_account(post, plat).get("id") or ""):
+            continue
+        acc = None
+        if wanted:
+            acc = (await db.execute(select(SocialAccount).where(SocialAccount.id == wanted))).scalars().first()
+            if not acc or normalize_platform(acc.platform) != plat:
+                raise HTTPException(status_code=400, detail="That account is no longer connected. Pick another one.")
+        _with_account(post, plat, _pick_of(acc) if acc else None)
+
+
+async def _keep_approved_on(db: AsyncSession, acc: SocialAccount) -> int:
+    """Approved posts that follow the default stay on the account they were approved for."""
+    plat = normalize_platform(acc.platform)
+    kept = 0
+    for post in (await db.execute(select(SocialPost).where(
+            SocialPost.status.in_(APPROVED) | ((SocialPost.status == "failed") & SocialPost.retry_at_ms.isnot(None))))).scalars().all():
+        if plat in {normalize_platform(c) for c in post.channels or []} and not chosen_account(post, plat):
+            _with_account(post, plat, _pick_of(acc))
+            kept += 1
+    return kept
 
 
 def _host_image(image_url, request=None):
@@ -1038,6 +1088,7 @@ async def edit_post(post_id: str, payload: Dict[str, Any], request: Request, db:
 
     before = post_versions.content_of(post)
     before_status, before_slot = post.status, _slot_of(post)
+    before_accounts = channel_options(post, "_accounts")
     if "title" in payload:
         title = str(payload.get("title") or "").strip()
         if not title:
@@ -1086,7 +1137,7 @@ async def edit_post(post_id: str, payload: Dict[str, Any], request: Request, db:
             post.status = approval_mail.WAITING
             _after_status_change(post, approval_mail.MISSED, content_changed=False)
 
-    if post.schedule_id and (("date" in payload or "time" in payload) or (content_keys and not _same_content(before, post_versions.content_of(post)))):
+    if post.schedule_id and ("date" in payload or "time" in payload or channel_options(post, "_accounts") != before_accounts or (content_keys and not _same_content(before, post_versions.content_of(post)))):
         # Changed by hand: the schedule no longer replaces or moves it.
         post.detached = True
     if content_keys and not _same_content(before, post_versions.content_of(post)):
@@ -1126,7 +1177,8 @@ def _after_status_change(post: SocialPost, before_status: Optional[str], content
 
 def _slot_of(post: SocialPost) -> tuple:
     """Everything besides the content that an approval covers: where, when and what goes with it."""
-    return (post.due_at_ms or None, tuple(post.channels or ()), post.first_comment or None, post.alt_text or None)
+    return (post.due_at_ms or None, tuple(post.channels or ()), post.first_comment or None, post.alt_text or None,
+            tuple(sorted((ch, chosen_account(post, ch).get("id") or "") for ch in post.channels or ())))
 
 
 def _same_content(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
@@ -1414,9 +1466,12 @@ async def list_accounts(refresh: bool = False, db: AsyncSession = Depends(get_db
     accounts = result.scalars().all()
     if refresh:
         changed = False
+        page_checked = (datetime.utcnow() - timedelta(hours=6)).isoformat()
         for acc in accounts:
             if not (acc.access_token or "").strip():
                 continue
+            if linkedin_pages.is_page(acc) and acc.status == "connected" and (acc.last_tested_at or "") > page_checked:
+                continue  # LinkedIn allows few page calls a day
             try:
                 test = await test_account(acc)
                 _apply_live_profile(acc, test)
@@ -1558,6 +1613,7 @@ async def oauth_callback(
         handle=result.get("handle") or "",
         error=result.get("error") or "",
         frontend=result.get("frontend") or "",
+        choose=result.get("choose") or "",
     )
     return HTMLResponse(html)
 
@@ -1607,9 +1663,73 @@ async def delete_account(account_id: str, db: AsyncSession = Depends(get_db)):
     acc = res.scalars().first()
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
+    others = (await db.execute(select(SocialAccount).where(SocialAccount.platform == acc.platform, SocialAccount.id != acc.id))).scalars().all()
+    # With nothing left on this network the user is swapping accounts, so posts follow the next one connected.
+    kept = await _keep_approved_on(db, acc) if acc.is_default and others else 0
+    if len(others) == 1:
+        others[0].is_default = True
     await db.delete(acc)
     await db.commit()
-    return {"status": "ok"}
+    return {"status": "ok", "keptPosts": kept}
+
+
+@router.post("/accounts/{account_id}/default")
+async def make_default_account(account_id: str, db: AsyncSession = Depends(get_db)):
+    acc = (await db.execute(select(SocialAccount).where(SocialAccount.id == account_id))).scalars().first()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+    out = await _set_default(db, acc)
+    await db.commit()
+    return {"status": "ok", **out}
+
+
+async def _set_default(db: AsyncSession, acc: SocialAccount) -> Dict[str, Any]:
+    rows = (await db.execute(select(SocialAccount).where(SocialAccount.platform == acc.platform))).scalars().all()
+    before = [a for a in rows if a.is_default]
+    kept = await _keep_approved_on(db, before[0]) if len(before) == 1 and before[0].id != acc.id else 0
+    for a in rows:
+        a.is_default = a.id == acc.id
+    return {"keptPosts": kept, "keptOn": (before[0].handle or before[0].label or "") if kept else ""}
+
+
+PAGE_CHOICE_GONE = "This page list has expired. Click Connect company pages again."
+
+
+@router.get("/accounts/linkedin-pages/{choice}")
+async def linkedin_page_choice(choice: str, db: AsyncSession = Depends(get_db)):
+    from app.services.social_oauth import page_choice
+
+    data = await page_choice(db, choice)
+    if not data:
+        raise HTTPException(status_code=404, detail=PAGE_CHOICE_GONE)
+    rows = (await db.execute(select(SocialAccount).where(SocialAccount.platform == "linkedin"))).scalars().all()
+    defaults = [a for a in rows if a.is_default]
+    current = defaults[0] if len(defaults) == 1 else None
+    return {"pages": [{**p, "connected": any(a.account_id == p["id"] for a in rows)} for p in data["pages"]],
+            "currentDefault": {"accountId": current.account_id or "", "name": current.handle or current.label or ""} if current else None}
+
+
+@router.post("/accounts/linkedin-pages/{choice}")
+async def connect_linkedin_pages(choice: str, payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+    """Connect the ticked pages. defaultPage: the page posts go out from when none is picked; empty keeps the current default."""
+    from app.services.social_oauth import connect_pages, page_choice
+
+    data = await page_choice(db, choice)
+    if not data:
+        raise HTTPException(status_code=404, detail=PAGE_CHOICE_GONE)
+    offered = {p["id"] for p in data["pages"]}
+    wanted = {str(p) for p in payload.get("pages") or []} & offered
+    default = str(payload.get("defaultPage") or "")
+    if not wanted:
+        raise HTTPException(status_code=400, detail="Tick at least one page.")
+    has_default = (await db.execute(select(SocialAccount.id).where(
+        SocialAccount.platform == "linkedin", SocialAccount.is_default.is_(True)))).scalars().first()
+    if default and default not in wanted or not default and not has_default:
+        raise HTTPException(status_code=400, detail="Pick which page posts go out from.")
+    saved = await connect_pages(db, choice, data, wanted)
+    out = await _set_default(db, saved[default]) if default else {"keptPosts": 0, "keptOn": ""}
+    await db.commit()
+    return {"status": "ok", "connected": len(saved), **out}
 
 
 async def _claim_for_publish(db: AsyncSession, post_id: str, from_statuses: Optional[List[str]] = None) -> bool:

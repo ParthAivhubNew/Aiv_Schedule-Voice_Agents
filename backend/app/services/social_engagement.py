@@ -19,6 +19,7 @@ from sqlalchemy.future import select
 
 from app.models.models import LeadAccount, SocialAccount, SocialEngager, SocialPost
 from app.services import connections as C
+from app.services.linkedin_pages import VERSION as LINKEDIN_VERSION
 from app.services.social_publisher import account_access_token, normalize_platform
 
 logger = logging.getLogger("social_engagement")
@@ -114,7 +115,7 @@ async def fetch_engagers(account: SocialAccount, platform: str, remote_id: str) 
                 return parse_reddit_comments(res.json()), ""
             if platform == "linkedin":
                 res = await client.get(f"https://api.linkedin.com/rest/socialActions/{quote(remote_id, safe='')}/comments",
-                                       headers={"Authorization": f"Bearer {token}", "Linkedin-Version": "202401", "X-Restli-Protocol-Version": "2.0.0"})
+                                       headers={"Authorization": f"Bearer {token}", "Linkedin-Version": LINKEDIN_VERSION, "X-Restli-Protocol-Version": "2.0.0"})
                 if res.status_code != 200:
                     return [], f"LinkedIn would not share the comments ({res.status_code}). This needs comment access on the connected app."
                 return parse_linkedin_comments(res.json()), ""

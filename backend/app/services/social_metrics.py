@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.models.models import SocialAccount, SocialAccountStat, SocialPost, SocialPostMetric
+from app.services.linkedin_pages import VERSION as LINKEDIN_VERSION
 from app.services.social_publisher import REDDIT_API, _oauth1_header, _reddit_headers, account_access_token, normalize_platform
 
 logger = logging.getLogger("social_metrics")
@@ -167,7 +168,7 @@ async def _x(client, token: str, remote: str, account) -> Dict[str, Optional[int
 
 async def _linkedin(client, token: str, remote: str) -> Dict[str, Optional[int]]:
     res = await client.get(f"https://api.linkedin.com/rest/socialActions/{quote(remote, safe='')}",
-                           headers={"Authorization": f"Bearer {token}", "Linkedin-Version": "202401", "X-Restli-Protocol-Version": "2.0.0"})
+                           headers={"Authorization": f"Bearer {token}", "Linkedin-Version": LINKEDIN_VERSION, "X-Restli-Protocol-Version": "2.0.0"})
     if res.status_code != 200:
         raise NotShared("LinkedIn shares post results only for company pages or approved partner apps.")
     body = res.json() or {}

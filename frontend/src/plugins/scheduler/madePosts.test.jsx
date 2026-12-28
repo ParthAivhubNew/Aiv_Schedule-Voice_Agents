@@ -11,7 +11,7 @@ vi.mock("./SocialWorkspace", () => ({
 
 const post = (id, channel, genState, extra = {}) => ({ id, channel, genState, caption: "", status: "draft", date: "2030-01-01", time: "09:00", headline: id, ...extra });
 const made = nextMade(NO_MADE, { created: [{ id: "a" }, { id: "b" }] }, [], 5);
-const deck = (posts, m = made) => renderToStaticMarkup(<SocialCarousel posts={posts} made={m} hidden={[]} handles={{}} brandName="Willow" onSelect={() => {}} onOpenChange={() => {}} onRetry={() => {}} />);
+const deck = (posts, m = made) => renderToStaticMarkup(<SocialCarousel posts={posts} made={m} hidden={[]} brandName="Willow" onSelect={() => {}} onOpenChange={() => {}} onRetry={() => {}} />);
 
 describe("posts the chat has just made", () => {
   it("keeps unfinished posts of the batch before, and drops the finished ones", () => {

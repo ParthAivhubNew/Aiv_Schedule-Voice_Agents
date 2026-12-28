@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountFor, savedNotice, whenText } from "./savedNotice";
+import { accountChoice, accountFor, savedNotice, whenText } from "./savedNotice";
 
 const page = { id: "a1", platform: "linkedin", label: "Aivhub Ltd", status: "connected", isDefault: false, extra: { authorType: "organization", orgId: "123" } };
 const person = { id: "a2", platform: "linkedin", label: "Parth B", status: "connected", isDefault: true, extra: {} };
@@ -30,5 +30,23 @@ describe("the message after a post is changed by hand", () => {
     expect(savedNotice({ firstComment: "x" }, { post })).toBe("First comment saved.");
     expect(savedNotice({}, { post })).toBe("Saved.");
     expect(whenText("bad", "09:00")).toBe("");
+  });
+});
+
+describe("which account a post goes out from", () => {
+  const picked = (id, extra = {}) => ({ ...post, channelOptions: { _accounts: { linkedin: { id, ...extra } } } });
+
+  it("uses the picked account, and finds it again after a reconnect", () => {
+    expect(accountFor([page, person], "linkedin", picked("a1")).id).toBe("a1");
+    expect(accountFor([{ ...page, accountId: "r1" }, person], "linkedin", picked("old", { remote: "r1" })).id).toBe("a1");
+    expect(savedNotice({ channelOptions: picked("a1").channelOptions }, { accounts: [page, person], post: picked("a1") })).toBe("This post will go out as Aivhub Ltd (company page), once approved.");
+  });
+
+  it("never falls back to another account", () => {
+    const gone = accountChoice([page, person], "linkedin", picked("a9", { name: "Old page" }));
+    expect(gone.account).toBeNull();
+    expect(gone.problem).toContain("Old page is no longer connected");
+    expect(accountFor([page, { ...person, isDefault: false }], "linkedin", post)).toBeNull();
+    expect(accountFor([page, { ...person, status: "expired" }], "linkedin", post)).toBeNull();
   });
 });

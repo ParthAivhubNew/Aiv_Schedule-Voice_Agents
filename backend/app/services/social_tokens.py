@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.models.models import SocialAccount
+from app.services import linkedin_pages
 from app.services.social_oauth import _expiry_from, get_oauth_app
 from app.services.social_publisher import account_access_token, normalize_platform, seal_account_secrets
 
@@ -84,7 +85,7 @@ async def _token_call(method: str, url: str, *, data=None, params=None, headers=
 
 async def _request_new_token(db: AsyncSession, account) -> Tuple[int, Dict[str, Any]]:
     plat = normalize_platform(account.platform)
-    app = await get_oauth_app(db, plat)
+    app = await get_oauth_app(db, linkedin_pages.APP if plat == "linkedin" and linkedin_pages.is_page(account) else plat)
     if plat == "x":
         basic = base64.b64encode(f"{app['clientId']}:{app['clientSecret']}".encode()).decode()
         return await _token_call(
@@ -140,6 +141,8 @@ async def ensure_fresh_token(db: AsyncSession, account, *, within: timedelta = P
             return {"ok": False, "refreshed": False, "error": f"Could not reach {account.platform}: {err}"}
         access = body.get("access_token") or ""
         if status == 200 and access:
+            if normalize_platform(account.platform) == "linkedin" and linkedin_pages.is_page(account):
+                await _share_with_pages(db, account, access, body)
             account.access_token = access
             if body.get("refresh_token"):
                 account.refresh_token = body["refresh_token"]
@@ -163,6 +166,20 @@ async def ensure_fresh_token(db: AsyncSession, account, *, within: timedelta = P
                 _tell_partner(account)
         logger.warning(f"[social-tokens] {account.id}: {err}")
         return {"ok": False, "refreshed": False, "error": err}
+
+
+async def _share_with_pages(db: AsyncSession, account, access: str, body: Dict[str, Any]) -> None:
+    """Pages connected in one sign-in hold the same login: renewing it for one renews it for all."""
+    old = _refresh_token(account)
+    rows = (await db.execute(select(SocialAccount).where(
+        SocialAccount.platform == "linkedin", SocialAccount.org_id == account.org_id, SocialAccount.id != account.id))).scalars().all()
+    for acc in rows:
+        if linkedin_pages.is_page(acc) and _refresh_token(acc) == old:
+            acc.access_token = access
+            acc.refresh_token = body.get("refresh_token") or acc.refresh_token
+            acc.expires_at = _expiry_from(body.get("expires_in"))
+            acc.status, acc.last_error = "connected", ""
+            seal_account_secrets(acc)
 
 
 def _tell_partner(account: SocialAccount) -> None:

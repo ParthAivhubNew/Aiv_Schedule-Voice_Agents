@@ -161,7 +161,7 @@ async def _publish(monkeypatch, post, brand):
 
     monkeypatch.setattr(P, "publish_to_account", fake_publish)
     monkeypatch.setattr(BK, "branded_copy", fake_copy)
-    monkeypatch.setattr(P, "pick_account_for_channel", lambda accounts, plat: SimpleNamespace(id="a1", handle="h"))
+    monkeypatch.setattr(P, "account_for_post", lambda post, accounts, plat: (SimpleNamespace(id="a1", handle="h"), ""))
     await P.publish_post_to_accounts(post, [], public_base="https://x.test", brand=brand)
     return sent["media"]
 

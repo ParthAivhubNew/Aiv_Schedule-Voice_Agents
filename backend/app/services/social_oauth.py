@@ -19,13 +19,15 @@ from sqlalchemy.future import select
 
 from app.config import settings
 from app.models.models import SocialAccount, SocialOAuthApp, SocialOAuthState
+from app.services import linkedin_pages
 from app.services.social_publisher import normalize_platform, test_account
 
 logger = logging.getLogger("social_oauth")
 
 PLATFORMS = ("linkedin", "x", "facebook", "instagram", "threads", "reddit")
 # Networks with a shared app saved in the owner portal. Telegram is a bot (username + token), not a sign-in.
-APP_PLATFORMS = PLATFORMS + ("telegram",)
+APP_PLATFORMS = PLATFORMS + (linkedin_pages.APP, "telegram")
+PAGE_CHOICE = "linkedin_page_choice"  # a finished sign-in waiting for the user to tick which pages to connect
 
 # Meta only accepts scopes added to your app's Use Case(s) with status "Ready for testing".
 # See: https://developers.facebook.com/docs/permissions/
@@ -95,6 +97,7 @@ async def _ensure_oauth_app_schema(db: AsyncSession) -> None:
 ENV_KEYS = {
     "x": ("X_OAUTH_CLIENT_ID", "X_OAUTH_CLIENT_SECRET"),
     "linkedin": ("LINKEDIN_OAUTH_CLIENT_ID", "LINKEDIN_OAUTH_CLIENT_SECRET"),
+    linkedin_pages.APP: ("LINKEDIN_PAGE_OAUTH_CLIENT_ID", "LINKEDIN_PAGE_OAUTH_CLIENT_SECRET"),
     "facebook": ("FACEBOOK_OAUTH_CLIENT_ID", "FACEBOOK_OAUTH_CLIENT_SECRET"),
     "instagram": ("FACEBOOK_OAUTH_CLIENT_ID", "FACEBOOK_OAUTH_CLIENT_SECRET"),
     "threads": ("THREADS_OAUTH_CLIENT_ID", "THREADS_OAUTH_CLIENT_SECRET"),
@@ -228,7 +231,7 @@ async def save_oauth_app(
 
 async def start_oauth(db: AsyncSession, platform: str, frontend_url: str = "", partner_return: str = "") -> Dict[str, Any]:
     plat = normalize_platform(platform)
-    if plat not in PLATFORMS:
+    if plat not in PLATFORMS and not (plat == linkedin_pages.APP and not partner_return):
         return {"ok": False, "error": f"Unsupported platform {plat}"}
     app = await get_oauth_app(db, plat)
     if not app["configured"]:
@@ -267,13 +270,13 @@ async def start_oauth(db: AsyncSession, platform: str, frontend_url: str = "", p
             "code_challenge_method": "S256",
         }
         url = "https://x.com/i/oauth2/authorize?" + urllib.parse.urlencode(q)
-    elif plat == "linkedin":
+    elif plat in ("linkedin", linkedin_pages.APP):
         q = {
             "response_type": "code",
             "client_id": cid,
             "redirect_uri": redirect,
             "state": state_id,
-            "scope": SCOPES["linkedin"],
+            "scope": SCOPES["linkedin"] if plat == "linkedin" else linkedin_pages.SCOPES,
         }
         url = "https://www.linkedin.com/oauth/v2/authorization?" + urllib.parse.urlencode(q)
     elif plat == "threads":
@@ -404,6 +407,57 @@ async def _exchange_linkedin(app, code) -> Dict[str, Any]:
             "label": f"LinkedIn · {name}",
             "extra": {"authType": "oauth2", "authorType": "person"},
         }
+
+
+async def _begin_page_choice(db: AsyncSession, app, code: str) -> Dict[str, Any]:
+    """Finish the page sign-in and keep it, sealed, until the user picks pages. start_oauth clears old ones after 30 minutes."""
+    from app.services.secret_box import seal_secret
+
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        res = await client.post("https://www.linkedin.com/oauth/v2/accessToken", data={
+            "grant_type": "authorization_code", "code": code, "redirect_uri": app["redirectUri"] or app["callbackUrl"],
+            "client_id": app["clientId"], "client_secret": app["clientSecret"]})
+    if res.status_code not in (200, 201):
+        return {"ok": False, "error": f"LinkedIn token {res.status_code}: {res.text[:300]}"}
+    tok = res.json()
+    pages, why = await linkedin_pages.list_pages(tok.get("access_token") or "")
+    if why:
+        return {"ok": False, "error": why}
+    choice = secrets.token_urlsafe(24)
+    db.add(SocialOAuthState(id=choice, platform=PAGE_CHOICE, code_verifier=seal_secret(json.dumps({
+        "access": tok.get("access_token"), "refresh": tok.get("refresh_token") or "", "at": int(time.time()),
+        "expires_in": tok.get("expires_in"), "pages": pages}))))
+    await db.commit()
+    return {"ok": True, "platform": linkedin_pages.APP, "choose": choice}
+
+
+async def page_choice(db: AsyncSession, choice: str) -> Optional[Dict[str, Any]]:
+    from app.services.secret_box import open_secret
+
+    row = (await db.execute(select(SocialOAuthState).where(
+        SocialOAuthState.id == choice, SocialOAuthState.platform == PAGE_CHOICE,
+        SocialOAuthState.created_at >= datetime.utcnow() - timedelta(minutes=30)))).scalars().first()
+    try:
+        return json.loads(open_secret(row.code_verifier)) if row else None
+    except ValueError:
+        return None
+
+
+async def connect_pages(db: AsyncSession, choice: str, data: Dict[str, Any], page_ids) -> Dict[str, SocialAccount]:
+    """Save the ticked pages as LinkedIn accounts: {page id: account}. The caller commits."""
+    from sqlalchemy import delete
+
+    out = {}
+    for page in data["pages"]:
+        if page["id"] in page_ids:
+            left = int(data["expires_in"]) - (int(time.time()) - data["at"]) if data.get("expires_in") else None
+            out[page["id"]] = await upsert_oauth_account(db, {
+                "ok": True, "platform": "linkedin", "access_token": data["access"], "refresh_token": data["refresh"], "expires_in": left,
+                "account_id": page["id"], "handle": page["name"], "label": f"LinkedIn · {page['name']}",
+                "extra": {"authType": "oauth2", "authorType": "organization", "orgId": page["id"]}})
+            await db.flush()
+    await db.execute(delete(SocialOAuthState).where(SocialOAuthState.id == choice))
+    return out
 
 
 async def _facebook_long_lived(app, short_token: str) -> str:
@@ -615,7 +669,8 @@ async def upsert_oauth_account(db: AsyncSession, payload: Dict[str, Any]) -> Opt
         res = await db.execute(
             select(SocialAccount).where(SocialAccount.platform == plat, SocialAccount.handle == handle)
         )
-        existing = res.scalars().first()
+        # Two people or pages can share a name: a row with a different network id is another account.
+        existing = next((a for a in res.scalars().all() if not account_id or not (a.account_id or "").strip()), None)
     created = False
     if not existing:
         existing = SocialAccount(id=f"soc_{plat}_{secrets.token_hex(4)}", platform=plat, extra={})
@@ -642,7 +697,9 @@ async def upsert_oauth_account(db: AsyncSession, payload: Dict[str, Any]) -> Opt
     )
     other_rows = others.scalars().all()
     if created:
-        existing.is_default = not any(bool(o.is_default) for o in other_rows)
+        existing.is_default = not other_rows
+        if len(other_rows) == 1:
+            other_rows[0].is_default = True
     elif not other_rows:
         existing.is_default = True
     test = await test_account(existing)
@@ -704,6 +761,9 @@ async def finish_oauth(db: AsyncSession, platform: str, code: str, state: str) -
         payload = await _exchange_x(app, code, verifier)
     elif plat == "linkedin":
         payload = await _exchange_linkedin(app, code)
+    elif plat == linkedin_pages.APP:
+        payload = await _begin_page_choice(db, app, code)
+        return {**payload, "frontend": frontend}
     elif plat == "threads":
         payload = await _exchange_threads(app, code)
     elif plat == "reddit":
@@ -761,7 +821,7 @@ def partner_callback_html(ok: bool, platform: str, return_url: str, channel_id: 
 </body></html>"""
 
 
-def callback_html(ok: bool, platform: str, handle: str = "", error: str = "", frontend: str = "") -> str:
+def callback_html(ok: bool, platform: str, handle: str = "", error: str = "", frontend: str = "", choose: str = "") -> str:
     front = (frontend or settings.FRONTEND_URL or "http://localhost:5173").rstrip("/")
     safe_err = (error or "").replace("<", "").replace(">", "")[:280]
     q = urllib.parse.urlencode(
@@ -770,17 +830,20 @@ def callback_html(ok: bool, platform: str, handle: str = "", error: str = "", fr
             "platform": platform or "",
             "handle": handle or "",
             "error": safe_err[:120],
+            **({"choose": choose} if choose else {}),
         }
     )
-    dest = f"{front}/#/scheduler/channels?{q}"
+    dest = f"{front}/scheduler/accounts?{q}"
     payload = json.dumps({
         "type": "aivhub-social-oauth",
         "ok": bool(ok),
         "platform": platform or "",
         "handle": handle or "",
         "error": safe_err,
+        "choose": choose,
     })
-    title = "Connected" if ok else "Could not connect"
+    platform = "LinkedIn company pages" if platform == linkedin_pages.APP else platform
+    title = "Now choose your" if choose else "Connected" if ok else "Could not connect"
     safe_handle = (handle or "").replace("<", "").replace(">", "")
     body = ("@" + safe_handle.lstrip("@")) if ok and safe_handle else (safe_err or "You can close this window.")
     dest_js = json.dumps(dest)

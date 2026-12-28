@@ -377,7 +377,7 @@ function MeetingApps({ canEdit }) {
   );
 }
 
-const OAUTH_LABELS = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit", telegram: "Telegram" };
+const OAUTH_LABELS = { linkedin: "LinkedIn (personal profiles)", linkedin_page: "LinkedIn company pages", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit", telegram: "Telegram" };
 
 // The one shared developer-app registration (Client ID/Secret) behind every organisation's
 // "Connect LinkedIn/Facebook/..." button -- staff-only. Organisations only ever see whether
@@ -428,6 +428,9 @@ function SocialOAuthApps({ canEdit }) {
             ) : (
               <div style={mono}>Callback URL: {callback}</div>
             )}
+            {p === "linkedin_page" ? (
+              <div style={{ fontSize: 12, color: C.slate }}>Needs its own LinkedIn app with only the Community Management API product, approved by LinkedIn. Do not reuse the personal profiles app.</div>
+            ) : null}
             {p === "threads" && callback ? (
               <div style={mono}>
                 Uninstall callback: {callback.replace(/\/callback$/, "/deauthorize")}<br />

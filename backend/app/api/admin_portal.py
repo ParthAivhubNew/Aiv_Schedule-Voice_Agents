@@ -1020,13 +1020,13 @@ async def list_social_oauth_apps(request: Request):
     """The one shared developer-app registration per social network (Client ID/Secret/Config
     ID) that every organisation's "Connect LinkedIn/Facebook/..." button relies on -- staff
     only. Secrets are never returned, only a hint and whether one is saved."""
-    from app.services.social_oauth import APP_PLATFORMS, PLATFORMS, default_redirect_uri, get_oauth_app, public_app_dict
+    from app.services.social_oauth import APP_PLATFORMS, default_redirect_uri, get_oauth_app, public_app_dict
 
     _who(request)
     async with AsyncSessionLocal() as db:
         apps = [public_app_dict(await get_oauth_app(db, plat)) for plat in APP_PLATFORMS]
     return {"apps": apps, "platforms": list(APP_PLATFORMS),
-            "defaultCallback": {p: default_redirect_uri(p) for p in PLATFORMS}}
+            "defaultCallback": {p: default_redirect_uri(p) for p in APP_PLATFORMS if p != "telegram"}}
 
 
 class SocialOAuthAppBody(BaseModel):

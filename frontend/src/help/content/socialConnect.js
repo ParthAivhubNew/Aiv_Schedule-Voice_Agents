@@ -18,12 +18,12 @@ export const socialConnectDoc = {
       id: "supported-networks",
       heading: "Supported Social Networks & Account Types",
       blocks: [
-        p("You can connect both corporate brand pages and individual executive profiles:"),
+        p("What you can connect depends on the network:"),
         {
           type: "table",
           headers: ["Network", "Supported Account Types", "Authentication Protocol"],
           rows: [
-            ["LinkedIn", "Company Pages and Personal Executive Profiles.", "Official LinkedIn OAuth 2.0 with w_member_social and w_organization_social scopes."],
+            ["LinkedIn", "Personal profiles, and company or showcase pages you manage once 'Connect company pages' shows on the LinkedIn card.", "Official LinkedIn OAuth 2.0."],
             ["X (Twitter)", "Brand Accounts and Personal Handles.", "X OAuth 2.0 User Context with tweet.read, tweet.write, and users.read scopes."],
             ["Facebook", "Verified Business Pages.", "Meta Graph API with pages_manage_posts and pages_read_engagement permissions."],
             ["Instagram", "Professional / Business Accounts linked to a Facebook Page.", "Instagram Graph API with instagram_content_publish permissions."],
@@ -51,8 +51,40 @@ export const socialConnectDoc = {
         {
           type: "callout",
           tone: "tip",
-          title: "Multi-Account Connections",
-          text: "You can connect both your corporate Company Page and individual executive profiles (e.g. CEO or Founder profile) simultaneously to publish company updates alongside personal thought leadership.",
+          title: "More than one account on a network",
+          text: "You can connect several accounts on the same network, for example two people's LinkedIn profiles or several Facebook Pages. To add another LinkedIn profile, first sign in to linkedin.com as that person in the same browser, then click 'Add account'.",
+        },
+      ],
+    },
+    {
+      id: "choose-account",
+      heading: "Choosing Which Account a Post Goes Out From",
+      blocks: [
+        p("Each post shows the account it will go out from, next to 'Post as'. When a network has more than one account connected, you can change it:"),
+        {
+          type: "steps",
+          items: [
+            "Open the post and pick the account under 'Post as'. If the post was already approved, it needs approving again.",
+            "To change where posts go when no account is picked, open 'Accounts' and click 'Make default' on the account you want.",
+            "Posts that were already approved stay on the account they were approved for. Change 'Post as' on a post to move it.",
+          ],
+        },
+        p("A post never goes out from a different account than the one shown. If that account is disconnected, the post is not sent and tells you to reconnect it or pick another."),
+      ],
+    },
+    {
+      id: "linkedin-pages",
+      heading: "Connecting LinkedIn Company Pages",
+      blocks: [
+        p("One LinkedIn login can manage many company pages. You choose which of them to post to:"),
+        {
+          type: "steps",
+          items: [
+            "Open 'Accounts' and click 'Connect company pages' on the LinkedIn card. If the card says pages can't be connected yet, this is not switched on for your platform.",
+            "Sign in to LinkedIn as someone who is a super admin or content admin of the pages.",
+            "Tick the pages you want, and pick the one posts go out from.",
+            "To send one post from another page, open it and change 'Post as'.",
+          ],
         },
       ],
     },

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, Palette, RefreshCw, Send, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
+import { AccountPick } from "./AccountPick";
 import { NO_MADE, isLoading, madeFirst, madeLabel, madeReady } from "./madePosts";
 import { EditableText, GenProgressBar, dayLabel, isPastSlot, postDueMs, queueProgress } from "./SocialWorkspace";
 
@@ -439,7 +440,7 @@ function NativePost({ p, brandName, handle, compact, onPart, branded }) {
     <div {...fixed} style={{ display: "flex", alignItems: "center", gap: 9, padding: "10px 12px 6px" }}>
       {avatar(round)}
       <div style={{ minWidth: 0 }}>
-        <div style={{ fontWeight: 700, fontSize: 13, color: "#111", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{brandName}</div>
+        <div style={{ fontWeight: 700, fontSize: 13, color: "#111", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{handle || brandName}</div>
         <div style={{ fontSize: 11, color: "#666" }}>{sub}</div>
       </div>
     </div>
@@ -549,7 +550,7 @@ function StuckPost({ p, onRetry }) {
   );
 }
 
-function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handle, brandKit, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveChannel, onHide }) {
+function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handleFor, brandKit, genProgress, selection, busyId, onSelect, onOpen, onApprove, onApproveChannel, onHide }) {
   const { channel, posts } = group;
   const total = posts.length;
   const front = useBrandedPicture(posts[ix], brandKit, true);
@@ -678,7 +679,7 @@ function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handle, b
                 </div>
                 {p.genState === "failed" || p.genState === "paused" ? <StuckPost p={p} onRetry={onRetry} /> : null}
                 {prog && !loading ? <div style={{ padding: "6px 10px" }}><GenProgressBar pct={prog.pct} label={prog.label} compact /></div> : null}
-                {loading ? <LoadingPost p={p} prog={prog} /> : <NativePost p={p} brandName={brandName} handle={handle} compact branded={i === ix ? front.image : ""} />}
+                {loading ? <LoadingPost p={p} prog={prog} /> : <NativePost p={p} brandName={brandName} handle={handleFor(p)} compact branded={i === ix ? front.image : ""} />}
               </div>
             </div>
           );
@@ -688,7 +689,7 @@ function ChannelCarousel({ made, onRetry, group, ix, setIx, brandName, handle, b
   );
 }
 
-function OpenPost({ p, brandName, handle, brandKit, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onPostNow, onFix, onRedraw, onDelete, onBrandToggle, onBrandLook }) {
+function OpenPost({ p, brandName, handle, accounts, brandKit, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onPostNow, onFix, onRedraw, onDelete, onBrandToggle, onBrandLook }) {
   const [zones, setZones] = useState(true);
   const branded = useBrandedPicture(p, brandKit, true);
   const [when, setWhen] = useState({ date: p.date || "", time: p.time || "09:00" });
@@ -742,6 +743,7 @@ function OpenPost({ p, brandName, handle, brandKit, genProgress, busyId, imageBu
       <div className="sd-open-body">
         {whenErr ? <div role="alert" style={{ fontSize: 12.5, color: C.red, fontWeight: 600 }}>{whenErr}</div> : null}
         {prog ? <GenProgressBar pct={prog.pct} label={prog.label} /> : null}
+        <AccountPick post={p} accounts={accounts} canEdit={!frozen} onSave={(v) => onEdit(p.id, v)} />
         {done ? <div style={{ fontSize: 12.5, color: C.slate }}>This post has gone out, so it can no longer be changed.</div> : null}
         <div className="sd-legend">
           <span style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -803,7 +805,7 @@ function startIndex(list) {
   return i < 0 ? Math.max(0, list.length - 1) : i;
 }
 
-export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, handles, genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveAll, onApproveChannel, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
+export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, accounts, handleFor = () => "", genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveAll, onApproveChannel, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
   const groups = madeFirst(deckGroups(posts, hidden), made);
   const ready = madeReady(posts || [], made);
   const scrollRef = useRef(null);
@@ -838,7 +840,7 @@ export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden,
     <div className="sd-root">
       <style>{DECK_CSS + BRAND_CSS}</style>
       {open ? (
-        <OpenPost p={open} brandName={brandName} handle={handles[open.channel]} brandKit={brandKit} onBrandToggle={onBrandToggle} onBrandLook={onBrandLook} genProgress={genProgress} busyId={busyId} imageBusy={imageBusy}
+        <OpenPost p={open} brandName={brandName} handle={handleFor(open)} accounts={accounts} brandKit={brandKit} onBrandToggle={onBrandToggle} onBrandLook={onBrandLook} genProgress={genProgress} busyId={busyId} imageBusy={imageBusy}
           onBack={() => { onOpenChange(""); onSelect({ type: "channel", channel: open.channel }); }}
           onPart={(element) => onSelect({ type: "post", element, channel: open.channel, postId: open.id })}
           onEdit={onEdit} onReschedule={onReschedule} onApprove={onApprove} onPostNow={onPostNow} onFix={onFix} onRedraw={onRedraw}
@@ -865,7 +867,7 @@ export function SocialCarousel({ made = NO_MADE, onSeen, onRetry, posts, hidden,
               const ix = at >= 0 ? at : startIndex(g.posts);
               return (
                 <ChannelCarousel key={g.channel} made={made} onRetry={onRetry} group={g} ix={ix} setIx={(i) => setIxBy((m) => ({ ...m, [g.channel]: g.posts[i].id }))}
-                  brandName={brandName} handle={handles[g.channel]} brandKit={brandKit} genProgress={genProgress} selection={selection} busyId={busyId}
+                  brandName={brandName} handleFor={handleFor} brandKit={brandKit} genProgress={genProgress} selection={selection} busyId={busyId}
                   onSelect={onSelect} onOpen={openPost} onApprove={onApprove} onApproveChannel={onApproveChannel} onHide={onHide} />
               );
             }) : (
