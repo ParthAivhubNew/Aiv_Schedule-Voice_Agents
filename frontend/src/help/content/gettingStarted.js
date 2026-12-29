@@ -87,7 +87,7 @@ export const gettingStartedDoc = {
         {
           type: "steps",
           items: [
-            "Open “Theme” and fill in what your business does, so posts are written in your own words.",
+            "Open “Brand look” and fill in what your business does, so posts are written in your own words.",
             "Open “Accounts” and connect a network. Switch on “Test mode” if you want to try the flow without posting.",
             "Open “AI Assistant” and ask for a few posts, for example “Plan 3 posts for next week”. Check the outline and press “Write these posts”.",
             "Open “Post approve”, read each post and approve it.",

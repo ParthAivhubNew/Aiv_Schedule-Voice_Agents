@@ -28,5 +28,5 @@ export function usePaged(list, size) {
   const [page, setPage] = useState(1);
   const at = Math.min(page, Math.max(1, Math.ceil(list.length / size)));
   const rows = list.slice((at - 1) * size, at * size);
-  return { rows, setPage, pager: list.length > size ? { page: at, size, total: list.length, pageable: Infinity, shown: rows.length, onPage: setPage } : null };
+  return { rows, page: at, setPage, pager: list.length > size ? { page: at, size, total: list.length, pageable: Infinity, shown: rows.length, onPage: setPage } : null };
 }

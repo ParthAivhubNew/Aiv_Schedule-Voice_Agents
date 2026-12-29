@@ -23,7 +23,7 @@ export const socialDoc = {
             ["Results & ideas", "Three pages: “Post results”, “Comments & ideas” and “Mentions”."],
             ["Library", "Two pages: “Pictures & videos” and “Import posts”."],
             ["Workflows", "Do something automatically when a post goes live or something else happens. See the Workflows guide."],
-            ["Brand look", "Your logo, colours, what your business does and how your posts sound."],
+            ["Brand look", "Your logo, colours, the bar on your pictures and what your business does. One Save bar covers all of it."],
             ["Social accounts", "Four tabs: Accounts, AI pictures, Your company, and Links and testing."],
           ],
         },
@@ -105,7 +105,7 @@ export const socialDoc = {
       id: "the-post-calendar",
       heading: "The post calendar and statuses",
       blocks: [
-        p("“Post calendar” shows one month at a time. Use the arrows to move between months. Each post shows its network, its time and its status. Times are in your account time zone, shown under the month name. Three buttons sit above the grid: “Brand voice” (how your posts should sound), “Theme”, and “Schedule” (post right now, once, or on a repeating schedule)."),
+        p("“Post calendar” shows one month at a time. Use the arrows to move between months. Each post shows its network, its time and its status. Times are in your account time zone, shown under the month name. Three buttons sit above the grid: “Brand voice” (how your posts should sound), “Brand look”, and “Schedule” (post right now, once, or on a repeating schedule)."),
         p("Click a day to pin it, and double-click to see every post on that day. A pinned day is where the assistant puts new posts when you do not give a date. Your pinned days are also shown above the carousel and above the chat box, where you can unpin them or leave them out of one message. A day is unpinned by itself once a new post is put on it. Click a pinned day again to unpin it. On a phone, tap a day to see its posts under the month."),
         {
           type: "table",

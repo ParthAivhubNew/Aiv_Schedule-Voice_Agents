@@ -68,15 +68,17 @@ export const socialComposerDoc = {
     },
     {
       id: "brand-theme-setup",
-      heading: "Configuring Brand Themes & Tone",
+      heading: "Setting up your Brand look",
       blocks: [
-        p("Under the Theme tab in Social, you configure your core brand profile:"),
+        p("Open Brand look in Social. Start with your website and we fill in what we can, or fill it in yourself. It has four tabs and one Save bar:"),
         {
           type: "steps",
           items: [
-            "Company Pitch & Offerings: Describe what your business sells and your ideal customer profile.",
-            "Tone of Voice: Choose your signature brand persona: Professional & Authoritative, Consultative & Helpful, or Bold & Energetic.",
-            "Corporate Colors & Logo: Upload your brand mark and primary hex colors, which are automatically applied when the visual generator creates graphics.",
+            "Logo: pick or upload your logo, click a spot on the sample picture to place it, and set its size.",
+            "Colours: start from a ready set or enter your own.",
+            "Bar and footer: choose the bar, banner or frame around your pictures, and the line of text on it.",
+            "Your business: what you do, what you sell and how it works. The AI writes your posts from these facts.",
+            "Press “See what changed” in the Save bar to check each change or undo just one. Then press “Save changes”. If you leave without saving, your changes are lost.",
           ],
         },
       ],

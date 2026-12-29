@@ -257,9 +257,9 @@ async def save(db, raw: Dict[str, Any]) -> Dict[str, Any]:
 
     kit = clean(raw)
     if kit["logoUrl"] and not local_media_path(kit["logoUrl"]):
-        raise ValueError("Upload your logo with the Upload logo button.")
+        raise ValueError("Upload your logo with + Upload on the Logo tab.")
     if kit["enabled"] and not (kit["logoUrl"] or kit["footerText"] or kit["template"] in ("banner", "frame", "footer")):
-        raise ValueError("Add a logo or a footer line first, then switch the brand kit on.")
+        raise ValueError("Add a logo or a footer line first, then switch your branding on.")
     kit["logoAt"] = None
     kit["logoOptions"] = [u for u in kit["logoOptions"] if local_media_path(u)]
     row = await _row(db)
@@ -556,6 +556,24 @@ def preview_backdrop(kit: Dict[str, Any], width: int = 1080, height: int = 1350)
         t = yy / max(height - 1, 1)
         col.putpixel((0, yy), tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
     im = col.resize((width, height))
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=88)
+    return out.getvalue()
+
+
+def sample_picture(dark: bool = False) -> bytes:
+    """A simple desk scene, light or dark, that stands in for a post's picture in the Brand look preview."""
+    from PIL import Image, ImageDraw
+
+    wall, desk, cup, leaf = ("#1C2B33", "#3A2A22", "#C98F55", "#22433A") if dark else ("#DCE8EC", "#C9A27C", "#FFFFFF", "#6F9A74")
+    im = Image.new("RGB", (1080, 1350), wall)
+    d = ImageDraw.Draw(im)
+    glow = tuple(int(a + (b - a) * 0.55) for a, b in zip(_rgb(wall), _rgb(cup)))
+    d.ellipse((557, 135, 1029, 607), fill=glow)
+    d.rectangle((0, 911, 1080, 1350), fill=desk)
+    d.arc((640, 690, 812, 868), -90, 90, fill=cup, width=34)
+    d.rounded_rectangle((371, 641, 709, 945), radius=40, fill=cup)
+    d.ellipse((150, 560, 300, 950), fill=leaf)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=88)
     return out.getvalue()

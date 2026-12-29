@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader, Dotted } from "../../app/Loader";
 import { CalendarDays, ChevronDown, Lightbulb, Lock, Mail, Phone, RefreshCw, UserPlus, Users } from "lucide-react";
 import { api } from "../../api/apiClient";
@@ -321,6 +321,8 @@ export function Intro({ title, about, points = [], stats = [], children }) {
   );
 }
 
+const PER_PAGE = [5, 10, 25];
+
 export function SocialConnect({ showToast, onDrafted, onOpenApprovals }) {
   const [posts, setPosts] = useState(null);
   const [lists, setLists] = useState([]);
@@ -351,7 +353,11 @@ export function SocialConnect({ showToast, onDrafted, onOpenApprovals }) {
   }, [loadCounts]);
   const counts = summary && summary.posts;
   const kinds = !counts || !posts ? [] : [["all", "All"], ["with", "With comments"], ["none", "No comments"]].map(([k, l]) => [k, l, filterPosts(posts, counts, k).length]);
-  const listed = usePaged(counts ? filterPosts(posts || [], counts, which) : posts || [], 10);
+  const [perPage, setPerPage] = useState(PER_PAGE[0]);
+  const chosen = counts ? filterPosts(posts || [], counts, which) : posts || [];
+  const listed = usePaged(chosen, perPage);
+  const listTop = useRef(null);
+  const goTo = (n) => { listed.setPage(n); if (listTop.current) listTop.current.scrollIntoView({ block: "start" }); };
 
   const tabs = [
     { id: "audience", label: "People who commented", icon: Users },
@@ -394,7 +400,7 @@ export function SocialConnect({ showToast, onDrafted, onOpenApprovals }) {
               </div>
             ) : (
               <>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 6 }}>
+                <div ref={listTop} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 6, scrollMarginTop: 12 }}>
                   <h2 style={{ ...h3, flex: "1 1 220px" }}>Your published posts <span style={{ ...muted, fontWeight: 400 }}>· {posts.length}, newest first</span></h2>
                   <div role="group" aria-label="Which posts" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     {kinds.map(([k, label, n]) => (
@@ -404,7 +410,10 @@ export function SocialConnect({ showToast, onDrafted, onOpenApprovals }) {
                 </div>
                 {listed.rows.map((p) => <PostRow key={p.id} post={p} toast={showToast} lists={lists} meetings={meetingsBy[p.id] || 0} counts={counts} seen={seen[p.id]} onLooked={onLooked} />)}
                 {!listed.rows.length ? <div style={{ ...card, ...muted, padding: 22, textAlign: "center", borderStyle: "dashed" }}>{which === "with" ? "Nobody has commented on your posts yet. When someone does, the post shows here." : "Every post has a comment."}</div> : null}
-                {listed.pager ? <Pager {...listed.pager} unit="Posts" /> : null}
+                {chosen.length > PER_PAGE[0] ? (
+                  <Pager page={listed.page} size={perPage} total={chosen.length} pageable={Infinity} shown={listed.rows.length} onPage={goTo} unit="Posts"
+                    sizes={PER_PAGE} onSize={(n) => { setPerPage(n); goTo(1); }} />
+                ) : null}
               </>
             )}
           </section>

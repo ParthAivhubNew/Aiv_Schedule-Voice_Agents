@@ -110,7 +110,7 @@ async def brand_kit_documents(files: List[UploadFile] = File(...)) -> Dict[str, 
 
 @router.post("/brand-kit/preview")
 async def brand_kit_preview(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
-    """The kit as typed (not yet saved) on a post picture: the one given by `imageUrl`, else a plain backdrop."""
+    """The kit as typed (not yet saved) on a post picture: the one given by `imageUrl`, else a `sample` scene ("light" or "dark"), else a plain backdrop."""
     import base64
 
     from app.services import brand_kit as BK
@@ -118,7 +118,7 @@ async def brand_kit_preview(payload: Dict[str, Any], db: AsyncSession = Depends(
     from app.services.social_publisher import fetch_image_bytes
 
     kit = BK.clean(payload.get("kit") or {})
-    pic = None
+    pic = BK.sample_picture(payload["sample"] == "dark") if payload.get("sample") in ("light", "dark") else None
     shown = str(payload.get("imageUrl") or "")
     if shown.startswith("data:"):
         pic, _ = await fetch_image_bytes(shown)
@@ -126,7 +126,7 @@ async def brand_kit_preview(payload: Dict[str, Any], db: AsyncSession = Depends(
         pic, _ = local_media_bytes(shown)  # only a picture already in our own store: this route never fetches an address it was given
     pic = pic or BK.preview_backdrop(kit)
     logo, _ = local_media_bytes(kit["logoUrl"]) if kit["logoUrl"] else (None, "")
-    done = BK.compose(pic, logo, kit)
+    done = pic if payload.get("sample") and not kit["enabled"] else BK.compose(pic, logo, kit)
     if not done:
         raise HTTPException(status_code=422, detail="That picture could not be read.")
     return {"image": "data:image/jpeg;base64," + base64.b64encode(done).decode()}

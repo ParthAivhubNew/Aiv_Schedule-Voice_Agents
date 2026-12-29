@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Loader } from "../../app/Loader";
 import { Pencil } from "lucide-react";
 import { api } from "../../api/apiClient";
-import { useSaveSection } from "./PageSaver";
+import { sayChange, useSaveSection } from "./PageSaver";
 
 // How this company's AI pictures look: a ready look or their own description, the shape and the quality.
 // The picture AI itself is chosen by Outreach; these choices only shape what it is asked to draw.
@@ -31,6 +31,7 @@ function LookPicture({ look, examples }) {
 }
 
 const PICTURE_KEYS = ["style", "styleCustom", "aspectRatio", "quality"];
+const PICTURE_NAMES = { style: ["Look", LOOKS], styleCustom: ["Your own look", []], aspectRatio: ["Shape", SHAPES], quality: ["Quality", QUALITIES] };
 
 export function PictureSettings({ saver, onOpenTheme }) {
   const [s, setS] = useState(null);
@@ -44,8 +45,13 @@ export function PictureSettings({ saver, onOpenTheme }) {
     setSaved(d);
     setS((now) => (now === s ? d : now));
   };
+  const changes = s && saved ? PICTURE_KEYS.filter((k) => (s[k] ?? "") !== (saved[k] ?? "")).map((k) => {
+    const [name, choices] = PICTURE_NAMES[k];
+    const say = (v) => (choices.find((x) => x[0] === v) || [])[1] || v || "";
+    return { name, ...sayChange(say(saved[k]), say(s[k])), undo: () => setS((o) => ({ ...o, [k]: saved[k] })) };
+  }) : [];
   useSaveSection(saver, "pictures", {
-    label: "AI pictures", dirty: Boolean(s && saved && PICTURE_KEYS.some((k) => (s[k] ?? "") !== (saved[k] ?? ""))), save, undo: () => setS(saved),
+    label: "AI pictures", dirty: changes.length > 0, save, undo: () => setS(saved), changes,
   });
   if (s === false) return null;
   if (!s) return <Loader compact label="Loading picture settings" />;

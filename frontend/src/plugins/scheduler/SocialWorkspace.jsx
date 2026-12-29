@@ -4005,7 +4005,7 @@ export function SocialWorkspace({
           </>
         ) : page === "theme" ? (
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: HUB_PAPER }}>
-            <ThemePage orgId={operator?.org_id || ""} showToast={showToast} onOpenVoice={() => setVoiceOpen(true)} />
+            <ThemePage showToast={showToast} onOpenVoice={() => setVoiceOpen(true)} />
           </div>
         ) : page === "media" || page === "import" ? (
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: HUB_PAPER }}>
@@ -4115,7 +4115,7 @@ export function SocialWorkspace({
                   <BookOpen size={14} /> Brand voice
                 </button>
                 <button type="button" onClick={() => goPage("theme")} title="Your logo, colours and what your business does, used in every post" style={{ ...secBtn, height: 32, fontSize: 12 }}>
-                  <Palette size={14} /> Theme
+                  <Palette size={14} /> Brand look
                 </button>
                 <button type="button" onClick={() => setSchedulesOpen(true)} title="Post right now, once, or on a repeating schedule" style={{ ...secBtn, height: 32, fontSize: 12 }}>
                   <CalendarClock size={14} /> Schedule

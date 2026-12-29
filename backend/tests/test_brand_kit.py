@@ -200,6 +200,22 @@ async def test_the_kit_is_saved_for_the_company_and_previewed_without_fetching_a
     assert prev.status_code == 200 and prev.json()["image"].startswith("data:image/jpeg;base64,")
 
 
+async def test_the_sample_preview_is_light_or_dark_and_bare_when_branding_is_off():
+    import base64
+
+    from app.api.scheduler_tools import brand_kit_preview
+
+    async def drawn(sample, **kit):
+        r = await brand_kit_preview({"kit": {"template": "footer", "primary": "#FF0000", **kit}, "sample": sample}, db=None)
+        return Image.open(io.BytesIO(base64.b64decode(r["image"].split(",")[1]))).convert("RGB")
+
+    light, dark, off = await drawn("light", enabled=True), await drawn("dark", enabled=True), await drawn("light", enabled=False)
+    assert light.size == dark.size == (1080, 1350)
+    assert sum(light.getpixel((20, 20))) > 600 and sum(dark.getpixel((20, 20))) < 200
+    assert light.getpixel((540, 1340))[0] > 180 and light.getpixel((540, 1340))[1] < 60
+    assert off.getpixel((540, 1340))[1] > 100
+
+
 @pytest.mark.db
 async def test_a_post_can_opt_out_and_nothing_else_is_kept_in_the_options(client, db):
     from app.api import scheduler as S
