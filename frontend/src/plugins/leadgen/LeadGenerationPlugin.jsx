@@ -247,7 +247,8 @@ export default function LeadGenerationPlugin({
   const [assistantOpen, setAssistantOpen] = usePanelOpen("leads"); // the AI assistant panel beside the page; stays open over a refresh
   const [journeyId, setJourneyId] = useState(""); // a journey to open on the Journeys page (from the chat)
   const [journeyList, setJourneyList] = useState(""); // a list to start a new journey with (from Lists)
-  const startJourney = (listId) => { setWizard(null); setJourneyId(""); setJourneyList(listId || ""); setView("outreach"); };
+  const [journeyFrom, setJourneyFrom] = useState(""); // where that list was chosen, said on the campaign page
+  const startJourney = (listId, from = "from the list you opened") => { setWizard(null); setJourneyId(""); setJourneyList(listId || ""); setJourneyFrom(from); setView("outreach"); };
   const openJourney = (id) => { setWizard(null); setJourneyList(""); setJourneyId(id); setView("outreach"); };
   const [importAsk, setImportAsk] = useState(0); // bumped to open the spreadsheet import inside Find Leads
   const [screenFilters, setScreenFilters] = useState({}); // the filters on the Find Leads screen right now: the assistant's follow-ups refine these
@@ -468,7 +469,7 @@ export default function LeadGenerationPlugin({
           ) : (
             <>
           {(findOpened || view === "find_leads") && (
-            <div className="fl-host" style={view === "find_leads" ? undefined : { display: "none" }}><FindLeadsView shown={view === "find_leads"} access={access} isAdmin={isAdminOperator(operator)} store={store} listsStore={listsStore} onGo={goTo} incoming={incoming} onFilters={setScreenFilters} importAsk={importAsk} onAskAssistant={() => setAssistantOpen(true)} onOpenCompany={openCompany} /></div>
+            <div className="fl-host" style={view === "find_leads" ? undefined : { display: "none" }}><FindLeadsView shown={view === "find_leads"} access={access} isAdmin={isAdminOperator(operator)} store={store} listsStore={listsStore} onGo={goTo} incoming={incoming} onFilters={setScreenFilters} importAsk={importAsk} onAskAssistant={() => setAssistantOpen(true)} onOpenCompany={openCompany} onCampaign={startJourney} /></div>
           )}
 
 
@@ -512,7 +513,7 @@ export default function LeadGenerationPlugin({
                 onOpenBusiness={() => { setWizard(null); setView("business"); }} onOpenMailboxes={() => { setWizard(null); setView("mailboxes"); }} onOpenLists={() => { setWizard(null); setView("lists"); }}
                 onCancel={() => setWizard(null)} onDone={() => { setWizard(null); outreach.reloadCampaigns(); }} />
             : <JourneysView outreach={outreach} listsStore={listsStore} onGo={goTo} onAskAssistant={() => setAssistantOpen(true)} onGuided={() => setWizard({ listId: "" })}
-                initialId={journeyId} initialListId={journeyList} onConsumed={() => setJourneyList("")} />)}
+                initialId={journeyId} initialListId={journeyList} listFrom={journeyFrom} onConsumed={() => setJourneyList("")} />)}
 
           {quickMail ? (
             <Compose boxes={quickMail.boxes} start={{ mailbox_id: quickMail.boxes[0].id, to: quickMail.to }}

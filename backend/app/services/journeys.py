@@ -1005,7 +1005,10 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 async def people_from_list(db: AsyncSession, list_id: str, how_many: int = 200) -> List[Dict[str, Any]]:
     from app.api import lead_lists as LL
 
-    lst = next((l for l in await LL._load(db) if l["id"] == list_id), None)
+    lists = await LL._load(db)
+    if list_id == LL.VIRTUAL_ID:
+        lists = await LL._with_unsorted(db, lists)
+    lst = next((l for l in lists if l["id"] == list_id), None)
     if not lst:
         raise JourneyError("That list isn't there any more.")
     ids = (lst.get("ids") or [])[: max(1, min(int(how_many or 200), 5000))]

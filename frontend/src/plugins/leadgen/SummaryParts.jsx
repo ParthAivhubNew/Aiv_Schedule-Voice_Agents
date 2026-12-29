@@ -162,7 +162,7 @@ export function SummaryTab({ profile, account, loading, error, denied = false, o
           const waiting = rows[k] ? [] : waitingFor(k, { profile, account });
           const c = rows[k];
           return (
-            <Row key={k} icon={icon} label={label} note={c ? [sourceNote(c.source), c.checked ? `checked ${c.checked}` : ""].filter(Boolean).join(" · ") : ""} last={i === CONTACTS.length - 1}
+            <Row key={k} icon={icon} label={c?.company ? "Company email, not a personal one" : label} note={c ? [sourceNote(c.source), c.checked ? `checked ${c.checked}` : ""].filter(Boolean).join(" · ") : ""} last={i === CONTACTS.length - 1}
               right={c ? <CopyButton value={c.value} what={k === "phone" ? "phone number" : k} /> : null}>
               {waiting.length ? <PendingPick companyId={companyId} kind={k} options={waiting} onPicked={onPicked} />
                 : !c && closed?.[k] && onReveal ? <HeldReveal kind={k} onReveal={onReveal} />

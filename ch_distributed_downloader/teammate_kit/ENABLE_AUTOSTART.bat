@@ -2,22 +2,29 @@
 setlocal
 cd /d "%~dp0"
 
-set "TASK_NAME=AIVHub_CH_Worker"
+set "STARTUP_DIR=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
+set "LAUNCHER=%STARTUP_DIR%\AIVHub_CH_Worker.cmd"
 set "RUNNER=%~dp0START.bat"
 
-echo This will add a Windows Task Scheduler job so the downloader starts automatically
-echo when you sign in to Windows (it runs at low CPU priority and resumes where it left off).
+echo This will add a small launcher to your Windows Startup folder so the
+echo downloader starts automatically when you sign in to Windows
+echo (no admin rights needed, low CPU priority, resumes where it left off).
 echo.
 echo Note: For silent autostart without typing your API key every reboot, set the
 echo CH_API_KEY user environment variable first (see STEPS_FOR_TEAMMATES.md).
 echo.
 
-schtasks /Create /F /SC ONLOGON /TN "%TASK_NAME%" /TR "\"%RUNNER%\" --auto" /RL LIMITED
+if not exist "%STARTUP_DIR%" mkdir "%STARTUP_DIR%"
+(
+    echo @echo off
+    echo start "AIVHub CH Worker" /MIN "%RUNNER%" --auto
+) > "%LAUNCHER%"
+
 if errorlevel 1 (
-    echo ERROR: Could not create autostart task.
+    echo ERROR: Could not create startup launcher.
 ) else (
-    echo.
-    echo Autostart ENABLED! Task name: %TASK_NAME%
+    echo Autostart ENABLED!
+    echo Launcher created at: %LAUNCHER%
     echo To remove it anytime, double-click DISABLE_AUTOSTART.bat.
 )
 pause

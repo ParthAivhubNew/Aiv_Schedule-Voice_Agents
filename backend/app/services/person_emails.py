@@ -48,6 +48,18 @@ async def kept_for(db: AsyncSession, business_id: str) -> Dict[str, Dict[str, st
     return {r.person_key: shown(r) for r in rows if r.email}
 
 
+async def kept_many(db: AsyncSession, business_ids: List[str]) -> Dict[str, Dict[str, Dict[str, str]]]:
+    """business id -> person key -> {email, status}, for a page of people from several companies."""
+    from app.core.tenancy import current_org
+
+    out: Dict[str, Dict[str, Dict[str, str]]] = {}
+    if business_ids:
+        for r in (await db.execute(select(PersonEmail).where(PersonEmail.business_id.in_(business_ids), PersonEmail.org_id == current_org()))).scalars():
+            if r.email:
+                out.setdefault(r.business_id, {})[r.person_key] = shown(r)
+    return out
+
+
 async def kept_one(db: AsyncSession, business_id: str, name: str) -> Optional[PersonEmail]:
     from app.core.tenancy import current_org
 

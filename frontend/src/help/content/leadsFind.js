@@ -41,7 +41,7 @@ export const leadsFindDoc = {
           type: "callout",
           tone: "note",
           title: "Names are public, emails are not",
-          text: "The register publishes names and roles. It does not publish personal emails. A person’s email is only found on request, one person at a time, with “Find email”. The price shows on the button, and you are charged only if one is found.",
+          text: "The register publishes names and roles. It does not publish personal emails. A person’s email is only found on request, one person at a time, with “Find personal email”. The price shows on the button, and you are charged only if one is found. “Company email” is the company’s shared address, not that person’s own. To email the people or companies you have ticked, press “Start campaign” above the list: it makes a list and opens a new campaign with it.",
         },
       ],
     },

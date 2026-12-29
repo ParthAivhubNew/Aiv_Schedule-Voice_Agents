@@ -1137,9 +1137,14 @@ async def search_people(body: SearchIn, db: AsyncSession = Depends(get_db)):
         raise
     mine = await business_records.saved_ids(db, [p["company"].id for p in out["people"]])
     masked = {c["id"]: c for c in await RV.mask(db, [lead_filters.card(co) for co in {p["company"].id: p["company"] for p in out["people"]}.values()])}
+    from app.services import person_emails as PE
+
+    kept = await PE.kept_many(db, list(masked))  # emails this organisation already paid for: shown, not offered for sale again
     people = [{"id": f'{p["company"].id}:{p["name"]}', "name": p["name"], "first_name": p.get("first_name", ""), "last_name": p.get("last_name", ""),
                "role": p["role"], "appointed_on": p["appointed_on"], "company": {**masked[p["company"].id], "saved": p["company"].id in mine}}
               for p in out["people"]]
+    for person in people:
+        PE.attach([person], kept.get(person["company"]["id"], {}))
     broadened = bool(out.get("broadened"))
     chips = lead_filters.describe(out["filters"]) + ([lead_filters.broadened_note(out["filters"])] if broadened else [])
     if relaxed:
@@ -2376,16 +2381,22 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             by_biz.setdefault(b, []).append(i)
         by_name.setdefault(k, []).append(i)
 
-    def find(ids: Optional[List[str]], person: str) -> Optional[str]:
-        """The saved record for this company and this person: one with no named contact yet, or the same contact."""
+    email_of: Dict[str, str] = {row[0]: (row[6] or "").strip().lower() for row in existing}
+
+    def find(ids: Optional[List[str]], person: str, own: str = "") -> Optional[str]:
+        """The saved record for this company and this person: one with no named contact yet, or the same contact. A person who comes with their
+        own email (`own`) is not folded into a company saved with a different one, or that email would be lost."""
         for i in ids or []:
-            if not person or not contact_of.get(i) or contact_of[i] == person:
+            if contact_of.get(i) and contact_of[i] == person:
+                return i
+            if not person or (not contact_of.get(i) and not (own and email_of.get(i) and email_of[i] != own)):
                 return i
         return None
 
     added: List[LeadAccount] = []
     matched: List[str] = []  # companies that were already saved: not copied, but still go in the list
     from_file: List[tuple] = []  # (saved company id, the imported row) to fill from the file
+    from_people: List[tuple] = []  # (saved id, the person from Find Leads, their own email, the company's email)
     skipped = 0
     unnamed = 0  # rows with no name or website: nothing to save
     repeats = 0  # the same company twice in what was sent (e.g. a file listing it on two rows)
@@ -2463,25 +2474,28 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             seen_regno.setdefault(regno, name)
         key = (name.lower(), _place(item.region))
         person = _clean(item.contact_name, 120).lower()
-        hit = (find(by_biz.get(item.business_record_id), person) if item.business_record_id else None)
+        sent = _clean(item.email, 200).lower()
+        company_own = str((held_by_biz.get(item.business_record_id) or {}).get("email") or "").strip().lower()
+        own = sent if person and item.source == "scout" and sent and sent != company_own and not is_role_inbox(sent) else ""
+        hit = (find(by_biz.get(item.business_record_id), person, own) if item.business_record_id else None)
         how = "Same company on the register" if hit else ""
         if not hit:
-            hit = find(by_domain.get(domain) if domain else by_name.get(key), person)
+            hit = find(by_domain.get(domain) if domain else by_name.get(key), person, own)
             how = "Same website" if hit and domain else "Same name and place" if hit else ""
         if not hit and domain:
-            hit = find(no_site.get(key), person)  # the same firm saved earlier without a website, now arriving with one
+            hit = find(no_site.get(key), person, own)  # the same firm saved earlier without a website, now arriving with one
             how = "Same company, saved earlier without a website" if hit else ""
         email = _clean(item.email, 200).lower()
         if not hit and email:
             # An address that belongs to one person is the same contact wherever it turns up. A shared inbox (info@, sales@) only counts
             # for the same company, because two different firms can both have one.
             for cand in by_email.get(email, []):
-                if find([cand], person) and (not is_role_inbox(email) or name_of.get(cand) == name.lower() or (domain and domain_of.get(cand) == domain)):
+                if find([cand], person, own) and (not is_role_inbox(email) or name_of.get(cand) == name.lower() or (domain and domain_of.get(cand) == domain)):
                     hit, how = cand, "Same email address"
                     break
         if not hit and phone_key(item.phone):
             for cand in by_phone.get(phone_key(item.phone), []):
-                if find([cand], person) and name_of.get(cand) == name.lower():
+                if find([cand], person, own) and name_of.get(cand) == name.lower():
                     hit, how = cand, "Same phone number and company name"
                     break
         if hit:
@@ -2493,6 +2507,8 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
                 matched.append(hit)
                 if item.source == "import" and body.on_existing != "skip":
                     from_file.append((hit, item))
+                elif item.source == "scout" and person:
+                    from_people.append((hit, item, own, company_own))
             continue
         row = LeadAccount(
             id=f"acc_{uuid.uuid4().hex[:16]}", name=name, domain=domain,
@@ -2520,6 +2536,7 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
         added.append(row)
         fresh.add(row.id)
         contact_of[row.id] = person
+        email_of[row.id] = row.email or ""
         name_of[row.id] = name.lower()
         domain_of[row.id] = domain
         if row.email:
@@ -2556,6 +2573,22 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             row.source = "import"
         row.updated_at = datetime.utcnow()
         updated.append(row)
+    for hit_id, item, own, company_own in from_people:
+        row = await db.get(LeadAccount, hit_id)
+        if not row:
+            continue
+        changed = False
+        if not (row.contact_name or "").strip():
+            row.contact_name, row.contact_title = normalise.person_name(_clean(item.contact_name, 120)), _clean(item.contact_title, 120)
+            changed = True
+        had = (row.email or "").strip().lower()
+        if own and had != own and (not had or had == company_own or is_role_inbox(had)):  # their own address replaces the shared inbox, never another personal one
+            row.email = own
+            _set_source(row, "email", "user")
+            changed = True
+        if changed:
+            row.updated_at = datetime.utcnow()
+            updated.append(row)
     if body.dry_run:
         await db.rollback()
         return {"dry_run": True, "added": len(added), "matched": len(matched), "skipped": skipped, "excluded_total": len(excluded), "quarantined": len(quarantined)}

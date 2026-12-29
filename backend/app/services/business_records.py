@@ -2319,6 +2319,10 @@ async def _count_summary(db: AsyncSession, f: Dict[str, Any], exclude_ids: Optio
     return out
 
 
+# A number Companies House can list people for. Charities with no company number are kept as CC-..., and it holds no officers for CIOs (CE...).
+ASKABLE_NUMBER = "^([A-BD-Z0-9][A-Z0-9]|C[A-DF-Z0-9])[A-Z0-9]{6}$"
+
+
 async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str = "", limit: int = 25, offset: int = 0,
                         sort: str = "best", apply_policy: bool = True) -> Dict[str, Any]:
     """The People tab: the people the registry lists for the companies that match the same filters. Only companies
@@ -2365,7 +2369,7 @@ async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str
             people.append({**o, "company": biz})
     # Only companies the registry can still be asked about: not yet read, and with a company number to ask by. One that was read
     # and had no officers is marked as read, so "find people" moves on to new companies each time instead of repeating itself.
-    unread = and_(base, B.officers.is_(None), B.people_checked_at.is_(None), func.coalesce(B.registration_number, "") != "")
+    unread = and_(base, B.officers.is_(None), B.people_checked_at.is_(None), B.registration_number.regexp_match(ASKABLE_NUMBER))
     fill, done = await _within(db, COUNT_SECONDS, lambda: _rows(db, unread, order, 25, 0, ids=True)) if _guarded() else (
         await _rows(db, unread, order, 25, 0, ids=True), True)
     if not done:  # the best-ranked unread ones took too long to pick: any 25 unread, which needs no sort

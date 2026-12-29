@@ -9,7 +9,7 @@ if exist "worker_config.txt" (
     )
 )
 if "%SHARD_FILE%"=="" (
-    set /p SHARD_FILE=Enter your shard CSV file name (e.g. shard_2.csv): 
+    set /p SHARD_FILE=Enter your shard CSV file name [e.g. shard_2.csv]: 
 )
 for %%F in ("%SHARD_FILE%") do set "STEM=%%~nF"
 python ch_worker.py --db "worker_%STEM%.sqlite" --export-jsonl "%STEM%_export.jsonl.gz"

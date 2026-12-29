@@ -11,13 +11,13 @@ where python >nul 2>&1
 if errorlevel 1 (
     echo ERROR: Python 3 is not installed or not in PATH.
     echo Download Python 3.9+ from https://www.python.org/downloads/
-    echo (Check "Add Python to PATH" during installation.)
+    echo Check "Add Python to PATH" during installation.
     pause
     exit /b 1
 )
 
 if exist "CANCEL" (
-    echo CANCEL file is present. Delete CANCEL (or run RESUME.bat) before starting again.
+    echo CANCEL file is present. Delete CANCEL or run RESUME.bat before starting again.
     pause
     exit /b 0
 )
@@ -38,13 +38,13 @@ if exist "worker_config.txt" (
 )
 
 if "%SHARD_FILE%"=="" (
-    set /p SHARD_FILE=Enter your shard CSV file name (e.g. shard_2.csv): 
+    set /p SHARD_FILE=Enter your shard CSV file name [e.g. shard_2.csv]: 
     if "%SHARD_FILE%"=="" (
         echo No shard file entered.
         pause
         exit /b 1
     )
-    set /p WORKER_NAME=Enter your short name (e.g. member1): 
+    set /p WORKER_NAME=Enter your short name [e.g. member1]: 
     (
         echo SHARD_FILE=%SHARD_FILE%
         echo WORKER_NAME=%WORKER_NAME%

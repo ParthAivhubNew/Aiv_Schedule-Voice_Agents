@@ -1,5 +1,5 @@
 import { NewTag } from "./accounts/accountParts";
-import { PersonEmail } from "./find/PersonPanel";
+import { PersonEmail, companyEmail } from "./find/PersonPanel";
 import { personKey } from "./find/findLogic";
 import React, { useEffect, useRef, useState } from "react";
 import { GridTools } from "../../components/GridTools";
@@ -678,16 +678,34 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
   );
 }
 
-function PersonCards({ rows, onOpen, isSaved, onSave, picked, onPick, found = {}, onFindEmail }) {
+// A person's own email (or the button to find it), with the company's shared address under it, labelled.
+function EmailCell({ p, state, onFind }) {
+  const own = state || (p.work_email ? { email: p.work_email, status: p.work_email_status || "" } : null);
+  const shared = companyEmail(p.company);
+  return (
+    <div style={{ display: "grid", gap: 3, justifyItems: "start" }}>
+      <PersonEmail state={own} onFind={() => onFind?.(p)} />
+      {shared && !own?.email ? <span title="The company's shared address, not this person's own" style={{ ...muted, fontSize: 11.5 }}>Company email: {shared}</span> : null}
+    </div>
+  );
+}
+
+function MorePeople({ company, count, onMore }) {
+  return <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={(e) => { e.stopPropagation(); onMore(company.id); }}>Show {count.toLocaleString()} more at {company.name}</button>;
+}
+
+function PersonCards({ more = {}, onMore, rows, onOpen, isSaved, onSave, picked, onPick, found = {}, onFindEmail }) {
   return (
     <div className="fl-cards">
       <style>{CARDS_CSS}</style>
-      {rows.map((p) => {
+      {rows.map((p, i) => {
         const c = p.company;
+        const extra = rows[i + 1]?.company.id !== c.id ? more[c.id] : 0;
         const name = p.first_name || p.last_name ? `${p.first_name} ${p.last_name}`.trim() : p.name;
         const where = [c.region, c.postcode].filter(Boolean).join(" ");
         return (
-          <article key={p.id} className="fl-co fl-co--person" onClick={() => onOpen(c, p)} data-person-row={p.id}>
+          <React.Fragment key={p.id}>
+          <article className="fl-co fl-co--person" onClick={() => onOpen(c, p)} data-person-row={p.id}>
             <div className="fl-co-body" style={{ gridColumn: "1 / -1", padding: "10px 12px 12px" }}>
               <div className="fl-co-top">
                 {onPick ? <label className="row-tick" title="Select this person" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${name}`} checked={picked.has(p.id)} onChange={() => onPick(p.id)} /></label> : null}
@@ -698,22 +716,24 @@ function PersonCards({ rows, onOpen, isSaved, onSave, picked, onPick, found = {}
                 </div>
                 <SaveCell saved={isSaved(p)} onSave={() => onSave(p)} />
               </div>
-              <div className="fl-co-meta" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{c.name} <ProfileBadge profile={c.profile} /></div>
+              <div className="fl-co-meta" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{c.name}</div>
               {where ? <div className="fl-co-sub">{where}</div> : null}
               <div className="fl-co-reach" onClick={(e) => e.stopPropagation()}>
-                <PersonEmail state={found[personKey(p)]} onFind={() => onFindEmail?.(p)} />
+                <EmailCell p={p} state={found[personKey(p)]} onFind={onFindEmail} />
                 {c.phone ? <Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" onFind={() => onOpen(c, p)} /> : null}
               </div>
             </div>
           </article>
+          {extra ? <MorePeople company={c} count={extra} onMore={onMore} /> : null}
+          </React.Fragment>
         );
       })}
     </div>
   );
 }
 
-export function PeopleTable({ rows, onOpen, onChoose = null, isSaved, onSave, picked = new Set(), onPick, onPickAll, found = {}, onFindEmail, onGetContacts, onReveal, onFindSite, lookups = {}, rowStates = {} }) {
-  if (useNarrow()) return <PersonCards rows={rows} onOpen={onOpen} isSaved={isSaved} onSave={onSave} picked={picked} onPick={onPick} found={found} onFindEmail={onFindEmail} />;
+export function PeopleTable({ more = {}, onMore, rows, onOpen, onChoose = null, isSaved, onSave, picked = new Set(), onPick, onPickAll, found = {}, onFindEmail, onGetContacts, onReveal, onFindSite, lookups = {}, rowStates = {} }) {
+  if (useNarrow()) return <PersonCards more={more} onMore={onMore} rows={rows} onOpen={onOpen} isSaved={isSaved} onSave={onSave} picked={picked} onPick={onPick} found={found} onFindEmail={onFindEmail} />;
   const allOn = rows.length > 0 && rows.every((p) => picked.has(p.id));
   return (
     <>
@@ -735,14 +755,16 @@ export function PeopleTable({ rows, onOpen, onChoose = null, isSaved, onSave, pi
           </tr>
         </thead>
         <tbody>
-          {rows.map((p) => {
+          {rows.map((p, i) => {
             const c = p.company;
+            const extra = rows[i + 1]?.company.id !== c.id ? more[c.id] : 0;
             const name = p.first_name || p.last_name ? `${p.first_name} ${p.last_name}`.trim() : p.name;
             const on = picked.has(p.id);
             const state = rowStates[c.id]; // enriching | done | problem: the same colours as the company row
             const bg = state ? ROW_TONE[state].bg : on ? C.cobaltSoft : C.surface;
             return (
-              <tr key={p.id} className={`fl-row${state ? ` fl-row--${state}` : ""}`} data-state={state || undefined} onClick={() => onOpen(c, p)} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-person-row={p.id}>
+              <React.Fragment key={p.id}>
+              <tr className={`fl-row${state ? ` fl-row--${state}` : ""}`} data-state={state || undefined} onClick={() => onOpen(c, p)} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-person-row={p.id}>
                 {onPick ? (
                   <Cell style={{ ...pinned(0), width: 48, padding: 0, background: bg }} onClick={(e) => e.stopPropagation()}>
                     <label className="row-tick" title="Select this person"><input type="checkbox" aria-label={`Select ${name}`} checked={on} onChange={() => onPick(p.id)} /></label>
@@ -756,13 +778,15 @@ export function PeopleTable({ rows, onOpen, onChoose = null, isSaved, onSave, pi
                   </div>
                 </Cell>
                 <Cell style={{ whiteSpace: "nowrap" }}>{p.role || "Officer"}</Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{c.name} <ProfileBadge profile={c.profile} />{state ? <span className="fl-state" style={{ ...text, fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 7px", background: ROW_TONE[state].chipBg, color: ROW_TONE[state].ink, whiteSpace: "nowrap" }}>{ROW_TONE[state].label}</span> : null}</span></Cell>
+                <Cell style={{ whiteSpace: "nowrap" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{c.name}{state ? <span className="fl-state" style={{ ...text, fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 7px", background: ROW_TONE[state].chipBg, color: ROW_TONE[state].ink, whiteSpace: "nowrap" }}>{ROW_TONE[state].label}</span> : null}</span></Cell>
                 <Cell style={{ whiteSpace: "nowrap" }}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}</Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}><PersonEmail state={found[personKey(p)] || (p.work_email ? { email: p.work_email, status: p.work_email_status || "" } : null)} onFind={() => onFindEmail?.(p)} /></Cell>
+                <Cell style={{ whiteSpace: "nowrap" }}><EmailCell p={p} state={found[personKey(p)]} onFind={onFindEmail} /></Cell>
                 <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${p.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" picks={(c.picks || {}).phone} onChoose={() => (onChoose ? onChoose(c, "phone", `${p.id}:phone`) : onOpen(c))} quiet onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal?.(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite?.(c, "phone")} /></span></Cell>
                 <Cell>{p.appointed_on || "–"}</Cell>
                 <Cell style={{ textAlign: "right" }}><SaveCell saved={isSaved(p)} onSave={() => onSave(p)} /></Cell>
               </tr>
+              {extra ? <tr><td colSpan={onPick ? 9 : 8} style={{ padding: "4px 12px 4px 56px", borderBottom: `1px solid ${C.borderLight}` }}><MorePeople company={c} count={extra} onMore={onMore} /></td></tr> : null}
+              </React.Fragment>
             );
           })}
         </tbody>

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Spinner, TopBar } from "../../../app/Loader";
-import { ArrowLeft, List, Map as MapIcon, Plus, ShieldCheck, Star, Users, X } from "lucide-react";
+import { ArrowLeft, List, Map as MapIcon, Plus, Send, ShieldCheck, Star, Users, X } from "lucide-react";
 import { C } from "../../../tokens";
 import { CheckDialog, CheckRun } from "../CheckCompanies";
 import { TpsCheckDialog } from "../TpsCheckDialog";
@@ -23,10 +23,10 @@ import { muted, text } from "./findParts";
 // Find Leads' results card: the draft strip, the companies and people tables, the map and the pager. Moved out of FindLeadsSearch unchanged. What it uses comes in five groups (results, searching, mapArea, selection, contacts), unpacked
 // here under the same names, so the body reads as it did inside the screen.
 function ResultsCardBody({
-  results: { companies, rows, total, capped, counting, searched, failed, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
+  results: { companies, rows, total, capped, counting, searched, failed, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, savedTotal, people, morePeople, showMorePeople, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore },
-  selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
+  selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, startCampaign, makingList, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
   contacts: { store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, chooseHere, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
   onSetIcp,
   controls,
@@ -241,6 +241,7 @@ function ResultsCardBody({
         </div>
       ) : null}
             <SelectionBar count={barCount} label={barLabel} onClear={barClear} noun={onPeople ? "people" : "companies"}>
+            {startCampaign ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={makingList} title={`Make a list of the ticked ${onPeople ? "people" : "companies"} and open a new email campaign with it`} onClick={startCampaign}>{makingList ? <Spinner size={14} /> : <Send size={14} />} Start campaign</button> : null}
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Save the ticked companies to your Unsorted list" onClick={() => barSave("Unsorted")}><Plus size={14} /> Save {barCount.toLocaleString()}</button>
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Put the ticked companies in a list you name" onClick={async () => { const name = await askList({ title: `Add ${barRows.length.toLocaleString()} ${barRows.length === 1 ? "company" : "companies"} to a list`, confirm: "Add" }); if (name) barSave(name); }}><List size={14} /> Add to list</button>
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Put the ticked companies in your Favourites list" onClick={() => barSave(FAVOURITES)}><Star size={14} /> Favourite</button>
@@ -278,13 +279,13 @@ function ResultsCardBody({
           ) : fillIds.length ? (
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "8px 14px", borderBottom: `1px solid ${C.borderLight}`, ...muted, fontSize: 12.5 }}>
               Some of these companies have no people on file yet. Reading them from the registry is free.
-              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} title="Read the registry for the best-ranked companies that have no people on file yet. Free" onClick={() => fillPeople(fillIds)}>
+              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} title="Read the registry for the best-ranked companies that have no people on file yet, and show who was found at the top. Free" onClick={() => fillPeople(fillIds)}>
                 <Users size={14} /> Find people at the next {fillIds.length} companies
               </button>
             </div>
           ) : null}
           {people.length ? (
-            <PeopleTable rows={people} onChoose={chooseHere} onOpen={(c, p) => { setOpenPerson(p || null); setOpenCo(c); }} isSaved={isPersonSaved} onSave={savePerson}
+            <PeopleTable more={morePeople} onMore={showMorePeople} rows={people} onChoose={chooseHere} onOpen={(c, p) => { setOpenPerson(p || null); setOpenCo(c); }} isSaved={isPersonSaved} onSave={savePerson}
               rowStates={rowStates} found={personEmails} onFindEmail={findPersonEmail} onGetContacts={getContacts} onReveal={reveal} onFindSite={findSite} lookups={lookups}
               picked={peopleSel.ids} onPick={peopleSel.toggle} onPickAll={() => peopleSel.togglePage(people.map((p) => p.id))} />
           ) : searched && !busy && !filling ? (
@@ -294,7 +295,7 @@ function ResultsCardBody({
                 : `No current directors or officers are listed for these companies${form.title ? ` with "${form.title}" in their role` : ""}. Try another role word, or widen the search.`}
             </div>
           ) : null}
-          {peopleTotal > 0 || people.length ? <Pager page={page} size={pageSize} total={peopleTotal} capped={capped} counting={counting} pageable={Infinity} shown={new Set(people.map((x) => x.company.id)).size} onPage={goPage} busy={busy} unit="Companies" /> : null}
+          {peopleTotal > 0 || people.length ? <Pager page={page} size={pageSize} total={peopleTotal} capped={capped} counting={counting} pageable={Infinity} shown={new Set(people.filter((x) => !x.isNew).map((x) => x.company.id)).size} onPage={goPage} busy={busy} unit="Companies" /> : null}
         </>
       ) : (
         <>

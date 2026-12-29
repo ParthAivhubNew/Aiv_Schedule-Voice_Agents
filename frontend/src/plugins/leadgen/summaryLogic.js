@@ -39,6 +39,9 @@ export function summaryRows({ profile, account } = {}) {
   else if (best?.email) email = { value: best.email, source: "Register", checked: "" };
   else if (profile?.contact?.email?.value) email = { value: profile.contact.email.value, source: contactSourceWord(profile.contact.email.source), checked: "" };
 
+  const companyOwn = String(profile?.contact?.email?.value || "").trim().toLowerCase();
+  if (email && who && companyOwn && email.value.trim().toLowerCase() === companyOwn) email.company = true;
+
   const phoneOk = verification.phone?.verified === true || checks.phone_ok === true;
   const phoneChecked = phoneOk ? verification.checked_at || checks.checked_at : "";
   let phone = null;

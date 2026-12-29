@@ -1,6 +1,10 @@
 @echo off
 setlocal
-set "TASK_NAME=AIVHub_CH_Worker"
-schtasks /Delete /F /TN "%TASK_NAME%"
-echo Autostart disabled (task "%TASK_NAME%" removed if it existed).
+set "LAUNCHER=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\AIVHub_CH_Worker.cmd"
+if exist "%LAUNCHER%" (
+    del "%LAUNCHER%"
+    echo Autostart disabled: removed %LAUNCHER%
+) else (
+    echo Autostart was not enabled.
+)
 pause

@@ -12,8 +12,8 @@ function show(question, unanswered) {
   return Promise.resolve(unanswered);
 }
 
-export function askText({ title, label = "", initial = "", placeholder = "", confirm = "Save", multiline = false, maxLength = 200 }) {
-  return show({ kind: "text", title, label, initial, placeholder, confirm, multiline, maxLength }, null);
+export function askText({ title, body = "", label = "", initial = "", placeholder = "", confirm = "Save", multiline = false, maxLength = 200 }) {
+  return show({ kind: "text", title, body, label, initial, placeholder, confirm, multiline, maxLength }, null);
 }
 
 // Pick one of the lists already made, or type a new name. Resolves with the list name, or null when closed.
