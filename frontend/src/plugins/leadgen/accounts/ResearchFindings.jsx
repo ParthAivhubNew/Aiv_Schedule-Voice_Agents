@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, Search } from "lucide-react";
+import { Check, FileText, Globe, Lightbulb, PenLine, Search } from "lucide-react";
 import { Spinner } from "../../../app/Loader";
 import { creditWord, useLeadCredits } from "../CreditsChip";
 import { useCompanyProfile } from "../SummaryParts";
@@ -155,15 +155,14 @@ export function openingLine(name, overview) {
 }
 
 const POWERS = [
-  "Fills in a missing phone, website, general email or contact name.",
-  "Writes a short summary of what the business does. Your AI caller opens with it and the email writer uses it.",
-  "Gives you reasons to get in touch now and a suggested first line for a call or email.",
-  "Reads their website for the software they use, whether they are hiring and more, and finds their social pages.",
-  "Lists its other offices, direct lines for its people and the pages it read.",
+  [PenLine, "Fills the gaps", "Adds a missing phone, website, general email or contact name."],
+  [FileText, "Writes a summary", "Your AI caller opens with it and the email writer uses it."],
+  [Lightbulb, "Gives you a reason", "Why to get in touch now, and a first line for a call or email."],
+  [Globe, "Reads their website", "Software they use, hiring, social pages, other offices and direct lines."],
 ];
 
 // One Research block for the Find Leads drawer and the saved company's panel: what it does, one button, then what it found and where it is used.
-export function ResearchTab({ store, account, companyId = "", onSave = null, onGoOverview = null }) {
+export function ResearchTab({ flat = false, store, account, companyId = "", onSave = null, onGoOverview = null }) {
   const credits = useLeadCredits();
   const rates = credits?.rates || {};
   const profile = useCompanyProfile(account?.business_record_id || companyId, true).profile;
@@ -185,11 +184,21 @@ export function ResearchTab({ store, account, companyId = "", onSave = null, onG
   const talk = researched ? account.research?.talk || {} : {};
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }} data-research-tab>
-      <section className="rs-card" style={{ border: `1px solid ${C.border}`, borderRadius: 12, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 10 }}>
-        <div style={{ ...text, fontSize: 13.5, color: C.textInk }}>Research looks this company up on the web and keeps what it finds here. It can:</div>
-        <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6 }}>
-          {POWERS.map((p) => <li key={p} style={{ ...body, display: "flex", gap: 8 }}><Check size={15} color={C.green} style={{ flex: "none", marginTop: 3 }} aria-hidden="true" />{p}</li>)}
-        </ul>
+      <section className="rs-card" style={{ ...(flat ? {} : { border: `1px solid ${C.border}`, borderRadius: 12, padding: "14px 16px" }), display: "flex", flexDirection: "column", gap: 10 }}>
+        {researched ? null : (
+          <>
+            <div style={{ ...text, fontSize: 15, fontWeight: 600, color: C.ink }}>Look this company up on the web</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: 10 }}>
+              {POWERS.map(([Icon, title, about]) => (
+                <div key={title} style={{ border: `1px solid ${C.borderLight}`, borderRadius: 10, padding: 12 }}>
+                  <Icon size={17} color={C.cobalt} aria-hidden="true" />
+                  <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.ink, marginTop: 6 }}>{title}</div>
+                  <div style={{ ...muted, fontSize: 12.5 }}>{about}</div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
         <div style={{ ...muted, fontSize: 12.5 }}>
           How it works: our own records first (free), then the web, then a deeper search if a phone or website is still missing, then it checks what it found.
           It never changes a detail you already have, and never shows named people's email addresses.

@@ -90,7 +90,8 @@ export function Collapsible({ id, title, summary, defaultOpen = false, children,
 
 // ---------------------------------------------------------------- the journey the company is in
 // companyName: for the message after adding. onOpenJourney / onNewJourney: how this screen opens Journeys; without them the Leads app is asked to.
-export function JourneyControl({ companyId = "", accountId = "", companyName = "", onNewJourney, onOpenJourney, onAdded }) {
+// compact: no line while it is in no campaign. down: the menu opens under the button. openKey: a new number opens the menu.
+export function JourneyControl({ compact = false, down = false, primary = false, openKey = 0, companyId = "", accountId = "", companyName = "", onNewJourney, onOpenJourney, onAdded }) {
   const [state, setState] = useState(null);
   const [menu, setMenu] = useState(false);
   const [journeys, setJourneys] = useState(null);
@@ -120,6 +121,7 @@ export function JourneyControl({ companyId = "", accountId = "", companyName = "
     setMenu((m) => !m);
     if (!journeys) { try { setJourneys((await api.journeys()).journeys || []); } catch { setJourneys([]); } }
   };
+  useEffect(() => { if (openKey) { btnRef.current?.scrollIntoView({ block: "nearest" }); setMenu(false); openMenu(); } }, [openKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const add = async (j) => {
     setMenu(false);
     setBusy(true);
@@ -135,14 +137,15 @@ export function JourneyControl({ companyId = "", accountId = "", companyName = "
     }
     setBusy(false);
   };
+  const alignRight = (btnRef.current?.getBoundingClientRect().right || 0) > 340;
   const open = journeys ? journeys.filter((j) => j.status !== "completed") : [];
   const others = (state?.journeys || []).slice(1).map((j) => j.name);
   const line = state === null ? "Checking email campaigns…" : journeyLine(current);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
-        <Route size={14} color={C.slate} aria-hidden="true" style={{ flex: "none" }} />
-        {current ? (
+        {compact && !current ? null : <Route size={14} color={C.slate} aria-hidden="true" style={{ flex: "none" }} />}
+        {compact && !current ? null : current ? (
           <button type="button" onClick={() => showJourney(current.id)} title={`Open ${current.name} on the Email campaigns page: its steps, who is in it and what was sent.${others.length ? ` Also in: ${others.join(", ")}.` : ""}`}
             aria-label={`${line}. Open this email campaign`}
             style={{ all: "unset", cursor: "pointer", ...text, fontSize: 12.5, color: C.cobalt, textDecoration: "underline", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260, minWidth: 0 }}>{line}</button>
@@ -154,7 +157,7 @@ export function JourneyControl({ companyId = "", accountId = "", companyName = "
         )}
         <span id={helpId} hidden>{JOURNEY_WHY}</span>
         <div style={{ position: "relative", flex: "none" }}>
-          <button ref={btnRef} type="button" className="ui-btn ui-btn--secondary ui-btn--sm" aria-haspopup="menu" aria-expanded={menu} disabled={busy} onClick={openMenu}
+          <button ref={btnRef} type="button" className={`ui-btn ui-btn--${primary && !current ? "primary" : "secondary"} ui-btn--sm`} aria-haspopup="menu" aria-expanded={menu} disabled={busy} onClick={openMenu}
             title={`${JOURNEY_WHY} Needs an email address for the company.`} aria-describedby={helpId}>
             {busy ? <Spinner size={12} /> : <Plus size={13} />} Add to an email journey
           </button>
@@ -162,7 +165,7 @@ export function JourneyControl({ companyId = "", accountId = "", companyName = "
             <>
               <div onClick={() => setMenu(false)} style={{ position: "fixed", inset: 0, zIndex: 79 }} />
               <div ref={menuRef} className="ui-menu" role="menu" aria-label="Email campaigns"
-                style={{ zIndex: 80, width: "min(320px, calc(100vw - 32px))", top: "auto", bottom: "calc(100% + 4px)", left: 0, right: "auto", maxHeight: 360, overflowY: "auto" }}>
+                style={{ zIndex: 80, width: "min(320px, calc(100vw - 32px))", ...(down ? { top: "calc(100% + 4px)", bottom: "auto", ...(alignRight ? { right: 0, left: "auto" } : { left: 0, right: "auto" }) } : { top: "auto", bottom: "calc(100% + 4px)", left: 0, right: "auto" }), maxHeight: 360, overflowY: "auto" }}>
                 <div style={{ ...muted, fontSize: 12, padding: "8px 10px 6px" }}>{JOURNEY_WHY}</div>
                 {journeys === null ? <div role="status" style={{ padding: 10, display: "flex", gap: 6, alignItems: "center", ...muted }}><Spinner size={14} /> Loading your email campaigns</div>
                   : open.length ? (
@@ -195,7 +198,7 @@ export function BottomBar({ journey, note, onOpenNotes, actions }) {
     <div role="region" aria-label="Email campaign, latest note and save"
       style={{ position: "sticky", bottom: 0, zIndex: 3, background: C.surface, borderTop: `1px solid ${C.border}`, boxShadow: "0 -6px 16px rgba(16,24,40,.06)",
         padding: "8px 76px calc(8px + env(safe-area-inset-bottom, 0px)) 14px", display: "flex", flexDirection: "column", gap: 6 }}>
-      <LatestNote note={note} onOpen={onOpenNotes} style={{ width: "100%" }} />
+      {onOpenNotes ? <LatestNote note={note} onOpen={onOpenNotes} style={{ width: "100%" }} /> : null}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "space-between" }}>
         <div style={{ minWidth: 0, flex: "1 1 200px" }}>{journey}</div>
         {actions ? <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", flex: "none" }}>{actions}</div> : null}

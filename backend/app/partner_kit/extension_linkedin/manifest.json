@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Outreach",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "See who is behind the page you have open, save them as leads and follow up, from a side panel. Needs an Outreach account.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoKLLJJX8WMG8m5kCmxg2/g2LpOiszX5oRxxEqz4CHr3PQwr35xAwxNW1rtkYNM9HwrtcUcjv8AqDxr6cKUvh3NsbALal4w9rXf+DRja4ybYiZzvuBF7PDXExk7/WfVwYGKkLiJvnjsNvoAqgiDid8JNlYl3+tpHSB+wYJhb2lc9xfLazbwDUweq5OXcB14LmqKrELKVNWr5EXZnf4G6icVTm9eb5SGhYXmL+YKUWwm3gNPXcoGxZOZMtwKkOJWVLxAUWTYDZeo/URYX3S8h4qvGnvR2Oe6K8azmFxSO3wux3pRj7SzjHrpkqoDKvsdFooyu096iH3dnYG2qRG8hadwIDAQAB",
@@ -24,7 +24,6 @@
     "sidePanel",
     "storage",
     "identity",
-    "activeTab",
     "scripting",
     "alarms",
     "notifications"

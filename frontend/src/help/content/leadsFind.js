@@ -288,7 +288,7 @@ export const leadsFindDoc = {
           ],
         },
         p("If no company in the area matches your filters, we say so and offer “Show every company in this area”. If nothing is inside the shape at all, draw over a UK town or a few postcodes. Our data covers the UK."),
-        p("Click a pin to see the company and save it, mark it “Favourite”, “Add to list…”, add a “Note…”, “Save & call”, or press “Not interested” to take it out of these results. “Close map” returns to the list with the companies the map found."),
+        p("Click a pin to see the company and save it, mark it “Favourite”, “Add to list…”, add a “Note…”, or press “Not interested” to take it out of these results. If you have the Voice plan, “Save & call” is there too. “Close map” returns to the list with the companies the map found."),
       ],
     },
     {
@@ -360,7 +360,8 @@ export const leadsFindDoc = {
             ["Found on the web", "What a web search found, always labelled as web and kept apart from register facts."],
           ],
         },
-        p("The panel also has “Full summary”, “Favourite”, “Save”, and “Save & call”. “Note” lets you leave a note that everyone in your organisation sees. Registry facts are labelled “(verified)”. Anything from the web is labelled so you never mistake a web guess for a register fact."),
+        p("The panel also has “Full summary”, “More like this”, “Save”, and a star that adds the company to Favourites. If you have the Voice plan and we hold a phone number, it also has “Save & call”: choose the list to save the company in, then check the call before it dials. For a company you have already saved, the button says “Call”. “Note” lets you leave a note that everyone in your organisation sees. Registry facts are labelled “(verified)”. Anything from the web is labelled so you never mistake a web guess for a register fact."),
+        p("“Full summary” opens the company’s own page. Its tabs are “Overview”, “People”, “Filings and money”, “Research”, “Notes” and “Activity”. The “Contact details” card stays beside every tab, with a button to copy each detail, and “Where this came from” shows the source of each one. If the company is not saved yet, “Save” asks which list to put it in."),
       ],
     },
     {

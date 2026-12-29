@@ -52,6 +52,9 @@ function ResultsCardBody({
     if (r) offerIfNew(r);
   };
   const toMap = () => (view === "map" ? mapRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }) : setView("map"));
+  const showHolding = searched && tab !== "people" && !form.includeHolding && !(form.sizes || []).includes("dormant");
+  const showContacted = searched && tab !== "people" && !form.includeContacted;
+  const widened = form.keep?.widened_from || [];
   return (
     <div className="ui-card fl-card" data-map={view === "map" ? "true" : undefined} style={{ overflow: "hidden", position: "relative" }}>
       <TopBar show={busy} />
@@ -95,35 +98,31 @@ function ResultsCardBody({
       {broadenedNote && !busy ? (
         <div role="status" style={{ ...muted, fontSize: 12.5, padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>{broadenedNote}.</div>
       ) : null}
-      {searched && tab !== "people" && !form.includeHolding && !(form.sizes || []).includes("dormant") ? (
+      {showHolding || showContacted || widened.length ? (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>
-          <span className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
-            Excluding head offices, holding &amp; dormant
-            <button type="button" aria-label="Include head offices, holding and dormant companies" title="Bring them back" disabled={busy}
-              onClick={() => { const next = { ...form, includeHolding: true }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }}
-              style={{ all: "unset", cursor: "pointer", display: "inline-flex", color: C.slate }}><X size={12} /></button>
-          </span>
-        </div>
-      ) : null}
-      {searched && tab !== "people" && !form.includeContacted ? (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>
-          <span className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
-            Excluding companies contacted in the last
-            <input type="number" min="1" max="3650" aria-label="Days back for already contacted" disabled={busy} value={form.contactedDays || "90"}
-              onChange={(e) => setForm({ ...form, contactedDays: e.target.value })}
-              onBlur={() => search(null, form, 0, null, undefined, undefined, true)}
-              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-              style={{ width: 46, border: `1px solid ${C.borderLight}`, borderRadius: 4, font: "inherit", padding: "0 3px" }} />
-            days or in a campaign
-            <button type="button" aria-label="Include companies already contacted or in a campaign" title="Bring them back" disabled={busy}
-              onClick={() => { const next = { ...form, includeContacted: true }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }}
-              style={{ all: "unset", cursor: "pointer", display: "inline-flex", color: C.slate }}><X size={12} /></button>
-          </span>
-        </div>
-      ) : null}
-      {(form.keep?.widened_from || []).length ? (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>
-          {form.keep.widened_from.map((w) => (
+          {showHolding ? (
+            <span className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
+              Excluding head offices, holding &amp; dormant
+              <button type="button" aria-label="Include head offices, holding and dormant companies" title="Bring them back" disabled={busy}
+                onClick={() => { const next = { ...form, includeHolding: true }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }}
+                style={{ all: "unset", cursor: "pointer", display: "inline-flex", color: C.slate }}><X size={12} /></button>
+            </span>
+          ) : null}
+          {showContacted ? (
+            <span className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
+              Excluding companies contacted in the last
+              <input type="number" min="1" max="3650" aria-label="Days back for already contacted" disabled={busy} value={form.contactedDays || "90"}
+                onChange={(e) => setForm({ ...form, contactedDays: e.target.value })}
+                onBlur={() => search(null, form, 0, null, undefined, undefined, true)}
+                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                style={{ width: 46, border: `1px solid ${C.borderLight}`, borderRadius: 4, font: "inherit", padding: "0 3px" }} />
+              days or in a campaign
+              <button type="button" aria-label="Include companies already contacted or in a campaign" title="Bring them back" disabled={busy}
+                onClick={() => { const next = { ...form, includeContacted: true }; setForm(next); search(null, next, 0, null, undefined, undefined, true); }}
+                style={{ all: "unset", cursor: "pointer", display: "inline-flex", color: C.slate }}><X size={12} /></button>
+            </span>
+          ) : null}
+          {widened.map((w) => (
             <span key={w.term} className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
               also including {w.term}
               <button type="button" aria-label={`Stop including ${w.term}`} disabled={busy}

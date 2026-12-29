@@ -134,7 +134,7 @@ export function LeadsMap({ onClose, companies, points, area, busy, onArea, onCle
     row.append(button("Add to list…", () => act?.onAddToList?.(c), { title: "Save it into a list you name" }));
     row.append(button("Note…", () => act?.onNote?.(c), { title: "Write a note on this company" }));
     if (c.phone && act?.onCall) {
-      row.append(button(act.callLocked ? "Call · add Voice" : "Save & call", () => act.onCall(c), { title: act.callLocked ? "Phoning leads comes with the Voice plan" : "Save it, then have your AI caller phone them" }));
+      row.append(button(s.saved ? "Call" : "Save & call", () => act.onCall(c), { title: s.saved ? "Have your AI caller phone them" : "Choose a list to save it in, then have your AI caller phone them" }));
     }
     row.append(button("Not interested", () => act?.onRemove?.(c), { title: "Take it out of these results" }));
     box.append(row);

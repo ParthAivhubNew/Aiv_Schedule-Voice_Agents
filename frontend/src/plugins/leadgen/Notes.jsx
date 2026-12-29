@@ -4,6 +4,8 @@ import { StickyNote, Trash2, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { notice } from "../../utils/notice";
 import { C, FONT_BODY } from "../../tokens";
+import { Pager } from "../../components/Pager";
+import { Avatar } from "./FindLeadsParts";
 import { Spinner } from "../../app/Loader";
 import { NOTE_MAX, batches, cleanNote, companyRef, countWords, isAddShortcut, noteByline, noteProblem, oneLine, personKey, personRef } from "./notesLogic";
 import { SESSION_SET_EVENT } from "../../api/authStore";
@@ -155,10 +157,13 @@ function NoteBox({ onAdd, placeholder = "Add a note for your team", compact = fa
   );
 }
 
+const NOTES_PER_PAGE = 10;
+
 function NoteRow({ n, onDelete }) {
   const [busy, setBusy] = useState(false);
   return (
-    <li style={{ listStyle: "none", padding: "10px 0", borderTop: `1px solid ${C.borderLight}`, display: "flex", gap: 8, alignItems: "flex-start" }}>
+    <li style={{ listStyle: "none", padding: "12px 0", borderTop: `1px solid ${C.borderLight}`, display: "flex", gap: 12, alignItems: "flex-start" }}>
+      <Avatar name={n.author_name || "Earlier note"} size={32} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ ...muted, fontSize: 12, fontWeight: 600, color: n.earlier ? C.slate : C.ink }}>{noteByline(n)}</div>
         <div style={{ ...text, fontSize: 13.5, color: C.textInk, whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.5 }}>{n.text}</div>
@@ -175,13 +180,17 @@ function NoteRow({ n, onDelete }) {
 }
 
 export function NotesList({ notes, error, loading, onAdd, onDelete, autoFocus = false, compact = false, empty = "No notes yet. Notes are shared with everyone in your organisation." }) {
+  const [page, setPage] = useState(1);
+  const at = Math.min(page, Math.max(1, Math.ceil(notes.length / NOTES_PER_PAGE)));
+  const pageNotes = notes.slice((at - 1) * NOTES_PER_PAGE, at * NOTES_PER_PAGE);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <NoteBox onAdd={onAdd} autoFocus={autoFocus} compact={compact} />
       {error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null}
       {loading ? <div role="status" style={{ ...muted, display: "flex", gap: 6, alignItems: "center" }}><Spinner size={12} /> Loading notes</div> : null}
       {!loading && !notes.length && !error ? <div style={muted}>{empty}</div> : null}
-      {notes.length ? <ul style={{ margin: 0, padding: 0 }}>{notes.map((n) => <NoteRow key={n.id} n={n} onDelete={onDelete} />)}</ul> : null}
+      {notes.length ? <ul style={{ margin: 0, padding: 0 }}>{pageNotes.map((n) => <NoteRow key={n.id} n={n} onDelete={onDelete} />)}</ul> : null}
+      {notes.length > NOTES_PER_PAGE ? <Pager page={at} size={NOTES_PER_PAGE} total={notes.length} shown={pageNotes.length} onPage={setPage} unit="Notes" /> : null}
     </div>
   );
 }

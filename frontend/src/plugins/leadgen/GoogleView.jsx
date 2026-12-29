@@ -91,7 +91,7 @@ export function GoogleViewBody({ policy, phase, result, error, onShow, onClose }
   return (
     <div style={{ display: "grid", gap: 8 }} aria-label="Google details">
       {phase !== "done" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start", border: `1px solid ${C.border}`, borderRadius: 12, background: C.surface, padding: "12px 14px" }}>
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ minHeight: 44 }} disabled={phase === "loading"} onClick={onShow}>
             <MapPin size={14} aria-hidden="true" /> {phase === "loading" ? "Asking Google…" : "Show Google details"}
           </button>

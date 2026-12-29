@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
+import { ArrowRight, Check, Copy, Globe, Mail, Newspaper, Phone, Target } from "lucide-react";
 import { Spinner } from "../../app/Loader";
+import { Avatar } from "./FindLeadsParts";
 import { FitBadge } from "./FitParts";
 import { nextTarget, summaryRows } from "./summaryLogic";
 import { AccessNotice } from "./AccessNotice";
@@ -13,7 +15,9 @@ import { onCompanyChanged } from "../../api/companySync";
 
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
-const PILL = { Register: ["#1D4ED8", "#DBEAFE"], Web: ["#92400E", "#FEF3C7"], "Your file": ["#475569", "#F1F5F9"], "Found by us": ["#166534", "#DCFCE7"] };
+const CONTACTS = [["email", "Best email", Mail], ["phone", "Best phone", Phone], ["website", "Website", Globe]];
+const SOURCE_NOTE = { Register: "from the register", Web: "from the web", "Your file": "from your file", "Found by us": "found by us" };
+const sourceNote = (word) => SOURCE_NOTE[word] || (word ? word[0].toLowerCase() + word.slice(1) : "");
 
 const asked = new Map(); // company id -> profile promise, so the tab asks the server once per company
 
@@ -44,36 +48,40 @@ function NewsLine({ companyId }) {
   const n = news.id === companyId ? news.data : null;
   if (!n || n.skipped || !n.headline) return null;
   return (
-    <Row label="Recent news">
+    <div style={card}><Row icon={Newspaper} label="Recent news" last>
       {n.url ? <a href={n.url} target="_blank" rel="noreferrer" style={{ color: C.textInk }}>{n.headline}</a> : <span>{n.headline}</span>}
       {n.source ? <span style={{ ...muted, fontSize: 12 }}>{n.source}</span> : null}
-    </Row>
+    </Row></div>
   );
 }
 
-function Source({ word }) {
-  const [fg, bg] = PILL[word] || PILL["Your file"];
-  return <span style={{ ...text, fontSize: 10.5, fontWeight: 600, color: fg, background: bg, borderRadius: 999, padding: "1px 8px", whiteSpace: "nowrap" }}>{word}</span>;
-}
+const card = { border: `1px solid ${C.border}`, borderRadius: 12, background: C.surface, overflow: "hidden" };
 
-function Row({ label, children }) {
+function Row({ icon: Icon, label, note = "", right = null, last = false, children }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 96px) minmax(0, 1fr)", gap: 10, padding: "9px 0", borderBottom: `1px solid ${C.borderLight}`, alignItems: "baseline" }}>
-      <span style={{ ...muted, fontSize: 12 }}>{label}</span>
-      <div style={{ ...text, fontSize: 13.5, color: C.textInk, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", minWidth: 0 }}>{children}</div>
+    <div style={{ display: "flex", gap: 12, padding: "11px 14px", borderBottom: last ? 0 : `1px solid ${C.borderLight}`, alignItems: "center" }}>
+      <span aria-hidden="true" style={{ flex: "none", width: 36, display: "inline-flex", justifyContent: "center", color: C.slate }}><Icon size={17} /></span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ ...text, fontSize: 14, fontWeight: 500, color: C.ink, display: "flex", gap: "4px 8px", flexWrap: "wrap", alignItems: "center", minWidth: 0 }}>{children}</div>
+        <div style={{ ...muted, fontSize: 12, lineHeight: 1.4, marginTop: 1 }}>{[label, note].filter(Boolean).join(" · ")}</div>
+      </div>
+      {right}
     </div>
   );
 }
 
-function Contact({ c, none }) {
-  if (!c) return <span style={{ color: C.slateLight }}>{none}</span>;
+function CopyButton({ value, what }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => { if (!done) return undefined; const t = setTimeout(() => setDone(false), 1500); return () => clearTimeout(t); }, [done]);
   return (
-    <>
-      <span style={{ overflowWrap: "anywhere" }}>{c.href ? <a href={c.href} target="_blank" rel="noreferrer" style={{ color: C.cobalt }}>{c.value}</a> : c.value}</span>
-      <Source word={c.source} />
-      {c.checked ? <span style={{ ...muted, fontSize: 11.5 }}>checked {c.checked}</span> : null}
-    </>
+    <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={done ? "Copied" : `Copy the ${what}`} style={{ flex: "none", color: done ? C.green : C.slate }}
+      onClick={() => navigator.clipboard?.writeText(value).then(() => setDone(true), () => {})}>{done ? <Check size={15} /> : <Copy size={15} />}</button>
   );
+}
+
+function Contact({ c, none }) {
+  if (!c) return <span style={{ color: C.slateLight, fontWeight: 400 }}>{none}</span>;
+  return <span style={{ overflowWrap: "anywhere" }}>{c.href ? <a href={c.href} target="_blank" rel="noreferrer" style={{ color: C.cobalt, textDecoration: "none" }}>{c.value.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "")}</a> : c.value}</span>;
 }
 
 // A lookup found matches nobody has chosen from yet: shown right here with a "Use this" button, never as "Not found yet".
@@ -125,40 +133,44 @@ export function SummaryTab({ profile, account, loading, error, denied = false, o
   const icpSet = profile ? profile.icp_set : rows.fit != null;
   if (denied) return <div style={{ paddingTop: 6 }}><AccessNotice message={error} /></div>; // outside this account's areas: the notice replaces the content
   return (
-    <div style={{ display: "flex", flexDirection: "column", paddingTop: 6 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 14 }}>
       {error ? <div role="alert" style={{ ...muted, color: C.red, padding: "8px 0" }}>{error}</div> : null}
-      <Row label="Fit">
-        {rows.fit ? <FitBadge fit={rows.fit} /> : <span style={{ color: C.slateLight }}>{loading ? "Reading…" : icpSet ? "—" : "Set your ideal customer to see a fit score"}</span>}
-      </Row>
-      {rows.fit?.reasons?.length ? (
-        <ul style={{ ...muted, margin: "6px 0 0", paddingLeft: 18 }}>
-          {rows.fit.reasons.map((x) => <li key={x}>{x}</li>)}
-        </ul>
-      ) : null}
-      <Row label="Who to contact">
-        {rows.who ? <><strong>{rows.who.name}</strong>{rows.who.role ? <span style={{ color: C.slate }}>{rows.who.role}</span> : null}<Source word={rows.who.source} /></>
-          : <span style={{ color: C.slateLight }}>{loading ? "Reading…" : "No named person yet"}</span>}
-      </Row>
-      {["website", "email", "phone"].map((k) => {
-        const waiting = !rows[k] && companyId ? profile?.pending?.[k] || [] : [];
-        return (
-          <Row key={k} label={k === "email" ? "Best email" : k === "phone" ? "Best phone" : "Website"}>
-            {waiting.length ? <PendingPick companyId={companyId} kind={k} options={waiting} onPicked={onPicked} />
-              : !rows[k] && closed?.[k] && onReveal ? <HeldReveal kind={k} onReveal={onReveal} />
-              : <Contact c={rows[k]} none={loading ? "Reading…" : "Not found yet"} />}
-          </Row>
-        );
-      })}
-      <Row label="Next step">
-        {next && next.label ? (
-          <>
-            {target && saved
-              ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title={next.why} onClick={() => onGoTab?.(target.tab)}>{next.label}</button>
-              : <strong>{next.label}</strong>}
-            <span style={{ ...muted, fontSize: 12 }}>{target && !saved ? "Save this company first. After saving, this becomes a button you can click." : next.why}</span>
-          </>
-        ) : <span style={{ color: C.slateLight }}>{loading ? "Reading…" : next?.why || "Nothing to do here"}</span>}
-      </Row>
+      <section aria-label="Next step" style={{ borderRadius: 12, background: C.cobaltSoft, padding: "14px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 200px", minWidth: 0 }}>
+          <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.cobaltDeep }}>Next step</div>
+          <div style={{ ...text, fontSize: 15, fontWeight: 600, color: C.ink, marginTop: 2 }}>{next?.label || (loading ? "Reading…" : next?.why || "Nothing to do here")}</div>
+          {next?.label ? <div style={{ ...muted, marginTop: 1 }}>{target && !saved ? "Save this company first, then you can do this here." : next.why}</div> : null}
+        </div>
+        {next?.label && target && saved ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" aria-label={`Open: ${next.label}`} title={next.why} onClick={() => onGoTab?.(target.tab)}>Open <ArrowRight size={14} aria-hidden="true" /></button> : null}
+      </section>
+      <section aria-label="Contact" style={card}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px", borderBottom: `1px solid ${C.borderLight}`, background: C.neutralBg }}>
+          <Avatar name={rows.who?.name || "?"} size={36} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ ...text, fontSize: 15, fontWeight: 600, color: rows.who ? C.ink : C.slate, overflowWrap: "anywhere" }}>{rows.who?.name || (loading ? "Reading…" : "No named person yet")}</div>
+            <div style={{ ...muted, fontSize: 12.5 }}>{rows.who ? [rows.who.role, sourceNote(rows.who.source)].filter(Boolean).join(" · ") : "Who to contact"}</div>
+          </div>
+        </div>
+        {CONTACTS.map(([k, label, icon], i) => {
+          const waiting = !rows[k] && companyId ? profile?.pending?.[k] || [] : [];
+          const c = rows[k];
+          return (
+            <Row key={k} icon={icon} label={label} note={c ? [sourceNote(c.source), c.checked ? `checked ${c.checked}` : ""].filter(Boolean).join(" · ") : ""} last={i === CONTACTS.length - 1}
+              right={c ? <CopyButton value={c.value} what={k === "phone" ? "phone number" : k} /> : null}>
+              {waiting.length ? <PendingPick companyId={companyId} kind={k} options={waiting} onPicked={onPicked} />
+                : !c && closed?.[k] && onReveal ? <HeldReveal kind={k} onReveal={onReveal} />
+                : <Contact c={c} none={loading ? "Reading…" : "Not found yet"} />}
+            </Row>
+          );
+        })}
+      </section>
+      <section aria-label="Fit" style={{ ...card, padding: "12px 14px", display: "flex", gap: 12, alignItems: "flex-start" }}>
+        <span aria-hidden="true" style={{ flex: "none", width: 36, display: "inline-flex", justifyContent: "center", color: C.slate, paddingTop: 1 }}><Target size={17} /></span>
+        <div style={{ flex: 1, minWidth: 0, ...text, fontSize: 13.5, color: C.slate }}>
+          {rows.fit ? <FitBadge fit={rows.fit} /> : loading ? "Reading…" : icpSet ? "No fit score for this company yet" : "Set your ideal customer to see a fit score"}
+          {rows.fit?.reasons?.length ? <ul style={{ ...muted, margin: "6px 0 0", paddingLeft: 18 }}>{rows.fit.reasons.map((x) => <li key={x}>{x}</li>)}</ul> : null}
+        </div>
+      </section>
       {companyId ? <NewsLine companyId={companyId} /> : null}
     </div>
   );

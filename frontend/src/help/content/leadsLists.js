@@ -50,7 +50,7 @@ export const leadsListsDoc = {
       id: "unsorted",
       heading: "Unsorted: companies in no list",
       blocks: [
-        p("When you press “Save” in Find Leads, the company goes into a list called “Unsorted”. Saving that way, and “Save & call” or “Enrich contact” on companies you have not saved yet, all use it. Unsorted is a normal place to park companies until you decide where they belong."),
+        p("When you press “Save” in Find Leads, the company goes into a list called “Unsorted”. Saving that way, and “Enrich contact” on companies you have not saved yet, both use it. “Save & call” asks which list to use. Unsorted is a normal place to park companies until you decide where they belong."),
         p("The Lists page also shows a view of companies that are in no list at all. This is not stored anywhere. It is worked out each time you look. It is called “Unsorted”, or “Not in any list” if you already have a real list called Unsorted. Take a company out of its last list, or delete a list, and it appears there. It stays out of the view once you put it in a list."),
         p("Because it is a view, you cannot delete it. If you rename it, or add companies to it, it becomes a real list with that content. Nothing is lost either way."),
         {

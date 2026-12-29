@@ -17,8 +17,8 @@ export function askText({ title, label = "", initial = "", placeholder = "", con
 }
 
 // Pick one of the lists already made, or type a new name. Resolves with the list name, or null when closed.
-export function askList({ title, confirm = "Add" }) {
-  return show({ kind: "list", title, confirm }, null);
+export function askList({ title, body = "", confirm = "Add" }) {
+  return show({ kind: "list", title, body, confirm }, null);
 }
 
 // rows: [[label, value], ...] shown as a tidy two-column summary under the body.

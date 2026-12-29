@@ -52,7 +52,11 @@ export function Tooltips() {
       if (!el) return null;
       const title = el.getAttribute("title");
       if (title === "") { delete el.dataset.tip; el.removeAttribute("title"); return null; }
-      if (title) { el.dataset.tip = title; el.removeAttribute("title"); } // our bubble replaces the native one
+      // Parents too: the browser falls back to the nearest titled parent and would show a second tooltip.
+      for (let n = el; n; n = n.parentElement) {
+        const t = n.getAttribute("title");
+        if (t) { n.dataset.tip = t; n.removeAttribute("title"); }
+      }
       return el.dataset.tip ? el : null;
     };
     const touchOnly = () => typeof window.matchMedia === "function" && window.matchMedia("(hover: none)").matches;

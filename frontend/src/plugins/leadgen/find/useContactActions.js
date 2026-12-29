@@ -16,6 +16,8 @@ export function sameCompany(a, c) {
 }
 import { useCompanyCheck, useLocked } from "../CheckCompanies";
 import { useCallDialog } from "../CallFlow";
+import { askList } from "../Dialogs";
+import { niceName } from "../companyLogic";
 import { useConnection } from "../../../hooks/useConnections";
 import { announceCreditsChanged } from "../CreditsChip";
 import { announceCompanyChanged, mergeChanged, onCompanyChanged } from "../../../api/companySync";
@@ -92,15 +94,18 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
   const { available: canCall } = useConnection("call_leads");
   // The saved copy of a search result, saving it first when it isn't saved yet. Calling needs a saved company
   // so the call, its result and any meeting stay with it.
-  const savedCopy = async (c) => {
-    const have = store.accounts.find((a) => sameCompany(a, c));
-    if (have) return have;
-    const r = await store.save([asAccount(c)], "Unsorted", { quiet: true });
-    return r?.accounts?.[0] || null;
-  };
+  const savedRow = (c) => store.accounts.find((a) => sameCompany(a, c)) || null;
   const callOne = async (c) => {
-    const row = await savedCopy(c);
-    if (!row) return;
+    if (!canCall) return;
+    let row = savedRow(c);
+    if (!row) {
+      const list = await askList({ title: `Save ${niceName(c.name)} before calling`, body: "Choose the list it goes in. Next you see whether it can be called and what it uses. Nothing is dialled yet.", confirm: "Save" });
+      if (!list) return;
+      const r = await store.save([asAccount(c)], list, { quiet: true });
+      if (!r) return;
+      row = r.accounts?.[0] || r.updated?.[0] || null;
+      if (!row) { store.toast("Couldn't get this company ready to call. Try again."); return; }
+    }
     call.open({ kind: "one", id: row.id, name: row.name });
   };
   // Enrich contact for many ticked companies at once: the ones not saved yet are saved to Unsorted, then the same cost box as in
@@ -237,5 +242,5 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
     if (rows.length) call.open({ kind: "selected", ids: [...new Set(rows.map((r) => r.id))], name: `${rows.length.toLocaleString()} ${rows.length === 1 ? "company" : "companies"} from your search` });
     else store.toast("Couldn't save these companies for calling. Try again.");
   };
-  return { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, lastRun, setLastRun, contactCheck, findSite, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
+  return { rowStates, newOn, applyCompany, call, callAll, callOne, savedRow, canCall, checking, lastRun, setLastRun, contactCheck, findSite, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
 }

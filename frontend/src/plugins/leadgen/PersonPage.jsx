@@ -1,23 +1,17 @@
 import React from "react";
 import { C } from "../../tokens";
 import { Spinner } from "../../app/Loader";
-import { Pill, Note, btn as baseBtn, card } from "../../app/ui";
+import { Pill, Note, btn as baseBtn } from "../../app/ui";
 import { ArrowLeft, Bot, Link2, Mail, Search } from "lucide-react";
+import { Avatar } from "./FindLeadsParts";
+import { Section, sectionCard } from "./Section";
 import { niceName, personEmail, shortDate } from "./companyLogic";
 
 const btn = (primary, disabled) => ({ ...baseBtn(primary, disabled), ...(primary ? { background: "var(--ui-accent)" } : {}), minHeight: 36 });
 const small = { fontSize: 12, color: C.slate };
 
 function Block({ title, source, children }) {
-  return (
-    <div style={{ ...card, display: "grid", gap: 8, padding: 14 }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
-        <strong style={{ fontSize: 14 }}>{title}</strong>
-        {source ? <span style={small}>{source}</span> : null}
-      </div>
-      {children}
-    </div>
-  );
+  return <Section title={title} sub={source}>{children}</Section>;
 }
 
 function Row({ label, children }) {
@@ -30,8 +24,6 @@ function Row({ label, children }) {
   );
 }
 
-const initials = (n) => String(n || "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
-
 // One person's own page: what the register says about them, what LinkedIn shows, and how to reach them.
 export function PersonPage({ person, company, found, onBack, onFindEmail, onFindLinkedin, onAskAi, onOpenCompany }) {
   const o = person.raw || {};
@@ -43,12 +35,12 @@ export function PersonPage({ person, company, found, onBack, onFindEmail, onFind
   const years = o.years_in_role == null ? "" : o.years_in_role === 0 ? "Joined this year" : `${o.years_in_role} ${o.years_in_role === 1 ? "year" : "years"}`;
   return (
     <div style={{ display: "grid", gap: 14, minWidth: 0 }}>
-      <button type="button" title={`Back to ${company_}`} style={{ ...btn(false), justifySelf: "start" }} onClick={onBack}><ArrowLeft size={14} /> Back to {company_}</button>
+      <button type="button" title={`Back to ${company_}`} className="ui-btn ui-btn--ghost ui-btn--sm" style={{ justifySelf: "start", marginLeft: -8, color: C.slate }} onClick={onBack}><ArrowLeft size={14} /> Back to {company_}</button>
 
-      <header style={{ ...card, display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", padding: 16 }}>
-        <div aria-hidden="true" style={{ width: 56, height: 56, borderRadius: 14, background: C.limeSoft, color: C.limeInk, display: "grid", placeItems: "center", fontWeight: 700, fontSize: 20 }}>{initials(person.name)}</div>
+      <header style={{ ...sectionCard, display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap", padding: 20 }}>
+        <Avatar name={person.name} size={60} />
         <div style={{ flex: "1 1 260px", minWidth: 0, display: "grid", gap: 4 }}>
-          <h2 style={{ margin: 0, fontSize: 21, overflowWrap: "anywhere" }}>{person.name}</h2>
+          <h2 style={{ margin: 0, fontSize: 22, color: C.ink, overflowWrap: "anywhere" }}>{person.name}</h2>
           <div style={{ fontSize: 13.5, color: C.slate }}>{person.role} at <button type="button" title={`Open ${company_}`} onClick={onOpenCompany} style={{ all: "unset", cursor: "pointer", color: C.cobalt }}>{company_}</button></div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {person.alsoOwner ? <Pill tone="amber">Also an owner</Pill> : null}

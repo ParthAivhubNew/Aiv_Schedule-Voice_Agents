@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Loader } from "../../app/Loader";
-import { CalendarClock, CalendarPlus, Check, Copy, Lock, Mail, Phone, PhoneCall, X } from "lucide-react";
+import { CalendarClock, CalendarPlus, Check, Copy, Flag, Mail, MessageCircle, Phone, PhoneCall, StickyNote, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 import { openPlans, useConnection } from "../../hooks/useConnections";
 import { writeEmail } from "../../utils/writeEmail";
+import { Pager } from "../../components/Pager";
 import { useCallDialog } from "./CallFlow";
+import { Section } from "./Section";
 import { notesChanged } from "./Notes";
 import { TimeAnswer } from "./TimeAnswer";
 import { NOTE_MAX, cleanNote, noteProblem } from "./notesLogic";
@@ -76,14 +78,24 @@ function Action({ name, state, onGoTab, children, button }) {
   );
 }
 
+// One part of the tab: its own card on the full company page, a plain heading in a side panel.
+function Part({ cards, title, right = null, children }) {
+  if (cards) return <Section title={title} right={right}>{children}</Section>;
+  return <><div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><div style={{ ...heading, flex: 1 }}>{title}</div>{right}</div>{children}</>;
+}
+
+const EVENTS_PER_PAGE = 10;
+const KIND_ICON = { call: Phone, email: Mail, meeting: CalendarPlus, post: MessageCircle, note: StickyNote, status: Flag };
+
 const when = (iso) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
 // account: the saved company ({ id, name, email, phone, business_record_id, connection, research }).
 // find: where this screen looks for a missing phone or email, { text, tab }. onGoTab(tab): switch the profile to that tab.
-export function LeadActivity({ account, store, find, onGoTab }) {
+export function LeadActivity({ cards = false, account, store, find, onGoTab }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [kind, setKind] = useState("");
+  const [page, setPage] = useState(1);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
   const [openCall, setOpenCall] = useState("");
@@ -179,18 +191,33 @@ export function LeadActivity({ account, store, find, onGoTab }) {
     ? { call: "Call", email: "Write an email", meeting: "Book a meeting", note: "Add a note" }[filter.action] : "";
   const bookTip = !pick.date || !pick.time ? "Pick a date and a time first." : "Puts the meeting in your calendar and sends them an invitation.";
 
-  return (
-    <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={muted}>{ACTIVITY_INTRO}</div>
+  const events = data?.events || [];
+  const pageEvents = events.slice((page - 1) * EVENTS_PER_PAGE, page * EVENTS_PER_PAGE);
+  const noVoice = !voice.loading && !voice.available;
+  const stagePicker = (
+    <label style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      Move to
+      <select className="ui-input" aria-label="Move to stage" style={{ height: 30, width: "auto" }} value={stage} disabled={busy === "stage"} title="Set the stage yourself. Calls, replies and booked meetings also move it on by themselves."
+        onChange={(e) => run("stage", () => api.setLeadStage(account.id, e.target.value), "Stage changed.")}>
+        {STAGES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        <option value="lost">Not interested</option>
+        <option value="do_not_contact">Do not contact</option>
+      </select>
+    </label>
+  );
 
-      <div style={heading}>Start something</div>
+  return (
+    <section style={{ display: "flex", flexDirection: "column", gap: cards ? 16 : 12 }}>
+      {cards ? null : <div style={muted}>{ACTIVITY_INTRO}</div>}
+
+      <Part cards={cards} title="Start something">
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 210px), 1fr))", gap: 8 }}>
-        <Action name="call" state={states.call} onGoTab={onGoTab} button={(why) => (
+        {noVoice ? null : <Action name="call" state={states.call} onGoTab={onGoTab} button={(why) => (
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.call.ok}
             aria-describedby={why} title={actionTip("call", states.call)} onClick={start.call}>
-            {states.call.plan ? <Lock size={13} /> : <Phone size={13} />} Call
+            <Phone size={13} /> Call
           </button>
-        )} />
+        )} />}
         <Action name="email" state={states.email} onGoTab={onGoTab} button={(why) => (
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.email.ok}
             aria-describedby={why} title={states.email.ok ? `${ACTION_WORDS.email.does} To: ${email}` : actionTip("email", states.email)} onClick={start.email}>
@@ -224,20 +251,12 @@ export function LeadActivity({ account, store, find, onGoTab }) {
             onClick={() => copy("times", async () => (await api.getLeadSlots(account.id)).text, "Your free times are copied. Paste them into your reply.")}><CalendarClock size={13} /> Copy times to reply with</button>
         )} />
       </div>
+      </Part>
 
-      <div style={heading}>Stage</div>
-      <div style={muted}>{STAGE_INTRO}</div>
+      <Part cards={cards} title="Stage" right={stagePicker}>
+      {cards ? null : <div style={muted}>{STAGE_INTRO}</div>}
       <Journey stage={stage} />
       <div style={{ ...muted, color: C.textInk }}>Now: {STAGE_TIPS[stage] || STAGE_TIPS.new}</div>
-      <label style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        Move to stage
-        <select className="ui-input" style={{ height: 30, width: "auto" }} value={stage} disabled={busy === "stage"} title="Set the stage yourself. Calls, replies and booked meetings also move it on by themselves."
-          onChange={(e) => run("stage", () => api.setLeadStage(account.id, e.target.value), "Stage changed.")}>
-          {STAGES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-          <option value="lost">Not interested</option>
-          <option value="do_not_contact">Do not contact</option>
-        </select>
-      </label>
       {score != null ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={muted} title={SCORE_WHY}>
@@ -252,6 +271,7 @@ export function LeadActivity({ account, store, find, onGoTab }) {
           <PhoneCall size={12} style={{ verticalAlign: "-2px" }} /> {lead.next_action || "Follow up"}: {when(lead.next_action_at)}
         </div>
       ) : null}
+      </Part>
 
       {suggestions.length ? (
         <div style={card}>
@@ -277,8 +297,7 @@ export function LeadActivity({ account, store, find, onGoTab }) {
       ) : null}
 
       {(data?.meetings || []).length ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={heading}>Meetings</div>
+        <Part cards={cards} title="Meetings">
           {data.meetings.map((m) => (
             <div key={m.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", ...text, fontSize: 13 }}>
               <span style={{ flex: 1, minWidth: 160 }}>{m.date} {m.time} · {m.outcome === "no_show" ? "Did not attend" : m.status.replace("_", " ")}</span>
@@ -290,12 +309,11 @@ export function LeadActivity({ account, store, find, onGoTab }) {
               ) : null}
             </div>
           ))}
-        </div>
+        </Part>
       ) : null}
 
       {(data?.calls || []).length ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={heading}>Calls</div>
+        <Part cards={cards} title="Calls">
           {data.calls.map((c) => (
             <div key={c.id} style={{ border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 10px" }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", ...text, fontSize: 13 }}>
@@ -306,17 +324,17 @@ export function LeadActivity({ account, store, find, onGoTab }) {
               {openCall === c.id && c.summary ? <div style={{ ...muted, whiteSpace: "pre-wrap", marginTop: 6 }}>{c.summary}</div> : null}
             </div>
           ))}
-        </div>
+        </Part>
       ) : null}
 
-      <div style={heading}>Timeline</div>
+      <Part cards={cards} title="Timeline">
       <div role="group" aria-label="Show on the timeline" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         {KIND_FILTERS.map((f) => {
           const n = counts ? kindCount(counts, f.kind) : null;
           return (
             <React.Fragment key={f.kind || "all"}>
               <button type="button" title={f.tip} aria-describedby={`${ids}-tip-${f.kind || "all"}`} aria-pressed={kind === f.kind}
-                className={`ui-btn ui-btn--sm ${kind === f.kind ? "ui-btn--primary" : "ui-btn--ghost"}`} onClick={() => setKind(f.kind)}>
+                className={`ui-btn ui-btn--sm ${kind === f.kind ? "ui-btn--primary" : "ui-btn--ghost"}`} onClick={() => { setKind(f.kind); setPage(1); }}>
                 {n == null ? f.label : pillText(f.label, n)}
               </button>
               <span id={`${ids}-tip-${f.kind || "all"}`} hidden>{f.tip}</span>
@@ -333,17 +351,23 @@ export function LeadActivity({ account, store, find, onGoTab }) {
           {emptyAction ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={start[filter.action]}>{emptyAction}</button> : null}
         </div>
       ) : null}
-      <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
-        {(data?.events || []).map((e) => (
-          <div key={e.id} style={{ display: "flex", gap: 10, padding: "6px 0", borderTop: `1px solid ${C.border}`, flexWrap: "wrap" }}>
-            <span style={{ ...muted, width: 92, flex: "none" }}>{when(e.at)}</span>
-            <span style={{ ...text, fontSize: 11.5, fontWeight: 600, color: C.slate, width: 62, flex: "none" }}>{KIND_WORD[e.kind] || e.kind}</span>
-            <span style={{ ...text, fontSize: 13, color: C.textInk, flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>
-              {e.summary}
-              {e.kind === "call" && e.detail?.log_id && callsById[e.detail.log_id]?.summary ? <button type="button" className="ui-link" style={{ marginLeft: 6 }} onClick={() => setOpenCall(e.detail.log_id)}>Summary of the call</button> : null}
-            </span>
-          </div>
-        ))}
+      <div>
+        {pageEvents.map((e, i) => {
+          const Icon = KIND_ICON[e.kind] || Flag;
+          return (
+            <div key={e.id} style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "10px 0", borderTop: i ? `1px solid ${C.borderLight}` : "none" }}>
+              <Icon size={16} color={C.slate} aria-hidden="true" style={{ flex: "none", marginTop: 2 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ ...text, fontSize: 13.5, color: C.textInk, overflowWrap: "anywhere" }}>
+                  {e.summary}
+                  {e.kind === "call" && e.detail?.log_id && callsById[e.detail.log_id]?.summary ? <button type="button" className="ui-link" style={{ marginLeft: 6 }} onClick={() => setOpenCall(e.detail.log_id)}>Summary of the call</button> : null}
+                </div>
+                <div style={{ ...muted, fontSize: 12 }}>{KIND_WORD[e.kind] || e.kind} · {when(e.at)}</div>
+              </div>
+            </div>
+          );
+        })}
+        {events.length > EVENTS_PER_PAGE ? <Pager page={page} size={EVENTS_PER_PAGE} total={events.length} shown={pageEvents.length} onPage={setPage} unit="Events" /> : null}
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 4, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
@@ -357,6 +381,7 @@ export function LeadActivity({ account, store, find, onGoTab }) {
         </div>
         <div id={`${ids}-note-help`} style={{ ...muted, fontSize: 12 }}>Saved as a team note: it shows here under Notes and on the Notes tab, with your name and the time.</div>
       </div>
+      </Part>
       {call.dialog}
     </section>
   );

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useHeadSlot, useHeadSlotFits, useWideHead } from "../../../hub/headSlot";
 import { PickOptions, SOCIAL } from "../PickOptions";
 import { Spinner, TableSkeleton, TopBar } from "../../../app/Loader";
-import { AlertTriangle, Building2, Check, List, Map as MapIcon, SlidersHorizontal, Plus, RefreshCw, RotateCcw, Search, Sparkles, Star, Upload, Users, X, ArrowLeft } from "lucide-react";
+import { AlertTriangle, Building2, Check, List, Map as MapIcon, SlidersHorizontal, Phone, Plus, RefreshCw, RotateCcw, Search, Sparkles, Star, Upload, Users, X, ArrowLeft } from "lucide-react";
 import { C } from "../../../tokens";
 import { Banner } from "../../../app/ui";
 import { api } from "../../../api/apiClient";
@@ -15,7 +15,6 @@ import { PAGE_SIZES } from "../drawShape";
 import { useHold } from "../SearchStatus";
 import { askList, askText } from "../Dialogs";
 import { offerIfNew } from "../listOffer";
-import { CallButton, useCallDialog } from "../CallFlow";
 import { PaneSwitch } from "../../../components/PaneSwitch";
 import { useConnection } from "../../../hooks/useConnections";
 import { useIcp } from "../FitParts";
@@ -774,15 +773,14 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       if (gone.length) sel.drop(gone);
     }
   };
-  const { rowStates, newOn, applyCompany, call, callAll, callOne, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ companies, setCompanies, setOpenCo, setPeople, store, tab, view });
+  const { rowStates, newOn, applyCompany, call, callAll, callOne, savedRow, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ companies, setCompanies, setOpenCo, setPeople, store, tab, view });
   const statusOf = (c) => ({ saved: isSaved(c), favourite: isFavourite(c) });
   const mapActions = {
     onSave: saveOne,
     onFavourite: (c) => store.save([asAccount(c)], FAVOURITES),
     onAddToList: async (c) => { const name = await askList({ title: `Add ${c.name} to a list`, confirm: "Add" }); if (name) offerIfNew(await store.save([asAccount(c)], name)); },
     onRemove: (c) => { removeCompany(c); sel.drop([c.id]); store.toast(`Hid ${c.name} from this search.`); },
-    onCall: (c) => (canCall ? callOne(c) : call.open({ kind: "one", id: "", name: c.name }, true)),
-    callLocked: !canCall,
+    onCall: canCall ? callOne : null,
     // A note goes in the company's shared notes list, with your name and the time. The company doesn't need saving first.
     onNote: async (c) => {
       const note = await askText({ title: `Note on ${c.name}`, label: "Your note", multiline: true, confirm: "Add note", maxLength: 2000 });
@@ -1062,11 +1060,10 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
         actions={openCo ? (
           <>
             {onOpenCompany ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="The full page: why now, people and contact details" onClick={() => { const id = openCo.id; setOpenCo(null); onOpenCompany(id); }}>Full summary</button> : null}
+            {canCall && openCo.phone ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title={savedRow(openCo) ? "Have your AI caller phone them. You confirm before it dials" : "Choose a list to save it in, then have your AI caller phone them. You confirm before it dials"} onClick={() => callOne(openCo)}><Phone size={14} /> {savedRow(openCo) ? "Call" : "Save & call"}</button> : null}
             {Object.keys(moreLikeThis(openCo)).length ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Search for companies with the same main activity, size and area. You can change it before it runs." onClick={() => { const f = moreLikeThis(openCo); setOpenCo(null); setOpenPerson(null); applySaved(f); }}><Search size={14} /> More like this</button> : null}
-            {isFavourite(openCo)
-              ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" aria-pressed="true" title="In your Favourites list" disabled style={{ color: C.warningBright, opacity: 1 }}><Star size={14} fill="currentColor" /> Favourited</button>
-              : <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-pressed="false" title="Save this company to your Favourites list" onClick={() => store.save([asAccount(openCo)], FAVOURITES)}><Star size={14} /> Favourite</button>}
-            {openCo.phone ? <CallButton label="Save & call" lockedLabel="Call · add Voice" variant="ghost" title="Save it to your Unsorted list and have your AI caller phone them" onClick={() => (canCall ? callOne(openCo) : call.open({ kind: "one", id: "", name: openCo.name }, true))} onLocked={() => call.open({ kind: "one", id: "", name: openCo.name }, true)} /> : null}
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={isFavourite(openCo) ? "In your Favourites list" : "Save to your Favourites list"} aria-pressed={isFavourite(openCo)} disabled={isFavourite(openCo)}
+              style={{ marginLeft: "auto", ...(isFavourite(openCo) ? { color: C.warningBright, opacity: 1 } : {}) }} onClick={() => store.save([asAccount(openCo)], FAVOURITES)}><Star size={16} fill={isFavourite(openCo) ? "currentColor" : "none"} /></button>
           </>
         ) : null} />
 

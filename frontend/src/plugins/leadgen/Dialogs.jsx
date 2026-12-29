@@ -3,11 +3,13 @@ import { Check } from "lucide-react";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { setAskHost } from "../../utils/ask";
+import { Pager } from "../../components/Pager";
 
 // The window that shows the questions asked with utils/ask.js. Mounted once per page, beside the app.
 export { askConfirm, askList, askText, askYes } from "../../utils/ask";
 
 const text = { fontFamily: FONT_BODY };
+const LISTS_PER_PAGE = 6;
 
 export function DialogHost() {
   const [queue, setQueue] = useState([]);
@@ -47,6 +49,8 @@ const CSS = `
 function DialogBox({ d, done }) {
   const [value, setValue] = useState(d.initial || "");
   const [lists, setLists] = useState(null);
+  const [query, setQuery] = useState(""); // what was typed: picking a list fills the box but keeps the page as it is
+  const [page, setPage] = useState(1);
   const isText = d.kind === "text" || d.kind === "list";
   useEffect(() => {
     if (d.kind !== "list") return;
@@ -62,7 +66,8 @@ function DialogBox({ d, done }) {
   }, [isText]);
   const typed = value.trim();
   const same = (lists || []).find((l) => l.name.trim().toLowerCase() === typed.toLowerCase());
-  const shown = (lists || []).filter((l) => !typed || l.name.toLowerCase().includes(typed.toLowerCase()));
+  const shown = (lists || []).filter((l) => !query || l.name.toLowerCase().includes(query.toLowerCase()));
+  const pageRows = shown.slice((page - 1) * LISTS_PER_PAGE, page * LISTS_PER_PAGE);
   const cancel = () => done(isText ? null : false);
   const accept = () => {
     if (!isText) return done(true);
@@ -96,7 +101,7 @@ function DialogBox({ d, done }) {
       <div ref={cardRef} role="dialog" aria-modal="true" aria-label={d.title} onClick={(e) => e.stopPropagation()} className="ask-card"
         style={{ width: `min(100%, ${d.rows ? 480 : 420}px)`, padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, overflowWrap: "anywhere" }}>{d.title}</div>
-        {!isText && d.body ? <div style={{ ...text, fontSize: 13.5, color: C.slate, lineHeight: 1.5, whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{d.body}</div> : null}
+        {d.body ? <div style={{ ...text, fontSize: 13.5, color: C.slate, lineHeight: 1.5, whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{d.body}</div> : null}
         {!isText && d.rows ? (
           <dl style={{ ...text, margin: 0, display: "grid", gridTemplateColumns: "max-content 1fr", columnGap: 16, rowGap: 8, fontSize: 13.5, padding: "10px 12px", borderRadius: 10, background: C.paperSoft }}>
             {d.rows.map(([k, v]) => (
@@ -111,19 +116,20 @@ function DialogBox({ d, done }) {
           <>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, ...text, fontSize: 12.5, color: C.slate }}>
               Pick a list below, or type a new name to start one
-              <input className="ask-input" autoFocus value={value} maxLength={80} placeholder="Search your lists or name a new one" onChange={(e) => setValue(e.target.value)} />
+              <input className="ask-input" autoFocus value={value} maxLength={80} placeholder="Search your lists or name a new one" onChange={(e) => { setValue(e.target.value); setQuery(e.target.value.trim()); setPage(1); }} />
             </label>
-            <div role="listbox" aria-label="Your lists" style={{ maxHeight: 240, overflowY: "auto", border: `1px solid ${C.border}`, borderRadius: 8 }}>
+            <div role="listbox" aria-label="Your lists" style={{ minHeight: shown.length > LISTS_PER_PAGE ? LISTS_PER_PAGE * 33 : undefined, overflow: "hidden", border: `1px solid ${C.border}`, borderRadius: 8 }}>
               {lists === null ? <div style={{ ...text, fontSize: 13, color: C.slate, padding: 10 }}>Loading your lists…</div> : null}
               {lists !== null && !shown.length ? <div style={{ ...text, fontSize: 13, color: C.slate, padding: 10 }}>{typed ? "No list has that name yet. It will be made." : "You have no lists yet."}</div> : null}
-              {shown.map((l) => (
+              {pageRows.map((l) => (
                 <button key={l.id} type="button" role="option" aria-selected={same?.id === l.id} onClick={() => setValue(l.name)}
                   style={{ ...text, display: "flex", width: "100%", justifyContent: "space-between", gap: 8, textAlign: "left", padding: "8px 10px", border: 0, borderBottom: `1px solid ${C.border}`, cursor: "pointer", fontSize: 13.5, color: C.ink, background: same?.id === l.id ? C.cobaltSoft : "transparent" }}>
-                  <span style={{ overflowWrap: "anywhere" }}>{l.name}</span>
+                  <span title={l.name} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{l.name}</span>
                   <span style={{ color: C.slate, flex: "none" }}>{(l.ids || []).length.toLocaleString()}</span>
                 </button>
               ))}
             </div>
+            {shown.length > LISTS_PER_PAGE ? <div style={{ margin: "-6px 0" }}><Pager page={page} size={LISTS_PER_PAGE} total={shown.length} shown={pageRows.length} onPage={setPage} unit="Lists" /></div> : null}
           </>
         ) : d.kind === "text" ? (
           <label style={{ display: "flex", flexDirection: "column", gap: 4, ...text, fontSize: 12.5, color: C.slate }}>
@@ -135,7 +141,7 @@ function DialogBox({ d, done }) {
         ) : null}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           {d.notice ? null : <button type="button" className="ask-btn" title="Close without doing it" onClick={cancel}>{d.cancel || "Cancel"}</button>}
-          <button type="button" ref={okRef} className={`ask-btn ${d.danger ? "ask-btn--red" : "ask-btn--go"}`} disabled={isText && !value.trim()} title={isText ? "Save what you typed" : "Go ahead"} onClick={accept}>{d.tick ? <Check size={15} aria-hidden="true" style={{ marginRight: 6, verticalAlign: "-2px" }} /> : null}{d.kind === "list" && typed ? (same ? `${d.confirm} to ${same.name.length > 22 ? same.name.slice(0, 21) + "…" : same.name}` : "Make list and add") : d.confirm}</button>
+          <button type="button" ref={okRef} className={`ask-btn ${d.danger ? "ask-btn--red" : "ask-btn--go"}`} disabled={isText && !value.trim()} title={isText ? "Save what you typed" : "Go ahead"} onClick={accept}>{d.tick ? <Check size={15} aria-hidden="true" style={{ marginRight: 6, verticalAlign: "-2px" }} /> : null}{d.kind === "list" && typed ? (same ? `${d.confirm} to ${same.name.length > 22 ? same.name.slice(0, 21) + "…" : same.name}` : `Make list and ${d.confirm.toLowerCase()}`) : d.confirm}</button>
         </div>
       </div>
     </div>

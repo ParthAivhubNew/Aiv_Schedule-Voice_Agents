@@ -631,16 +631,16 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
             return (
               <React.Fragment key={c.id}>
                 {head ? <Divider profile={head} count={tier} cols={cols} /> : null}
-                <tr className={`fl-row${state ? ` fl-row--${state}` : ""}`} onClick={() => onOpen(c)} tabIndex={0} title="Press Enter to open this company" onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onOpen(c); } }} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-company-row={c.id} data-state={state || undefined}>
+                <tr className={`fl-row${state ? ` fl-row--${state}` : ""}`} onClick={() => onOpen(c)} tabIndex={0} title="Click or press Enter to open this company" onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onOpen(c); } }} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-company-row={c.id} data-state={state || undefined}>
                   <Cell style={{ ...pinned(0), width: 48, padding: 0, background: bg }} onClick={(e) => e.stopPropagation()}>
                     <label className="row-tick" title="Select this company"><input type="checkbox" aria-label={`Select ${c.name}`} checked={on} onChange={() => onPick(c.id)} /></label>
                   </Cell>
-                  <Cell style={{ background: bg, minWidth: 260, maxWidth: 320 }} title={c.name}>
+                  <Cell style={{ background: bg, minWidth: 260, maxWidth: 320 }} title={`${c.name} · Click to open`}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <CompanyAvatar c={c} size={28} />
                       <div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.3 }}>
                         <div style={{ fontWeight: 600, color: C.ink, display: "flex", gap: 6, alignItems: "center", whiteSpace: "nowrap" }}>
-                          <span title={c.name} className={state === "enriching" ? "fl-name-live" : undefined} style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{displayName(c.name)}</span>{state ? <span className="fl-state" style={{ ...text, fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 7px", background: ROW_TONE[state].chipBg, color: ROW_TONE[state].ink, whiteSpace: "nowrap" }}>{ROW_TONE[state].label}</span> : null}
+                          <span title={`${c.name} · Click to open`} className={state === "enriching" ? "fl-name-live" : undefined} style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{displayName(c.name)}</span>{state ? <span className="fl-state" style={{ ...text, fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 7px", background: ROW_TONE[state].chipBg, color: ROW_TONE[state].ink, whiteSpace: "nowrap" }}>{ROW_TONE[state].label}</span> : null}
                           {c.favourite || c.pinned ? <span title="Pinned favourite" style={{ color: C.warningBright, marginLeft: 4 }}>★</span> : null}
                           {c.registration_number ? <span title="Verified registration" style={{ color: C.success, marginLeft: 4, fontWeight: 700 }}>✓</span> : null}
                           {legalTag(c.company_category, c.registration_number) ? <span className="fl-row-extra" style={{ ...text, fontSize: 10.5, fontWeight: 600, color: C.slate, background: C.paperSoft, borderRadius: 4, padding: "1px 5px" }}>{legalTag(c.company_category, c.registration_number)}</span> : null}

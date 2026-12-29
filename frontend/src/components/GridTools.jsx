@@ -359,7 +359,7 @@ export function GridTools({ id, className = "", pinned: defaultPins = NO_PINS, h
       clone.querySelectorAll("[role=tooltip], [aria-describedby]").forEach((n) => n.remove());
       const text = (clone.textContent || "").replace(/\s+/g, " ").trim();
       if (!cut || !text) { if (peekCell.current) dropPeek(); return; }
-      if (!td.title) td.title = text;
+      if (!td.title && !td.dataset.tip) td.title = text;
       keepPeek();
       peekCell.current = td;
       const r = td.getBoundingClientRect();
