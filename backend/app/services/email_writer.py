@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
+from app.services import page_identity
+
 logger = logging.getLogger("email_writer")
 
 MERGE_FIELDS = {"first_name", "last_name", "company", "personal_line"}
@@ -115,7 +117,7 @@ def recipient_facts(acct: Any, biz: Any = None, extra: Optional[List[str]] = Non
     if contact and title:
         add(f"{contact} is its {title}.", "company register" if getattr(biz, "officers", None) else "your list", bool(getattr(biz, "officers", None)))
     overview = ((getattr(acct, "research", None) or {}).get("overview") or "").strip()
-    if overview:
+    if overview and page_identity.proven(acct.research):
         add(f"From their public web pages (not verified): {overview[:300]}", "web lookup", False)
     for note in (extra or [])[:8]:
         add(note, "supplied by the sender", False)

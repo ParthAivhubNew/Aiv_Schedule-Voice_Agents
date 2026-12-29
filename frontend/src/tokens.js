@@ -86,6 +86,17 @@ export const HEX = {
   orgOrangeInk: "#6A2A0C",
   orgRootBg: "#FBEAA0",
   orgRootLine: "#E3CF6F",
+  // The Meetings & availability calendar: the other apps, open hours, the booked ring and days gone by.
+  calVoice: "#0E87AE",
+  calLeads: "#8B5CF6",
+  calOpen: "#BFE6CC",
+  calOpenDeep: "#9FD8B4",
+  calRing: "#2F9E5B",
+  calRingRest: "#E3EEE7",
+  calWarn: "#F0A72B",
+  calPast: "#E1E5EA",
+  calDots: "#D5DAE1",
+  calOff: "#7A828F",
 };
 
 // The CSS variable each colour lives in. The accent ones are the shared --ui-accent variables, which hold the same colours.

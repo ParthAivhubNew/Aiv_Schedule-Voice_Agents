@@ -1,9 +1,27 @@
 export const leadsFormsDoc = {
   id: "leads-forms",
   path: "/help/leads/forms",
-  title: "Forms",
-  summary: "Build a web form, share its link or embed it on your site, and turn every answer with a working email into a lead.",
+  title: "Forms & visitors",
+  summary: "See who filled in your forms or visited your website, build a form, and set up visit counting.",
   sections: [
+    {
+      id: "people-and-visits",
+      heading: "People and website visits",
+      blocks: [
+        {
+          type: "paragraph",
+          text: "Open \"Forms & visitors\" in the left menu, under Lists. The \"People\" tab shows everyone who filled in a form, and people you emailed who opened your website in the last 30 days. Someone who did both appears once. Click a person to see their answers and the pages they opened.",
+        },
+        {
+          type: "paragraph",
+          text: "To count visits, open the \"Website setup\" tab, list your websites and add the code to every page. People are named only when they open your site from one of your campaign emails. Everyone else is counted without a name. No IP address is kept for visits.",
+        },
+        {
+          type: "paragraph",
+          text: "What people ask on your calls is in Voice, on \"Call stats\".",
+        },
+      ],
+    },
     {
       id: "what-a-form-is",
       heading: "What an inbound form is",
@@ -14,7 +32,7 @@ export const leadsFormsDoc = {
         },
         {
           type: "paragraph",
-          text: "Open \"Forms\" in the left menu, under Inbound. The page lists your forms with their status (\"Draft\", \"Published\" or \"Published, edits not live\"), the number of answers and when each was last changed. You can keep up to 100 forms.",
+          text: "Open \"Forms & visitors\" in the left menu, under Lists, and pick the \"Forms\" tab. It lists your forms with their status (\"Draft\", \"Published\" or \"Published, edits not live\"), the number of answers and when each was last changed. You can keep up to 100 forms.",
         },
       ],
     },

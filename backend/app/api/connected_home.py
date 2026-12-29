@@ -277,6 +277,24 @@ async def agenda_for_month(request: Request, month: str = "", db: AsyncSession =
     return await A.month(db, value, ent, tz, meeting_access.only_owner(request))
 
 
+@router.get("/together/calendar")
+async def calendar_between(request: Request, start: str = "", end: str = "", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    """Everything between two dates from every app the company has, for the "Meetings & availability" page."""
+    from datetime import date
+
+    from app.services.calendar_span import MAX_DAYS, span
+    from app.services.org_settings import org_timezone
+
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="start and end must look like 2026-10-21.")
+    if last < first or (last - first).days >= MAX_DAYS:
+        raise HTTPException(status_code=400, detail=f"Ask for at most {MAX_DAYS} days at a time.")
+    ent = (await C.availability(db, current_org()))["plugins"]
+    return await span(db, first.isoformat(), last.isoformat(), ent, await org_timezone(db), meeting_access.only_owner(request), meeting_access.viewer(request)[1])
+
+
 # ── Search (X-9) ────────────────────────────────────────────────────────────
 @router.get("/together/search")
 async def search(request: Request, q: str = "", db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:

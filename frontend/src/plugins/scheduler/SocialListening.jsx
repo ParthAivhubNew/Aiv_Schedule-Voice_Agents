@@ -1,3 +1,4 @@
+import { UpdatedAt } from "../../components/Figures";
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Check, Copy, ExternalLink, MessageCircle, Plus, RefreshCw, Sparkles, Trash2, UserPlus } from "lucide-react";
 import { Loader } from "../../app/Loader";
@@ -299,7 +300,7 @@ export function ListeningPage({ showToast }) {
         </select>
         <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => setSetup(true)}><Plus size={13} /> What we look for ({topics.length})</button>
       </div>
-      <div style={muted}>{!anyOn ? "No network is on yet, so nothing can be found. We start as soon as one is ready." : checked ? `Last checked ${ago(checked)}.` : "We have not checked yet."}</div>
+      {anyOn ? <UpdatedAt at={checked} /> : <div style={muted}>No network is on yet, so nothing can be found. We start as soon as one is ready.</div>}
       {issues.map((e) => <div key={e} style={{ ...muted, color: C.warningInk, display: "flex", gap: 6 }}><AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" /> {e}</div>)}
       {found.mentions.map((m) => <Mention key={m.id} m={m} topic={byId[m.topicId]} busy={busy === m.id} onMark={mark} onLead={toLeads} toast={showToast} />)}
       {!found.mentions.length ? <div style={{ ...card, ...muted, padding: 26, textAlign: "center", borderStyle: "dashed" }}>{EMPTY[status]}</div> : null}

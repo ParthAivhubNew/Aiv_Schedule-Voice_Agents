@@ -81,7 +81,10 @@ import { creditWord, priceWord, useRate } from "../../app/usePrice";
 import { AccountPick } from "./AccountPick";
 import { LinkedinPagePicker } from "./LinkedinPagePicker";
 import { accountFor, savedNotice, sentAs } from "./savedNotice";
-import { BrandedImg, DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, brandOffFor, deckSuggestions, useBrandKit } from "./SocialCarousel";
+import { CalendarViews, useCalendarView, viewDays, viewStep, viewTitle } from "../../components/CalendarViews";
+import { Figure } from "../../components/Figures";
+import { SocialDays } from "./SocialDays";
+import { BrandedImg, DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, ViewTabs, brandOffFor, deckSuggestions, useBrandKit } from "./SocialCarousel";
 import { askYes } from "../../utils/ask";
 
 const LS_POSTS = "aivhub_social_v2_posts";
@@ -2540,6 +2543,10 @@ export function SocialWorkspace({
   const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [connecting, setConnecting] = useState("");
   const [publishing, setPublishing] = useState("");
+  const [calView, setCalView] = useCalendarView("social");
+  const [calDay, setCalDay] = useState(() => todayIso());
+  const goDay = (d) => { setCalDay(d); setPhoneDay(d); setCal({ year: Number(d.slice(0, 4)), month: Number(d.slice(5, 7)) - 1 }); };
+  const shownDays = calView === "month" ? [] : viewDays(calView, calDay, org.weekStart);
   const [cal, setCal] = useState(() => {
     const [y, m] = todayIso().split("-").map(Number);
     return { year: y, month: m - 1 };
@@ -2726,7 +2733,11 @@ export function SocialWorkspace({
   );
 
   const cells = useMemo(() => buildMonthCells(cal.year, cal.month, org.weekStart), [cal.year, cal.month, org.weekStart]);
-  const monthAgenda = useMonthAgenda(cal.year, cal.month);
+  const edge = (d) => [Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1];
+  const agendaA = useMonthAgenda(...(shownDays.length ? edge(shownDays[0]) : [cal.year, cal.month]));
+  const agendaB = useMonthAgenda(...(shownDays.length ? edge(shownDays[shownDays.length - 1]) : [cal.year, cal.month]));
+  const monthAgenda = { ...agendaA, ...agendaB };
+  const agendaDay = phone ? phoneDay : calView === "month" ? dateDraft : calDay;
   const postsByDay = useMemo(() => {
     const map = {};
     posts.forEach((p) => {
@@ -2888,6 +2899,7 @@ export function SocialWorkspace({
       const d = new Date(parseIsoDate(first.date));
       setCal({ year: d.getFullYear(), month: d.getMonth() });
       setDateDraft(first.date);
+      setCalDay(first.date);
     }
     updated.filter((u) => !revisions.some((r) => r.post.id === u.id)).forEach(persistPost);
     if (created.length) fillPackages(created, { share, sameDays, ask });
@@ -3071,6 +3083,7 @@ export function SocialWorkspace({
         return next;
       }
       setDateDraft(key);
+      setCalDay(key);
       const d = new Date(parseIsoDate(key));
       setCal({ year: d.getFullYear(), month: d.getMonth() });
       showToast("Pinned " + dayLabel(key) + ". Write the post plan, then Generate.");
@@ -3736,7 +3749,7 @@ export function SocialWorkspace({
     if (!assistantOpen) setAssistantOpen(true);
     if (page !== "plan" && page !== "overview") goPage("plan");
   };
-  const viewSwitch = phone && !showDeck ? null : <ViewSwitch value={showDeck ? "carousel" : "calendar"} onChange={switchView} />;
+  const viewSwitch = phone && !showDeck ? null : <span className={phone ? undefined : "narrow-only"}><ViewSwitch value={showDeck ? "carousel" : "calendar"} onChange={switchView} /></span>;
   const [pendingOpen, setPendingOpen] = useState(() => {
     const id = window.__aivhubOpenPost || "";
     window.__aivhubOpenPost = "";
@@ -3875,8 +3888,8 @@ export function SocialWorkspace({
       <PluginSidebar appId="scheduler" name="Social" icon={CalendarDays} accent={C.teal} groups={navGroups} settings={settingsItems} wallet="scheduler" operator={operator}
         onOpenPlan={() => { setApprovalOpen(false); setPage("subscription"); }} onHome={onBackToHub} onLogout={onLogout} refreshKey={page} nav={nav} tabs={["plan", "approvals", "insights", "accounts"]} />
 
-      <div className="app-main" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <PluginHeader assistant={false} assistantPlugin="social" nav={nav} title={topTitle[0]} sub={topTitle[1]} accountBar={socialBar} onBack={page === "assistant" ? () => goPage("plan") : null}>
+      <div className={assistantOpen ? "app-main is-tight" : "app-main"} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        <PluginHeader assistant={false} assistantPlugin="social" nav={nav} title={topTitle[0]} sub={!phone && !approvalOpen && !pluginLocked && (page === "plan" || page === "overview") ? <ViewTabs value={showDeck ? "carousel" : "calendar"} onChange={switchView} /> : topTitle[1]} accountBar={socialBar} onBack={page === "assistant" ? () => goPage("plan") : null}>
           {page !== "assistant" && !pluginLocked ? <span className="social-hdr-ai-btn"><AssistantButton label="AI Assistant" open={assistantOpen} onClick={() => setAssistantOpen((o) => !o)} /></span> : null}
         </PluginHeader>
         <CreditsPaused count={pausedPosts.length} reason={pausedPosts[0] && pausedPosts[0].genError} busy={resumeBusy}
@@ -4095,18 +4108,15 @@ export function SocialWorkspace({
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <button type="button" onClick={() => setCal((c) => (c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 }))} style={navBtn} className="cal-nav" aria-label="Previous month">
+                  <button type="button" onClick={() => goDay(viewStep(calView, calDay, -1))} style={navBtn} className="cal-nav" aria-label="Previous">
                     <ChevronLeft size={16} />
                   </button>
-                  <button type="button" onClick={() => { const n = new Date(); setCal({ year: n.getFullYear(), month: n.getMonth() }); }} style={{ ...secBtn, height: 32, padding: "0 10px", fontSize: 12 }} title="Jump to current month">
-                    Today
-                  </button>
-                  <button type="button" onClick={() => setCal((c) => (c.month === 11 ? { year: c.year + 1, month: 0 } : { year: c.year, month: c.month + 1 }))} style={navBtn} className="cal-nav" aria-label="Next month">
+                  <button type="button" onClick={() => goDay(viewStep(calView, calDay, 1))} style={navBtn} className="cal-nav" aria-label="Next">
                     <ChevronRight size={16} />
                   </button>
                 </div>
                 <div>
-                  <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16, color: C.ink }}>{monthLabel(cal.year, cal.month)}</div>
+                  <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16, color: C.ink }}>{viewTitle(calView, calDay, org.weekStart)}</div>
                   <div style={{ fontSize: 11.5, color: C.slate, marginTop: 1 }}>{companyName(profile)} · Times in {tzLabel(org.timezone)}</div>
                 </div>
               </div>
@@ -4123,6 +4133,7 @@ export function SocialWorkspace({
                 {viewSwitch}
               </div>
             </div>
+            <CalendarViews value={calView} onChange={setCalView} onToday={() => goDay(todayIso())} />
             {pins.length ? (
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
                 <span style={{ fontSize: 11, fontWeight: 700, color: C.slateLight }}>PINNED</span>
@@ -4148,6 +4159,7 @@ export function SocialWorkspace({
                 <span className="phone-only">Tap a day to see its posts.</span>
               </div>
             )}
+            {calView === "month" ? <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 6 }}>
               {weekdayHeaders(org.weekStart).map((d) => (
                 <div key={d} style={{ fontSize: 11, fontWeight: 700, color: C.slateLight, textAlign: "center", padding: "4px 0", minWidth: 0, overflow: "hidden" }}>{d}</div>
@@ -4307,7 +4319,14 @@ export function SocialWorkspace({
               })}
             </div>
 
-            {phone ? (() => {
+            </> : (
+              <SocialDays view={calView} days={shownDays} postsByDay={postsByDay} today={todayIso()} pinned={pinnedDates} agenda={monthAgenda} org={org} statusColor={statusColor} statusLabel={statusLabel} selectedId={selectedId}
+                networkOf={(id) => CHANNELS.find((c) => c.id === String(id || "").toLowerCase()) || { label: id || "Network", color: C.ink, mark: "?" }}
+                picture={(p, style) => <BrandedImg post={p} kit={brandKit} fallback={p.imageUrl} style={style} />}
+                onDay={(d, e) => (phone ? (goDay(d), setCalView("day")) : handleDayOrPostClick(d, null, e))} onOpenDay={(d, e) => handleDayOrPostDoubleClick(d, null, e)} onPost={(p) => openApprovals(p.id, p.date)}
+                onPlan={(d) => { if (!pinnedDates.includes(d)) pinDay(d); setAssistantOpen(true); }} onDayView={(d) => { goDay(d); setCalView("day"); }} onUnpin={unpinDate} />
+            )}
+            {phone && calView === "month" ? (() => {
               const list = (postsByDay[phoneDay] || []).slice().sort((a, b) => String(a.time || "").localeCompare(String(b.time || "")));
               return (
                 <section aria-label="Posts on the chosen day" style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 14, display: "grid", gap: 10, flexShrink: 0 }}>
@@ -4340,8 +4359,8 @@ export function SocialWorkspace({
             })() : null}
 
             <section aria-label="The rest of the chosen day" style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 14, flexShrink: 0 }}>
-              <DayAgenda date={phone ? phoneDay : dateDraft} focus="social" hideKinds={["post"]}
-                heading={`The rest of ${(phone ? phoneDay : dateDraft) === todayIso() ? "today" : dayLabel(phone ? phoneDay : dateDraft)}`} />
+              <DayAgenda date={agendaDay} focus="social" hideKinds={["post"]}
+                heading={`The rest of ${agendaDay === todayIso() ? "today" : dayLabel(agendaDay)}`} />
             </section>
           </div>
         </div>
@@ -4479,8 +4498,7 @@ export function SocialWorkspace({
                   onClick={() => (drafts.length ? openApprovals() : setAssistantOpen(true))}
                   style={{ flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "10px 12px" }}
                 >
-                  <strong style={{ fontFamily: FONT_DISPLAY, fontSize: 16, fontWeight: 700, color: drafts.length ? C.teal : C.ink }}>{drafts.length}</strong>
-                  <span style={{ fontSize: 11.5, color: C.slate }}>Draft{drafts.length === 1 ? "" : "s"} waiting</span>
+                  <Figure value={drafts.length} label="To approve" />
                 </button>
                 <button
                   type="button"
@@ -4488,8 +4506,7 @@ export function SocialWorkspace({
                   onClick={() => goPage("accounts")}
                   style={{ flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "10px 12px" }}
                 >
-                  <strong style={{ fontFamily: FONT_DISPLAY, fontSize: 16, fontWeight: 700, color: C.ink }}>{accounts.length}</strong>
-                  <span style={{ fontSize: 11.5, color: C.slate }}>Account{accounts.length === 1 ? "" : "s"}</span>
+                  <Figure value={accounts.length} label="Accounts" />
                 </button>
               </div>
             </div>

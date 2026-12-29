@@ -60,6 +60,8 @@ const IMPORT_BATCH = 500;
 // "Use" to save the one shown, and one button to accept every best guess. Nothing is saved until a choice is made.
 export function NeedsChoiceTable({ rows, store }) {
   const items = rows.flatMap((a) => openPicks(a).map((f) => ({ a, f })));
+  const doubtful = (f) => Boolean((f.options?.[0]?.reasons || []).length);
+  const sure = items.filter(({ f }) => !doubtful(f));
   const [chosen, setChosen] = useState({});
   const [busy, setBusy] = useState("");
   const key = (a, f) => `${a.id}:${f.field}`;
@@ -72,8 +74,8 @@ export function NeedsChoiceTable({ rows, store }) {
       <div style={{ padding: "10px 12px", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <strong style={{ fontSize: 14 }}>Choose Contact Details · {items.length.toLocaleString()}</strong>
         <span style={{ ...muted, flex: 1 }}>Nothing is saved until you choose.</span>
-        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={Boolean(busy)}
-          onClick={() => act("all", () => api.acceptBestCheckPicks({ ids: [...new Set(items.map(({ a }) => a.id))] }), "Saved every best guess.")}>Accept all best guesses ({items.length.toLocaleString()})</button>
+        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={Boolean(busy) || !sure.length} title={sure.length < items.length ? "The doubtful ones stay here for you to choose" : undefined}
+          onClick={() => act("all", () => api.acceptBestCheckPicks({ ids: [...new Set(sure.map(({ a }) => a.id))] }), "Saved every best guess.")}>Accept all best guesses ({sure.length.toLocaleString()})</button>
       </div>
       <div className="ui-scroll" style={{ overflowX: "auto" }}>
         <table className="ui-table" style={{ minWidth: 520 }}>
@@ -87,7 +89,7 @@ export function NeedsChoiceTable({ rows, store }) {
                   <td style={{ fontWeight: 600 }}>{niceName(a.name)}</td>
                   <td>{f.field === "phone" ? "Phone" : "Email"}</td>
                   <td><select className="ui-input" aria-label={`Options for ${a.name}`} value={value} onChange={(e) => setChosen((c) => ({ ...c, [key(a, f)]: e.target.value }))} style={{ maxWidth: 320 }}>
-                    {opts.map((o, i) => <option key={o.value} value={o.value}>{o.value}{i === 0 ? " (best guess)" : ""}</option>)}
+                    {opts.map((o, i) => <option key={o.value} value={o.value}>{o.value}{(o.reasons || []).length ? ` (${o.reasons[0].toLowerCase()})` : i === 0 ? " (best guess)" : ""}</option>)}
                   </select></td>
                   <td style={{ textAlign: "right" }}><button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={Boolean(busy) || !value}
                     onClick={() => act(key(a, f), () => api.answerCheckPick(a.id, { field: f.field, value }), "Saved.")}>Use</button></td>

@@ -79,6 +79,6 @@ def test_templates_fill_names_and_leave_no_gaps():
 
 
 def test_opening_line_uses_research_and_is_empty_without_it():
-    lead = SimpleNamespace(name="Kirkgate Dental", research={"overview": "Family dental practice in Leeds since 1998. Offers implants."})
+    lead = SimpleNamespace(name="Kirkgate Dental", research={"overview": "Family dental practice in Leeds since 1998. Offers implants.", "proven": True})
     assert LC.opening_line(lead).startswith("I read that Kirkgate Dental family dental practice in Leeds")
     assert LC.opening_line(SimpleNamespace(name="X", research=None)) == ""

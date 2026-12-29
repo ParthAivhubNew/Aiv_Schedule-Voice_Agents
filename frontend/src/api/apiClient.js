@@ -498,6 +498,7 @@ export const api = {
   rotateInboundFormKey: (id) => apiRequest(`/inbound/forms/${encodeURIComponent(id)}/rotate-key`, { method: 'POST' }),
   deleteInboundForm: (id) => apiRequest(`/inbound/forms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   listInboundSubmissions: (id) => apiRequest(`/inbound/forms/${encodeURIComponent(id)}/submissions`),
+  listAllInboundSubmissions: () => apiRequest('/inbound/submissions'),
   approveInboundSubmission: (id) => apiRequest(`/inbound/submissions/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
   blockInboundSubmission: (id) => apiRequest(`/inbound/submissions/${encodeURIComponent(id)}/block`, { method: 'POST' }),
   // Import & match, review queue and monthly changes (customer records matched to the register)
@@ -590,6 +591,8 @@ export const api = {
   getLiaFile: () => apiRequest('/leads/lia.txt', { asBlob: true }),
   getNextActions: (limit = 5) => apiRequest(`/together/next-actions?limit=${limit}`),
   getAgenda: ({ date = '', focus = '' } = {}) => apiRequest(`/together/agenda?date=${encodeURIComponent(date)}&focus=${encodeURIComponent(focus)}`),
+  // A time limit also skips the one-second reuse of reads, so a booking or cancelling shows at once
+  getCalendar: (start, end) => apiRequest(`/together/calendar?start=${start}&end=${end}`, { timeoutMs: 30000 }),
   getAgendaMonth: (month) => apiRequest(`/together/agenda-month?month=${encodeURIComponent(month)}`),
   searchEverything: (q) => apiRequest(`/together/search?q=${encodeURIComponent(q)}`),
   getInbox: () => apiRequest('/together/inbox'),
@@ -829,7 +832,7 @@ export const api = {
   getCalcomSlots: (date, eventTypeSlug = '15-min-discovery') => apiRequest(`/calcom/slots?date=${encodeURIComponent(date)}&event_type_slug=${encodeURIComponent(eventTypeSlug)}`),
   getCalcomBookings: () => apiRequest('/calcom/bookings'),
   checkMeetingTime: (date, time) => apiRequest(`/calcom/check?date=${encodeURIComponent(date)}&time=${encodeURIComponent(time)}`),
-  getMeetingDay: (date) => apiRequest(`/calcom/day?date=${encodeURIComponent(date)}`),
+  getMeetingDay: (date) => apiRequest(`/calcom/day?date=${encodeURIComponent(date)}`, { timeoutMs: 30000 }),
   bookCalcomMeeting: (payload) => apiRequest('/calcom/book', { method: 'POST', body: payload }),
   rescheduleCalcomBooking: (bookingId, date, time, reason = '') => apiRequest(`/calcom/bookings/${bookingId}/reschedule`, { method: 'POST', body: { date, time, reason } }),
   cancelCalcomBooking: (bookingId, reason = 'Cancelled by user') => apiRequest(`/calcom/bookings/${bookingId}/cancel`, { method: 'POST', body: { reason } }),
@@ -1076,6 +1079,7 @@ const CHANGES_COMPANY = {
   findLinkedin: (a, r) => ({ ids: [a[0]], company: r?.company }),
   findPersonEmail: (a, r) => ({ ids: [a[0]], company: r?.company }),
   chooseContact: (a, r) => ({ ids: [a[0]], company: r?.company }),
+  answerCheckPick: (a, r) => (r?.company_id ? { ids: [r.company_id], company: r.company } : null),
   revealContact: (a, r) => ({ ids: [a[0]], company: r?.company }),
   companyContacts: (a) => (a[1] && a[1].include_web ? { ids: [a[0]] } : null),
   getGoogleView: (a, r) => (r && r.credits_charged > 0 ? { ids: [a[0]] } : null),

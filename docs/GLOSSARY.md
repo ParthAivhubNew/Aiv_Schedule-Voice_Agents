@@ -19,7 +19,7 @@ word, check here first; when a name changes, change it here and everywhere it sh
 | Lists | Saved companies, Accounts | Leads |
 | Journeys | Campaigns, Sequences, Outreach | Leads (email steps over time) |
 | Mail | Inbox and sent | Leads |
-| Forms | Inbound forms | Leads |
+| Forms & visitors | Forms, Visitors, Inbound forms, Website leads | Leads |
 | Call list | Dialer | Voice |
 | Conversations | Call logs | Voice (calls and WhatsApp) |
 | Meetings & callbacks | Schedule | Voice |
@@ -46,7 +46,7 @@ word, check here first; when a name changes, change it here and everywhere it sh
 | API keys & webhooks | Admin APIs, Developer keys | Settings → Developers |
 
 ## Words on buttons
-- **Open** opens a thing; **See plans** goes to plans; **Top up** buys credits; **Try it first** opens an app without a plan.
+- **Open** opens a thing; **See plans** goes to plans; **Top up** buys credits; **Try it** opens an app without a plan.
 - **Import** brings a spreadsheet in; **Export** takes one out.
 - **Clear all** empties filters; **Start again** / **Clear and start again** also empties results.
 - Staff-only screens (the staff portal, AI configuration) may name suppliers; client screens never do (brand.test.js).

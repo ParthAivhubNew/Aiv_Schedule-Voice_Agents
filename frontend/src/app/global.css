@@ -108,6 +108,16 @@ button, input, select, textarea {
   --c-org-orange-ink: #6A2A0C;
   --c-org-root-bg: #FBEAA0;
   --c-org-root-line: #E3CF6F;
+  --c-cal-voice: #0E87AE;
+  --c-cal-leads: #8B5CF6;
+  --c-cal-open: #BFE6CC;
+  --c-cal-open-deep: #9FD8B4;
+  --c-cal-ring: #2F9E5B;
+  --c-cal-ring-rest: #E3EEE7;
+  --c-cal-warn: #F0A72B;
+  --c-cal-past: #E1E5EA;
+  --c-cal-dots: #D5DAE1;
+  --c-cal-off: #7A828F;
 }
 
 /* ---------- The shared look (chosen 2026-10-03: soft corners, cool neutrals, dark sidebar) ----------
@@ -1558,3 +1568,15 @@ th:hover > .gt-handle::after { background: var(--ui-line-strong, #CBD1D9); }
 .skip-link { position: absolute; left: 8px; top: -48px; z-index: 1000; padding: 8px 14px; background: var(--ui-accent, #3457D5); color: #fff; border-radius: 8px; font-weight: 600; text-decoration: none; }
 .skip-link:focus { top: 8px; }
 [tabindex='-1']:focus { outline: none !important; }
+
+@media (min-width: 821px) and (max-width: 1300px) {
+  .is-tight .social-hdr-ai-btn { display: none !important; }
+  .is-tight .hdr-search { gap: 0 !important; justify-content: center !important; width: 40px !important; min-width: 0 !important; padding: 0 !important; }
+  .is-tight .hdr-search > :not(svg) { display: none !important; }
+}
+.narrow-only { display: none; }
+@media (max-width: 820px) { .narrow-only { display: contents; } }
+@media (min-width: 821px) and (max-width: 1020px) {
+  [data-wf-anchor]:has(.hide-mobile .sd-views) > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .hide-mobile .sd-views { margin-left: 0; }
+}

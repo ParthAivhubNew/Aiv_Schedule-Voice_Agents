@@ -104,12 +104,12 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
           {page && live.business_record_id && onOpenRegister ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="The register page for this company" onClick={() => onOpenRegister(live.business_record_id)}>Register page</button> : null}
           {page ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Go back to the list" onClick={onClose}>Back</button> : <button type="button" className="ui-icon-btn" aria-label="Close the company panel" title="Close the company panel" onClick={onClose}><X size={18} /></button>}
         </div>
-        <ProfileTabs idBase={tabBase} label={`${live.name} sections`} value={tab} onChange={setTab} style={{ padding: "0 12px" }}
+        <ProfileTabs fill={!page} idBase={tabBase} label={`${live.name} sections`} value={tab} onChange={setTab} style={{ padding: "0 12px" }}
           tabs={tabs.map((t) => (t.id === "notes" ? { ...t, count: notesApi.notes.length || 0 } : t))} />
         </div>
         <div style={{ padding: "4px 20px 20px", display: "flex", flexDirection: "column", gap: 0, flex: 1 }}>
           <TabPanel idBase={tabBase} id="summary" value={tab}>
-            <SummaryTab profile={summary.profile} account={live} loading={summary.loading} error={summary.error} onGoTab={goTab} companyId={live.business_record_id || ""} onPicked={summary.reload} />
+            <SummaryTab profile={summary.profile} account={live} loading={summary.loading} error={summary.error} onGoTab={goTab} companyId={live.business_record_id || ""} onPicked={() => { summary.reload(); store?.reload?.(); }} />
           </TabPanel>
           <TabPanel idBase={tabBase} id="overview" value={tab}>
             <EndedBanner account={live} />

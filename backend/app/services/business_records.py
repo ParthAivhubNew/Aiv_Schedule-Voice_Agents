@@ -74,7 +74,7 @@ def filled_parts(row: Any) -> Dict[str, bool]:
     """The six things the Full / Partial / Basic tier counts, for a stored company. The company panel lists them under "How complete"."""
     raw = row.raw_data or {}
     return {"website": bool(row.website or row.domain), "phone": bool(row.phone), "email": bool(row.email), "description": bool(row.description),
-            "directors": bool(row.officers), "research": bool(row.shared_research or raw.get("contacts_web"))}
+            "directors": bool(row.officers), "research": bool((row.shared_research or {}).get("proven") or raw.get("contacts_web"))}
 
 
 def filled_count(*, website="", phone="", email="", description="", has_officers=False, has_dossier=False) -> int:

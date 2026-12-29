@@ -65,7 +65,7 @@ export function summaryRows({ profile, account } = {}) {
 // Which tab or action the next-step button leads to. The Summary only points; the work happens where it already lives.
 export function nextTarget(next) {
   switch (next?.key) {
-    case "choose": return { tab: "research", note: "Open the choices" };
+    case "choose": return null; // the choices are listed in the contact card itself
     case "email": return { tab: "activity", note: "Add to an email campaign" };
     case "call": return { tab: "activity", note: "Call" };
     case "find": return { tab: "research", note: "Find a contact" };

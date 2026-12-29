@@ -87,7 +87,7 @@ export function NextStep({ operator, onGo }) {
     onGo(step.go);
   };
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: "14px 16px", marginBottom: 28 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: "14px 16px", marginBottom: "var(--home-gap, 28px)" }}>
       <div style={{ flex: "1 1 260px", minWidth: 0 }}>
         <div style={{ fontFamily: FONT_BODY, fontSize: 12, fontWeight: 600, color: C.slate }}>Next step · {data.done} of {data.total} done</div>
         <div style={{ fontFamily: FONT_DISPLAY, fontSize: 15.5, fontWeight: 600, color: C.textInk, marginTop: 2 }}>{step.label}</div>

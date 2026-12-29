@@ -43,7 +43,7 @@ def test_points_are_read_from_every_place_a_record_keeps_them():
             "apollo:apollo_1": {"website_url": "https://acme.example", "linkedin_url": "http://www.linkedin.com/company/acme", "facebook_url": "https://www.facebook.com/acme"},
             "ds_cqc": {"Phone number": "0113 550 0103", "Location URL": "https://www.cqc.org.uk/location/1-1"},
         },
-        shared_research={"phones": ["0113 550 0104"], "emails": ["research@acme.example"], "socials": {"instagram": "https://instagram.com/acme"}},
+        shared_research={"proven": True, "phones": ["0113 550 0104"], "emails": ["research@acme.example"], "socials": {"instagram": "https://instagram.com/acme"}},
     )
     got = _kv(CP.points_of(biz))
     for expected in [("website", "acme.example"), ("phone", "1135500101"), ("phone", "1135500102"), ("phone", "1135500103"), ("phone", "1135500104"),

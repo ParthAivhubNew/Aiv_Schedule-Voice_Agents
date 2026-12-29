@@ -459,6 +459,7 @@ class _Turn:
         self.said = ""  # a refusal or question written by code: it is the whole reply
         self.changes: List[str] = []
         self.choices: List[Dict[str, Any]] = []  # buttons for a question written by code
+        self.asked = False  # the person was asked what they meant: no search runs until they answer
         self.access_notice = ""  # set when the place asked for is outside the person's own areas (services/data_access.py)
         self.widen_offers: List[Dict[str, Any]] = []
         self.gap: Optional[Dict[str, Any]] = None  # a search for a phone/email that found nobody: what is held, and the one free change (contact_gap)
@@ -482,6 +483,9 @@ async def _area_note(db: AsyncSession, t: _Turn, filters: Dict[str, Any], total:
 
 async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None:
     t0 = time.time()
+    if t.asked:
+        t.notes.append("No search was run: the person has to answer the question first. Do not search again.")
+        return
     count_only = bool(args.pop("count_only", False))
     kept = {k: args.pop(k) for k in ("limit",) if k in args}
     near_place = args.pop("near_place", None)
@@ -490,6 +494,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     if checked.refuse or checked.clarify:
         said = checked.refuse or (checked.clarify or {}).get("question", "")
         t.said = said
+        t.asked = bool(checked.clarify)
         t.choices = [make_choice(f"ask{i}", o, prompt=(f"{t.body.message}, {o}" if checked.clarify.get("append") else o)) for i, o in enumerate((checked.clarify or {}).get("options") or [])]
         t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {said}")
         t.steps.append({"label": "Checked the search", "detail": said, "ms": _ms(t0)})

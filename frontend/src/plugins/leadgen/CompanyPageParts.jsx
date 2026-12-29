@@ -9,6 +9,7 @@ import { LookupCost, useLookupPrice } from "./CreditsChip";
 import { NotesButton } from "./Notes";
 import { FactList, Section } from "./Section";
 import { FieldMark } from "./SourceMark";
+import { PendingPick } from "./SummaryParts";
 import { originWords } from "./originLabels";
 import { daysUntil, dueWords, duplicateText, extraPoints } from "./companyPageLogic";
 import { filingRows, niceName, personEmail, shortDate } from "./companyLogic";
@@ -94,7 +95,7 @@ function Listing({ page }) {
   );
 }
 
-export function ContactCard({ c, contacts, points, busy, waiting, onFind, onReveal, netBusy, onFindNetwork, onDropNetwork, socialPrice, msg }) {
+export function ContactCard({ c, contacts, points, busy, waiting, onPicked, onFind, onReveal, netBusy, onFindNetwork, onDropNetwork, socialPrice, msg }) {
   const extra = extraPoints(points, contacts, c.links);
   const others = extra.other;
   return (
@@ -104,6 +105,8 @@ export function ContactCard({ c, contacts, points, busy, waiting, onFind, onReve
       {["email", "phone", "website"].map((kind, i) => {
         const k = contacts.find((x) => x.kind === kind);
         const Icon = ICON[kind];
+        const found = k.value || k.closed ? [] : (c.pending || {})[kind] || [];
+        const more = extra[kind].filter((p) => !found.some((o) => o.value === p.value));
         const listing = kind === "website" && !k.value && c.listing_page?.url ? c.listing_page : null;
         return (
           <div key={kind} data-reach={kind} style={line(i === 0)}>
@@ -112,12 +115,13 @@ export function ContactCard({ c, contacts, points, busy, waiting, onFind, onReve
               <div style={{ fontSize: 13.5, fontWeight: 500, overflowWrap: "anywhere" }}>
                 {k.value ? <a href={k.href} target={kind === "website" ? "_blank" : undefined} rel="noreferrer" style={{ color: C.cobalt, textDecoration: "none" }}>{k.shown}</a>
                   : listing ? <Listing page={listing} />
+                  : found.length ? <PendingPick companyId={c.id} kind={kind} options={found} onPicked={onPicked} />
                   : <span style={{ color: C.slate, fontWeight: 400 }}>{k.closed ? "We hold this" : k.missed && !waiting[kind] ? "Nothing confirmed" : "Not found yet"}</span>}
               </div>
               <div style={small} title={k.label}>{WORD[kind]}{k.value ? ` · ${k.source === "apollo" ? "business data" : k.sourceWord === "Google" ? "from Google" : k.sourceWord.toLowerCase()}` : ""}</div>
-              <MoreValues kind={kind} items={extra[kind]} />
+              <MoreValues kind={kind} items={more} />
             </div>
-            {k.value ? <CopyButton value={k.value} what={kind === "phone" ? "phone number" : kind} /> : k.canFind ? (
+            {k.value ? <CopyButton value={k.value} what={kind === "phone" ? "phone number" : kind} /> : k.canFind && !found.length ? (
               <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ flex: "none" }} disabled={busy === kind} onClick={() => onFind(kind)}
                 title={waiting[kind] ? "Check the closest matches and choose the right one" : `Look for this company's ${kind}. Charged only if one is found`}>
                 {busy === kind ? <Spinner size={12} /> : <Search size={13} aria-hidden="true" />} {waiting[kind] ? "Check matches" : k.missed ? "Search again" : <>Find · <LookupCost /></>}

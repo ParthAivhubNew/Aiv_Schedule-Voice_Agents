@@ -27,7 +27,7 @@ function ResultsCardBody({
   searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
   mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
-  contacts: { store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
+  contacts: { store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, chooseHere, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
   onSetIcp,
   controls,
   more,
@@ -284,7 +284,7 @@ function ResultsCardBody({
             </div>
           ) : null}
           {people.length ? (
-            <PeopleTable rows={people} onOpen={(c, p) => { setOpenPerson(p || null); setOpenCo(c); }} isSaved={isPersonSaved} onSave={savePerson}
+            <PeopleTable rows={people} onChoose={chooseHere} onOpen={(c, p) => { setOpenPerson(p || null); setOpenCo(c); }} isSaved={isPersonSaved} onSave={savePerson}
               rowStates={rowStates} found={personEmails} onFindEmail={findPersonEmail} onGetContacts={getContacts} onReveal={reveal} onFindSite={findSite} lookups={lookups}
               picked={peopleSel.ids} onPick={peopleSel.toggle} onPickAll={() => peopleSel.togglePage(people.map((p) => p.id))} />
           ) : searched && !busy && !filling ? (
@@ -341,7 +341,7 @@ function ResultsCardBody({
               showFit={icpSet} fitSorted={sort === "fit"} onSortFit={area ? undefined : () => changeSort("fit")} sortKey={sort} onSortBy={area ? undefined : changeSort}
               onPick={sel.toggle}
               onPickAll={() => sel.togglePage(rows.map((c) => c.id))}
-              onOpen={(c) => { setOpenPerson(null); setOpenCo(c); }} isSaved={(c) => isSaved(c) || c.saved} onSave={saveOne} onFindSite={findSite} onReveal={reveal} onRevealRow={revealRow} lookups={lookups} />
+              onChoose={chooseHere} onOpen={(c) => { setOpenPerson(null); setOpenCo(c); }} isSaved={(c) => isSaved(c) || c.saved} onSave={saveOne} onFindSite={findSite} onReveal={reveal} onRevealRow={revealRow} lookups={lookups} />
           ) : mapNarrowed && companies.length ? (
             <div style={{ ...muted, padding: 16 }}>None of these companies matches the map's filter. Use "Show everything" to see them all.</div>
           ) : searched && !inArea && !busy && !failed ? (

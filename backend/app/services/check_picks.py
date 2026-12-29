@@ -11,6 +11,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from app.services import page_identity
 from app.services.check_fixes import set_field
 
 FIELDS: Dict[str, str] = {"phone": "phones", "email": "emails"}  # company field -> key in the research result
@@ -92,14 +93,34 @@ def add_picks(acc: Any, before: Dict[str, str], result: Dict[str, Any]) -> int:
         research["filled"] = [f for f in research.get("filled") or [] if f.get("field") != field]
         acc.research = research
         fixes = [f for f in result.setdefault("fixes", []) if not (f.get("kind") == "pick" and f.get("field") == field)]
-        fixes.append({"kind": "pick", "field": field, "options": [{"value": c, "source": SOURCE} for c in cands], "applied": False})
+        fixes.append({"kind": "pick", "field": field, "options": [{"value": c, "source": SOURCE, "sources": ((getattr(acc, "research", None) or {}).get("found_on") or {}).get(c, [])} for c in cands], "applied": False})
         result["fixes"] = fixes
         added += 1
     return added
 
 
 def open_picks(acc: Any) -> List[Dict[str, Any]]:
-    return [f for f in ((acc.verification or {}).get("fixes") or []) if f.get("kind") == "pick" and not f.get("applied")]
+    """The questions still waiting, each with the options worth offering (best first, a doubtful one last with its reason).
+    Options from research that was never checked against the company lose every email that isn't at the company's own domain."""
+    from app.services.page_identity import proven, usable_email
+
+    research = getattr(acc, "research", None)
+    checked = not research or proven(research)
+    out = []
+    for f in (getattr(acc, "verification", None) or {}).get("fixes") or []:
+        if f.get("kind") != "pick" or f.get("applied"):
+            continue
+        field, rows = f.get("field", ""), []
+        for o in ranked_options(f):
+            why = mismatch(acc, field, o["value"])
+            if field == "email" and (not usable_email(o["value"]) or (why and not checked)):
+                continue
+            if field == "phone" and not checked:
+                why = "Found before we checked whose page it was on"
+            rows.append({**o, "reasons": [why] if why else []})
+        if rows:
+            out.append({**f, "options": sorted(rows, key=lambda r: bool(r["reasons"]))})
+    return out
 
 
 class PickError(ValueError):
@@ -138,6 +159,39 @@ def skip(acc: Any, field: str) -> None:
     _update(acc, field, {"skipped_at": datetime.utcnow().isoformat() + "Z"})
 
 
+def none_of_these(acc: Any, field: str) -> None:
+    """The person looked and none is theirs: the question is closed and nothing is saved."""
+    _update(acc, field, {"applied": True, "chosen": "", "none_right": True, "chosen_at": datetime.utcnow().isoformat() + "Z"})
+
+
+def mismatch(acc: Any, field: str, value: str) -> str:
+    """Why an email option deserves a second look: its domain is neither the company's website nor like its name."""
+    from app.services.enrichment_service import _FREE_MAIL
+    from app.services.guardrail import registered_domain
+
+    domain = registered_domain(value.rpartition("@")[2]) if field == "email" else ""
+    if not domain or domain in _FREE_MAIL or page_identity.domain_fits(domain, getattr(acc, "name", "") or ""):
+        return ""
+    site = getattr(acc, "website", "") or getattr(acc, "domain", "") or ""
+    return "" if site and registered_domain(site) == domain else "Its domain doesn't match the company's name"
+
+
+def options_for(acc: Any) -> Dict[str, List[Dict[str, Any]]]:
+    """{field: [{value, sources, reasons, account_id}]} for every open pick, best first: what each screen shows to choose from."""
+    return {p["field"]: [{"value": o["value"], "sources": o.get("sources") or [], "reasons": o["reasons"], "account_id": getattr(acc, "id", "")} for o in p["options"]]
+            for p in open_picks(acc) if p.get("field") in FIELDS}
+
+
+def shown_check(acc: Any) -> Optional[Dict[str, Any]]:
+    """The company's check as screens get it: an open question carries only the options worth offering."""
+    ver = getattr(acc, "verification", None)
+    if not ver or not ver.get("fixes"):
+        return ver or None
+    waiting = {p.get("field"): p for p in open_picks(acc)}
+    fixes = [waiting.get(f.get("field")) if f.get("kind") == "pick" and not f.get("applied") else f for f in ver["fixes"]]
+    return {**ver, "fixes": [f for f in fixes if f]}
+
+
 def ranked_options(pick: Dict[str, Any]) -> List[Dict[str, Any]]:
     # Picks saved before ranking existed hold the search's order, so they are ranked again when read.
     opts = [o for o in pick.get("options") or [] if o.get("value")]
@@ -146,11 +200,11 @@ def ranked_options(pick: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def choose_best(acc: Any) -> List[Tuple[str, str]]:
-    """Accept the best guess for every open pick on this company. Returns (field, value) for each one saved."""
+    """Accept the best guess for every open pick on this company, never a doubtful one. Returns (field, value) for each one saved."""
     done = []
     for p in open_picks(acc):
-        opts = ranked_options(p)
-        if opts:
+        opts = p["options"]
+        if not opts[0]["reasons"]:
             done.append((p["field"], choose(acc, p["field"], opts[0]["value"])))
     return done
 
@@ -160,6 +214,6 @@ def as_cards(rows: Iterable[Any]) -> List[Dict[str, Any]]:
     for acc in rows:
         for p in open_picks(acc):
             out.append({"account_id": acc.id, "name": acc.name, "region": acc.region or "", "field": p["field"],
-                        "options": ranked_options(p), "skipped": bool(p.get("skipped_at")),
+                        "options": p["options"], "skipped": bool(p.get("skipped_at")),
                         "job_id": (acc.verification or {}).get("job_id") or ""})
     return out

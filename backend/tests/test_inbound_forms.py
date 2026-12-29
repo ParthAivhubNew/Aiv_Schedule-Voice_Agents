@@ -256,6 +256,34 @@ async def test_one_organisations_forms_and_answers_are_invisible_to_another(db):
             assert len((await s.execute(select(InboundForm))).scalars().all()) == 1
 
 
+@pytest.mark.db
+async def test_answers_across_every_form_come_newest_first_and_stay_in_their_organisation(db):
+    from datetime import datetime, timedelta
+
+    from app.api import inbound_forms as API
+    from app.core.tenancy import org_scope
+    from app.database import AsyncSessionLocal
+    from app.models.models import InboundForm, InboundSubmission
+
+    now = datetime.utcnow()
+    with org_scope("org_a"):
+        async with AsyncSessionLocal() as s:
+            for i, x in enumerate("ab"):
+                s.add(InboundForm(id=f"frm_{x}", name=x, fields=_fields(), public_key=x * 24))
+                await s.flush()
+                s.add(InboundSubmission(id=f"sub_{x}", form_id=f"frm_{x}", email=f"{x}@acme.co.uk", created_at=now + timedelta(minutes=i),
+                                        payload={"name": x, "_meta": {"ip": "1.2.3.4", "wording": "ok"}}))
+            await s.commit()
+            out = await API.list_all_submissions(limit=500, db=s)
+            assert [r["id"] for r in out["submissions"]] == ["sub_b", "sub_a"]
+            assert set(out["labels"]) == {"frm_a", "frm_b"} and out["labels"]["frm_a"]["name"] == "Name"
+            assert "1.2.3.4" not in str(out)
+            assert len((await API.list_all_submissions(limit=1, db=s))["submissions"]) == 1
+    with org_scope("org_b"):
+        async with AsyncSessionLocal() as s:
+            assert await API.list_all_submissions(limit=500, db=s) == {"submissions": [], "labels": {}}
+
+
 # ── Review fixes ──────────────────────────────────────────────────────────────────────────────
 def test_an_email_with_a_plus_is_not_given_a_formula_prefix():
     clean, errs = IF.validate_answer(_fields(), SETTINGS, {"name": "A", "email": "+a@acme.co.uk"})

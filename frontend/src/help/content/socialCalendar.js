@@ -23,9 +23,9 @@ export const socialCalendarDoc = {
           type: "table",
           headers: ["View Mode", "What It Shows", "Best Use Case"],
           rows: [
-            ["Month Grid", "A comprehensive 30-day view showing daily post density and channel badges for every date.", "High-level content planning, campaign milestone mapping, and ensuring no quiet days."],
-            ["Week Timeline", "An hourly breakdown across the 7 days of the week, showing exact publication slots and drafts.", "Fine-tuning publishing times, spacing posts throughout the day, and checking daily cadences."],
-            ["List View", "A chronological feed of upcoming scheduled content sorted by publication date.", "Quick editorial review of captions and attached imagery across an upcoming campaign batch."],
+            ["Month", "The whole month, with the posts of every day.", "High-level content planning, campaign milestone mapping, and ensuring no quiet days."],
+            ["Week and Work week", "Seven days, or Monday to Friday, with each post's time, network and status.", "Fine-tuning publishing times, spacing posts throughout the day, and checking daily cadences."],
+            ["Day", "The posts of one day, with their pictures and text.", "Quick editorial review of captions and attached imagery across an upcoming campaign batch."],
           ],
         },
       ],

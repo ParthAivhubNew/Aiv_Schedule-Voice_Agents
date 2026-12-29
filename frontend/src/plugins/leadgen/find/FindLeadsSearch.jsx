@@ -19,6 +19,7 @@ import { PaneSwitch } from "../../../components/PaneSwitch";
 import { useConnection } from "../../../hooks/useConnections";
 import { useIcp } from "../FitParts";
 import { CompanyDrawer } from "../CompanyDrawer";
+import { fromEnrich, noneAreRight, saveContactPick } from "../contactPicks";
 import { notesChanged } from "../Notes";
 import { announceCreditsChanged } from "../CreditsChip";
 import { useBulkSelect } from "../../../components/bulkSelect";
@@ -773,7 +774,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       if (gone.length) sel.drop(gone);
     }
   };
-  const { rowStates, newOn, applyCompany, call, callAll, callOne, savedRow, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ companies, setCompanies, setOpenCo, setPeople, store, tab, view });
+  const { chooseHere, rowStates, newOn, applyCompany, call, callAll, callOne, savedRow, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ companies, setCompanies, setOpenCo, setPeople, store, tab, view });
   const statusOf = (c) => ({ saved: isSaved(c), favourite: isFavourite(c) });
   const mapActions = {
     onSave: saveOne,
@@ -907,7 +908,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   return (
     <div className="pane-root fl-root" data-active={pane} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {call.dialog}
-      {pick ? <PickOptions key={`${pick.company.id}:${pick.kind}`} kind={pick.kind} company={pick.company.name} options={pick.options} anchorKey={`${pick.company.id}:${pick.kind}`} onClose={() => setPick(null)}
+      {pick ? <PickOptions key={`${pick.company.id}:${pick.kind}`} kind={pick.kind} company={pick.company.name} options={pick.options} enrich={fromEnrich(pick.options)} anchorKey={pick.anchor || `${pick.company.id}:${pick.kind}`} onClose={() => setPick(null)}
         onRetry={async (hint) => {
           const { company: co, kind } = pick;
           const key = `${co.id}:${kind}`;
@@ -920,9 +921,13 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
           if (r.found) store.toast(`Found the ${kind} for ${co.name}.`);
           return { done: Boolean(r.found), options: matches };
         }}
-        onPick={async (o) => { const r = await api.chooseContact(pick.company.id, { kind: pick.kind, value: o.value }); applyCompany(pick.company.id, r.company);
+        onPick={async (o) => { const r = await saveContactPick(pick.company.id, pick.kind, o); applyCompany(pick.company.id, r.company);
           setLookups((m) => { const n = { ...m }; delete n[`${pick.company.id}:${pick.kind}`]; return n; }); if (r.charged) announceCreditsChanged(); store.toast(r.charged ? "Saved. Credits used for this find. It will show for this company from now on." : "Saved. It will show for this company from now on."); }}
-        onReject={SOCIAL.includes(pick.kind) ? async (values) => {
+        onReject={fromEnrich(pick.options) ? async () => {
+          const r = await noneAreRight(pick.kind, pick.options);
+          applyCompany(pick.company.id, r.company);
+          store.toast("Noted. None of those was saved.");
+        } : SOCIAL.includes(pick.kind) ? async (values) => {
           let r = null;
           for (const v of values) r = await api.chooseContact(pick.company.id, { kind: pick.kind, value: v, action: "reject" });
           if (r?.company) applyCompany(pick.company.id, r.company);
@@ -1039,7 +1044,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, failed: Boolean(error), tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, failed: Boolean(error), tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, chooseHere, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
       </div>
       </div>

@@ -10,7 +10,7 @@ const APP_PAGES = [
     ["lists", "Lists", "Your saved companies and lists"],
     ["outreach", "Email campaigns", "Email campaigns and follow-up steps"],
     ["mail", "Email Center", "Your inbox and replies"],
-    ["inbound_forms", "Forms", "Web forms that bring in leads"],
+    ["website_leads", "Forms & visitors", "People who filled in your forms or visited your website"],
     ["import_match", "Import & match", "Match a spreadsheet to the register"],
     ["connectors", "Data sources", "Leads settings: where company details come from"],
     ["mailboxes", "Email accounts", "Leads settings: the mailboxes you send from"],

@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { useHeadSlot, useRoomyHead, useWideHead } from "../../hub/headSlot";
 import { cloneElement, useCallback, useState, useEffect, useRef, useMemo } from "react";
 import { NOTICE_EVENT, notice } from "../../utils/notice";
+import { leaveFirst } from "../../utils/leaveGuard";
 import { WRITE_EMAIL_EVENT } from "../../utils/writeEmail";
 import { OPEN_JOURNEY_EVENT } from "../../utils/openJourney";
 import { api } from "../../api/apiClient";
@@ -36,7 +37,7 @@ import {
   FileSpreadsheet,
   Upload,
   Workflow,
-  FileText, FileUp, CalendarClock, CreditCard, MapPin, UsersRound, BarChart3, Eye } from "lucide-react";
+  FileUp, CalendarClock, CreditCard, MapPin, UsersRound, BarChart3, UserCheck } from "lucide-react";
 import { PluginHeader, PluginSidebar } from "../../hub/PluginShell";
 import { AppChrome } from "../../app/ui";
 import { MobileNavBackdrop, MobileNavButton, useMobileNav } from "../../components/MobileNav";
@@ -54,8 +55,7 @@ import { WORKFLOWS_HEADER, workflowsOpenNow } from "../../workflows/openWorkflow
 import { ListsView, useLeadLists } from "./Lists";
 import { NewCampaign } from "./CampaignSimple";
 import { JourneysView } from "./JourneysView";
-import { InboundFormsView } from "./InboundForms";
-import { SiteVisitorsView } from "./SiteVisitors";
+import { WEBSITE_VIEWS, WebsiteLeadsView } from "./WebsiteLeads";
 import { DealsView } from "./DealsView";
 import { TerritoryView } from "./territory/TerritoryView";
 import { RetentionReview } from "./RetentionReview";
@@ -89,7 +89,7 @@ const LEADS_ACCENT = APPS.find((a) => a.id === "leadgen")?.accent; // the app's 
 
 const SAVED_VIEWS = ["saved_people", "saved_companies", "lists"];
 // Every screen this plugin can show. Any other address under #/leadgen/ gets a "Page not found" instead of a blank page.
-const KNOWN_VIEWS = ["find_leads", "lists", "territory", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "inbound_forms", "visitors", "deals", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "meeting_hours", "subscription", "assistant", "connectors", "team"];
+const KNOWN_VIEWS = ["find_leads", "lists", "territory", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "website_leads", "inbound_forms", "visitors", "deals", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "meeting_hours", "subscription", "assistant", "connectors", "team"];
 
 export default function LeadGenerationPlugin({
   operator,
@@ -123,7 +123,7 @@ export default function LeadGenerationPlugin({
   const headSlot = useHeadSlot();
   const wideHead = useWideHead();
   const roomyHead = useRoomyHead(); // the tabs need more room in the bar than Find Leads' tools
-  const [view, setView] = useState(() => {
+  const [view, setViewNow] = useState(() => {
     if (managerOnly) return "team";
     try {
       const hash = routeHash().replace(/^#\/?/, "");
@@ -138,6 +138,7 @@ export default function LeadGenerationPlugin({
       return "find_leads";
     }
   });
+  const setView = useCallback((next) => leaveFirst(() => setViewNow(next)), []);
   const [companyId, setCompanyId] = useState(() => { try { const p = routeHash().replace(/^#\/?/, "").split("/"); return p[0] === "leadgen" && p[1] === "company" ? p[2] || "" : ""; } catch (_) { return ""; } }); // the company page being shown
   const cameFrom = useRef("find_leads"); // where the company page's back button goes
   const [assistantSeed, setAssistantSeed] = useState(null); // a message the assistant sends when opened from a page ("Ask AI" on a company)
@@ -227,13 +228,13 @@ export default function LeadGenerationPlugin({
       } catch (_) {}
     };
     return onRouteChange(onHash);
-  }, [view, companyId]);
+  }, [view, companyId, setView]);
   const [openAccount, setOpenAccount] = useState(null); // the saved account shown in the side panel
-  useEffect(() => { if (view === "account" && !accountPageId) setView("saved_companies"); }, [view, accountPageId]); // a reload has no company to show
+  useEffect(() => { if (view === "account" && !accountPageId) setView("saved_companies"); }, [view, accountPageId, setView]); // a reload has no company to show
   useEffect(() => { // opened from a link (#/leadgen/lead/<id>), for instance from the bell: show that company
     try { const p = routeHash().replace(/^#\/?/, "").split("/"); if (p[0] === "leadgen" && p[1] === "lead" && p[2]) openAccountPage(decodeURIComponent(p[2])); } catch (_) {}
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (managerOnly && view !== "team") setView("team"); }, [managerOnly, view]); // a regional manager stays on Team activity (D1)
+  useEffect(() => { if (managerOnly && view !== "team") setView("team"); }, [managerOnly, view, setView]); // a regional manager stays on Team activity (D1)
   const [toastMessage, setToastMessage] = useState(null);
   const [reviewWaiting, setReviewWaiting] = useState(0); // records waiting for a person to confirm; shown beside Import & match
   useEffect(() => {
@@ -268,7 +269,7 @@ export default function LeadGenerationPlugin({
     take();
     window.addEventListener(DRAFT_EVENT, take); // and one sent while Leads is already open
     return () => window.removeEventListener(DRAFT_EVENT, take);
-  }, []);
+  }, [setView]);
 
   const toastTimer = useRef(0);
   const showToast = useCallback((msg, opt) => {
@@ -350,6 +351,7 @@ export default function LeadGenerationPlugin({
     ...(embedViews ? [{ id: "assistant", label: "AI Assistant", short: "Ask", icon: Bot, group: "Leads", embedIds: ["assistant"] }] : []),
     { id: "find_leads", label: "Find Leads", short: "Find", icon: Search, group: "Leads" },
     { id: "lists", label: "Lists", short: "Lists", icon: List, count: store.accounts.length || null, group: "Leads", embedIds: ["lists", "saved_people", "saved_companies"] }, // Companies and People are tabs on the same page
+    { id: "website_leads", label: "Forms & visitors", short: "Forms", icon: UserCheck, group: "Leads", title: "People who filled in your forms or visited your website", embedIds: WEBSITE_VIEWS },
     { id: "territory", label: "My territory", short: "Territory", icon: MapPin, group: "Leads", title: "Who you may contact in your postcode districts, and how" },
     ...(embedViews ? [] : showTeam ? [{ id: "team", label: "Team activity", short: "Team", icon: UsersRound, group: "Leads", title: "What each advisor logged, for their regional manager" }]
       : [{ id: "team", label: "My activity", short: "Activity", icon: BarChart3, group: "Leads", title: "What you logged: businesses contacted, visits, calls, letters and follow-ups" }]),
@@ -359,9 +361,7 @@ export default function LeadGenerationPlugin({
     { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
     { id: "mailboxes", label: "Email accounts", icon: Mail, group: "Settings", title: "Connect the email accounts you send from, warm them up and check their health" },
     { id: "business", label: "Company profile", icon: Building2, group: "Settings", title: "What the AI may say about you, and who your ideal customer is" },
-    { id: "meeting_hours", label: "Meeting Scheduler", icon: CalendarClock, group: "Settings", title: "Your availability, your calendar and upcoming meetings" },
-    { id: "inbound_forms", label: "Forms", icon: FileText, group: "Settings", title: "Web forms that turn visitors into leads" },
-    { id: "visitors", label: "Visitors", icon: Eye, group: "Settings", title: "Who visited your website, and what people ask on calls" },
+    { id: "meeting_hours", label: "Meetings & availability", icon: CalendarClock, group: "Settings", title: "Your meetings, everything else planned, and the hours people can book" },
     { id: "workflows", label: "Workflows", icon: Workflow, group: "Settings", title: "When something happens, do something automatically" },
     ...(showDataAccess ? [{ id: "administration", label: "Administration", icon: Shield, group: "Settings", title: "Users, roles and what each person can see and do" }] : []),
     { id: "subscription", label: "Plan & credits", icon: CreditCard, group: "Settings", title: "Your Leads plan and credits" },
@@ -377,7 +377,7 @@ export default function LeadGenerationPlugin({
       icon: item.icon,
       external: item.external,
       count: item.count,
-      active: view === item.id || (item.id === "administration" && view === "data_access") || (item.id === "lists" && SAVED_VIEWS.includes(view)),
+      active: view === item.id || (item.id === "administration" && view === "data_access") || (item.id === "lists" && SAVED_VIEWS.includes(view)) || (item.id === "website_leads" && WEBSITE_VIEWS.includes(view)),
       locked: isLocked && item.id !== "subscription",
       title: isLocked && item.id !== "subscription" ? "Choose a plan or top up to unlock this" : `Open ${item.label}`,
       onClick: () => {
@@ -416,8 +416,9 @@ export default function LeadGenerationPlugin({
     outreach: { title: "Email campaigns", desc: "A path through emails, calls and tasks for each person: set it up once, and it stops when they reply, book or opt out." },
     mail: { title: "Email Center", desc: "Everything your email campaigns sent and got back: replies, sent emails and the do-not-email list." },
     deals: { title: "Deals", desc: "Every deal on one pipeline, what you have won, and sending your own records to your CRM." },
-    visitors: { title: "Visitors", desc: "People you emailed who opened your website, and the questions people keep asking on your calls." },
-    inbound_forms: { title: "Forms", desc: "Build a web form, share its link, and every answer with a working email becomes a lead in the list you choose." },
+    website_leads: { title: "Forms & visitors", desc: "" },
+    inbound_forms: { title: "Forms & visitors", desc: "" },
+    visitors: { title: "Forms & visitors", desc: "" },
     import_match: { title: "Import & match", desc: "Upload your customer records, match them to the Companies House register, and confirm the ones we are not sure about." },
     changes: { title: "Monthly changes", desc: "What changed each month at the companies you follow: status, name, address, directors and insolvency notices." },
     connectors: { title: "Data sources", desc: "Data enrichment sources, CRM integrations and custom AI engine connections." },
@@ -427,7 +428,7 @@ export default function LeadGenerationPlugin({
     administration: { title: "Administration", desc: "Add users, set their roles and permissions, and choose what each person can see and do." },
     member_list: { title: "Member list", desc: "Companies on this list never appear as prospects." },
     business: { title: "Company profile", desc: "What the AI may say about you when it writes emails, and who your ideal customer is. It is your company profile, shared with your other Outreach tools." },
-    meeting_hours: { title: "Meeting Scheduler", desc: "The days and hours meetings can be booked, your calendar, and every upcoming meeting however it was booked." },
+    meeting_hours: { title: "Meetings & availability", desc: "Your meetings beside everything else planned, what clashes, and the hours people can book." },
     subscription: { title: "Plan & credits", desc: "Your Leads plan and credits. Change plan, top up, or cancel." },
   };
 
@@ -442,7 +443,7 @@ export default function LeadGenerationPlugin({
       {/* ----------------- RIGHT WORKSPACE AREA ----------------- */}
       <div className="app-main" style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, height: "100vh" }}>
         
-        <PluginHeader assistant={false} nav={nav} onBack={trailLen > 0 && !sidebarPages.has(view) && view !== "company" && view !== "account" ? goPrev : null} slot={(view === "find_leads" || SAVED_VIEWS.includes(view) || view === "administration" || view === "team" || view === "territory") && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
+        <PluginHeader assistant={false} nav={nav} onBack={trailLen > 0 && !sidebarPages.has(view) && view !== "company" && view !== "account" ? goPrev : null} slot={(view === "find_leads" || SAVED_VIEWS.includes(view) || view === "administration" || view === "team" || view === "territory" || view === "meeting_hours" || WEBSITE_VIEWS.includes(view)) && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
           accountBar={accountBar ? cloneElement(accountBar, { wallet: !isLocked || view === "subscription" ? "leadgen" : null, app: "Leads", onOpenPlan: () => setView("subscription") }) : null}>
           {!isLocked && !embedViews && !managerOnly && view !== "assistant" ? <AssistantButton open={assistantOpen} onClick={() => setAssistantOpen((v) => !v)} /> : null}
           {(view === "lists" || view === "saved_companies" || view === "saved_people") && (
@@ -527,14 +528,13 @@ export default function LeadGenerationPlugin({
             setView("territory");
           }} />}
           {view === "deals" && <DealsView accounts={store.accounts} onOpenLead={async (id) => { setWantedLead(id); setView("saved_companies"); }} />}
-          {view === "visitors" && <SiteVisitorsView onOpenLead={async (id) => { await store.reload(); setWantedLead(id); setView("saved_companies"); }} />}
-          {view === "inbound_forms" && <InboundFormsView toast={showToast} onOpenLead={async (id) => { await Promise.all([store.reload(), listsStore.reload()]); setWantedLead(id); setView("saved_companies"); }} />}
+          {WEBSITE_VIEWS.includes(view) && <WebsiteLeadsView view={view} onView={setView} toast={showToast} onOpenLead={async (id) => { await Promise.all([store.reload(), listsStore.reload()]); setWantedLead(id); setView("saved_companies"); }} />}
           {view === "import_match" && !embedViews && canUseRecords(operator) && <ImportMatchView operator={operator} toast={showToast} onReviewCount={setReviewWaiting} />}
           {view === "changes" && !embedViews && canUseRecords(operator) && <MonthlyChangesView toast={showToast} />}
           {view === "connectors" && !embedViews && <ConnectorsView />}
           {view === "retention" && !embedViews && <RetentionReview toast={showToast} onGo={goTo} />}
           {view === "business" && <CompanyProfilePage />}
-          {view === "meeting_hours" && !embedViews && <MeetingHoursView operator={operator} />}
+          {view === "meeting_hours" && !embedViews && <MeetingHoursView operator={operator} store={store} />}
           {view === "member_list" && memberSuppression && operator?.is_admin && <MemberList toast={showToast} />}
           {view === "data_access" && showDataAccess && <DataAccess />}
           {view === "administration" && showDataAccess && <AdministrationView operator={operator} />}

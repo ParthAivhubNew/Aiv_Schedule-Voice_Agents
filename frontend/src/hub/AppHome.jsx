@@ -21,7 +21,7 @@ import { useBodyClass, usePhone } from "../components/usePhone";
 
 const LIVE_PLAN = ["active", "past_due", "trialing"];
 const grid = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: 16 };
-const sectionHead = { fontFamily: FONT_BODY, fontSize: 13, fontWeight: 600, color: C.slate, margin: "0 0 10px" };
+const pill = { fontFamily: FONT_BODY, fontSize: 11.5, fontWeight: 600, borderRadius: 999, padding: "3px 9px", whiteSpace: "nowrap", color: C.slate, background: C.paperSoft, border: `1px solid ${C.border}` };
 const line = { fontFamily: FONT_BODY, fontSize: 13, fontWeight: 500, fontVariantNumeric: "tabular-nums", margin: 0 };
 
 // A person's first visit is a hello; after that, the time of day.
@@ -50,6 +50,9 @@ export function appStatus(state, unit) {
 }
 const TONE = { ink: C.textInk, amber: C.amber, muted: C.slate };
 
+// Home fits one laptop screen: its vertical spacing shrinks from max to min as the window gets shorter.
+const fitHeight = (shortest) => (min, max) => `clamp(${min}px, calc(${min}px + (100vh - ${shortest}px) * ${((max - min) / 200).toFixed(3)}), ${max}px)`;
+
 // One app the company has (or, when plans aren't the viewer's to buy, any app). A strip of the app's colour on top, then what is
 // happening in it in real numbers, and one button: Open (Top up when it is out of credits).
 function AppCard({ app, state, unit, activity, onOpen, onPlans }) {
@@ -70,7 +73,7 @@ function AppCard({ app, state, unit, activity, onOpen, onPlans }) {
             <div style={{ fontFamily: FONT_BODY, fontWeight: 600, fontSize: 17, color: C.ink }}>{app.name}</div>
             <div style={{ fontFamily: FONT_BODY, fontSize: 13, color: C.slate }}>{app.role}</div>
           </div>
-          {plan ? <span style={{ fontFamily: FONT_BODY, fontSize: 11.5, fontWeight: 600, borderRadius: 999, padding: "3px 9px", whiteSpace: "nowrap", color: C.slate, background: C.paperSoft, border: `1px solid ${C.border}` }}>{planName(plan.name)}</span> : null}
+          {plan ? <span style={pill}>{planName(plan.name)}</span> : null}
         </div>
         {shown.length ? (
           <div style={{ display: "grid", gridTemplateColumns: `repeat(${shown.length}, minmax(0, 1fr))`, gap: 10, flex: 1, alignContent: "start" }}>
@@ -94,21 +97,28 @@ function AppCard({ app, state, unit, activity, onOpen, onPlans }) {
   );
 }
 
-// An app the company hasn't added: a quiet offer in neutral colours. See plans, or try it first.
+// An app the company hasn't added: the same size as the others, in neutral colours. See plans, or try it first.
 function OfferCard({ app, state, unit, onOpen, onPlans }) {
   const Icon = app.icon;
   const status = appStatus(state, unit);
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "14px 16px", borderRadius: 14, border: `1px dashed ${C.border}`, background: C.surface, minWidth: 0, flexWrap: "wrap" }}>
-      <div style={{ width: 40, height: 40, borderRadius: 10, background: C.paperSoft, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-        <Icon size={20} color={C.slate} />
+    <div style={{ boxSizing: "border-box", padding: "24px 20px 20px", display: "flex", flexDirection: "column", gap: 16, minWidth: 0, borderRadius: 14, border: `1px dashed ${C.lineStrong}`, background: C.surface, fontFamily: FONT_BODY }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ width: 44, height: 44, borderRadius: 12, background: C.paperSoft, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <Icon size={22} color={C.slate} />
+        </div>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontWeight: 600, fontSize: 17, color: C.ink }}>{app.name}</div>
+          <div style={{ fontSize: 13, color: C.slate }}>{app.role}</div>
+        </div>
+        <span style={pill}>Not added</span>
       </div>
-      <div style={{ flex: "1 1 180px", minWidth: 0 }}>
-        <div style={{ fontFamily: FONT_BODY, fontWeight: 600, fontSize: 15, color: C.ink }}>Add {app.name} <span style={{ fontWeight: 400, color: C.slate }}>· {app.role}</span></div>
-        {status ? <div style={{ fontFamily: FONT_BODY, fontSize: 13, color: C.slate, marginTop: 2 }}>{status.text}</div> : null}
+      <p style={{ fontSize: 13.5, color: C.slate, margin: 0, lineHeight: 1.5, flex: 1 }}>{app.blurb}</p>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
+        <p style={{ ...line, flex: "1 1 90px", minWidth: 0, color: C.slate }}>{status && status.text !== "Not added yet" ? status.text : ""}</p>
+        <button type="button" className="ui-btn ui-btn--ghost" onClick={onOpen} aria-label={`Try ${app.name}`}>Try it</button>
+        <button type="button" className="ui-btn ui-btn--secondary" onClick={onPlans} aria-label={`See plans for ${app.name}`}>See plans</button>
       </div>
-      <button type="button" onClick={onOpen} style={{ all: "unset", cursor: "pointer", fontFamily: FONT_BODY, fontSize: 13, color: C.slate, textDecoration: "underline" }}>Try it first</button>
-      <button type="button" className="ui-btn ui-btn--secondary" onClick={onPlans}>See plans</button>
     </div>
   );
 }
@@ -205,6 +215,7 @@ export function AppHome({ operator, onPick, onLogout, commonAi, onOpenCommonAi, 
 
   const activity = homeActivity(today);
   const hello = greeting(firstName, needsName, firstVisit);
+  const fit = fitHeight(620);
   return (
     <div style={{ minHeight: "100vh", background: C.paper, fontFamily: FONT_BODY }}>
       <AppChrome />
@@ -216,29 +227,31 @@ export function AppHome({ operator, onPick, onLogout, commonAi, onOpenCommonAi, 
         </div>
       </header>
 
-      <main style={{ width: "100%", maxWidth: 1120, boxSizing: "border-box", margin: "0 auto", padding: "clamp(20px, 4vw, 36px) clamp(16px, 4vw, 32px) 64px" }}>
-        <section style={{ position: "relative", overflow: "hidden", borderRadius: 20, padding: "clamp(22px, 3vw, 32px)", marginBottom: 24, border: `1px solid ${C.border}`,
+      <main style={{ width: "100%", maxWidth: 1120, boxSizing: "border-box", margin: "0 auto", padding: `${fit(16, 36)} clamp(16px, 4vw, 32px) ${fit(8, 48)}`, "--home-gap": fit(10, 28) }}>
+        <section style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "14px 28px", borderRadius: 20, padding: `${fit(16, 32)} clamp(22px, 3vw, 32px)`, marginBottom: fit(12, 24), border: `1px solid ${C.border}`,
           background: `radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, ${APPS[0].accent} 14%, transparent) 0%, transparent 55%), radial-gradient(90% 120% at 0% 100%, color-mix(in srgb, ${C.teal} 10%, transparent) 0%, transparent 60%), linear-gradient(180deg, ${C.cobaltSoft}, ${C.surface})` }}>
-          <div style={{ fontSize: 12, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: C.slate }}>{todayWords()}</div>
-          <h1 style={{ fontWeight: 600, fontSize: "clamp(24px, 3.2vw, 32px)", color: C.ink, letterSpacing: "-0.02em", margin: "6px 0 0" }}>{hello}</h1>
-          <p style={{ fontSize: 15, color: C.slate, margin: "6px 0 0", lineHeight: 1.5 }}>
-            {firstVisit ? "Good to have you here. Pick an app to get started." : homeSummary(activity, mine.length > 0)}
-            {needsName && onOpenProfileSettings ? (
-              <> <button type="button" onClick={onOpenProfileSettings} style={{ all: "unset", cursor: "pointer", color: C.cobalt, fontWeight: 500 }}>Add your name</button> so we can greet you.</>
-            ) : null}
-          </p>
+          <div style={{ flex: "1 1 300px", minWidth: 0 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: C.slate }}>{todayWords()}</div>
+            <h1 style={{ fontWeight: 600, fontSize: "clamp(24px, 3.2vw, 32px)", color: C.ink, letterSpacing: "-0.02em", margin: "6px 0 0" }}>{hello}</h1>
+            <p style={{ fontSize: 15, color: C.slate, margin: "6px 0 0", lineHeight: 1.5 }}>
+              {firstVisit ? "Good to have you here. Pick an app to get started." : homeSummary(activity, mine.length > 0)}
+              {needsName && onOpenProfileSettings ? (
+                <> <button type="button" onClick={onOpenProfileSettings} style={{ all: "unset", cursor: "pointer", color: C.cobalt, fontWeight: 500 }}>Add your name</button> so we can greet you.</>
+              ) : null}
+            </p>
+          </div>
           {activity.tiles.length ? (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: 12, marginTop: 22 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
               {activity.tiles.map((t) => {
                 const app = APPS.find((a) => a.id === t.app);
                 const hot = t.waiting && t.count > 0;
                 return (
                   <button key={t.key} type="button" onClick={() => (t.href ? navigateHash(t.href) : onPick(t.app))}
-                    style={{ all: "unset", cursor: "pointer", boxSizing: "border-box", padding: "14px 16px", borderRadius: 14, background: C.surface, border: `1px solid ${hot ? `color-mix(in srgb, ${app.accent} 45%, ${C.border})` : C.border}`, boxShadow: "0 1px 2px rgba(18,20,28,0.04)" }}>
+                    style={{ all: "unset", cursor: "pointer", boxSizing: "border-box", flex: "1 0 auto", minWidth: 132, padding: `${fit(8, 12)} 14px`, borderRadius: 14, background: C.surface, border: `1px solid ${hot ? `color-mix(in srgb, ${app.accent} 45%, ${C.border})` : C.border}`, boxShadow: "0 1px 2px rgba(18,20,28,0.04)" }}>
                     <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600, color: C.slate }}>
                       <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 999, background: hot ? app.accent : C.border }} />{app.name}
                     </span>
-                    <span style={{ display: "block", fontSize: 28, fontWeight: 600, color: C.ink, fontVariantNumeric: "tabular-nums", lineHeight: 1.2, marginTop: 6 }}>{t.value}</span>
+                    <span style={{ display: "block", fontSize: fit(22, 26), fontWeight: 600, color: C.ink, fontVariantNumeric: "tabular-nums", lineHeight: 1.2, marginTop: fit(2, 6) }}>{t.value}</span>
                     <span style={{ display: "block", fontSize: 13, color: C.slate }}>{t.label}</span>
                   </button>
                 );
@@ -251,22 +264,16 @@ export function AppHome({ operator, onPick, onLogout, commonAi, onOpenCommonAi, 
 
         <BillingReturnBanner />
 
-        {mine.length && rest.length ? <h2 style={sectionHead}>Your apps</h2> : null}
-        {(mine.length ? mine : rest).length ? (
-          <div style={grid}>{(mine.length ? mine : rest).map((app) => (
+        <div style={grid}>
+          {(mine.length ? mine : rest).map((app) => (
             <AppCard key={app.id} app={app} state={stateOf(app)} unit={unitOf(app)} activity={activity.byApp[app.id]} onOpen={() => onPick(app.id)} onPlans={() => navigateHash(app.plans)} />
-          ))}</div>
-        ) : null}
-        {mine.length && rest.length ? (
-          <>
-            <h2 style={{ ...sectionHead, marginTop: 28 }}>Add to Outreach</h2>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))", gap: 12 }}>
-              {rest.map((app) => <OfferCard key={app.id} app={app} state={stateOf(app)} unit={unitOf(app)} onOpen={() => onPick(app.id)} onPlans={() => navigateHash(app.plans)} />)}
-            </div>
-          </>
-        ) : null}
+          ))}
+          {mine.length ? rest.map((app) => (
+            <OfferCard key={app.id} app={app} state={stateOf(app)} unit={unitOf(app)} onOpen={() => onPick(app.id)} onPlans={() => navigateHash(app.plans)} />
+          )) : null}
+        </div>
 
-        <button type="button" onClick={() => openWorkflows({})} className="ui-card" style={{ all: "unset", boxSizing: "border-box", cursor: "pointer", display: "flex", alignItems: "center", gap: 14, width: "100%", marginTop: 28, padding: "16px 18px", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14 }}>
+        <button type="button" onClick={() => openWorkflows({})} className="ui-card" style={{ all: "unset", boxSizing: "border-box", cursor: "pointer", display: "flex", alignItems: "center", gap: 14, width: "100%", marginTop: "var(--home-gap)", padding: `${fit(12, 16)} 18px`, background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14 }}>
           <span aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 10, background: C.cobaltSoft, color: C.cobalt, display: "inline-flex", alignItems: "center", justifyContent: "center" }}><Workflow size={20} /></span>
           <span style={{ flex: 1, minWidth: 0 }}>
             <span style={{ display: "block", fontWeight: 600, fontSize: 15, color: C.ink }}>Workflows</span>

@@ -133,8 +133,8 @@ export function OtherAppsMarks({ counts, own }) {
   return (
     <div role="img" aria-label={label} title={label} style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: "auto", paddingTop: 2 }}>
       {shown.map((p) => (
-        <span key={p} style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 10, fontWeight: 700, color: C.slate }}>
-          <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: DOT[p] }} />{counts[p]}
+        <span key={p} style={{ display: "inline-flex", alignItems: "center", gap: 4, width: 32, height: 16, fontSize: 11, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: C.slate }}>
+          <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: DOT[p] }} />{counts[p] > 99 ? "99+" : counts[p]}
         </span>
       ))}
     </div>

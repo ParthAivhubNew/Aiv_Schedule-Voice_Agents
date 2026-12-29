@@ -65,7 +65,7 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
       {openCo ? (
         <>
           {personPanel}
-          <ProfileTabs idBase={base} label={`${openCo.name} sections`} value={tab} onChange={setTab} style={{ margin: "0 -16px", padding: "10px 16px" }}
+          <ProfileTabs fill idBase={base} label={`${openCo.name} sections`} value={tab} onChange={setTab} style={{ margin: "0 -16px", padding: "10px 16px" }}
             tabs={TABS.map((t) => (t.id === "notes" ? { ...t, count: notesApi.notes.length || 0 } : t))} />
           <TabPanel idBase={base} id="summary" value={tab}>
             <SummaryTab profile={summary.profile} account={saved || null} loading={summary.loading} error={summary.error} denied={summary.denied} onGoTab={goTab} companyId={openCo.id} onPicked={summary.reload}

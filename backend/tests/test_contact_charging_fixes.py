@@ -211,7 +211,7 @@ async def test_contact_points_hide_source_values_and_do_not_confirm_a_hidden_pho
 
 def test_a_research_social_that_is_neither_text_nor_a_dict_does_not_crash():
     biz = type("B", (), {"id": "x", "website": "", "domain": "", "phone": "", "email": "", "confidence_tier": "", "raw_data": {},
-                         "shared_research": {"socials": {"linkedin": ["https://linkedin.com/company/acme"], "x": 5, "facebook": {"url": "https://facebook.com/acme"}}}})()
+                         "shared_research": {"proven": True, "socials": {"linkedin": ["https://linkedin.com/company/acme"], "x": 5, "facebook": {"url": "https://facebook.com/acme"}}}})()
     assert [p["kind"] for p in CP.points_of(biz)] == ["facebook"]
 
 

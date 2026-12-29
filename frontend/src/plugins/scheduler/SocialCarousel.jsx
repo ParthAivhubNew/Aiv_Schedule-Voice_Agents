@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { HeadTabs } from "../../components/HeadTabs";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, Move, Palette, RefreshCw, Send, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
@@ -845,6 +846,9 @@ function OpenPost({ p, brandName, handle, accounts, brandKit, genProgress, busyI
     </div>
   );
 }
+
+const VIEW_TABS = [["calendar", "Calendar", CalendarDays], ["carousel", "Carousel", LayoutGrid]];
+export const ViewTabs = ({ value, onChange }) => <HeadTabs items={VIEW_TABS} value={value} onChange={onChange} label="Show posts as" />;
 
 export function ViewSwitch({ value, onChange }) {
   return (

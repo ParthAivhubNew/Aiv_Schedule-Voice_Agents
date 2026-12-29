@@ -9,6 +9,7 @@ import { nextTarget, summaryRows } from "./summaryLogic";
 import { AccessNotice } from "./AccessNotice";
 import { isOutsideAccess } from "./accessLogic";
 import { onCompanyChanged } from "../../api/companySync";
+import { fromEnrich, noneAreRight, saveContactPick, waitingFor } from "./contactPicks";
 
 // The Summary tab of the company drawer and the saved-company panel: the fit, who to contact, the best email and phone with where
 // each came from, and the one next step.
@@ -18,6 +19,8 @@ const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
 const CONTACTS = [["email", "Best email", Mail], ["phone", "Best phone", Phone], ["website", "Website", Globe]];
 const SOURCE_NOTE = { Register: "from the register", Web: "from the web", "Your file": "from your file", "Found by us": "found by us" };
 const sourceNote = (word) => SOURCE_NOTE[word] || (word ? word[0].toLowerCase() + word.slice(1) : "");
+
+const siteOf = (u) => String(u).replace(/^https?:\/\/(www\.)?/, "").split("/")[0];
 
 const asked = new Map(); // company id -> profile promise, so the tab asks the server once per company
 
@@ -85,27 +88,31 @@ function Contact({ c, none }) {
 }
 
 // A lookup found matches nobody has chosen from yet: shown right here with a "Use this" button, never as "Not found yet".
-function PendingPick({ companyId, kind, options, onPicked }) {
+export function PendingPick({ companyId, kind, options, onPicked }) {
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
-  const use = async (o) => {
-    setBusy(o.value); setErr("");
+  const act = async (tag, save) => {
+    setBusy(tag); setErr("");
     try {
-      await api.chooseContact(companyId, { kind, value: o.value, person: "" });
+      await save();
       asked.delete(companyId);
       onPicked?.();
     } catch (e) { setErr(e.message || "Couldn't save that. Try again."); } finally { setBusy(""); }
   };
   return (
     <div style={{ display: "grid", gap: 6, width: "100%" }}>
-      <strong style={{ fontSize: 13 }}>{options.length} found · pick one</strong>
+      <strong style={{ fontSize: 13 }}>{options.length} found · choose the right one</strong>
       {options.map((o) => (
         <div key={o.value} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span style={{ overflowWrap: "anywhere" }}>{o.value}</span>
+          <span style={{ overflowWrap: "anywhere", flex: "1 1 130px", minWidth: 0 }}>{o.value}
+            {(o.sources || []).length ? <span style={{ ...muted, display: "block", fontSize: 11.5 }}>Seen on {o.sources.slice(0, 2).map((u) => <a key={u} href={u} target="_blank" rel="noreferrer" style={{ color: C.cobalt, marginRight: 6 }}>{siteOf(u)}</a>)}</span> : null}
+            {(o.reasons || []).length ? <span style={{ ...muted, display: "block", fontSize: 11.5, color: C.warningInk }}>{o.reasons.join(". ")}</span> : null}
+          </span>
           {o.label ? <span style={{ ...muted, fontSize: 11.5 }}>{o.label}</span> : null}
-          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={Boolean(busy)} onClick={() => use(o)}>{busy === o.value ? <Spinner size={12} /> : null} Use this</button>
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={Boolean(busy)} onClick={() => act(o.value, () => saveContactPick(companyId, kind, o))}>{busy === o.value ? <Spinner size={12} /> : null} Use this</button>
         </div>
       ))}
+      {fromEnrich(options) ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ justifySelf: "start", marginLeft: -8 }} disabled={Boolean(busy)} onClick={() => act("none", () => noneAreRight(kind, options))}>{busy === "none" ? <Spinner size={12} /> : null} None of these</button> : null}
       {err ? <div role="alert" style={{ ...muted, color: C.red }}>{err}</div> : null}
     </div>
   );
@@ -152,7 +159,7 @@ export function SummaryTab({ profile, account, loading, error, denied = false, o
           </div>
         </div>
         {CONTACTS.map(([k, label, icon], i) => {
-          const waiting = !rows[k] && companyId ? profile?.pending?.[k] || [] : [];
+          const waiting = rows[k] ? [] : waitingFor(k, { profile, account });
           const c = rows[k];
           return (
             <Row key={k} icon={icon} label={label} note={c ? [sourceNote(c.source), c.checked ? `checked ${c.checked}` : ""].filter(Boolean).join(" · ") : ""} last={i === CONTACTS.length - 1}

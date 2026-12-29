@@ -15,6 +15,8 @@ from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
+from app.services import page_identity
+
 logger = logging.getLogger("contact_points")
 
 KINDS = ("website", "phone", "email", "linkedin", "facebook", "x", "instagram", "youtube", "tiktok")
@@ -182,7 +184,7 @@ def points_of(biz: Any) -> List[Dict[str, str]]:
             add(kind, url, "social", "picked" if isinstance(entry, dict) and entry.get("by") in ("pick", "users") else "found")
 
     research = getattr(biz, "shared_research", None)
-    if isinstance(research, dict):
+    if page_identity.proven(research):
         for ph in _strings(research.get("phones")):
             add("phone", ph, "research")
         for em in _strings(research.get("emails")):

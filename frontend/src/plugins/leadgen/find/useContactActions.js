@@ -45,6 +45,11 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
     setPeople((rows) => rows.map((p) => (p.company.id === id ? { ...p, company: { ...p.company, ...company, saved: p.company.saved } } : p)));
     setOpenCo((o) => (o && o.id === id ? { ...o, ...company, saved: o.saved } : o));
   };
+  // Enrich found several answers for a cell: they open right under it. An older row without the options opens the company instead.
+  const chooseHere = (c, kind, anchor = "") => {
+    const options = c.pick_options?.[kind] || [];
+    if (options.length) setPick({ company: c, kind, options, anchor }); else setOpenCo(c);
+  };
   // Opens one contact our registry holds. Free, once; it stays visible after that. It never searches for anything.
   const reveal = async (c, kind) => {
     const key = `${c.id}:${kind}`;
@@ -242,5 +247,5 @@ export function useContactActions({ companies = [], setCompanies, setOpenCo, set
     if (rows.length) call.open({ kind: "selected", ids: [...new Set(rows.map((r) => r.id))], name: `${rows.length.toLocaleString()} ${rows.length === 1 ? "company" : "companies"} from your search` });
     else store.toast("Couldn't save these companies for calling. Try again.");
   };
-  return { rowStates, newOn, applyCompany, call, callAll, callOne, savedRow, canCall, checking, lastRun, setLastRun, contactCheck, findSite, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
+  return { chooseHere, rowStates, newOn, applyCompany, call, callAll, callOne, savedRow, canCall, checking, lastRun, setLastRun, contactCheck, findSite, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting };
 }

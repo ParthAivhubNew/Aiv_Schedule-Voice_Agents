@@ -166,6 +166,14 @@ async def list_submissions(form_id: str, limit: int = 100, db: AsyncSession = De
     return {"submissions": [_sub_out(s) for s in rows], "labels": labels}
 
 
+@router.get("/submissions")
+async def list_all_submissions(limit: int = 500, db: AsyncSession = Depends(get_db)):
+    """The latest answers across every form, with each form's question labels."""
+    rows = (await db.execute(select(InboundSubmission).order_by(InboundSubmission.created_at.desc()).limit(max(1, min(limit, 500))))).scalars().all()
+    forms = (await db.execute(select(InboundForm).where(InboundForm.id.in_({s.form_id for s in rows})))).scalars().all() if rows else []
+    return {"submissions": [_sub_out(s) for s in rows], "labels": {f.id: {x["id"]: x["label"] for x in (f.published_fields or f.fields or [])} for f in forms}}
+
+
 @router.post("/submissions/{sub_id}/approve")
 async def approve_submission(sub_id: str, db: AsyncSession = Depends(get_db)):
     s = await db.get(InboundSubmission, sub_id)

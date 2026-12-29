@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, EyeOff, FileText, GripVertical, Link2, Plus, Search, ShieldCheck, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, EyeOff, FileText, GripVertical, Link2, Plus, Search, Trash2, X } from "lucide-react";
 import { CardsSkeleton } from "../../app/Loader";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 import { askConfirm, askText } from "./Dialogs";
 import { Pill } from "../../app/ui";
+import { Figure } from "../../components/Figures";
+import { Pager } from "../../components/Pager";
 import { CSS as LISTS_CSS, SortHead } from "./ListsAdmin";
 import { BulkFrame, Btn } from "./ListsBulk";
 import { fieldTypeLabel, formLinks, moveItem, newField, whenShort } from "./inboundFormLogic";
@@ -21,22 +23,23 @@ const MAP_CHOICES = [["", "Keep as the form's own question"], ["contact_name", "
 const css = ".ifm .ui-input{width:100%;box-sizing:border-box}.ifm .ifm-auto{width:auto}.ifm .ui-table td{white-space:normal;overflow-wrap:anywhere}";
 const GREEN = { ink: C.successInk, bg: C.successBg, solid: C.green };
 const RED = { ink: C.pillBadInk, bg: C.dangerBg, solid: C.redSolid };
-const tile = { padding: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, borderRadius: 14 };
 const seg = (on) => ({ border: "none", cursor: "pointer", borderRadius: 7, padding: "7px 16px", font: "600 13px Inter, sans-serif", background: on ? C.surface : "transparent", color: on ? C.ink : "var(--ui-muted)", boxShadow: on ? "0 1px 2px rgba(15,23,42,.12)" : "none" });
 const MAP_NAME = Object.fromEntries(MAP_CHOICES.map(([k, v]) => [k, v]));
 const savesTo = (f) => (f.maps_to && !f.maps_to.startsWith("custom:") ? MAP_NAME[f.maps_to] || f.maps_to : "the form's own question");
 const STATUS_TEXT = { pending: "Checking", approved: "Saved as a lead", blocked: "Blocked" };
 
-export function InboundFormsView({ toast, onOpenLead }) {
+export function InboundFormsView({ toast, onOpenLead, onEditing }) {
   const [forms, setForms] = useState(null);
   const [openId, setOpenId] = useState("");
   const load = useCallback(async () => {
     try { setForms((await api.listInboundForms()).forms || []); } catch (e) { setForms([]); toast?.(e.message || "Couldn't load your forms."); }
   }, [toast]);
   useEffect(() => { load(); }, [load]);
+  const back = useCallback(() => { setOpenId(""); load(); }, [load]);
+  useEffect(() => { onEditing?.(Boolean(openId)); }, [openId, onEditing]);
 
   if (forms === null) return <CardsSkeleton count={3} label="Loading your forms" />;
-  if (openId) return <FormEditor id={openId} toast={toast} onOpenLead={onOpenLead} onBack={() => { setOpenId(""); load(); }} />;
+  if (openId) return <FormEditor id={openId} toast={toast} onOpenLead={onOpenLead} onBack={back} />;
 
   const create = async () => {
     const name = await askText({ title: "Name your form", label: "For example Contact us", confirm: "Create form", maxLength: 80 });
@@ -54,6 +57,7 @@ const FORM_SORTS = {
   changed: (f) => Date.parse(f.updated_at || "") || 0,
 };
 const formDir = (k) => (k === "name" ? "asc" : "desc");
+const PAGE = 10;
 const FILTERS = [["all", "All"], ["published", "Published"], ["draft", "Draft"]];
 const statusPill = (f) => (f.status === "published" ? (f.dirty ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>);
 
@@ -64,6 +68,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
   const [sort, setSort] = useState({ key: "changed", dir: "desc" });
   const [picked, setPicked] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(1);
   const counts = { all: forms.length, published: forms.filter((f) => f.status === "published").length, draft: forms.filter((f) => f.status !== "published").length };
   const totals = { answers: forms.reduce((n, f) => n + (f.submissions || 0), 0), waiting: forms.reduce((n, f) => n + (f.pending || 0), 0) };
   const shown = forms
@@ -75,6 +80,8 @@ function FormsOverview({ forms, create, open, reload, toast }) {
       return (x < y ? -1 : x > y ? 1 : 0) * (sort.dir === "asc" ? 1 : -1) || i - j;
     })
     .map(([f]) => f);
+  const at = Math.min(page, Math.max(1, Math.ceil(shown.length / PAGE)));
+  const rows = shown.slice((at - 1) * PAGE, at * PAGE);
   const copy = async (f) => {
     try { await navigator.clipboard.writeText(formLinks(window.location.origin, f.public_key).page); toast?.(`Copied the link to ${f.name}.`); } catch (_) { toast?.("Couldn't copy the link."); }
   };
@@ -113,39 +120,11 @@ function FormsOverview({ forms, create, open, reload, toast }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <style>{LISTS_CSS}</style>
-      <section aria-label="Forms summary" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
-        <div className="ui-card" style={tile}>
-          <div>
-            <div style={{ ...muted, fontSize: 12, fontWeight: 600 }}>Answers collected</div>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-              <span style={{ ...text, fontSize: 22, fontWeight: 700, color: C.ink, fontVariantNumeric: "tabular-nums" }}>{totals.answers.toLocaleString()}</span>
-              <span style={{ ...muted, fontSize: 12 }}>from {counts.published} live {counts.published === 1 ? "form" : "forms"}</span>
-            </div>
-          </div>
-          <div style={{ minWidth: 130, flex: "0 1 170px" }} aria-label={`${totals.answers - totals.waiting} checked, ${totals.waiting} waiting`}>
-            <div style={{ height: 10, borderRadius: 99, background: "var(--ui-sunken)", overflow: "hidden", display: "flex" }}>
-              <div style={{ width: totals.answers ? `${((totals.answers - totals.waiting) / totals.answers) * 100}%` : 0, background: GREEN.solid }} />
-              <div style={{ width: totals.answers ? `${(totals.waiting / totals.answers) * 100}%` : 0, background: C.red }} />
-            </div>
-            <div style={{ ...muted, fontSize: 12, marginTop: 6, display: "flex", gap: 12 }}>
-              <span style={{ color: GREEN.ink }}>{(totals.answers - totals.waiting).toLocaleString()} checked</span>
-              <span style={{ color: C.orgOrangeInk }}>{totals.waiting.toLocaleString()} waiting</span>
-            </div>
-          </div>
-        </div>
-        <div className="ui-card" style={tile}>
-          <div>
-            <div style={{ ...muted, fontSize: 12, fontWeight: 600 }}>Email check</div>
-            <div style={{ ...text, fontSize: 14, color: C.ink }}>{totals.waiting ? `${totals.waiting.toLocaleString()} waiting` : "All checked"}</div>
-          </div>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 12px", borderRadius: 99, background: GREEN.bg, color: GREEN.ink, font: "600 12px Inter, sans-serif" }}><ShieldCheck size={14} aria-hidden="true" /> Active</span>
-        </div>
-        <div className="ui-card" style={tile}>
-          <div>
-            <div style={{ ...muted, fontSize: 12, fontWeight: 600 }}>Forms live</div>
-            <div style={{ ...text, fontSize: 14, color: C.ink, fontVariantNumeric: "tabular-nums" }}>{counts.published} published · {counts.draft} draft</div>
-          </div>
-        </div>
+      <section aria-label="Forms summary" style={{ display: "flex", gap: 28, flexWrap: "wrap" }}>
+        <Figure value={totals.answers} label="Answers" />
+        <Figure value={totals.waiting} label="Checking email" />
+        <Figure value={counts.published} label="Published forms" />
+        <Figure value={counts.draft} label="Drafts" />
       </section>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <div role="group" aria-label="Show forms" className="lad-seg">
@@ -156,7 +135,6 @@ function FormsOverview({ forms, create, open, reload, toast }) {
           <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
           <input className="ui-input" value={q} placeholder="Search forms" onChange={(e) => setQ(e.target.value)} style={{ height: 36, paddingLeft: 30, width: "100%" }} />
         </label>
-        <span style={{ ...muted, whiteSpace: "nowrap" }}>{totals.answers.toLocaleString()} {totals.answers === 1 ? "answer" : "answers"}</span>
         <span style={{ flex: 1 }} />
         <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={create}><Plus size={14} /> New form</button>
       </div>
@@ -178,7 +156,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
               </tr>
             </thead>
             <tbody>
-              {shown.map((f) => (
+              {rows.map((f) => (
                 <tr key={f.id} data-picked={picked.has(f.id)} style={{ cursor: "pointer" }} onClick={() => open(f.id)}>
                   <td className="lb-c" style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}><label className="row-tick" title="Tick this form"><input type="checkbox" aria-label={`Tick ${f.name}`} checked={picked.has(f.id)} onChange={() => toggle(f.id)} /></label></td>
                   <td><span style={{ ...text, fontWeight: 600, color: C.ink }}>{f.name}</span><div style={{ ...muted, fontSize: 12 }}>{(f.fields || []).length} {(f.fields || []).length === 1 ? "field" : "fields"}</div></td>
@@ -197,6 +175,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
             </tbody>
           </table>
         </div>
+        <Pager page={at} size={PAGE} total={shown.length} shown={rows.length} onPage={setPage} />
       </div>
       {pickedForms.length ? (
         <BulkFrame label="Actions for the forms you ticked" title={`${pickedForms.length} ${pickedForms.length === 1 ? "form" : "forms"} ticked`}

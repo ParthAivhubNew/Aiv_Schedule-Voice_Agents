@@ -21,6 +21,9 @@ import { C, FONT_BODY, FONT_DISPLAY } from "../../../tokens";
 import { MeetingInvitePreview } from "../../../components/MeetingInvitePreview";
 import { openLead } from "../../../connections/ConnectedHome";
 import { PaneSwitch } from "../../../components/PaneSwitch";
+import { CalendarViews, useCalendarView, viewDays, viewStep, viewTitle } from "../../../components/CalendarViews";
+import { CountPill } from "../../../components/Figures";
+import { CallDays } from "./CallDays";
 import { DayAgenda, OtherAppsMarks, useMonthAgenda } from "../../../components/DayAgenda";
 import { buildMonthCells, weekdayHeaders } from "../../../utils/calendarGrid";
 import { formatOrgTime, tzLabel, useOrg } from "../../../org/orgSettings";
@@ -349,10 +352,6 @@ function hrefFor(link) {
   return /^https?:/i.test(s) ? s : "https://" + s.replace(/^\/+/, "");
 }
 
-function monthLabel(year, month) {
-  return new Date(year, month, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
-}
-
 function parseHM(hm) {
   const m = String(hm || "09:00").match(/(\d{1,2}):(\d{2})/);
   if (!m) return 9 * 60;
@@ -566,7 +565,13 @@ export function CallingSchedule({
   }, [filtered]);
 
   const cells = useMemo(() => buildMonthCells(cal.year, cal.month, org.weekStart), [cal.year, cal.month, org.weekStart]);
-  const monthAgenda = useMonthAgenda(cal.year, cal.month);
+  const [calView, setCalView] = useCalendarView("voice");
+  const goDay = (d) => { setSelectedDay(d); setPlan((p) => ({ ...p, day: d })); setCal({ year: Number(d.slice(0, 4)), month: Number(d.slice(5, 7)) - 1 }); };
+  const shownDays = calView === "month" ? [] : viewDays(calView, selectedDay, org.weekStart);
+  const edge = (d) => [Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1];
+  const agendaA = useMonthAgenda(...(shownDays.length ? edge(shownDays[0]) : [cal.year, cal.month]));
+  const agendaB = useMonthAgenda(...(shownDays.length ? edge(shownDays[shownDays.length - 1]) : [cal.year, cal.month]));
+  const monthAgenda = { ...agendaA, ...agendaB };
   const loadCallSlots = useCallback(() => {
     const days = cells.filter(Boolean);
     if (!days.length) return;
@@ -882,34 +887,8 @@ export function CallingSchedule({
               ["list", `As a list (${(meetings || []).length})`],
             ]}
           />
-          <span className="phone-hide">
-          {[
-            ["all", `All (${counts.all})`],
-            ["today", `Today (${counts.today})`],
-            ["calls", "Calls"],
-            ["video", `Video (${counts.video})`],
-            ["notified", `WA notified (${counts.notified})`],
-            ["list", `List view (${(meetings || []).length})`],
-          ].map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setFilter(id)}
-              style={{
-                height: 34,
-                padding: "0 12px",
-                borderRadius: 999,
-                border: `1px solid ${filter === id ? C.ink : C.border}`,
-                background: filter === id ? C.ink : C.surface,
-                color: filter === id ? C.onAccent : C.slate,
-                fontWeight: 700,
-                fontSize: 12,
-                cursor: "pointer",
-              }}
-            >
-              {label}
-            </button>
-          ))}
+          <span className="phone-hide" style={{ display: "contents" }}>
+          {[["all", "All", counts.all], ["today", "Today", counts.today], ["calls", "Calls", items.filter((s) => s.kind === "phone").length], ["video", "Video", counts.video], ["notified", "WhatsApp", counts.notified], ["list", "List view", (meetings || []).length]].map(([id, label, n]) => <CountPill key={id} label={label} count={n} on={filter === id} onClick={() => setFilter(id)} />)}
           </span>
           <button
             type="button"
@@ -987,10 +966,10 @@ export function CallingSchedule({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
             <div>
               <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 18, color: C.ink }}>
-                {monthLabel(cal.year, cal.month)}
+                {viewTitle(calView, selectedDay, org.weekStart)}
               </div>
               <div style={{ fontSize: 12, color: C.slate, marginTop: 2 }}>
-                <span className="phone-gone">Booked vs free · window {formatOrgTime(workStart, org.timeFormat)}–{formatOrgTime(workEnd, org.timeFormat)} · Times in {tzLabel(org.timezone)} · Click to select · Double-click to open</span>
+                <span className="phone-gone">Open {formatOrgTime(workStart, org.timeFormat)}–{formatOrgTime(workEnd, org.timeFormat)} · Times in {tzLabel(org.timezone)}</span>
                 <span className="phone-only">Open {workStart}–{workEnd}. Tap a day to see its bookings and free times.</span>
               </div>
             </div>
@@ -1005,21 +984,14 @@ export function CallingSchedule({
               </button>
               <button
                 type="button"
-                onClick={() => setCal((c) => (c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 }))}
+                onClick={() => goDay(viewStep(calView, selectedDay, -1))} aria-label="Previous"
                 style={calNavBtn}
               >
                 <ChevronLeft size={16} />
               </button>
               <button
                 type="button"
-                onClick={() => { const n = new Date(); setCal({ year: n.getFullYear(), month: n.getMonth() }); setSelectedDay(todayISO()); }}
-                style={{ ...calNavBtn, width: "auto", padding: "0 12px", fontSize: 12, fontWeight: 700 }}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => setCal((c) => (c.month === 11 ? { year: c.year + 1, month: 0 } : { year: c.year, month: c.month + 1 }))}
+                onClick={() => goDay(viewStep(calView, selectedDay, 1))} aria-label="Next"
                 style={calNavBtn}
               >
                 <ChevronRight size={16} />
@@ -1027,6 +999,8 @@ export function CallingSchedule({
             </div>
           </div>
 
+          <div style={{ marginBottom: calView === "day" ? 0 : 10 }}><CalendarViews value={calView} onChange={setCalView} onToday={() => goDay(todayISO())} /></div>
+          {calView === "month" ? <>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 6, marginBottom: 6 }}>
             {weekdayHeaders(org.weekStart).map((d) => (
               <div key={d} style={{ fontSize: 11, fontWeight: 700, color: C.slateLight, textAlign: "center", padding: "4px 0", minWidth: 0, overflow: "hidden" }}>{d}</div>
@@ -1129,6 +1103,10 @@ export function CallingSchedule({
               );
             })}
           </div>
+          </> : calView === "day" ? null : (
+            <CallDays days={shownDays} byDay={byDay} slotsByDay={slotsByDay} today={todayISO()} selected={selectedDay} slots={daySlots} agenda={monthAgenda} org={org} timeOf={eventTime} isCancelled={isCancelled}
+              onPick={(d) => { setSelectedDay(d); setPlan((p) => ({ ...p, day: d })); }} onOpenDay={(d) => { goDay(d); setCalView("day"); }} onOpen={(e) => setOpenId(e.id)} onSchedule={() => setScheduleOpen(true)} />
+          )}
         </div>
 
         <div style={{ ...card(), padding: 16 }}>

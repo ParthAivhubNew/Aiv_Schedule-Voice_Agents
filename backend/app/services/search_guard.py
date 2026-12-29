@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from app.services import search_synonyms
+from app.services import number_limits, search_synonyms
 
 # Certifications a person may ask for. Only B Corp is searchable (B Lab's list when loaded, else the company's own website); the rest are refused.
 CERTIFICATIONS: Dict[str, str] = {"bcorp": "B Corp", "iso9001": "ISO 9001", "iso14001": "ISO 14001", "cyberessentials": "Cyber Essentials",
@@ -55,12 +55,7 @@ def county_of_prefixes(prefixes: List[str]) -> str:
 
 
 _CUE = r"(?:not|no|exclude|excluding|except|without|leave out|leaving out|omit|ignore|other than|apart from|but not)"
-_STAFF = r"(?:staff|employees|employee|people|workers|headcount|team members)"
 _BAND_WORDS = re.compile(r"\b(micro|small|medium|large|big|dormant)\b", re.I)
-_STAFF_COUNT = re.compile(
-    rf"(?:\b\d[\d,]*\s*(?:\+|plus|and over|and above|or more|or fewer|or less|and under)?\s*{_STAFF}\b"
-    rf"|\b(?:more than|over|under|fewer than|less than|at least|up to|around|about)\s+\d[\d,]*\s*{_STAFF}\b"
-    rf"|\b{_STAFF}\s*(?:of|:)?\s*(?:more than|over|under|at least|between|from)?\s*\d[\d,]*\+?)", re.I)
 
 
 @dataclass
@@ -202,43 +197,62 @@ def _bcorp(message: str, filters: Dict[str, Any], out: Guarded, listed: bool) ->
     out.changes.append("B Lab's list is not loaded yet, so this is based on what companies say on their own websites. Only companies whose site we have read can show")
 
 
-def _staff_numbers(message: str, filters: Dict[str, Any], out: Guarded) -> None:
-    """AI-6: a staff count is an employee filter (employees_min / employees_max, from filed accounts), never a size band: "20 and over" is not Medium/large."""
-    low = str(message or "").lower().replace(",", "")
-    if not _STAFF_COUNT.search(low):
+def _whole(value: Any) -> Optional[int]:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+_NO_FIGURE = re.compile(r"\b(?:no|without|missing|unknown|blank|not have|don'?t have)\b[^.;,]{0,30}\b(?:figures?|data|numbers?|counts?|staff|employees?|headcount)\b"
+                        r"|\b(?:staff|employee)\w*\s+(?:figures?|numbers?|counts?|size)?\s*(?:is |are )?(?:unknown|missing|blank)\b", re.I)
+
+
+def _staff_numbers(message: str, filters: Dict[str, Any], current: Dict[str, Any], out: Guarded) -> None:
+    """AI-6: a staff count is an employee filter, never a size band. A limit the sentence plainly states is used. When the AI and the sentence
+    point opposite ways, or the number has no direction, the person is asked: "less then 20" was once silently searched as "20 or more"."""
+    read = number_limits.staff(message)
+    if read.kind == "none":
         return
-    num = r"(\d+)"
-    lo = hi = None
-    if m := re.search(rf"(?:between\s+)?{num}\s*(?:{_STAFF}\s*)?(?:to|-|–|—)\s*{num}\s*{_STAFF}|between {num} and {num}\s*{_STAFF}"
-                      rf"|{_STAFF}\s*(?:of\s+)?(?:between\s+|from\s+)?{num}\s*(?:to|-|–|—|and)\s*{num}\b", low):
-        lo, hi = sorted(int(g) for g in m.groups() if g)  # "10 to 49 employees" once read "49 employees" alone, as 49 or more
-    elif m := re.search(rf"(?:fewer than|less than|under|below)\s+{num}\s*{_STAFF}", low):
-        hi = int(m.group(1)) - 1
-    elif m := re.search(rf"{num}\s*(?:{_STAFF}\s*)?(?:or fewer|or less|and under|and below|or under)", low):
-        hi = int(m.group(1))
-    elif m := re.search(rf"up to {num}\s*{_STAFF}", low):
-        hi = int(m.group(1))
-    elif m := re.search(rf"(?:more than|over|above|greater than)\s+{num}\s*{_STAFF}", low):
-        lo = int(m.group(1)) + 1
-    elif m := re.search(rf"(?:at least)\s+{num}\s*{_STAFF}|{num}\s*(?:{_STAFF}\s*)?(?:\+|plus|and over|and above|or more|or over|and more)", low):
-        lo = int(next(g for g in m.groups() if g))
-    elif m := re.search(rf"{num}\s*{_STAFF}|{_STAFF}\s*(?:of|:)?\s*{num}", low):
-        lo = int(next(g for g in m.groups() if g))
-        out.changes.append(f"Read \"{lo} employees\" as {lo} or more")
-    if lo is None and hi is None:
+    ai = (_whole(filters.get("employees_min")), _whole(filters.get("employees_max")))
+    said = {n + d for n in number_limits.numbers_in(message) for d in (-1, 0, 1)}
+    known = said | {_whole(current.get(k)) for k in ("employees_min", "employees_max")}
+    from_words = any(v is not None for v in ai) and all(v is None or v in known for v in ai)
+    picked = number_limits.answered(message)
+    want = ai
+    ask: List[Any] = []
+    if picked:
+        want = picked
+    elif read.kind == "limit":
+        opposite = from_words and any(v in said for v in ai if v is not None) and ((read.hi is None and ai[0] is None) or (read.lo is None and ai[1] is None))
+        fuller = from_words and None not in ai and (read.lo is None or read.hi is None) and ai[0] != ai[1]
+        if opposite:
+            ask = [(read.lo, read.hi), ai]
+        elif not fuller:
+            want = (read.lo, read.hi)
+    elif not from_words or (read.kind == "bare" and not read.odd_wording):
+        ask = read.options
+    if ask:
+        ask = list(dict.fromkeys(ask))[:4]
+        meant = [number_limits.words(*o) for o in ask]
+        out.clarify = {"question": "How many employees should these companies have" + (f": {', '.join(meant[:-1])}, or {meant[-1]}?" if len(meant) > 1 else f"? Is {meant[0]} right?"),
+                       "options": [number_limits.answer(*o) for o in ask], "append": True}
         return
-    for key in ("employees_min", "employees_max", "include_no_employees"):
-        filters.pop(key, None)
-    if lo is not None:
-        filters["employees_min"] = lo
-    if hi is not None:
-        filters["employees_max"] = hi
-    if not _BAND_WORDS.search(low):
+    if want != ai and ai != (None, None) and not picked:
+        out.changes.append(f"Read the staff limit as {number_limits.words(*want)}")
+    for key, value in zip(("employees_min", "employees_max"), want):
+        if value is None:
+            filters.pop(key, None)
+        else:
+            filters[key] = value
+    if not (current.get("include_no_employees") or _NO_FIGURE.search(str(message))):
+        filters.pop("include_no_employees", None)
+    if not _BAND_WORDS.search(str(message)):
         filters.pop("size_bands", None)  # the model's Medium/large guess for a head count; a band the person named is kept
 
 
 _TURNOVER = re.compile(r"\b(?:turnover|revenue|sales)\b", re.I)
-_MONEY = re.compile(r"(?:under|below|less than|up to|upto|max(?:imum)?|over|above|more than|at least|between)?\s*£\s*(\d[\d,]*(?:\.\d+)?)\s*(million|thousand|billion|bn|m|k)?\b", re.I)
+_MONEY = re.compile(rf"(?P<cmp>{number_limits.COMPARATOR})?\s*£\s*(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?P<unit>million|thousand|billion|bn|m|k)?\b(?:\s*(?P<suf>{number_limits.SUFFIX}))?", re.I)
 _ANYWHERE = re.compile(r"\b(?:anywhere|nationwide|whole uk|all of the uk|across the uk|my territory)\b", re.I)
 
 
@@ -250,8 +264,9 @@ def _turnover(message: str, filters: Dict[str, Any], current: Dict[str, Any], ou
     m = _MONEY.search(text.replace(",", ""))
     if not m:
         return
-    amount = float(m.group(1)) * {"m": 1e6, "million": 1e6, "k": 1e3, "thousand": 1e3, "bn": 1e9, "billion": 1e9}.get((m.group(2) or "").lower(), 1)
-    upper = bool(re.search(r"under|below|less than|up to|upto|max", m.group(0), re.I))
+    amount = float(m.group("n")) * {"m": 1e6, "million": 1e6, "k": 1e3, "thousand": 1e3, "bn": 1e9, "billion": 1e9}.get((m.group("unit") or "").lower(), 1)
+    words = m.group("cmp") or m.group("suf")
+    upper = bool(words) and number_limits.limit(words, 1)[1] is not None
     if not upper or amount > 1_000_000:
         out.refuse = ("We do not hold turnover figures for companies, and Dun & Bradstreet is not connected yet, so I cannot filter by revenue and have not run a search. "
                       "The only turnover limit I can use is micro-entity accounts (turnover under £1 million). I can also search by trade, place or contacts.")
@@ -277,10 +292,13 @@ _DROP_CONTACT = re.compile(r"\b(?:without|remove|removing|drop|dropping|clear|ta
                            r"whether or not|with or without|ignore|ignoring)\b(?:\W+\w+){0,3}?\W+(?:e-?mails?|phones?|telephone|mobile|landline)\b")
 
 
+_NO_CONTACT = r"\b(?:no|not|without|missing|lacking|don'?t have|doesn'?t have|do not have)\s+(?:an?\s+|any\s+)?"
+
+
 def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
     """AI-7: "phone and email" means both; "phone or email" means either. What the message says decides, not what the model picked."""
     low = str(message or "").lower()
-    wants_phone = bool(re.search(r"\b(phone|phones|telephone|number|mobile|landline)\b", low))
+    wants_phone = bool(re.search(r"\b(phone|phones|telephone|number(?!\s+of\b)|mobile|landline)\b", low))
     wants_email = bool(re.search(r"\be-?mails?\b", low))
     if (wants_phone or wants_email) and _DROP_CONTACT.search(low):
         # "Show them all, without the email or phone filter" (the assistant's own offer, tester 13 Dec) took the filter off, not on
@@ -289,6 +307,17 @@ def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
             out.changes.append("Took off the " + ("phone or email" if "has_email_or_phone" in gone else " and ".join(k[4:] for k in gone)) + " filter")
         return
     if not (wants_phone and wants_email):
+        return
+    no_phone = bool(re.search(_NO_CONTACT + r"(?:phone|telephone|number|mobile|landline)", low))
+    no_email = bool(re.search(_NO_CONTACT + r"e-?mail", low))
+    if no_phone or no_email:  # "with an email but no phone" once asked for both
+        filters.pop("has_email_or_phone", None)
+        for key, missing in (("has_phone", no_phone), ("has_email", no_email)):
+            if missing:
+                filters.pop(key, None)
+            else:
+                filters[key] = True
+        out.changes.append("Cannot filter by a missing " + " or ".join(w for w, m in (("phone", no_phone), ("email", no_email)) if m) + ", so companies that have one may show")
         return
     either = bool(re.search(r"\b(phone|phones|telephone|number|mobile)\b\s*(?:number)?\s*or\s*(?:an?\s*)?e-?mail|\be-?mails?\b\s*or\s*(?:an?\s*)?(phone|telephone|number|mobile)", low)) and not re.search(r"\bboth\b", low)
     if either:
@@ -466,6 +495,10 @@ def _follow_up(filters: Dict[str, Any], current: Optional[Dict[str, Any]], out: 
     if any(filters.get(k) for k in _WHO) and not also_include:
         return
     carried = [k for k in cur if k not in filters]
+    for low, high in (("employees_min", "employees_max"), ("min_age_years", "max_age_years")):
+        ends = (_whole(filters.get(low, cur.get(low))), _whole(filters.get(high, cur.get(high))))
+        if None not in ends and ends[0] > ends[1]:  # "less than 20" after "20 or more": the new limit replaces the old one
+            carried = [k for k in carried if k not in (low, high)]
     for k in carried:
         filters[k] = list(cur[k]) if isinstance(cur[k], list) else cur[k]
     if also_include:
@@ -525,8 +558,8 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
         return out
     blab = bcorp_listed and asks_bcorp(message)
     _bcorp(message, f, out, bcorp_listed)
-    _staff_numbers(message, f, out)
-    if out.refuse:
+    _staff_numbers(message, f, current or {}, out)
+    if out.clarify:
         return out
     _follow_up(f, current, out, message)
     _carry_trade(message, f, current, out)

@@ -72,7 +72,7 @@ async def test_people_found_by_a_check_carry_their_own_screening(db):
 
     await CP.save_screening(db, "+441135500412", "clear", now=WHEN)
     await db.commit()
-    card = {"phone": "", "research": {"team": [{"name": "Tom", "phone": "0113 550 0412"}, {"name": "Ann", "phone": "07700 900999"}, {"name": "Bo"}], "people": []}}
+    card = {"phone": "", "research": {"proven": True, "team": [{"name": "Tom", "phone": "0113 550 0412"}, {"name": "Ann", "phone": "07700 900999"}, {"name": "Bo"}], "people": []}}
     (out,) = await with_screening(db, [card])
     team = out["research"]["team"]
     assert team[0]["phone_screening"]["status"] == "clear"
@@ -87,7 +87,7 @@ async def test_every_number_on_a_card_carries_its_own_result_in_one_query(db):
     await CP.save_screening(db, "+442071234567", "listed", now=WHEN)
     await CP.save_screening(db, "+441619990000", "clear", ctps=True, now=WHEN)
     await db.commit()
-    card = {"phone": "0113 550 0412", "research": {
+    card = {"phone": "0113 550 0412", "research": {"proven": True,
         "phones": ["020 7123 4567", "+44 113 550 0412", "07700 900999"],
         "team": [{"name": "Tom", "phone": "0161 999 0000"}],
         "people": [{"name": "Ann", "role": "Owner"}],
@@ -119,7 +119,7 @@ async def test_tps_check_by_account_ids_gathers_every_number_and_skips_fresh_one
     from app.api import tps_check as T
     from app.models.models import LeadAccount
 
-    db.add(LeadAccount(id="la_wp14", name="Gather Ltd", phone="0113 550 0412", research={
+    db.add(LeadAccount(id="la_wp14", name="Gather Ltd", phone="0113 550 0412", research={"proven": True,
         "phones": ["+44 113 550 0412", "020 7123 4567"], "team": [{"name": "Tom", "phone": "07700 900111"}]}))
     await db.commit()
     await CP.save_screening(db, "+442071234567", "clear")  # checked just now: free

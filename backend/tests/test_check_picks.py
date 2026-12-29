@@ -87,7 +87,7 @@ def test_a_pick_saved_before_ranking_is_shown_ranked():
 
 
 def test_accept_all_best_guesses_saves_the_top_option_of_every_open_pick():
-    a = acc(verification={"fixes": [
+    a = acc(website="https://ao.com", verification={"fixes": [
         {"kind": "pick", "field": "email", "applied": False, "options": [{"value": "support@ao.com"}, {"value": "sales@ao.com"}]},
         {"kind": "pick", "field": "phone", "applied": False, "options": [{"value": "0113 1"}, {"value": "0113 2"}]},
         {"kind": "pick", "field": "email", "applied": True, "chosen": "x@ao.com", "options": [{"value": "x@ao.com"}]}]})
@@ -123,7 +123,7 @@ async def test_accept_all_best_guesses_over_http_only_touches_the_check_asked_fo
                 "options": [{"value": "ir@ao.com", "source": "Web search"}, {"value": "jane.doe@ao.com", "source": "Web search"}]}]}
 
     db.add_all([LeadAccount(id="acc_b1", name="AO World", region="Bolton", verification=pick("job_1")),
-                LeadAccount(id="acc_b2", name="Oak Dental", region="Leeds", verification=pick("job_2"))])
+                LeadAccount(id="acc_b2", name="AO Retail", region="Leeds", verification=pick("job_2"))])
     await db.commit()
     app = FastAPI()
     app.include_router(lead_checks.router)

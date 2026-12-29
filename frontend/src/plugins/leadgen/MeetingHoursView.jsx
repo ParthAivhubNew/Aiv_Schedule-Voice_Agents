@@ -1,252 +1,211 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarCheck, Clock } from "lucide-react";
-import { Loader, Spinner } from "../../app/Loader";
-import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
+import { createPortal } from "react-dom";
+import { CalendarPlus } from "lucide-react";
+import "./meetings/meetings.css";
+import { Loader } from "../../app/Loader";
 import { api } from "../../api/apiClient";
+import { useHeadSlot, useHeadSlotFits } from "../../hub/headSlot";
+import { savedView } from "../../components/CalendarViews";
+import { orgDateTime, useOrg } from "../../org/orgSettings";
+import { timezoneShort } from "../../tokens";
+import { askConfirm } from "../../utils/ask";
+import { guardLeaving, leaveNow, stay } from "../../utils/leaveGuard";
 import { notice } from "../../utils/notice";
-import { MeetingCalendar } from "./MeetingCalendar";
-import { DAYS, card, meetingDaysFromSettings, SaveStatus, saveResult } from "../voice/calling/WorkingHoursTab";
+import { DAYS, meetingDaysFromSettings } from "../voice/calling/WorkingHoursTab";
+import { CalendarCard } from "./meetings/CalendarCard";
+import { GetMeeting } from "./meetings/GetMeeting";
+import { HoursTab } from "./meetings/HoursTab";
+import { ItemPanel } from "./meetings/ItemPanel";
+import { ShareMenu } from "./meetings/ShareMenu";
+import { ComingUp, MonthCard, NeedsALook } from "./meetings/SideCards";
+import { VIEW_IDS, addDays, findClashes, forPerson, freeTimes, isAhead, keyOf, shareText, takenOn } from "./meetings/meetingsLogic";
+import { useSize } from "./meetings/parts";
+import { useCalendar } from "./meetings/useCalendar";
 
-const DURATIONS = [15, 30, 45, 60];
-const PAGE = 5;
-const muted = { fontSize: 12.5, color: C.slate };
-const head = { fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16 };
-const time = { height: 34, borderRadius: 8, border: `1px solid ${C.border}`, padding: "0 8px", fontFamily: FONT_BODY, fontSize: 13, background: C.surface };
+const FIT_WIDTH = 860;
+const FIT_HEIGHT = 440;
+const BAR_WIDTH = 440;
+const KEEP_FINE = 200;
 
-export function howBooked(m) {
-  if (m.callId) return "AI call";
-  if (m.sourcePostId) return "Social post link";
-  if (/lead gen/i.test(m.mission || "")) return "Booked by you in Leads";
-  if (m.channel === "calendar") return "Booking link in an email";
-  return "Calendar";
+const fineKey = (me) => `aivhub.meetings.fine.${me || "me"}`;
+const readFine = (me) => { try { return JSON.parse(localStorage.getItem(fineKey(me)) || "{}") || {}; } catch (_) { return {}; } };
+
+function hoursFrom(st) {
+  const start = st.lunch_start || "12:00";
+  const end = st.lunch_end || "13:00";
+  return { days: meetingDaysFromSettings(st), lunch: { on: start !== end, start, end: start !== end ? end : "13:00" }, length: Number(st.meeting_length || st.default_duration) || 15 };
 }
 
-function stamp(m) {
-  const d = Date.parse(`${m.date}T${m.time || "00:00"}`);
-  return Number.isNaN(d) ? 0 : d;
+function useNow(zone) {
+  const [now, setNow] = useState(() => orgDateTime(Date.now(), zone));
+  useEffect(() => {
+    const read = () => setNow((n) => { const next = orgDateTime(Date.now(), zone); return n.date === next.date && n.time === next.time ? n : next; });
+    read();
+    const timer = window.setInterval(read, 20000);
+    return () => window.clearInterval(timer);
+  }, [zone]);
+  return now;
 }
 
-const clock = (t) => {
-  const [h, m] = String(t || "0:0").split(":").map((x) => parseInt(x, 10) || 0);
-  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
-};
-
-function summarise(meet) {
-  const open = DAYS.filter((d) => meet[d].open);
-  if (!open.length) return { hours: "No meeting days set", days: "" };
-  const first = meet[open[0]];
-  const same = open.every((d) => meet[d].start === first.start && meet[d].end === first.end);
-  const idx = open.map((d) => DAYS.indexOf(d));
-  const run = idx.every((n, i) => i === 0 || n === idx[i - 1] + 1);
-  const short = (d) => d.slice(0, 3);
-  const days = run && open.length > 1 ? `${short(open[0])} – ${short(open[open.length - 1])}` : open.map(short).join(", ");
-  return { hours: same ? `${clock(first.start)} – ${clock(first.end)}` : "Hours differ by day", days };
+async function copy(text, done) {
+  try { await navigator.clipboard.writeText(text); notice(done); } catch (_) { notice(text); }
 }
 
-function Availability({ meet, setMeet, lunch, setLunch, duration, setDuration, canEdit, saving, onSave, zone, dirty, result }) {
-  const set = (d, patch) => setMeet({ ...meet, [d]: { ...meet[d], ...patch } });
-  return (
-    <div style={card}>
-      <div style={head}>Your Availability</div>
-      <div style={{ ...muted, margin: "4px 0 14px" }}>
-        When meetings can be booked{zone ? `, in the company time zone (${zone})` : ""}. The same hours apply in Leads, Voice and the booking link in your emails.
-      </div>
-      <div style={{ display: "grid", gap: 8 }}>
-        {DAYS.map((d) => {
-          const s = meet[d];
-          const bad = s.open && s.end <= s.start;
-          return (
-            <div key={d} style={{ display: "grid", gridTemplateColumns: "130px minmax(0, 1fr)", alignItems: "center", gap: 10, opacity: canEdit ? 1 : 0.6 }}>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, cursor: canEdit ? "pointer" : "default" }}>
-                <input type="checkbox" disabled={!canEdit} checked={s.open} onChange={(e) => set(d, { open: e.target.checked })} />
-                {d}
-              </label>
-              {s.open ? (
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <input type="time" aria-label={`${d} from`} disabled={!canEdit} value={s.start} onChange={(e) => set(d, { start: e.target.value })} style={time} />
-                  <span style={muted}>to</span>
-                  <input type="time" aria-label={`${d} to`} disabled={!canEdit} value={s.end} onChange={(e) => set(d, { end: e.target.value })} style={time} />
-                  {bad ? <span style={{ color: C.red, fontSize: 12 }}>End must be after start</span> : null}
-                </div>
-              ) : <span style={{ fontSize: 12.5, color: C.slateLight }}>Closed – No work this day</span>}
-            </div>
-          );
-        })}
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 14, opacity: canEdit ? 1 : 0.6 }}>
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, minWidth: 130 }}>
-          <input type="checkbox" disabled={!canEdit} checked={lunch.on} onChange={(e) => setLunch({ ...lunch, on: e.target.checked })} />
-          Lunch break
-        </label>
-        {lunch.on ? (
-          <>
-            <input type="time" aria-label="Lunch from" disabled={!canEdit} value={lunch.start} onChange={(e) => setLunch({ ...lunch, start: e.target.value })} style={time} />
-            <span style={muted}>to</span>
-            <input type="time" aria-label="Lunch to" disabled={!canEdit} value={lunch.end} onChange={(e) => setLunch({ ...lunch, end: e.target.value })} style={time} />
-          </>
-        ) : null}
-      </div>
-      <label style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 14, fontSize: 13, fontWeight: 600 }}>
-        <span style={{ minWidth: 130 }}>Meeting duration</span>
-        <select className="ui-input" style={{ height: 34, width: "auto" }} disabled={!canEdit} value={duration} onChange={(e) => setDuration(Number(e.target.value))} aria-label="Meeting duration">
-          {DURATIONS.map((s) => <option key={s} value={s}>{s} minutes</option>)}
-        </select>
-      </label>
-      {canEdit ? (
-        <div style={{ marginTop: 16 }}>
-          <button type="button" onClick={onSave} disabled={saving} className="ui-btn ui-btn--primary" style={{ width: "100%" }}>
-            {saving && <Spinner size={13} />} Save Availability
-          </button>
-          <div style={{ display: "flex", justifyContent: "center", marginTop: 10 }}>
-            <SaveStatus saving={saving} dirty={dirty} result={result} />
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function WorkHours({ meet }) {
-  const s = summarise(meet);
-  return (
-    <div style={{ ...card, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: 8, minHeight: 200 }}>
-      <Clock size={40} aria-hidden="true" color={C.info} />
-      <div style={muted}>Your work hours</div>
-      <div style={{ ...head, fontSize: 22 }}>{s.hours}</div>
-      {s.days ? <div style={{ fontSize: 14, color: C.textInk }}>{s.days}</div> : null}
-    </div>
-  );
-}
-
-function Upcoming({ rows, error, isAdmin }) {
-  const [all, setAll] = useState(false);
-  const ahead = useMemo(() => {
-    const now = Date.now();
-    return (rows || [])
-      .filter((m) => !["cancelled", "canceled"].includes(String(m.status).toLowerCase()) && stamp(m) >= now)
-      .sort((a, b) => stamp(a) - stamp(b));
-  }, [rows]);
-  const shown = all ? ahead : ahead.slice(0, PAGE);
-  return (
-    <div style={card}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <CalendarCheck size={16} aria-hidden="true" />
-        <div style={head}>Upcoming Meetings</div>
-        {ahead.length > PAGE ? (
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ marginLeft: "auto" }} onClick={() => setAll((v) => !v)}>
-            {all ? "Show less" : "View all →"}
-          </button>
-        ) : null}
-      </div>
-      <div style={{ ...muted, margin: "4px 0 10px" }}>{isAdmin ? "Every meeting in the company, with whose calendar it is in." : "Only the meetings in your own calendar."}</div>
-      {error ? <div style={{ color: C.red, fontSize: 13 }}>{error}</div> : null}
-      {!rows && !error ? <Loader compact label="Loading meetings" /> : null}
-      {rows && !ahead.length ? <div style={muted}>No upcoming meetings. Book one from a company, or put your booking link in an email.</div> : null}
-      <div style={{ display: "grid" }}>
-        {shown.map((m) => (
-          <div key={m.id} style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "baseline", padding: "9px 0", borderTop: `1px solid ${C.borderLight}` }}>
-            <strong style={{ fontSize: 13, minWidth: 140, fontVariantNumeric: "tabular-nums" }}>{m.date} · {m.time}</strong>
-            <span style={{ fontSize: 13, flex: "1 1 160px" }}>{m.prospect || m.attendee || "Meeting"}{m.attendeeEmail ? <span style={muted}> · {m.attendeeEmail}</span> : null}</span>
-            {isAdmin ? <span style={{ ...muted, whiteSpace: "nowrap" }}>{m.ownerName || "Unassigned"}</span> : null}
-            <span style={{ ...muted, whiteSpace: "nowrap" }}>{howBooked(m)}</span>
-            {m.videoLink ? <a href={m.videoLink} target="_blank" rel="noreferrer" style={{ fontSize: 12.5, color: C.info }}>Join</a> : null}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export default function MeetingHoursView({ operator }) {
-  const canEdit = Boolean(operator?.is_admin || operator?.permissions?.company === "full");
-  const [meet, setMeet] = useState(null);
-  const [lunch, setLunch] = useState({ on: true, start: "12:00", end: "13:00" });
-  const [duration, setDuration] = useState(15);
-  const [zone, setZone] = useState("");
-  const [saving, setSaving] = useState(false);
+export default function MeetingHoursView({ operator, store }) {
+  const org = useOrg();
+  const now = useNow(org.timezone);
+  const format = org.timeFormat;
+  const canCancel = Boolean(operator?.is_admin || (operator?.permissions?.calcom ?? "full") === "full");
+  const canEdit = Boolean(operator?.is_admin || (canCancel && operator?.permissions?.company === "full"));
+  const [tab, setTab] = useState("meetings");
+  const [saved, setSaved] = useState(null);
+  const [draft, setDraft] = useState(null);
   const [error, setError] = useState("");
-  const [base, setBase] = useState("");
-  const [result, setResult] = useState(null);
-  const key = meet ? JSON.stringify({ meet, lunch, duration: Number(duration) }) : "";
-  const [tab, setTab] = useState("calendar");
-  const [rows, setRows] = useState(null);
-  const [rowsError, setRowsError] = useState("");
-  const [day, setDay] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+  const [saving, setSaving] = useState(false);
+  const [view, setViewState] = useState(() => ({ zoom: savedView("leads") ? VIEW_IDS.indexOf(savedView("leads")) : window.innerWidth <= 820 ? 3 : 1, day: now.date }));
+  const [month, setMonth] = useState(now.date.slice(0, 7));
+  const [person, setPerson] = useState("");
+  const [hidden, setHidden] = useState({});
+  const [open, setOpen] = useState(null);
+  const [getting, setGetting] = useState(null);
+  const slot = useHeadSlot();
+  const slotFits = useHeadSlotFits(BAR_WIDTH);
+  const [root, size] = useSize();
+  const fit = size.width >= FIT_WIDTH && size.height >= FIT_HEIGHT;
 
-  const load = useCallback(async () => {
+  const cal = useCalendar(now.date, [...new Set([month, view.day.slice(0, 7)])]);
+  const me = cal.info?.me || String(operator?.id || "");
+  const [fine, setFine] = useState(() => readFine(me));
+  useEffect(() => { setFine(readFine(me)); }, [me]);
+
+  const load = useCallback(() => {
     setError("");
-    try {
-      const cal = await api.getCalcomSettings();
-      const st = (cal && (cal.settings || cal)) || {};
-      const days = meetingDaysFromSettings(st);
-      setMeet(days);
-      const ls = st.lunch_start || "12:00";
-      const le = st.lunch_end || "13:00";
-      const l = { on: ls !== le, start: ls, end: ls !== le ? le : "13:00" };
-      setLunch(l);
-      const dur = Number(st.default_duration) || 15;
-      setDuration(dur);
-      setBase(JSON.stringify({ meet: days, lunch: l, duration: dur }));
-      api.getCompliance().then((r) => setZone(r?.timezone || "")).catch(() => {});
-    } catch (err) {
-      setError(err.message || "Couldn't load your availability.");
-    }
+    return api.getCalcomSettings().then((r) => { const h = hoursFrom(r?.settings || r || {}); setSaved(h); setDraft(h); }).catch((e) => setError(e.message || "Couldn't load your availability."));
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  const dirty = Boolean(saved) && JSON.stringify(saved) !== JSON.stringify(draft);
   useEffect(() => {
-    api.getMeetings().then((r) => setRows(Array.isArray(r) ? r : [])).catch((e) => setRowsError(e.message || "Couldn't load meetings."));
+    if (!dirty) return undefined;
+    return guardLeaving(async () => {
+      const leave = await askConfirm({ title: "Leave without saving your hours?", body: "The changes you made to your hours will be lost.", confirm: "Leave", cancel: "Stay here", danger: true });
+      if (leave) leaveNow(); else stay();
+    });
+  }, [dirty]);
+
+  const setView = useCallback((patch) => {
+    setViewState((v) => ({ ...v, ...patch }));
+    if (patch.day) setMonth(patch.day.slice(0, 7));
   }, []);
+
+  const rules = useMemo(() => ({ length: saved?.length || 15, step: cal.info?.step || 15 }), [saved?.length, cal.info?.step]);
+  const items = useMemo(() => forPerson(cal.items, person), [cal.items, person]);
+  const near = useMemo(() => forPerson(cal.nearItems, person), [cal.nearItems, person]);
+  const clashes = useMemo(() => (saved ? findClashes({ items: near, hours: saved, now, me, format, fine }) : []), [near, saved, now, me, format, fine]);
+  const levels = useMemo(() => {
+    const item = {};
+    const day = {};
+    clashes.forEach((c) => { day[c.date] = Math.max(day[c.date] || 0, c.level); c.keys.forEach((k) => { item[k] = Math.max(item[k] || 0, c.level); }); });
+    return { item, day };
+  }, [clashes]);
+  const people = useMemo(() => {
+    if (!operator?.is_admin) return [];
+    const found = new Map(cal.items.filter((i) => i.owner_id && i.owner).map((i) => [i.owner_id, i.owner]));
+    return [...found].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [cal.items, operator?.is_admin]);
+  const freeOn = useCallback((d) => (saved ? freeTimes(d, { hours: saved, now, ...rules, taken: takenOn(d, { items: cal.items, busy: cal.busy, person: me }) }) : []), [saved, now, rules, cal.items, cal.busy, me]);
+  const shareRows = useMemo(() => {
+    const out = [];
+    for (let i = 0; i < 21 && out.length < 3; i += 1) { const day = addDays(now.date, i); const times = freeOn(day); if (times.length) out.push({ day, times }); }
+    return out;
+  }, [now.date, freeOn]);
 
   const save = async () => {
     setSaving(true);
     try {
       await api.saveCalcomSettings({
-        working_days: DAYS.filter((d) => meet[d].open),
-        working_hours_by_day: Object.fromEntries(DAYS.map((d) => [d, { start: meet[d].start, end: meet[d].end }])),
-        lunch_start: lunch.on ? lunch.start : "12:00",
-        lunch_end: lunch.on ? lunch.end : "12:00",
-        default_duration: Number(duration),
+        working_days: DAYS.filter((d) => draft.days[d].open),
+        working_hours_by_day: Object.fromEntries(DAYS.map((d) => [d, { start: draft.days[d].start, end: draft.days[d].end }])),
+        lunch_start: draft.lunch.on ? draft.lunch.start : "12:00",
+        lunch_end: draft.lunch.on ? draft.lunch.end : "12:00",
+        meeting_length: draft.length,
       });
-      setBase(key);
-      setResult(saveResult(true, "Availability saved"));
-      notice("Availability saved.");
-    } catch (err) {
-      const text = err.message || "Couldn't save your availability.";
-      setResult(saveResult(false, text));
-      notice(text);
+      setSaved(draft);
+      cal.reload();
+      notice("Hours saved.");
+    } catch (e) {
+      notice(e.message || "Couldn't save your hours.");
     } finally {
       setSaving(false);
     }
   };
+  const copyLink = async (lead) => {
+    try { await copy((await api.getBookingLink(lead?.id || "")).url, "Booking link copied. Paste it into an email or message."); } catch (e) { notice(e.message || "Couldn't get your booking link."); }
+  };
+  const copyTimes = async (item) => {
+    if (item?.lead_id) {
+      try { await copy((await api.getLeadSlots(item.lead_id)).text, "Free times copied. Paste them into your message."); return; } catch (_) { /* fall back to the times on screen */ }
+    }
+    if (!shareRows.length) { notice("You have no free times. Open some hours first."); return; }
+    copy(shareText(shareRows, rules.length, format, timezoneShort(org.timezone)), "Free times copied. Paste them into your message.");
+  };
+  const markFine = (c) => {
+    const next = Object.fromEntries([...Object.entries(fine), [c.key, 1]].slice(-KEEP_FINE));
+    setFine(next);
+    try { localStorage.setItem(fineKey(me), JSON.stringify(next)); } catch (_) { /* private mode */ }
+    setOpen(null);
+    notice("Marked as fine.");
+  };
+  const see = (c) => {
+    setView({ day: c.date, zoom: 3 });
+    setHidden({});
+    const found = cal.items.find((i) => keyOf(i) === c.keys[0]);
+    if (found) setOpen({ item: found });
+  };
+  const levelOf = (i) => levels.item[keyOf(i)] || 0;
+  const levelOn = (d) => levels.day[d] || 0;
 
-  if (!meet) return error ? <div style={{ fontFamily: FONT_BODY, fontSize: 13, color: C.red }}>{error}</div> : <Loader compact label="Loading availability" />;
-
-  const live = (rows || []).filter((m) => !["cancelled", "canceled"].includes(String(m.status).toLowerCase()));
-  const tabBtn = (id, label) => (
-    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={"ui-btn ui-btn--sm " + (tab === id ? "ui-btn--primary" : "ui-btn--ghost")}>{label}</button>
-  );
-  return (
-    <div style={{ fontFamily: FONT_BODY, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16, width: "100%" }}>
-      <div role="tablist" aria-label="Meeting Scheduler" style={{ display: "flex", gap: 8 }}>
-        {tabBtn("calendar", "Calendar")}
-        {tabBtn("availability", "Your Availability")}
+  const bar = (
+    <div className={`ma-bar${slot && slotFits ? " is-head" : " is-page"}`}>
+      <div className="ma-tabs" role="tablist" aria-label="Meetings & availability">
+        {[["meetings", "Meetings"], ["hours", "Your availability"]].map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
       </div>
-      {tab === "availability" ? (
-        <>
-          {!canEdit && <div style={muted}>You can view these hours. Only admins or people with Company profile: Full access can change them.</div>}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start", width: "100%" }}>
-            <Availability meet={meet} setMeet={setMeet} lunch={lunch} setLunch={setLunch} duration={duration} setDuration={setDuration} canEdit={canEdit} saving={saving} onSave={save} zone={zone} dirty={key !== base} result={result} />
-            <WorkHours meet={meet} />
-          </div>
-        </>
+      <span className="ma-grow" />
+      <ShareMenu rows={shareRows} length={rules.length} format={format} onCopyTimes={() => copyTimes(null)} onCopyLink={() => copyLink(null)} />
+      <button type="button" className="ui-btn ui-btn--primary ui-btn--sm ma-round" disabled={!saved || !cal.info} onClick={() => setGetting({})}><CalendarPlus size={14} /> Get a meeting</button>
+    </div>
+  );
+
+  const failed = error || (cal.error && !cal.info ? cal.error : "");
+  const apps = cal.info ? ["meeting", ...cal.info.apps] : ["meeting"];
+  return (
+    <div ref={root} className={`ma-root${fit ? " is-fit" : ""}`}>
+      {slot && slotFits ? createPortal(bar, slot) : bar}
+      {cal.error && cal.info ? (
+        <div role="alert" className="ma-box is-warn ma-row" style={{ margin: "0 0 12px", padding: "8px 14px", flex: "none" }}><span className="ma-grow">Some of your calendar couldn&apos;t load, so meetings may be missing. {cal.error}</span><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm ma-round" onClick={cal.reload}>Try again</button></div>
+      ) : null}
+      {failed ? (
+        <div className="ma-card" role="alert"><p style={{ margin: "0 0 10px" }}>{failed}</p><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => { if (error) load(); cal.reload(); }}>Try again</button></div>
+      ) : !saved || !cal.info ? <Loader compact label="Loading your calendar" /> : tab === "hours" ? (
+        <HoursTab draft={draft} setDraft={setDraft} dirty={dirty} canEdit={canEdit} saving={saving} onSave={save} onUndo={() => setDraft(saved)} zone={timezoneShort(org.timezone)} format={format} />
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)", gap: 16, alignItems: "start" }}>
-          <div style={{ minWidth: 0 }}>
-            <MeetingCalendar selected={day} onSelect={setDay} openDays={Object.fromEntries(DAYS.map((d) => [d, meet[d].open]))} meetings={live} />
+        <div className="ma-cols">
+          <div className="ma-col">
+            <MonthCard month={month} onMonth={setMonth} day={view.day} onDay={(day) => setView({ day })} now={now} hours={saved} meetings={items} levelOn={levelOn} weekStart={org.weekStart} tight={fit && size.height < 700} />
+            <NeedsALook clashes={clashes} now={now} onSee={see} fit={fit} />
           </div>
-          <Upcoming rows={rows} error={rowsError} isAdmin={Boolean(operator?.is_admin)} />
+          <div className="ma-col ma-main">
+            <CalendarCard view={view} setView={setView} now={now} hours={saved} items={items} busy={cal.busy} rules={rules} me={me} apps={apps} hidden={hidden} onHide={(a) => setHidden((h) => ({ ...h, [a]: !h[a] }))} people={people} person={person} onPerson={setPerson}
+              clashes={clashes} levelOf={levelOf} levelOn={levelOn} weekStart={org.weekStart} format={format} fit={fit} loading={cal.loading} onOpen={(item, list) => setOpen(list?.length > 1 ? { list } : { item })} onSlot={(day, time) => setGetting({ day, time })} />
+            <ComingUp meetings={near.filter((i) => i.kind === "meeting" && isAhead(i, now))} now={now} format={format} levelOf={levelOf} width={fit ? size.width - 310 : size.width} onOpen={(item) => setOpen({ item })} onCopyLink={() => copyLink(null)} />
+          </div>
         </div>
       )}
+      {open ? <ItemPanel key={open.item ? keyOf(open.item) : "list"} open={open} clashes={clashes} allItems={cal.items} now={now} format={format} me={me} canCancel={canCancel} onOpen={(item) => setOpen({ item })} onClose={() => setOpen(null)} onFine={markFine} onCopyTimes={copyTimes} onChanged={cal.reload} /> : null}
+      {getting ? (
+        <GetMeeting start={getting.day ? getting : null} accounts={store?.accounts || []} loading={Boolean(store?.loading)} items={cal.items} busy={cal.busy} me={me} now={now} format={format} hours={saved} rules={rules} freeOn={freeOn} onCopyLink={copyLink}
+          onBooked={(day) => { setGetting(null); setView({ day, zoom: 3 }); cal.reload(); }} onClose={() => setGetting(null)} />
+      ) : null}
     </div>
   );
 }

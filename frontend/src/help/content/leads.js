@@ -70,7 +70,7 @@ export const leadsDoc = {
             ["Keep, check and improve companies", "Lists"],
             ["Contact a list by email, calls and tasks", "Email campaigns"],
             ["Read replies and manage senders", "Email Center"],
-            ["Let visitors to your website become leads", "Forms"],
+            ["Let visitors to your website become leads", "Forms & visitors"],
             ["Tell us who you sell to", "Company profile"],
             ["Get answers or drafts in plain words", "AI Assistant"],
           ],

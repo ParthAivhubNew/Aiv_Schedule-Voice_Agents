@@ -15,6 +15,7 @@ from sqlalchemy.future import select
 
 from app.models.models import ContactRegistry, LeadAccount, Mission, Prospect
 from app.services import connections as C
+from app.services import page_identity
 from app.services.identity import lead_phone, match_lead_to_registry
 
 logger = logging.getLogger("lead_calls")
@@ -36,6 +37,8 @@ GATE_LIMIT = 300  # calling hours are checked for this many; beyond it the dial 
 def opening_line(lead: LeadAccount) -> str:
     """A short first line for the AI caller from what research already found. Empty when nothing is known."""
     r = lead.research or {}
+    if not page_identity.proven(r):
+        return ""
     overview = str(r.get("overview") or r.get("summary") or "").strip()
     if not overview:
         return ""

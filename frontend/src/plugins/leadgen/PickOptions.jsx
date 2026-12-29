@@ -78,10 +78,10 @@ function place(anchorKey) {
   return { left, width, ...(useAbove ? { bottom: window.innerHeight - r.top + 6, maxHeight: Math.max(220, above) } : { top: r.bottom + 6, maxHeight: Math.max(220, below) }) };
 }
 
-// A lookup that could not be sure: the closest three, right under the button that was pressed. The best match is already selected, so the usual
+// A lookup that could not be sure: the closest few, right under the button that was pressed. The best match is already selected, so the usual
 // answer is one press on "Use this page". Nothing is saved or charged until then. "None of these" remembers the answer so the same pages are not offered
 // again; "Paste the link" lets the person supply the page themselves.
-export function PickOptions({ kind, company, options, anchorKey, onPick, onClose, onRetry, onReject, onPaste }) {
+export function PickOptions({ kind, company, options, anchorKey, onPick, onClose, onRetry, onReject, onPaste, enrich = false }) {
   const [items, setItems] = useState(options);
   const [choice, setChoice] = useState(() => (options || [])[0]?.value || "");
   const [panelOpen, setPanelOpen] = useState(""); // "", "details" or "paste"
@@ -115,7 +115,8 @@ export function PickOptions({ kind, company, options, anchorKey, onPick, onClose
     setError("");
     try { await fn(); then(); } catch (e) { setError(e.message || "That didn't save. Try again."); setBusy(""); }
   };
-  const list = items.slice(0, 3);
+  const list = items.slice(0, 5);
+  const page = SOCIAL.includes(kind) || kind === "website";
   const one = list.length === 1;
   const word = WORDS[kind] || kind;
   const chosen = list.find((o) => o.value === choice) || null;
@@ -142,7 +143,7 @@ export function PickOptions({ kind, company, options, anchorKey, onPick, onClose
   const heading = !list.length ? `No confirmed ${word} for ${company} yet` : one ? `Is this the ${word} for ${company}?` : `Which is the ${word} for ${company}?`;
   const sub = !list.length
     ? `${SOCIAL.includes(kind) ? `We searched the web for the ${word}.` : "We searched the web, read the company's own pages and ran the deep web search."} Nothing was confirmed, so nothing is shown as theirs.`
-    : one ? "We found one possible match but are not sure. Open it to check." : "Best match first. Open a page to check it, then choose.";
+    : one ? `We found one possible match but are not sure.${page ? " Open it to check." : ""}` : page ? "Best match first. Open a page to check it, then choose." : `Best match first. Nothing is saved until you choose.${enrich && list[0]?.account_id ? " Choosing is free." : ""}`;
   const input = { width: "100%", boxSizing: "border-box", padding: 8, borderRadius: 8, border: `1px solid ${C.border}`, font: "inherit", fontSize: 13 };
   const panel = (
     <div className="po-panel" role="dialog" aria-modal="false" aria-label={heading} ref={box} tabIndex={-1}
@@ -165,8 +166,8 @@ export function PickOptions({ kind, company, options, anchorKey, onPick, onClose
       {list.length ? (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <button type="button" className="ui-btn ui-btn--primary" disabled={!chosen || Boolean(busy)} onClick={() => run("pick", () => onPick(chosen), onClose)}
-            title="Save this as the company's page">
-            {busy === "pick" ? <Spinner size={13} /> : null} Use this page
+            title={`Save this as the company's ${word}`}>
+            {busy === "pick" ? <Spinner size={13} /> : null} {page ? "Use this page" : kind === "phone" ? "Use this number" : "Use this email"}
           </button>
           <button type="button" className="ui-btn ui-btn--ghost" disabled={Boolean(busy)} onClick={none} title={canRemember ? "None of these is theirs. They will not be offered again" : "Close without choosing"}>
             {busy === "none" ? <Spinner size={13} /> : null} {one ? "Not this one" : "None of these"}

@@ -27,7 +27,7 @@ from app.services import company_check, lead_cleaner, next_action, normalise, se
 from app.services import business_lookup, business_records, site_check, source_catalog
 from app.services import audit
 from app.services import data_access as DA
-from app.services import search_guard
+from app.services import check_picks, page_identity, search_guard
 from app.services import tenant_policy as TP
 from app.services import contact_points as CP
 from app.services import reveals as RV
@@ -142,8 +142,8 @@ def _found(a: LeadAccount) -> Dict[str, Any]:
     """What we added to this company beyond what was saved, and how complete it is now and was before:
     fields a web search or a check filled in, plus the extra people, emails and phones that research
     turned up. A field the user had is never listed as found."""
-    r = a.research or {}
-    filled: Dict[str, Dict[str, Any]] = {f["field"]: {**f, "how": "web"} for f in (r.get("filled") or []) if f.get("field")}
+    r = page_identity.usable(a.research) or {}
+    filled: Dict[str, Dict[str, Any]] = {f["field"]: {**f, "how": "web"} for f in ((a.research or {}).get("filled") or []) if f.get("field")}
     for fx in (a.verification or {}).get("fixes") or []:
         if fx.get("kind") == "fill" and fx.get("applied") and fx.get("field") and fx["field"] not in filled:
             filled[fx["field"]] = {"field": fx["field"], "value": fx.get("to", ""), "how": "check"}
@@ -232,7 +232,7 @@ def completeness(values: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _completeness_of(a: LeadAccount, shown: Dict[str, str], biz: Optional[BusinessRecord]) -> Dict[str, Any]:
-    r = a.research or {}
+    r = page_identity.usable(a.research) or {}
     people = bool((a.contact_name or "").strip() or (biz is not None and biz.officers) or r.get("team") or r.get("people"))
     size = bool(biz is not None and biz.size_band and biz.size_band != "unknown")
     return completeness({**shown, "phone": shown.get("phone") or r.get("phones"), "email": shown.get("email") or r.get("emails"),
@@ -288,7 +288,7 @@ def _out(a: LeadAccount, biz: Optional[BusinessRecord] = None, seen: Optional[se
     reg = _registry_contact(biz)
     step = next_action.decide({
         "status": (biz.status if biz else "") or "", "verdict": (a.verification or {}).get("verdict", ""), "stage": conn["stage"],
-        "open_picks": sum(1 for fx in (a.verification or {}).get("fixes") or [] if fx.get("kind") == "pick" and not fx.get("applied")),
+        "open_picks": len(check_picks.open_picks(a)),
         "last_contact_at": conn["last_contact_at"] or conn["last_called_at"], "email_ok": bool(elig["ok"] and elig["email"] and shown["email"]),
         "has_email": bool(shown["email"]), "has_phone": bool(shown["phone"]), "director": (a.contact_name or (reg or {}).get("name") or "")})
     return {"next_step": step, "found": _found(a), "connection": conn,
@@ -296,10 +296,10 @@ def _out(a: LeadAccount, biz: Optional[BusinessRecord] = None, seen: Optional[se
         "id": a.id, "name": a.name, "domain": a.domain or _domain(shown["website"]), "website": shown["website"], "phone": shown["phone"],
         "email": shown["email"], "contact_name": a.contact_name or "", "contact_title": a.contact_title or "",
         "industry": shown["industry"], "region": shown["region"], "notes": a.notes or "", "source": a.source or "manual",
-        "source_url": a.source_url or "", "business_record_id": a.business_record_id or "", "research": drop_named_emails(a.research) or None,
+        "source_url": a.source_url or "", "business_record_id": a.business_record_id or "", "research": drop_named_emails(page_identity.usable(a.research)) or None,
         "researched_at": a.researched_at.isoformat() + "Z" if a.researched_at else None, "researched_by": a.researched_by or "",
-        "research_history": [{**h, "research": drop_named_emails(h.get("research"))} if isinstance(h, dict) else h for h in (a.research_history or [])],
-        "verification": a.verification or None, "custom": a.custom or {},
+        "research_history": [{**h, "research": drop_named_emails(h.get("research"))} for h in (a.research_history or []) if isinstance(h, dict) and page_identity.proven(h.get("research"))],
+        "verification": check_picks.shown_check(a), "custom": a.custom or {},
         "registration_number": shown["registration_number"], "postcode": shown["postcode"], "address": shown["address"],
         "country": a.country or "", "linkedin_url": a.linkedin_url or "", "import_flags": a.import_flags or [],
         "consent_basis": a.consent_basis or "",
@@ -331,6 +331,7 @@ def _research_phones(card: Dict[str, Any]) -> List[str]:
 
 def card_numbers(card: Dict[str, Any]) -> List[str]:
     """Every phone number held on one card: its own, each extra number research found, each person's and each other office's."""
+    card = {**card, "research": page_identity.usable(card.get("research")) or {}}
     nums = [card.get("phone") or ""] + _research_phones(card) + [t.get("phone") or "" for t in _research_people(card)] + [o.get("phone") or "" for o in _research_offices(card)]
     return [str(n) for n in nums if n]
 
@@ -1902,6 +1903,18 @@ def lead_filters_card(biz: BusinessRecord) -> Dict[str, Any]:
     return lead_filters.card(biz)
 
 
+async def saved_card(db: AsyncSession, record_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The Find Leads row for one company with your saved copy on top, so a screen can redraw it after a pick."""
+    from app.services import contact_view as CV
+
+    biz = await db.get(BusinessRecord, record_id) if record_id else None
+    if biz is None:
+        return None
+    accounts = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id))).scalars().all()
+    card = CV.overlay_all([await RV.mask_one(db, lead_filters_card(biz))], accounts)[0]
+    return {**card, "picks": card.get("picks") or {}, "pick_options": card.get("pick_options") or {}}
+
+
 async def _stored(db: AsyncSession, biz: BusinessRecord) -> Dict[str, Any]:
     """The company panel's contact details: the same rule as the Find Leads row (contact_view), so both show the same phone and email.
     `sources` says where each one came from; `saved` is true when one of them is from your saved copy of the company."""
@@ -2806,7 +2819,7 @@ async def _apply_shared_record(db: AsyncSession, row: LeadAccount) -> Optional[B
             if not _DP.is_google(src):
                 row.email = _clean(shared.email, 200).lower()
                 _CF.set_source(row, "email", src)
-        if shared.shared_research and not row.research:
+        if shared.shared_research and not row.research and page_identity.proven(shared.shared_research):
             row.research = drop_named_emails(shared.shared_research)
             row.researched_at = row.updated_at = shared.updated_at or datetime.utcnow()
             team = [t for t in shared.shared_research.get("team") or [] if isinstance(t, dict) and looks_like_person_name(t.get("name"))]
@@ -2968,7 +2981,8 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
     try:
         data = await enrich_prospect_intelligence(name=row.contact_name or row.name, company=row.name,
                                                   domain=row.domain or row.website or None, person=row.contact_name or None,
-                                                  place=row.region or None, page_url=row.source_url or None, db=db)
+                                                  place=row.region or None, page_url=row.source_url or None, db=db,
+                                                  postcode=row.postcode or "", company_number=row.registration_number or "")
     except Exception:
         raise HTTPException(status_code=502, detail=f"Couldn't research {row.name} right now. Nothing was charged; try again in a minute.")
     if _wrong_business(row, data):
@@ -3005,7 +3019,10 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
         "socials": data.get("socials") or {},
         "sources": [c for c in (data.get("citations") or [])][:8],
         "site": {k: v for k, v in (data.get("siteSignals") or {}).items() if v},
+        "proven": True,  # every page behind it was checked to be about this company (page_identity)
     })
+    kept = {*row.research["phones"], *row.research["emails"]}
+    row.research = {**row.research, "found_on": {v: urls for v, urls in (data.get("foundOn") or {}).items() if v in kept}}
     email_contacts = row.research["email_contacts"]
     if not row.domain and data.get("domain") and site_check.plausible_site(row.name, data["domain"], strict=True):  # never a register or directory page
         row.domain = _domain(data["domain"])
@@ -3044,6 +3061,10 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
         if extra:
             row.research = {**row.research, "talk": extra}
     found = research_level(row.research) if found else ""
+    if not found and row.business_record_id:
+        linked = await db.get(BusinessRecord, row.business_record_id)
+        if linked is not None and linked.shared_research and not page_identity.proven(linked.shared_research):
+            linked.shared_research = None  # an older run that was never checked: this one could not confirm any of it
     if found and not row.business_record_id and row.name and row.postcode:
         # A saved company not yet linked to the register: the record we already hold for the same name at the same postcode (a CQC or
         # food-hygiene premises, say) is the one to link, not a new web-search record keyed by the website, which would have no postcode

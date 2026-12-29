@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AskedOnCalls } from "./AskedOnCalls";
 import { Loader, Spinner } from "../../../app/Loader";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
@@ -376,6 +377,7 @@ export function AnalyticsTab({ operator }) {
         </>
       )}
       {!cur && !error && <Loader compact label="Loading analytics" />}
+      <AskedOnCalls />
       {sharing && <SharePanel onClose={() => setSharing(false)} />}
     </div>
   );

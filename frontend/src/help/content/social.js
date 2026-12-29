@@ -105,8 +105,8 @@ export const socialDoc = {
       id: "the-post-calendar",
       heading: "The post calendar and statuses",
       blocks: [
-        p("“Post calendar” shows one month at a time. Use the arrows to move between months. Each post shows its network, its time and its status. Times are in your account time zone, shown under the month name. Three buttons sit above the grid: “Brand voice” (how your posts should sound), “Brand look”, and “Schedule” (post right now, once, or on a repeating schedule)."),
-        p("Click a day to pin it, and double-click to see every post on that day. A pinned day is where the assistant puts new posts when you do not give a date. Your pinned days are also shown above the carousel and above the chat box, where you can unpin them or leave them out of one message. A day is unpinned by itself once a new post is put on it. Click a pinned day again to unpin it. On a phone, tap a day to see its posts under the month."),
+        p("“Post calendar” opens on one week. Pick “Day”, “Work week”, “Week” or “Month” above it, use the arrows to move, and press “Today” to come back. It opens on the view you used last. Each post shows its network, its time and its status. Times are in your account time zone, shown under the dates. Three buttons sit above the grid: “Brand voice” (how your posts should sound), “Brand look”, and “Schedule” (post right now, once, or on a repeating schedule)."),
+        p("Click a day to pin it, and double-click to see every post on that day. A pinned day is where the assistant puts new posts when you do not give a date. Your pinned days are also shown above the carousel and above the chat box, where you can unpin them or leave them out of one message. A day is unpinned by itself once a new post is put on it. Click a pinned day again to unpin it. On a phone, tap a day to see its posts."),
         {
           type: "table",
           headers: ["Status on screen", "What it means", "What you do"],
