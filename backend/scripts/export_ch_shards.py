@@ -184,12 +184,10 @@ async def export_shards(
                             or_(*[B.postcode.like(f"{p}%") for p in letters]),
                             func.split_part(func.upper(B.postcode), " ", 1).in_(districts),
                         )
-                    q = q.order_by(B.rank_score.desc().nullslast(), B.id).offset(offset).limit(batch_size)
-                    rows = (await db.execute(q)).all()
-                    if not rows:
-                        break
-                    offset += len(rows)
-                    for raw_num, shard_part in rows:
+                    # Server-side stream avoids O(N^2) OFFSET scans on millions of rows.
+                    q = q.order_by(B.rank_score.desc().nullslast(), B.id).execution_options(yield_per=batch_size)
+                    result = await db.stream(q)
+                    async for raw_num, shard_part in result:
                         num = str(raw_num or "").strip().upper()
                         if not num or num in seen:
                             continue
@@ -201,6 +199,7 @@ async def export_shards(
                         idx += 1
                         if limit and total_written >= limit:
                             break
+                    break
     finally:
         for f in files:
             f.close()
@@ -233,26 +232,8 @@ async def export_shards(
     return manifest
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Check remaining Companies House records and export disjoint shards.")
-    parser.add_argument("--count-only", action="store_true", help="Only print remaining counts; write no files.")
-    parser.add_argument("--parts", type=int, default=3, help="Number of disjoint shards to create (default: 3).")
-    parser.add_argument("--mode", choices=("officers", "extras", "both"), default="both",
-                        help="officers = directors only; extras = profile/filing/charges/insolvency; both = all.")
-    parser.add_argument("--owners", action="store_true", help="Also fetch PSC (owners) via API (skip if using free daily PSC snapshot).")
-    parser.add_argument("--priority", default="", help="Optional postcode districts to put first, e.g. 'BN1 BN3'.")
-    parser.add_argument("--share", type=int, default=75, help="Target %% of CH 600/5min limit per key for ETA (default: 75).")
-    parser.add_argument("--limit", type=int, default=0, help="Optional cap on total companies exported (0 = all remaining).")
-    parser.add_argument("--exclude-manifest", action="append", default=[],
-                        help="Path to an earlier manifest.json whose companies must be excluded (prevents overlap).")
-    parser.add_argument("--out-dir", default="./ch_shards", help="Output folder for shard CSVs and manifest.json.")
-    args = parser.parse_args()
-
-    if args.parts < 1 or args.parts > 100:
-        print("ERROR: --parts must be between 1 and 100.", file=sys.stderr)
-        return 2
-
-    counts = asyncio.run(fetch_counts())
+async def _run(args) -> int:
+    counts = await fetch_counts()
     print("=== Companies House Remaining Status ===")
     for key in (
         "total_active",
@@ -281,7 +262,7 @@ def main() -> int:
         print(f"\nExcluding {len(exclude):,} companies already present in earlier manifest(s).")
 
     out_dir = Path(args.out_dir)
-    manifest = asyncio.run(export_shards(
+    manifest = await export_shards(
         out_dir=out_dir,
         parts=args.parts,
         mode=args.mode,
@@ -290,12 +271,34 @@ def main() -> int:
         share=args.share,
         limit=args.limit,
         exclude=exclude,
-    ))
+    )
     print(f"\nExported {manifest['total_exported']:,} companies into {out_dir.resolve()}")
     for s in manifest["shards"]:
         print(f"  Part {s['part']}: {s['file']} ({s['companies']:,} companies, sha256={s['sha256'][:12]}..., ~{s['est_days_at_share']}d)")
     print(f"  Manifest: {out_dir.resolve() / 'manifest.json'}")
     return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Check remaining Companies House records and export disjoint shards.")
+    parser.add_argument("--count-only", action="store_true", help="Only print remaining counts; write no files.")
+    parser.add_argument("--parts", type=int, default=3, help="Number of disjoint shards to create (default: 3).")
+    parser.add_argument("--mode", choices=("officers", "extras", "both"), default="both",
+                        help="officers = directors only; extras = profile/filing/charges/insolvency; both = all.")
+    parser.add_argument("--owners", action="store_true", help="Also fetch PSC (owners) via API (skip if using free daily PSC snapshot).")
+    parser.add_argument("--priority", default="", help="Optional postcode districts to put first, e.g. 'BN1 BN3'.")
+    parser.add_argument("--share", type=int, default=75, help="Target %% of CH 600/5min limit per key for ETA (default: 75).")
+    parser.add_argument("--limit", type=int, default=0, help="Optional cap on total companies exported (0 = all remaining).")
+    parser.add_argument("--exclude-manifest", action="append", default=[],
+                        help="Path to an earlier manifest.json whose companies must be excluded (prevents overlap).")
+    parser.add_argument("--out-dir", default="./ch_shards", help="Output folder for shard CSVs and manifest.json.")
+    args = parser.parse_args()
+
+    if args.parts < 1 or args.parts > 100:
+        print("ERROR: --parts must be between 1 and 100.", file=sys.stderr)
+        return 2
+
+    return asyncio.run(_run(args))
 
 
 if __name__ == "__main__":
