@@ -42,6 +42,9 @@
 .wl-num code { display: block; font-size: 12px; padding: 10px; background: var(--ui-sunken); border-radius: 8px; overflow-wrap: anywhere; }
 .wl-line { display: flex; gap: 8px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
 .wl-line .ui-input { flex: 1 1 200px; min-width: 0; }
+.wl-switch { display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; }
+.wl-switch input { width: 18px; height: 18px; flex: none; accent-color: var(--ui-accent); cursor: inherit; }
+.wl-switch:has(input:disabled) { cursor: default; }
 .wl-know { padding: 16px; display: grid; gap: 14px; }
 .wl-know > div { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; }
 .wl-know svg { margin-top: 2px; color: var(--ui-accent); }

@@ -82,7 +82,7 @@ function People({ toast, onOpenLead, onView }) {
       <div className="ui-card wl-empty">
         <Users size={26} aria-hidden="true" />
         <h3 style={{ margin: "8px 0 4px", fontSize: 16 }}>Nobody yet</h3>
-        <p>People appear here when they fill in one of your forms, or when someone you emailed opens your website.</p>
+        <p>People appear here when they fill in a form, yours or one already on your website, or when someone you emailed opens your website.</p>
         <div className="wl-line" style={{ justifyContent: "center", marginTop: 14 }}>
           <button type="button" className="ui-btn ui-btn--primary" onClick={() => onView("inbound_forms")}>Make a form</button>
           <button type="button" className="ui-btn ui-btn--secondary" onClick={() => onView("visitors")}>Set up your website</button>
@@ -96,7 +96,7 @@ function People({ toast, onOpenLead, onView }) {
         <Figure value={rows.length} label="People" />
         <Figure value={answers} label={answers > data.loaded ? `Form answers, latest ${data.loaded} below` : "Form answers"} />
         <Figure value={data.visits.page_views || 0} label="Page views, 30 days" />
-        <Figure value={data.visits.anonymous_visitors || 0} label="Visitors without a name" hint="Only people you emailed can be named. Everyone else is counted." />
+        <Figure value={data.visits.anonymous_visitors || 0} label="Visitors without a name" hint="People you emailed, or who filled in a form, are named. Everyone else is counted." />
         <div className="wl-tools">
           <label className="wl-find"><Search size={14} aria-hidden="true" /><input className="ui-input" aria-label="Search people" placeholder="Search people" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></label>
         </div>
@@ -146,7 +146,8 @@ function Person({ row, busy, act, onOpenLead, onBack }) {
           <div key={a.id} className="wl-step">
             <h4><FileText size={15} aria-hidden="true" /> Filled in {a.form.name}<span className="wl-muted">{whenShort(a.created_at)}</span></h4>
             <dl>{Object.entries(a.answers || {}).filter(([k, v]) => v && a.labels[k] && !shownAbove(a.form, k)).map(([k, v]) => <div key={k}><dt>{a.labels[k]}</dt><dd>{String(v)}</dd></div>)}</dl>
-            {a.reason ? <p className="wl-muted" style={{ marginTop: 8 }}>{a.reason}</p> : null}
+            {a.page ? <p className="wl-muted" style={{ marginTop: 8, overflowWrap: "anywhere" }}>Sent from {a.page.replace(/^https?:\/\//, "")}</p> : null}
+            {a.reason && !["auto", "owner"].includes(a.reason) ? <p className="wl-muted" style={{ marginTop: 8 }}>{a.reason}</p> : null}
           </div>
         ))}
         {row.visit ? (
@@ -182,9 +183,11 @@ function Setup({ toast, onView }) {
     try { await fn(); if (said) toast?.(said); } catch (e) { toast?.(e.message || "That didn't work. Try again."); } finally { setBusy(""); }
   };
   const save = () => run("save", async () => {
-    const t = await api.siteTrackerSave(sites.split(/[\s,]+/).filter(Boolean));
+    const t = await api.siteTrackerSave({ domains: sites.split(/[\s,]+/).filter(Boolean) });
     setTracker(t); setSites((t.domains || []).join(", "));
   }, "Websites saved.");
+  const collect = (on) => run("forms", async () => setTracker(await api.siteTrackerSave({ capture_forms: on })),
+    on ? "Switched on. Answers start to arrive within the hour." : "Switched off. No more answers are collected.");
   const changed = sites.split(/[\s,]+/).filter(Boolean).join() !== (tracker.domains || []).join();
   return (
     <div className="wl-setup">
@@ -204,6 +207,16 @@ function Setup({ toast, onView }) {
           <div className="wl-line"><button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!tracker.snippet} onClick={() => run("copy", () => navigator.clipboard.writeText(tracker.snippet), "Code copied.")}><Copy size={14} /> Copy code</button></div>
         </div></div>
         <div className="wl-num"><i>3</i><div>
+          <label className="wl-switch">
+            <h3>Collect answers from forms already on your site</h3>
+            <input type="checkbox" role="switch" checked={!!tracker.capture_forms} disabled={!tracker.domains?.length || busy === "forms"} onChange={(e) => collect(e.target.checked)} />
+          </label>
+          <p className="wl-muted">Keep the forms you have. When someone sends one with their email address, you get a copy under People and a new lead, and their earlier visits get their name.</p>
+          <p className="wl-muted" style={{ marginTop: 6 }}>Forms that ask for a password or card are never read. Say in your privacy notice that form answers are shared with us.</p>
+          {tracker.capture_forms ? <div className="wl-line"><button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => onView("inbound_forms")}>See forms found</button></div> : null}
+          {!tracker.domains?.length ? <p className="wl-muted" style={{ marginTop: 6 }}>Save your websites first.</p> : null}
+        </div></div>
+        <div className="wl-num"><i>4</i><div>
           <h3>{views ? `Working: ${views.toLocaleString("en-GB")} page views in the last 30 days` : "Waiting for the first visit"}</h3>
           <p className="wl-muted">{views ? "New visits appear under People." : "Open your website once the code is added, then check again."}</p>
           <div className="wl-line">
@@ -215,9 +228,10 @@ function Setup({ toast, onView }) {
       <div className="ui-card wl-know">
         <h3 style={{ fontSize: 14.5, fontWeight: 600 }}>Who you will see</h3>
         <div><UserCheck size={16} aria-hidden="true" /><p><b>People you emailed</b> are named when they open your site from one of your campaign emails.</p></div>
-        <div><Users size={16} aria-hidden="true" /><p><b>Everyone else</b> is counted, without a name.</p></div>
+        <div><Users size={16} aria-hidden="true" /><p><b>People who fill in a form</b> on your site are named, with the pages they opened before, once step 3 is on.</p></div>
+        <div><Eye size={16} aria-hidden="true" /><p><b>Everyone else</b> is counted, without a name.</p></div>
         <div><ShieldCheck size={16} aria-hidden="true" /><p><b>For visits, no IP address is kept.</b> A visitor id is stored in their browser.</p></div>
-        <div><FileText size={16} aria-hidden="true" /><p><b>Want names from new visitors?</b> Put a form on your site and they can leave their details.</p></div>
+        <div><FileText size={16} aria-hidden="true" /><p><b>Want names from new visitors?</b> Collect the forms you have, or make a new one here.</p></div>
         <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ justifySelf: "start" }} onClick={() => onView("inbound_forms")}>Go to forms</button>
       </div>
     </div>

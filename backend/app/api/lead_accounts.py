@@ -2383,6 +2383,16 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
 
     email_of: Dict[str, str] = {row[0]: (row[6] or "").strip().lower() for row in existing}
 
+    phone_of: Dict[str, str] = {row[0]: phone_key(row[7]) for row in existing}
+
+    def namesake(i: str, label: str, person: str, mail: str, phone: str) -> bool:
+        """Two people saved by name alone are different people when their emails differ, or their phones when an email is missing."""
+        if not person or label != person or name_of.get(i) != contact_of.get(i):
+            return False
+        if mail and email_of.get(i):
+            return mail != email_of[i]
+        return bool(phone and phone_of.get(i) and phone != phone_of[i])
+
     def find(ids: Optional[List[str]], person: str, own: str = "") -> Optional[str]:
         """The saved record for this company and this person: one with no named contact yet, or the same contact. A person who comes with their
         own email (`own`) is not folded into a company saved with a different one, or that email would be lost."""
@@ -2480,7 +2490,8 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
         hit = (find(by_biz.get(item.business_record_id), person, own) if item.business_record_id else None)
         how = "Same company on the register" if hit else ""
         if not hit:
-            hit = find(by_domain.get(domain) if domain else by_name.get(key), person, own)
+            named = [i for i in by_name.get(key, []) if not namesake(i, name.lower(), person, sent, phone_key(item.phone))] if not domain else []
+            hit = find(by_domain.get(domain) if domain else named, person, own)
             how = "Same website" if hit and domain else "Same name and place" if hit else ""
         if not hit and domain:
             hit = find(no_site.get(key), person, own)  # the same firm saved earlier without a website, now arriving with one
@@ -2538,6 +2549,7 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
         contact_of[row.id] = person
         email_of[row.id] = row.email or ""
         name_of[row.id] = name.lower()
+        phone_of[row.id] = phone_key(row.phone)
         domain_of[row.id] = domain
         if row.email:
             by_email.setdefault(row.email, []).append(row.id)

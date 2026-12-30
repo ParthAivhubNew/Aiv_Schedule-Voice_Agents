@@ -7,7 +7,7 @@ import { NOTICE_EVENT } from "../../../utils/notice";
 import { Toast } from "../../../app/ui";
 import { toneOf, toastMs } from "../../../app/notify";
 import Papa from "papaparse";
-import * as XLSX from "xlsx";
+import { readWorkbook } from "../../../utils/sheetRows";
 import {
   BarChart3,
   Calendar,
@@ -553,16 +553,14 @@ function parseSpreadsheetFile(file, onDone, onError) {
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
-        const wb = XLSX.read(e.target.result, { type: "array" });
-        const sheetNames = wb.SheetNames || [];
+        const { sheets: rows, sheetNames } = readWorkbook(e.target.result);
         if (!sheetNames.length) {
           onError("Spreadsheet has no sheets");
           return;
         }
         const sheets = {};
         sheetNames.forEach((sName) => {
-          const sheet = wb.Sheets[sName];
-          const records = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+          const records = rows[sName];
           const headers = records.length ? Object.keys(records[0]) : [];
           sheets[sName] = { headers, records };
         });

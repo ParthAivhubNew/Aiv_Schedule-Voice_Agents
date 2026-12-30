@@ -758,8 +758,8 @@ async def test_recent_activity_lists_replies_and_site_visits_and_opens_only_when
         EmailMessage(id="m_away", mailbox_id="mb_1", recipient_email="al@bloggs.test", subject="Hi", status="replied", replied_at=now - timedelta(minutes=2), reply_category="ooo"),
         EmailMessage(id="m_old", mailbox_id="mb_1", recipient_email="old@bloggs.test", subject="Hi", status="replied", replied_at=now - timedelta(hours=3)),
         EmailMessage(id="m_open", mailbox_id="mb_1", recipient_email="sam@bloggs.test", subject="Pricing", status="sent", open_count=2, last_opened_at=now - timedelta(minutes=1)),
-        SiteVisit(id="sv_1", email="pat@bloggs.test", url="https://acme.test/pricing", title="Pricing", at=now - timedelta(minutes=1)),
-        SiteVisit(id="sv_2", email="pat@bloggs.test", url="https://acme.test/", title="Home", at=now - timedelta(minutes=3)),
+        SiteVisit(id="sv_1", enrollment_id="en_pat", email="pat@bloggs.test", url="https://acme.test/pricing", title="Pricing", at=now - timedelta(minutes=1)),
+        SiteVisit(id="sv_2", enrollment_id="en_pat", email="pat@bloggs.test", url="https://acme.test/", title="Home", at=now - timedelta(minutes=3)),
         SiteVisit(id="sv_3", email="", url="https://acme.test/", title="Home", at=now - timedelta(minutes=1)),
     ])
     await db.commit()

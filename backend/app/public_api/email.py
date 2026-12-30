@@ -835,7 +835,7 @@ async def email_activity(request: Request, since: Optional[str] = None, opens: b
         out.append({"id": "reply:" + m.id, "kind": "reply", "at": m.replied_at.isoformat() + "Z", "email": m.recipient_email,
                     "subject": m.subject or "", "detail": (m.reply_snippet or "")[:160], "category": m.reply_category or ""})
     seen = set()
-    visits = (await db.execute(select(SiteVisit).where(SiteVisit.at > start, SiteVisit.email != "").order_by(SiteVisit.at.desc()).limit(50))).scalars().all()
+    visits = (await db.execute(select(SiteVisit).where(SiteVisit.at > start, SiteVisit.email != "", SiteVisit.enrollment_id != "").order_by(SiteVisit.at.desc()).limit(50))).scalars().all()
     for v in visits:
         if v.email in seen:
             continue

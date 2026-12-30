@@ -3,14 +3,14 @@ import { ImportProgress } from "./ImportProgress";
 import { offerIfNew } from "../listOffer";
 import { Spinner } from "../../../app/Loader";
 import Papa from "papaparse";
-import * as XLSX from "xlsx";
 import { Check, X, FileSpreadsheet, Upload } from "lucide-react";
 import { api } from "../../../api/apiClient";
 import { askConfirm } from "../Dialogs";
 import { EnrichmentBanner, EnrichmentSourcesModal } from "../EnrichmentSourcesModal";
 import { C } from "../../../tokens";
 import { ImportMapper } from "../ImportMapper";
-import { quarantineCsv, applyMapping, withPeople } from "../importMapping";
+import { csvHeader, dropEmptyUnnamed, evenKeys, readWorkbook } from "../../../utils/sheetRows";
+import { quarantineCsv, applyMapping, STANDARD_FIELDS, withPeople } from "../importMapping";
 import { pendingList } from "../openList";
 import { CallButton, useCallDialog } from "../CallFlow";
 import { ConsentDeclaration } from "../ConsentDeclaration";
@@ -26,8 +26,8 @@ import { customColumns, endedLine } from "./accountsLogic";
 async function parseImportFile(file) {
   const name = file.name.toLowerCase();
   if (/\.(csv|tsv|txt)$/.test(name)) {
-    const parsed = await new Promise((resolve, reject) => Papa.parse(file, { header: true, skipEmptyLines: "greedy", complete: resolve, error: reject }));
-    return { sheets: { CSV: parsed.data || [] }, sheetNames: ["CSV"] };
+    const parsed = await new Promise((resolve, reject) => Papa.parse(file, { header: true, transformHeader: csvHeader, skipEmptyLines: "greedy", complete: resolve, error: reject }));
+    return { sheets: { CSV: dropEmptyUnnamed(parsed.data || []) }, sheetNames: ["CSV"] };
   }
   if (/\.json$/.test(name)) {
     let data;
@@ -44,13 +44,10 @@ async function parseImportFile(file) {
       : [];
     const objs = records.filter((r) => r && typeof r === "object");
     if (!objs.length) throw new Error("That JSON file has no list of companies.");
-    return { sheets: { JSON: objs }, sheetNames: ["JSON"] };
+    return { sheets: { JSON: evenKeys(objs) }, sheetNames: ["JSON"] };
   }
-  const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
-  const sheetNames = wb.SheetNames || [];
+  const { sheets, sheetNames } = readWorkbook(await file.arrayBuffer());
   if (!sheetNames.length) throw new Error("That spreadsheet has no sheets.");
-  const sheets = {};
-  for (const sName of sheetNames) sheets[sName] = XLSX.utils.sheet_to_json(wb.Sheets[sName], { defval: "" });
   return { sheets, sheetNames };
 }
 
@@ -246,6 +243,8 @@ export function ImportView({ store, onGo, onAskAi }) {
   };
 
   const usable = fields.filter((r) => r.name || r.website);
+  const previewColumns = [...STANDARD_FIELDS.filter((f) => f.key === "name" || fields.some((r) => r[f.key])).map((f) => [f.key, f.key === "contact_name" ? "Contact" : f.label, (r) => r[f.key]]),
+    ...customColumns(fields).map((n) => [`c:${n}`, n, (r) => r.custom?.[n]])];
   // The blanks in what is about to be imported, so the report can say what "Check & improve" will have to fill.
   const blanks = (rows) => ({ phone: rows.filter((r) => !r.phone).length, email: rows.filter((r) => !r.email).length, website: rows.filter((r) => !r.website).length });
   // Free: it only reads our own company records. It runs after the import is already shown, a few at a time, so nobody waits on it;
@@ -380,14 +379,11 @@ export function ImportView({ store, onGo, onAskAi }) {
           </div>
           <div className="ui-scroll" style={{ overflowX: "auto", border: `1px solid ${C.border}`, borderRadius: 6 }}>
             <table className="ui-table" style={{ minWidth: 640 }}>
-              <thead><tr><th>Company</th><th>Website</th><th>Phone</th><th>Contact</th></tr></thead>
+              <thead><tr>{previewColumns.map(([k, label]) => <th key={k}>{label}</th>)}</tr></thead>
               <tbody>
                 {fields.slice(0, 5).map((r, i) => (
                   <tr key={i}>
-                    <td style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }}>{r.name}</td>
-                    <td style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }}>{r.website}</td>
-                    <td style={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis" }}>{r.phone}</td>
-                    <td style={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis" }}>{r.contact_name}</td>
+                    {previewColumns.map(([k, , value]) => <td key={k} title={value(r) || ""} style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{value(r)}</td>)}
                   </tr>
                 ))}
               </tbody>

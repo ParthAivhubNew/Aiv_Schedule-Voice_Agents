@@ -10,11 +10,11 @@ export const leadsFormsDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "Open \"Forms & visitors\" in the left menu, under Lists. The \"People\" tab shows everyone who filled in a form, and people you emailed who opened your website in the last 30 days. Someone who did both appears once. Click a person to see their answers and the pages they opened.",
+          text: "Open \"Forms & visitors\" in the left menu, under Lists. The \"People\" tab shows everyone who filled in a form, and named people who opened your website in the last 30 days. Someone who did both appears once. Click a person to see their answers and the pages they opened.",
         },
         {
           type: "paragraph",
-          text: "To count visits, open the \"Website setup\" tab, list your websites and add the code to every page. People are named only when they open your site from one of your campaign emails. Everyone else is counted without a name. No IP address is kept for visits.",
+          text: "To count visits, open the \"Website setup\" tab, list your websites and add the code to every page. People are named when they open your site from one of your campaign emails, or when they fill in a form on it. Everyone else is counted without a name. No IP address is kept for visits. To keep the forms you already have, switch on \"Collect answers from forms already on your site\" in the same tab. Forms that ask for a password or card are never read.",
         },
         {
           type: "paragraph",

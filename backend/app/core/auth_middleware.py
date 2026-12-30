@@ -49,7 +49,7 @@ PUBLIC_HTTP = [re.compile(p) for p in (
     _OPT_API + r"scheduler/(review|schedule-extend|report-view|post-results-view)$",
     _OPT_API + r"l/[A-Za-z0-9]{4,12}$",  # tracked short links in published posts
     _OPT_API + r"f/[A-Za-z0-9_-]{16,64}(/(page|config|submit))?$",  # a published web form: its page, and posting an answer
-    _OPT_API + r"v/st_[A-Za-z0-9]{8,32}/(t\.js|hit)$",  # the website visitor snippet and its page-view beacon
+    _OPT_API + r"v/st_[A-Za-z0-9]{8,32}/(t\.js|hit|form)$",  # the website visitor snippet, its page-view beacon and the answers from the site's own forms
     _OPT_API + r"crm/(salesforce|hubspot)/callback$",  # the CRM's sign-in page sends the person back here (the signed state names the organisation)
     _OPT_API + r"email/u/[A-Za-z0-9_.-]+$",  # unsubscribe links in cold emails (signed)
     _OPT_API + r"email/o/[A-Za-z0-9_.-]+$",  # the open marker in a cold email (signed)

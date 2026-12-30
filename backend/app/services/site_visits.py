@@ -1,19 +1,21 @@
-"""Website visitors: a snippet on the organisation's own site counts page views. A visitor is known only when they arrived from one of the
-organisation's campaign emails (links to its own site carry a signed tag); everyone else stays an anonymous visitor id. No IP address is
-kept and nobody is matched by IP."""
+"""Website visitors: a snippet on the organisation's own site counts page views. A visitor is known when they arrived from one of the
+organisation's campaign emails (links to its own site carry a signed tag) or gave their email in a form on the site (services/site_forms);
+everyone else stays an anonymous visitor id. No IP address is kept and nobody is matched by IP."""
 from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import re
 import secrets
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -23,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 TAG = "aiv"
 MAX_DOMAINS = 10
+_SNIPPET = (Path(__file__).parent / "site_snippet.js").read_text(encoding="utf-8")
 _URL = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 
 
@@ -64,12 +67,16 @@ async def tracker(db: AsyncSession) -> Optional[SiteTracker]:
     return (await db.execute(select(SiteTracker).limit(1))).scalars().first()
 
 
-async def set_domains(db: AsyncSession, domains: List[str]) -> SiteTracker:
+async def save_tracker(db: AsyncSession, domains: Optional[List[str]] = None, capture_forms: Optional[bool] = None) -> SiteTracker:
+    """Change only what was given."""
     row = await tracker(db)
     if row is None:
         row = SiteTracker(id="st_" + secrets.token_urlsafe(12).replace("-", "").replace("_", "")[:16], domains=[])
         db.add(row)
-    row.domains = clean_domains(domains)
+    if domains is not None:
+        row.domains = clean_domains(domains)
+    if capture_forms is not None:
+        row.capture_forms = capture_forms
     await db.flush()
     return row
 
@@ -78,18 +85,12 @@ def snippet(key: str) -> str:
     return f'<script async src="{settings.PUBLIC_BASE_URL.rstrip("/")}/api/v/{key}/t.js"></script>'
 
 
-def script(key: str) -> str:
-    """The tracking script: a first-party visitor id in localStorage, the email tag when the page was opened from a campaign email,
-    and one beacon per page view. No cookies, no fingerprinting."""
-    hit = f"{settings.PUBLIC_BASE_URL.rstrip('/')}/api/v/{key}/hit"
-    return (
-        "(function(){try{var s=window.localStorage,k='aiv_vid',v=s.getItem(k);"
-        "if(!v){v=Math.random().toString(36).slice(2)+Date.now().toString(36);s.setItem(k,v);}"
-        f"var q=new URLSearchParams(location.search),t=q.get('{TAG}');if(t)s.setItem('aiv_tag',t);t=t||s.getItem('aiv_tag')||'';"
-        "var b=JSON.stringify({vid:v,tag:t,url:location.href.split('#')[0],title:document.title,ref:document.referrer});"
-        f"if(navigator.sendBeacon){{navigator.sendBeacon('{hit}',new Blob([b],{{type:'text/plain'}}));}}"
-        f"else{{fetch('{hit}',{{method:'POST',body:b,keepalive:true,mode:'no-cors'}});}}}}catch(e){{}}}})();"
-    )
+def script(key: str, capture_forms: bool = False) -> str:
+    """The tracking script: a first-party visitor id in localStorage, the email tag when the page was opened from a campaign email, one beacon
+    per page view and, when switched on, one per answered form. No cookies, no fingerprinting."""
+    base = f"{settings.PUBLIC_BASE_URL.rstrip('/')}/api/v/{key}"
+    values = {"HIT": f"{base}/hit", "FORM": f"{base}/form" if capture_forms else "", "TAG": TAG}
+    return re.sub(r"__(HIT|FORM|TAG)__", lambda m: json.dumps(values[m.group(1)]), _SNIPPET)
 
 
 def tag_text(text: str, enrollment_id: str, domains: List[str]) -> str:
@@ -121,12 +122,16 @@ async def tag_links(db: AsyncSession, enr: EmailEnrollment, text: str) -> str:
         return text
 
 
+def clean_visitor(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value or "").lower())[:40]
+
+
 async def record_hit(db: AsyncSession, row: SiteTracker, data: Dict[str, Any]) -> Optional[SiteVisit]:
     """One page view. Pages on sites the organisation didn't list are ignored. Call inside the organisation's scope."""
     url = str(data.get("url") or "")[:500]
     if host_of(url) not in (row.domains or []):
         return None
-    vid = re.sub(r"[^a-z0-9]", "", str(data.get("vid") or "").lower())[:40]
+    vid = clean_visitor(data.get("vid"))
     if not vid:
         return None
     visit = SiteVisit(id=f"sv_{uuid.uuid4().hex[:16]}", visitor_id=vid, url=url, title=str(data.get("title") or "")[:200],
@@ -134,14 +139,15 @@ async def record_hit(db: AsyncSession, row: SiteTracker, data: Dict[str, Any]) -
     eid = read_tag(str(data.get("tag") or "")[:120])
     enr = await db.get(EmailEnrollment, eid) if eid else None
     if enr is None:
-        known = (await db.execute(select(SiteVisit).where(SiteVisit.visitor_id == vid, SiteVisit.enrollment_id != "").limit(1))).scalars().first()
+        known = (await db.execute(select(SiteVisit).where(SiteVisit.visitor_id == vid, or_(SiteVisit.email != "", SiteVisit.lead_id != ""))
+                                  .order_by(SiteVisit.at.desc()).limit(1))).scalars().first()
         if known is not None:
             visit.enrollment_id, visit.lead_id, visit.email = known.enrollment_id, known.lead_id, known.email
     else:
         visit.enrollment_id, visit.lead_id, visit.email = enr.id, enr.lead_id or "", enr.email or ""
     db.add(visit)
     await db.flush()
-    if visit.lead_id:
+    if visit.lead_id and visit.enrollment_id:  # the workflow trigger promises someone from your emails
         from app.services import connections as C
 
         C.emit(row.org_id, "site.visited", {"id": visit.lead_id, "lead_id": visit.lead_id, "url": visit.url}, f"{visit.lead_id}:{visit.url}:{visit.at:%Y%m%d}")
@@ -155,7 +161,7 @@ async def visitors(db: AsyncSession, days: int = 30, limit: int = 100) -> Dict[s
     known: Dict[str, Dict[str, Any]] = {}
     anon = set()
     for v in rows:
-        if not v.enrollment_id:
+        if not (v.email or v.lead_id):
             anon.add(v.visitor_id)
             continue
         k = v.lead_id or v.email

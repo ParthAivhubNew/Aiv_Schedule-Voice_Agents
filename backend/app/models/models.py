@@ -1673,11 +1673,12 @@ class SiteTracker(Base):
 
     id = Column(String, primary_key=True)  # the public key the snippet carries
     domains = Column(JSON, default=list)
+    capture_forms = Column(Boolean, default=False, server_default="false")  # also collect answers from the forms already on those sites
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class SiteVisit(Base):
-    """One page view on an organisation's own website. Known when the visitor came from one of its campaign emails; otherwise anonymous."""
+    """One page view on an organisation's own website. Known when the visitor came from one of its campaign emails or filled in a form on the site; otherwise anonymous."""
     __tablename__ = "site_visits"
     org_id = Column(String, index=True, server_default=FetchedValue())
 
@@ -2917,7 +2918,10 @@ class InboundForm(Base):
     id = Column(String, primary_key=True)
     org_id = Column(String, index=True, server_default=FetchedValue())
     name = Column(String, nullable=False)
-    status = Column(String, default="draft", index=True)  # draft, published
+    kind = Column(String, default="hosted", server_default="hosted")  # hosted (built here), site (found on the organisation's own website)
+    external_key = Column(String, default="", server_default="", index=True)  # site forms: which form on the website this is
+    page_url = Column(String, default="", server_default="")  # site forms: the page it was last sent from
+    status = Column(String, default="draft", index=True)  # hosted: draft, published; site: collecting, paused
     fields = Column(JSON, default=list)  # the working copy: [{id, type, label, placeholder, required, maps_to, options}]
     published_fields = Column(JSON, nullable=True)  # what visitors see: a copy taken at Publish, so edits never break a live form
     settings = Column(JSON, default=dict)  # list_id, list_name, allowed_origins, allowed_email_domains, block_free_email, daily_limit, thanks

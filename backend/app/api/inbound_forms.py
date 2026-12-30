@@ -43,7 +43,7 @@ def _out(f: InboundForm, total: int = 0, pending: int = 0) -> Dict[str, Any]:
         "id": f.id, "name": f.name, "status": f.status, "fields": f.fields or [], "settings": f.settings or {},
         "schema_version": f.schema_version, "public_key": f.public_key, "published_at": f.published_at.isoformat() + "Z" if f.published_at else None,
         "updated_at": f.updated_at.isoformat() + "Z" if f.updated_at else None, "created_at": f.created_at.isoformat() + "Z" if f.created_at else None,
-        "submissions": total, "pending": pending,
+        "submissions": total, "pending": pending, "kind": f.kind or "hosted", "page_url": f.page_url or "",
         "dirty": bool(f.status == "published" and (f.fields or []) != (f.published_fields or [])),  # edited since it was last published
     }
 
@@ -52,6 +52,13 @@ async def _form(db: AsyncSession, form_id: str) -> InboundForm:
     f = await db.get(InboundForm, form_id)
     if not f:
         raise HTTPException(status_code=404, detail="That form doesn't exist any more.")
+    return f
+
+
+async def _hosted(db: AsyncSession, form_id: str) -> InboundForm:
+    f = await _form(db, form_id)
+    if f.kind == "site":
+        raise HTTPException(status_code=400, detail="This form is on your own website. Change it there.")
     return f
 
 
@@ -79,7 +86,7 @@ async def list_forms(db: AsyncSession = Depends(get_db)):
 
 @router.post("/forms")
 async def create_form(body: FormIn, db: AsyncSession = Depends(get_db)):
-    n = (await db.execute(select(func.count()).select_from(InboundForm))).scalar() or 0
+    n = (await db.execute(select(func.count()).select_from(InboundForm).where(InboundForm.kind != "site"))).scalar() or 0
     if n >= MAX_FORMS:
         raise HTTPException(status_code=400, detail=f"You can keep up to {MAX_FORMS} forms. Delete one first.")
     f = InboundForm(
@@ -103,7 +110,7 @@ async def update_form(form_id: str, body: FormIn, db: AsyncSession = Depends(get
     f = await _form(db, form_id)
     if body.name is not None:
         f.name = IF.clean_text(body.name, 80) or f.name
-    if body.fields is not None:
+    if body.fields is not None and f.kind != "site":
         try:
             f.fields = IF.clean_fields(body.fields)
         except ValueError as exc:
@@ -112,12 +119,13 @@ async def update_form(form_id: str, body: FormIn, db: AsyncSession = Depends(get
         f.settings = IF.clean_settings({**(f.settings or {}), **body.settings})
     f.updated_at = datetime.utcnow()
     await db.commit()
-    return _out(f)
+    c = (await _counts(db, [f.id])).get(f.id, {})
+    return _out(f, c.get("total", 0), c.get("pending", 0))
 
 
 @router.post("/forms/{form_id}/publish")
 async def publish_form(form_id: str, db: AsyncSession = Depends(get_db)):
-    f = await _form(db, form_id)
+    f = await _hosted(db, form_id)
     f.published_fields = IF.clean_fields(f.fields or [])
     f.schema_version = (f.schema_version or 0) + 1
     f.status, f.published_at = "published", datetime.utcnow()
@@ -127,16 +135,32 @@ async def publish_form(form_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.post("/forms/{form_id}/unpublish")
 async def unpublish_form(form_id: str, db: AsyncSession = Depends(get_db)):
-    f = await _form(db, form_id)
+    f = await _hosted(db, form_id)
     f.status = "draft"
     await db.commit()
     return _out(f)
 
 
+class CollectIn(BaseModel):
+    on: bool
+
+
+@router.post("/forms/{form_id}/collect")
+async def collect_form(form_id: str, body: CollectIn, db: AsyncSession = Depends(get_db)):
+    """Pause or resume taking answers from a form on the organisation's own website."""
+    f = await _form(db, form_id)
+    if f.kind != "site":
+        raise HTTPException(status_code=400, detail="Publish or unpublish this form instead.")
+    f.status = "collecting" if body.on else "paused"
+    await db.commit()
+    c = (await _counts(db, [f.id])).get(f.id, {})
+    return _out(f, c.get("total", 0), c.get("pending", 0))
+
+
 @router.post("/forms/{form_id}/rotate-key")
 async def rotate_key(form_id: str, db: AsyncSession = Depends(get_db)):
     """A new public link. The old link and any iframe using it stop working at once."""
-    f = await _form(db, form_id)
+    f = await _hosted(db, form_id)
     f.public_key = IF.new_key()
     await db.commit()
     return _out(f)
@@ -153,8 +177,9 @@ async def delete_form(form_id: str, db: AsyncSession = Depends(get_db)):
 
 def _sub_out(s: InboundSubmission) -> Dict[str, Any]:
     answers = {k: v for k, v in (s.payload or {}).items() if k != "_meta"}
+    meta = (s.payload or {}).get("_meta") or {}
     return {"id": s.id, "form_id": s.form_id, "email": s.email, "status": s.status, "reason": s.reason, "lead_id": s.lead_id,
-            "answers": answers, "consent": {k: v for k, v in ((s.payload or {}).get("_meta") or {}).items() if k not in ("ip", "user_agent")}, "schema_version": s.schema_version, "created_at": s.created_at.isoformat() + "Z" if s.created_at else None}
+            "answers": answers, "page": meta.get("page", ""), "consent": {k: v for k, v in meta.items() if k not in ("ip", "user_agent", "page")}, "schema_version": s.schema_version, "created_at": s.created_at.isoformat() + "Z" if s.created_at else None}
 
 
 @router.get("/forms/{form_id}/submissions")

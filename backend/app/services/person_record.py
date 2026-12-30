@@ -14,10 +14,12 @@ _ROLE = {"info", "support", "sales", "admin", "contact", "hello", "office", "enq
 
 
 def is_person(name: Any, contact_name: Any = "", domain: Any = "", website: Any = "", record: Any = "") -> bool:
-    """Named for one person, with no company website and no registry record behind it."""
+    """Named for one person, with no company website and no registry record behind it. A row saved under a personal mailbox (gmail, hotmail...) is one too."""
+    from app.services.send_readiness import is_webmail
+
     n = re.sub(r"\s+", " ", str(name or "")).strip().lower()
     c = re.sub(r"\s+", " ", str(contact_name or "")).strip().lower()
-    return bool(n) and n == c and not str(domain or "").strip() and not str(website or "").strip() and not str(record or "").strip()
+    return bool(n) and (n == c or (not c and is_webmail(n))) and not str(domain or "").strip() and not str(website or "").strip() and not str(record or "").strip()
 
 
 def is_person_account(a: Any) -> bool:

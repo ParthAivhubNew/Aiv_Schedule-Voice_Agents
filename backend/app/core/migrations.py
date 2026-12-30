@@ -2077,3 +2077,16 @@ async def _logo_takedowns(conn: AsyncConnection) -> None:
 
 
 STEPS += [("2027_01_13_logo_takedowns", _logo_takedowns)]
+
+
+async def _site_forms(conn: AsyncConnection) -> None:
+    """Forms already on an organisation's own website. Collecting starts switched off for every site that has the snippet."""
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text("ALTER TABLE site_trackers ADD COLUMN IF NOT EXISTS capture_forms BOOLEAN DEFAULT false"))
+    await conn.execute(text("ALTER TABLE inbound_forms ADD COLUMN IF NOT EXISTS kind VARCHAR DEFAULT 'hosted'"))
+    await conn.execute(text("ALTER TABLE inbound_forms ADD COLUMN IF NOT EXISTS external_key VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE inbound_forms ADD COLUMN IF NOT EXISTS page_url VARCHAR DEFAULT ''"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_inbound_forms_external_key ON inbound_forms (external_key)"))
+
+
+STEPS += [("2027_01_14_site_forms", _site_forms)]

@@ -3,6 +3,9 @@
 const TYPE_LABEL = { name: "Name", email: "Email", phone: "Phone", text: "Short text", dropdown: "Dropdown", checkbox: "Checkbox" };
 const DEFAULT_LABEL = { name: "Name", email: "Email", phone: "Phone", text: "Your question", dropdown: "Choose one", checkbox: "I agree to be contacted" };
 
+// A form found on the customer's own website, not one built here.
+export const isSiteForm = (form) => form?.kind === "site";
+
 export const fieldTypeLabel = (type) => TYPE_LABEL[type] || type;
 
 // A new field of this type with an id no other field uses.

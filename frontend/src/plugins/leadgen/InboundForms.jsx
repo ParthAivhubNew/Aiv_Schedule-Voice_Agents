@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, EyeOff, FileText, GripVertical, Link2, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, EyeOff, FileText, GripVertical, Link2, Pause, Play, Plus, Search, Trash2, X } from "lucide-react";
 import { CardsSkeleton } from "../../app/Loader";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
@@ -9,7 +9,7 @@ import { Figure } from "../../components/Figures";
 import { Pager } from "../../components/Pager";
 import { CSS as LISTS_CSS, SortHead } from "./ListsAdmin";
 import { BulkFrame, Btn } from "./ListsBulk";
-import { fieldTypeLabel, formLinks, moveItem, newField, whenShort } from "./inboundFormLogic";
+import { fieldTypeLabel, formLinks, isSiteForm, moveItem, newField, whenShort } from "./inboundFormLogic";
 
 // Inbound forms: build a web form, share its link or iframe, and review the answers. An answer waits as
 // "pending" until its email domain can receive mail (a quick automatic check) or you approve it; only then
@@ -39,6 +39,7 @@ export function InboundFormsView({ toast, onOpenLead, onEditing }) {
   useEffect(() => { onEditing?.(Boolean(openId)); }, [openId, onEditing]);
 
   if (forms === null) return <CardsSkeleton count={3} label="Loading your forms" />;
+  if (openId && isSiteForm(forms.find((f) => f.id === openId))) return <SiteForm id={openId} toast={toast} onOpenLead={onOpenLead} onBack={back} />;
   if (openId) return <FormEditor id={openId} toast={toast} onOpenLead={onOpenLead} onBack={back} />;
 
   const create = async () => {
@@ -51,15 +52,17 @@ export function InboundFormsView({ toast, onOpenLead, onEditing }) {
 
 const FORM_SORTS = {
   name: (f) => (f.name || "").toLowerCase(),
-  status: (f) => (f.status === "published" ? (f.dirty ? 1 : 2) : 0),
+  status: (f) => (isSiteForm(f) ? (f.status === "collecting" ? 4 : 3) : f.status === "published" ? (f.dirty ? 1 : 2) : 0),
   answers: (f) => f.submissions || 0,
   pending: (f) => f.pending || 0,
   changed: (f) => Date.parse(f.updated_at || "") || 0,
 };
 const formDir = (k) => (k === "name" ? "asc" : "desc");
 const PAGE = 10;
-const FILTERS = [["all", "All"], ["published", "Published"], ["draft", "Draft"]];
-const statusPill = (f) => (f.status === "published" ? (f.dirty ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>);
+const SITE_DELETE = "Its answers here are deleted. Leads already saved stay in your lists. The form on your website keeps working, and it comes back here the next time someone sends it. To stop that, pause it instead.";
+const FILTERS = [["all", "All"], ["published", "Published"], ["draft", "Draft"], ["site", "On your website"]];
+const groupOf = (f) => (isSiteForm(f) ? "site" : f.status === "published" ? "published" : "draft");
+const statusPill = (f) => (isSiteForm(f) ? (f.status === "collecting" ? <Pill tone="green" dot>Collecting</Pill> : <Pill tone="slate">Paused</Pill>) : f.status === "published" ? (f.dirty ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>);
 
 // The forms overview, laid out like Lists: a switch and search above, a table with sortable headings, and a few actions on every row.
 function FormsOverview({ forms, create, open, reload, toast }) {
@@ -69,10 +72,11 @@ function FormsOverview({ forms, create, open, reload, toast }) {
   const [picked, setPicked] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
-  const counts = { all: forms.length, published: forms.filter((f) => f.status === "published").length, draft: forms.filter((f) => f.status !== "published").length };
+  const counts = { all: forms.length, published: 0, draft: 0, site: 0 };
+  forms.forEach((f) => { counts[groupOf(f)] += 1; });
   const totals = { answers: forms.reduce((n, f) => n + (f.submissions || 0), 0), waiting: forms.reduce((n, f) => n + (f.pending || 0), 0) };
   const shown = forms
-    .filter((f) => (filter === "all" ? true : filter === "published" ? f.status === "published" : f.status !== "published"))
+    .filter((f) => (filter === "all" || groupOf(f) === filter))
     .filter((f) => !q.trim() || (f.name || "").toLowerCase().includes(q.trim().toLowerCase()))
     .map((f, i) => [f, i])
     .sort(([a, i], [b, j]) => {
@@ -86,7 +90,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
     try { await navigator.clipboard.writeText(formLinks(window.location.origin, f.public_key).page); toast?.(`Copied the link to ${f.name}.`); } catch (_) { toast?.("Couldn't copy the link."); }
   };
   const remove = async (f) => {
-    if (!(await askConfirm({ title: `Delete ${f.name}?`, body: "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true }))) return;
+    if (!(await askConfirm({ title: `Delete ${f.name}?`, body: isSiteForm(f) ? SITE_DELETE : "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true }))) return;
     try { await api.deleteInboundForm(f.id); toast?.(`Deleted ${f.name}.`); await reload(); } catch (e) { toast?.(e.message || "Couldn't delete the form."); }
   };
   const pickedForms = forms.filter((f) => picked.has(f.id));
@@ -100,7 +104,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
   };
   const bulkDelete = async () => {
     const n = pickedForms.length;
-    if (!(await askConfirm({ title: `Delete ${n} ${n === 1 ? "form" : "forms"}?`, body: "Their links stop working and their answers are deleted. Leads already saved stay in your lists.", confirm: "Delete", danger: true }))) return;
+    if (!(await askConfirm({ title: `Delete ${n} ${n === 1 ? "form" : "forms"}?`, body: `Their links stop working and their answers are deleted. Leads already saved stay in your lists.${pickedForms.some(isSiteForm) ? " Forms on your own website come back the next time someone sends them, unless you pause them." : ""}`, confirm: "Delete", danger: true }))) return;
     bulk(async () => { for (const f of pickedForms) await api.deleteInboundForm(f.id); }, `Deleted ${n} ${n === 1 ? "form" : "forms"}.`);
   };
   const bulkUnpublish = () => bulk(async () => { for (const f of live) await api.unpublishInboundForm(f.id); }, `Took ${live.length} ${live.length === 1 ? "form" : "forms"} offline.`);
@@ -112,7 +116,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
       <div className="ui-card" style={{ padding: "40px 24px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
         <FileText size={28} color={C.cobalt} />
         <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink }}>No forms yet</div>
-        <div style={{ ...muted, maxWidth: 420 }}>A form asks for a name and email, plus anything else you add. Visitors fill it in on a page we host, or in an iframe on your own site.</div>
+        <div style={{ ...muted, maxWidth: 420 }}>A form asks for a name and email, plus anything else you add. Visitors fill it in on a page we host, or in an iframe on your own site. Already have forms on your website? Switch on collecting in Website setup and they appear here.</div>
         <button type="button" className="ui-btn ui-btn--primary" onClick={create}>Create your first form</button>
       </div>
     );
@@ -159,7 +163,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
               {rows.map((f) => (
                 <tr key={f.id} data-picked={picked.has(f.id)} style={{ cursor: "pointer" }} onClick={() => open(f.id)}>
                   <td className="lb-c" style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}><label className="row-tick" title="Tick this form"><input type="checkbox" aria-label={`Tick ${f.name}`} checked={picked.has(f.id)} onChange={() => toggle(f.id)} /></label></td>
-                  <td><span style={{ ...text, fontWeight: 600, color: C.ink }}>{f.name}</span><div style={{ ...muted, fontSize: 12 }}>{(f.fields || []).length} {(f.fields || []).length === 1 ? "field" : "fields"}</div></td>
+                  <td><span style={{ ...text, fontWeight: 600, color: C.ink }}>{f.name}</span><div style={{ ...muted, fontSize: 12 }}>{isSiteForm(f) ? `On your website · ${f.page_url.replace(/^https?:\/\//, "")}` : `${(f.fields || []).length} ${(f.fields || []).length === 1 ? "field" : "fields"}`}</div></td>
                   <td>{statusPill(f)}</td>
                   <td style={{ textAlign: "right" }}>{(f.submissions || 0).toLocaleString()}</td>
                   <td style={{ textAlign: "right", color: f.pending ? C.ink : C.slate }}>{f.pending ? f.pending.toLocaleString() : "–"}</td>
@@ -185,6 +189,60 @@ function FormsOverview({ forms, create, open, reload, toast }) {
           <Btn icon={Trash2} kind="danger" label="Delete" disabled={busy} title="Delete the forms you ticked and their answers" onClick={bulkDelete} />
         </BulkFrame>
       ) : null}
+    </div>
+  );
+}
+
+// A form found on the customer's own website: it is changed there, so here you choose where its leads go, pause it and read its answers.
+function SiteForm({ id, toast, onBack, onOpenLead }) {
+  const [form, setForm] = useState(null);
+  const [lists, setLists] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.getInboundForm(id).then((f) => { if (live) setForm(f); }).catch((e) => { toast?.(e.message || "Couldn't open the form."); onBack(); });
+    api.listLeadLists().then((r) => { if (live) setLists(r.lists || []); }).catch(() => {});
+    return () => { live = false; };
+  }, [id, toast, onBack]);
+  if (!form) return <CardsSkeleton count={2} label="Opening the form" />;
+  const run = async (fn, done) => {
+    setBusy(true);
+    try { setForm(await fn()); toast?.(done); } catch (e) { toast?.(e.message || "That didn't work."); } finally { setBusy(false); }
+  };
+  const on = form.status === "collecting";
+  const remove = async () => {
+    if (!(await askConfirm({ title: `Delete ${form.name}?`, body: SITE_DELETE, confirm: "Delete form", danger: true }))) return;
+    try { await api.deleteInboundForm(id); toast?.(`Deleted ${form.name}.`); onBack(); } catch (e) { toast?.(e.message || "Couldn't delete the form."); }
+  };
+  const pickList = (e) => {
+    const l = lists.find((x) => x.id === e.target.value);
+    run(() => api.saveInboundForm(id, { settings: { list_id: l ? l.id : "", list_name: l ? l.name : "Website form leads" } }), "Saved. New leads go there.");
+  };
+  return (
+    <div className="ifm" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <style>{css}</style>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onBack}>← All forms</button>
+        <span style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, overflowWrap: "anywhere" }}>{form.name}</span>
+        {statusPill(form)}
+        <span style={{ flex: 1 }} />
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={remove}><Trash2 size={14} /> Delete</button>
+        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={() => run(() => api.collectInboundForm(id, !on), on ? "Paused. New answers are not collected." : "Collecting again.")}>{on ? <><Pause size={14} /> Pause</> : <><Play size={14} /> Resume</>}</button>
+      </div>
+      <div className="ui-card" style={{ padding: 16, display: "flex", gap: 20, alignItems: "flex-end", flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 260px" }}>
+          <div style={{ ...text, fontSize: 14, color: C.ink }}>This form is on your website. Change its questions there.</div>
+          <a href={form.page_url} target="_blank" rel="noreferrer" style={{ ...muted, overflowWrap: "anywhere" }}>{form.page_url}</a>
+        </div>
+        <div style={{ flex: "0 1 280px" }}>
+          <label style={label} htmlFor="sf_list">Save new leads to</label>
+          <select id="sf_list" className="ui-input" disabled={busy} value={form.settings.list_id || ""} onChange={pickList}>
+            <option value="">Website form leads</option>
+            {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        </div>
+      </div>
+      <Answers formId={id} toast={toast} onOpenLead={onOpenLead} />
     </div>
   );
 }

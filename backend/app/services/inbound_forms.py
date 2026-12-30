@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 logger = logging.getLogger("inbound_forms")
 
@@ -278,7 +278,7 @@ async def approve(db, sub, form, *, how: str) -> Optional[str]:
     and put it in the form's list. Returns the lead id. The caller commits."""
     from app.api.lead_accounts import _domain
     from app.api.lead_lists import put_in_list
-    from app.models.models import LeadAccount
+    from app.models.models import LeadAccount, SiteVisit
 
     from app.services import optouts as OO
 
@@ -313,6 +313,8 @@ async def approve(db, sub, form, *, how: str) -> Optional[str]:
     except Exception as exc:  # the list was deleted: the lead is still saved
         logger.warning("form %s: could not add to its list: %s", form.id, exc)
     sub.status, sub.reason, sub.lead_id = "approved", how, lead_id
+    if email:
+        await db.execute(update(SiteVisit).where(func.lower(SiteVisit.email) == email, SiteVisit.lead_id == "").values(lead_id=lead_id))
     await record_form_consent(db, sub, form, lead_id, email)
     return lead_id
 
