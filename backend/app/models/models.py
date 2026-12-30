@@ -2489,6 +2489,25 @@ class CompanyContactPoint(Base):
     last_seen_at = Column(DateTime, default=datetime.utcnow)
 
 
+class CompanyTradingName(Base):
+    """A name a business trades under, as a public register lists it beside the registered name. Shared like BusinessRecord (no org_id)."""
+    __tablename__ = "company_trading_names"
+
+    business_record_id = Column(String, ForeignKey("business_records.id", ondelete="CASCADE"), primary_key=True)
+    norm = Column(String, primary_key=True)  # letters and digits only
+    name = Column(String, nullable=False)
+    source = Column(String, default="")  # the register's source id, e.g. ds_ico
+
+
+class EmployeeLookup(Base):
+    """When Companies House was last asked for one company's staff figure (services/employee_lookup.py). Shared like BusinessRecord (no org_id)."""
+    __tablename__ = "employee_lookups"
+
+    registration_number = Column(String, primary_key=True)
+    checked_at = Column(DateTime, nullable=False)
+    outcome = Column(String, nullable=False, default="asked")  # asked, found, none (no readable figure) or failed
+
+
 class PlatformOptOut(Base):
     """A person who asked, on our public opt-out page or through staff, to be left out of the shared business data. Kept
     on purpose after their details are removed: it is how a later import is stopped from putting them back. Not

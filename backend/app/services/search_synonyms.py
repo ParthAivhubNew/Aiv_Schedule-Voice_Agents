@@ -125,6 +125,13 @@ def sic_label(codes: List[str]) -> str:
     return "SIC: " + ", ".join(have)
 
 
+def words_for(codes: List[str]) -> List[str]:
+    """The words for the trades a set of SIC codes stands for: 45200 gives garage, garages, car mechanic... [] when they are no trade's codes."""
+    have = {str(c) for c in codes or []}
+    whole = [g for g, (_w, sics) in GROUPS.items() if sics and set(sics) <= have]
+    return list(dict.fromkeys(w for g in whole for w in GROUPS[g][0]))
+
+
 def trade_short_name(codes: List[str]) -> str:
     """Short lowercase label for a set of SIC codes (e.g. 'restaurants' for ['56101'])."""
     have = set(str(c) for c in codes or [])

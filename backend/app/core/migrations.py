@@ -2107,3 +2107,29 @@ async def _full_registered_address(conn: AsyncConnection) -> None:
 
 
 STEPS += [("2027_01_15_full_registered_address", _full_registered_address)]
+
+
+async def _company_trading_names(conn: AsyncConnection) -> None:
+    """D-22: the trading names a register lists beside the registered one. New imports fill it; scripts/sync_trading_names.py adds those already loaded."""
+    await conn.execute(text("CREATE TABLE IF NOT EXISTS company_trading_names (business_record_id VARCHAR NOT NULL REFERENCES business_records(id) ON DELETE CASCADE, "
+                            "norm VARCHAR NOT NULL, name VARCHAR NOT NULL, source VARCHAR DEFAULT '', PRIMARY KEY (business_record_id, norm))"))
+    if conn.dialect.name != "postgresql":
+        return
+    try:
+        async with conn.begin_nested():
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_company_trading_names_trgm ON company_trading_names USING GIN (name gin_trgm_ops)"))
+    except Exception as err:
+        logger.warning(f"Trading names are searched without an index (pg_trgm is not available): {err}")
+
+
+STEPS += [("2027_01_16_company_trading_names", _company_trading_names)]
+
+
+async def _employee_lookups(conn: AsyncConnection) -> None:
+    """D-22: which companies Companies House was already asked about for a staff figure, so none is asked twice."""
+    await conn.execute(text("CREATE TABLE IF NOT EXISTS employee_lookups (registration_number VARCHAR PRIMARY KEY, checked_at TIMESTAMP NOT NULL, "
+                            "outcome VARCHAR NOT NULL DEFAULT 'asked')"))
+
+
+STEPS += [("2027_01_17_employee_lookups", _employee_lookups)]

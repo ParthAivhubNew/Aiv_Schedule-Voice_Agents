@@ -3,6 +3,7 @@
 Source: OS Open Names, CSV (free, Open Government Licence: "Contains OS data (c) Crown copyright and database right").
     https://osdatahub.os.uk/downloads/open/OpenNames
     python scripts/build_places.py opname_csv_gb.zip
+    python scripts/build_places.py --sectors ONSPD_NOV_2026_UK.csv     # only works out each place's postcode sectors again, from the ONS file
 """
 import csv
 import gzip
@@ -14,6 +15,7 @@ import sys
 import zipfile
 from collections import defaultdict
 
+SECTOR_SHARE = 0.04  # a sector with fewer of the place's postcodes than this is a neighbour's edge. At 0.1, SL3 6 was dropped from Langley (D-22)
 OUT = os.path.join(os.path.dirname(__file__), "..", "app", "data", "places.csv.gz")
 KINDS = {"City": "city", "Town": "town", "Suburban Area": "area", "Village": "village", "Hamlet": "hamlet", "Other Settlement": "hamlet"}
 
@@ -79,11 +81,41 @@ def main(path: str) -> None:
                             if abs(px - x) <= hw and abs(py - y) <= hh:
                                 count[sector] += 1
                                 total += 1
-            near = sorted(s for s, n in count.items() if n >= max(1, total * 0.1))
+            near = sorted(s for s, n in count.items() if n >= max(1, total * SECTOR_SHARE))
             la, lo = to_wgs84(x, y)
             w.writerow([names[0], names[1] if len(names) > 1 else "", kind, f"{la:.5f}", f"{lo:.5f}", round(hw), round(hh), pcd, council, county, region, "|".join(near)])
     print(f"{len(rows):,} places, {os.path.getsize(OUT) / 1e6:.1f} MB")
 
 
+def refresh_sectors(path: str) -> None:
+    grid = defaultdict(list)
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        for r in csv.DictReader(fh):
+            if not r["doterm"] and r["lat"] and float(r["lat"]) < 90:
+                lat, lng = float(r["lat"]), float(r["long"])
+                grid[int(lat * 50), math.floor(lng * 50)].append((lat, lng, r["pcds"][:-2]))
+    with gzip.open(OUT, "rt", encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    for p in rows:
+        if p["kind"] not in ("area", "village", "hamlet"):
+            continue
+        lat, lng = float(p["lat"]), float(p["lng"])
+        dlat, dlng = int(p["half_height_m"]) / 111_200, int(p["half_width_m"]) / (111_320 * math.cos(math.radians(lat)))
+        count = defaultdict(int)
+        for a in range(int((lat - dlat) * 50), int((lat + dlat) * 50) + 1):
+            for b in range(math.floor((lng - dlng) * 50), math.floor((lng + dlng) * 50) + 1):
+                for x, y, sector in grid.get((a, b), ()):
+                    if abs(x - lat) <= dlat and abs(y - lng) <= dlng:
+                        count[sector] += 1
+        total = sum(count.values())
+        if total:
+            p["sectors"] = "|".join(sorted(s for s, n in count.items() if n >= max(1, total * SECTOR_SHARE)))
+    with open(OUT, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz, io.TextIOWrapper(gz, "utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, list(rows[0]), lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+    print(f"{len(rows):,} places, {os.path.getsize(OUT) / 1e6:.1f} MB")
+
+
 if __name__ == "__main__":
-    main(sys.argv[1])
+    refresh_sectors(sys.argv[2]) if sys.argv[1] == "--sectors" else main(sys.argv[1])

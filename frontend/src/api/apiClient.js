@@ -516,6 +516,7 @@ export const api = {
   downloadSalesforce: (id, body) => apiRequest(`/records/imports/${encodeURIComponent(id)}/salesforce.csv`, { method: 'POST', body, asBlob: true, withHeaders: true, timeoutMs: 300000 }),
   // Shown live, never kept: no-store, and a timeout so the GET is not shared with another caller.
   getGoogleView: (companyId) => apiRequest(`/leads/companies/${encodeURIComponent(companyId)}/google-view`, { cache: 'no-store', timeoutMs: 30000 }),
+  searchGoogleGroup: (filters) => apiRequest('/leads/search/google-group', { method: 'POST', body: { filters }, cache: 'no-store', timeoutMs: 30000 }),
   // My territory (api/territory.py). `forQ` is "" or "?for=<advisor id>" (admins looking at one advisor's territory).
   getTerritory: (query = '') => apiRequest(`/territory${query}`, { timeoutMs: 90000 }),
   getTerritoryPeople: () => apiRequest('/territory/people'),

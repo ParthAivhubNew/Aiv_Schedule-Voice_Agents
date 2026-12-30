@@ -651,13 +651,21 @@ def why_parts(card: Dict[str, Any], filters: Dict[str, Any]) -> List[Dict[str, s
     industry = f"{card.get('industry') or ''} {card.get('sic_text') or ''}".lower()
     words = [str(w).lower() for w in (filters.get("sector") or []) + (filters.get("keyword") or [])]
     hit = [w for w in words if w and w in industry]
-    if filters.get("sic_codes"):
+    trade = search_synonyms.words_for(filters.get("sic_codes") or [])
+    if filters.get("sic_codes") and trade and card.get("register") and not re.search(r"\d{4,5}", str(card.get("sic_text") or "")):
+        parts.append({"text": "Trade from its name or type", "source": f"Name or business type, from the {card['register']}: it has no SIC code"})
+    elif filters.get("sic_codes"):
         sic = str(card.get("sic_text") or "")
         main = re.search(r"\d{4,5}", sic)
         code = main.group(0) if main else ", ".join(filters["sic_codes"])
         parts.append({"text": "SIC " + code if main else "Main activity: " + (str(card.get("industry") or "").split(",")[0] or code), "source": f"Main activity, from {register}"})
     elif hit:
         parts.append({"text": "Activity matches " + ", ".join(hit), "source": f"Activity text, from {register}"})
+    from app.services import trading_names
+
+    trades_as = trading_names.matched(card, [*words, *trade, str(filters.get("name_contains") or "")])
+    if trades_as:
+        parts.append({"text": "Trades as " + trades_as, "source": "Trading name, from the ICO register"})
     pc = str(card.get("postcode") or "").upper().replace(" ", "")
     area = [p for p in filters.get("postcode_prefixes") or [] if pc.startswith(str(p).upper().replace(" ", ""))]
     where = "trading address" if card.get("address_kind") == "Trading address" else "registered office"

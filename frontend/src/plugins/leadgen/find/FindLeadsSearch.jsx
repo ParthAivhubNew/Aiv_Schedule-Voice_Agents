@@ -38,6 +38,8 @@ import { PersonPanel } from "./PersonPanel";
 import { useMapArea } from "./useMapArea";
 import { FilterPanel } from "./FilterPanel";
 import { ResultsCard } from "./ResultsCard";
+import { GoogleGroup } from "./GoogleGroup";
+import { staffLookupLine } from "./staffLookup";
 import { useSelectionActions } from "./useSelectionActions";
 import { useFavourites } from "./useFavourites";
 import { campaignQuestion, freeListName, trimPeople } from "../listPickerLogic";
@@ -492,7 +494,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       setSelKey(JSON.stringify([query.filters, query.sort, query.drop_terms]));
       setAccessNotice(r.access_notice || "");
       setNoFigure(r.no_employee_figure_known === false ? 1 : Number(r.no_employee_figure) || 0);
-      setNoFigureInfo({ more: Boolean(r.no_employee_figure_more), known: r.no_employee_figure_known !== false, coverage: r.employee_coverage || "", counting: false });
+      setNoFigureInfo({ more: Boolean(r.no_employee_figure_more), known: r.no_employee_figure_known !== false, coverage: r.employee_coverage || "", counting: false, lookup: r.staff_lookup?.count ? r.staff_lookup : null });
       noFigureRun.current += 1;
       if (!offset && (r.no_employee_figure_more || r.no_employee_figure_known === false)) countNoFigure(query.filters);
       setContactGap(r.contact_gap || null);
@@ -1053,6 +1055,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
             noFigureRun.current += 1; setForm(next); setNoFigure(0); search(null, next, 0, null, undefined, undefined, true);
           }}>Include them</button>
           {noFigureInfo.counting ? <span style={{ fontSize: 12 }}>Counting the rest…</span> : null}
+          {noFigureInfo.lookup ? <span style={{ flexBasis: "100%", fontSize: 12 }}>{staffLookupLine(noFigureInfo.lookup)}</span> : null}
           {noFigureInfo.coverage ? <span style={{ flexBasis: "100%", fontSize: 12 }}>{noFigureInfo.coverage}</span> : null}
         </div>
       ) : null}
@@ -1088,6 +1091,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       {showResults ? (
         <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, failed: Boolean(error), tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, morePeople, showMorePeople: (id) => setOpenedCos((s) => new Set([...s, id])), peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, startCampaign, makingList, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, chooseHere, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
+      {showResults && searched && !busy && !error && !inArea && tab === "companies" ? <GoogleGroup filters={applied} /> : null}
       </div>
       </div>
       <CompanyDrawer openCo={openCo} store={store} onClose={() => { setOpenCo(null); setOpenPerson(null); }} onReveal={reveal}

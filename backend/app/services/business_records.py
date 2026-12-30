@@ -402,11 +402,13 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
     rows = [({**r, "website": own_site(r.get("website"))} if r.get("website") else r) for r in rows]
     if not rows:
         return 0
+    from app.services import trading_names
     from app.services.optouts import strip_blocked
 
     await strip_blocked(db, rows)  # a person who opted out is never put back by a later import
     now = datetime.utcnow()
     sites: Dict[str, List[Dict[str, Any]]] = {}
+    listed_names: Dict[str, List[str]] = {}
     values_by_hash: Dict[str, Dict[str, Any]] = {}  # one row per company per statement (Postgres rejects the same key twice)
     joins: Dict[Tuple[str, str], str] = {}
     if match_companies:
@@ -428,6 +430,9 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
         if joined:
             sites.setdefault(joined, []).append(data)
             ih = joined  # the shared row keeps its Companies House number: a second source only fills what is empty
+        if source_id in trading_names.FIELDS and "trading_names" in data:
+            known = listed_names.setdefault(ih, [])
+            known += [n for n in trading_names.split(data.get("trading_names"), name) if n not in known]
         row: Dict[str, Any] = {
             "id": f"biz_{uuid.uuid4().hex[:16]}", "identity_hash": ih, "confidence_tier": "verified_registry",
             "sources": [{"source_id": source_id, "source_type": "bulk_csv", "confirmed_at": now.isoformat()}],
@@ -493,6 +498,7 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
 
     if sites and source_id in trading_places.REGISTERS:
         await trading_places.remember_sites(db, source_id, sites)
+    await trading_names.add_batch(db, source_id, listed_names)
     try:  # the contacts of this batch go in the contact list too, so a load never leaves companies out of it
         from app.services import contact_points
 
@@ -933,6 +939,15 @@ def _by_name_or_number(term: str, *cols: Any, words: bool = False) -> Any:
     return or_(*hits)
 
 
+def _trades_as(terms: List[str], words: bool = True) -> Any:
+    """D-22: a register lists a trading name with one of these words in it. The ids are read once as an array, so the primary key serves them."""
+    from app.models.models import CompanyTradingName as T
+
+    test = or_(*[_whole_word(t, T.name) if words else T.name.ilike(_like(t), escape="\\") for t in terms])
+    ids = select(func.coalesce(func.array_agg(T.business_record_id), cast(literal_column("'{}'"), ARRAY(String)))).where(test).scalar_subquery()
+    return BusinessRecord.id == any_(cast(ids, ARRAY(String)))
+
+
 def _as_list(value: Any) -> List[str]:
     if not value:
         return []
@@ -1185,6 +1200,7 @@ def _trade_conditions(f: Dict[str, Any], any_activity: bool) -> list:
             for w in words:
                 clauses.append(_by_name_or_number(w, B.name, words=True))
                 clauses += [_trade_text(w, B.sic_text, any_activity), _trade_text(w, B.industry, any_activity)]
+            clauses += [_trades_as(words)] if words else []
             clauses += [_sic_codes(sics, any_activity)] if sics else []
         conds.append(or_(*clauses))
     if f.get("sector"):
@@ -1193,11 +1209,16 @@ def _trade_conditions(f: Dict[str, Any], any_activity: bool) -> list:
             words, sics = search_synonyms.expand(typed)  # the same trade words and SIC codes as the keyword box
             for w in words:
                 clauses += [_whole_word(w, B.name), _trade_text(w, B.sic_text, any_activity), _trade_text(w, B.industry, any_activity)]
+            clauses += [_trades_as(words)] if words else []
             clauses += [_sic_codes(sics, any_activity)] if sics else []
         conds.append(or_(*clauses))
     # The Industry picker fills both lists, and its chips mean "any of these": a SIC pick and a register-type pick are ORed, never ANDed
     # (a company has one or the other: Companies House gives SIC codes, the care and food registers give a type).
     picks = [_sic_codes(f["sic_codes"], any_activity)] if f.get("sic_codes") else []
+    placed = any(f.get(k) for k in ("areas", "towns", "postcode_prefixes", "local_authorities"))  # the whole UK would test every register row's name
+    trade = search_synonyms.words_for(f.get("sic_codes") or []) if placed else []
+    if trade:  # D-22: a sole trader on a register has no SIC code, so its name, trading name or register type says the trade
+        picks.append(and_(func.coalesce(B.sic_codes, "") == "", or_(*[_whole_word(w, c) for w in trade for c in (B.name, B.industry)], _trades_as(trade))))
     # A register's own type, exactly: the column holds one, or several joined by "|" (the care register).
     # Any capitalisation, and spaces around the "|" ("A | B"), since the picker merges spellings into one chip.
     picks += [func.coalesce(B.industry, "").op("~*")(r"(^|\|)\s*" + re.escape(v) + r"\s*(\||$)") for v in f.get("industry_types") or []]
@@ -1375,7 +1396,8 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
                              B.employees <= f["employees_max"] if f.get("employees_max") is not None else None) if c is not None]
         conds.append(or_(and_(*spans), B.employees.is_(None)) if f.get("include_no_employees") else and_(*spans))
     if f.get("name_contains"):
-        conds.append(_by_name_or_number(f["name_contains"], B.name, words=bool(f.get("name_whole_word"))))
+        whole = bool(f.get("name_whole_word"))
+        conds.append(or_(_by_name_or_number(f["name_contains"], B.name, words=whole), _trades_as([f["name_contains"]], words=whole)))
     for key, kind in (("has_email", "email"), ("has_phone", "phone")):
         if f.get(key):
             conds.append(held_contact(kind))

@@ -824,9 +824,10 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     if body.area:
         await db.commit()  # keeps the postcode points just looked up, so the next search is instant
         chips.append("Inside the area drawn on the map")
-    from app.services import town_fill, trading_places
+    from app.services import town_fill, trading_names, trading_places
 
     cards = await trading_places.mark_shared(db, await town_fill.fill(db, [lead_filters.card(r) for r in out["rows"]]))
+    cards = await trading_names.attach(db, cards)
     cards = await with_distance(db, cards, out["filters"])
     mine = await business_records.saved_ids(db, [c["id"] for c in cards])
     shown = await RV.mask(db, cards)  # the page cache below keeps the unmasked cards: it is shared, each organisation is masked on the way out
@@ -848,11 +849,12 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
         if gap and gap["text"]:
             answer["contact_gap"] = gap
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
-        from app.services import accounts_employees
+        from app.services import accounts_employees, employee_lookup
 
         nf = await accounts_employees.no_figure(db, shown_f)
         answer.update(no_employee_figure=nf["count"], no_employee_figure_more=nf["more"], no_employee_figure_known=nf["known"],
-                      employee_coverage=await accounts_employees.coverage_line())
+                      employee_coverage=await accounts_employees.coverage_line(),
+                      staff_lookup=await employee_lookup.queue_missing(db, shown_f) if nf["count"] or not nf["known"] else {})
     from app.services import search_towns
 
     guess = search_towns.suggest((body.filters or {}).get("towns") or [])
@@ -860,7 +862,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
         answer["did_you_mean"] = guess  # {"Leds": "Leeds"}: the screen offers the right town
     # An empty answer is never remembered, nor one in register order (a later page may be read in the order asked, and the pages would not agree).
     if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not shown_filters.get("notes") and not understood and cards and not out.get("slow_note") \
-            and not out.get("total_pending"):  # nor one whose count ran out: its "10,000+" is a stand-in, not a figure to keep
+            and not out.get("total_pending") and not answer.get("staff_lookup"):  # nor one whose count ran out: its "10,000+" is a stand-in, not a figure to keep
         await _keep(key, {**answer, "companies": cards}, _BROWSE_TTL if default_on else _PAGE_TTL)
     return await DA.with_notice(db, answer, shown_filters, answer.get("total"))  # access_notice only when a personal area limit hid what was asked for
 
@@ -1556,6 +1558,62 @@ async def company_google_view(company_id: str, response: Response, db: AsyncSess
         logger.warning("google view: charge failed: %s", type(err).__name__)
         raise HTTPException(status_code=402, detail=why or "Your credits have run out. Top up to see Google details.")
     return {"found": True, "details": details, "attribution": "Google", "note": note, "credits_charged": charged}
+
+
+class GoogleGroupIn(BaseModel):
+    filters: Dict[str, Any] = {}
+
+
+@router.post("/search/google-group")
+async def search_google_group(body: GoogleGroupIn, response: Response, db: AsyncSession = Depends(get_db)):
+    """D-22: what Google lists for this search that no register here does. View only: no ids, nothing saved, counted or exported.
+    Charged like a Google details view, once a day for the same search, and only when there is something to show."""
+    from app.api.enrichment import _once_db_lock, _once_lock
+    from app.core.tenancy import current_org
+    from app.services import credits as K
+    from app.services import google_group as GG
+    from app.services import source_access as SA
+
+    response.headers["Cache-Control"] = "no-store"
+    _refuse_bad_filters(body.filters)
+    f = business_records.normalize_filters(body.filters)
+    org = current_org()
+    await DA.require_google(db)
+    google = await SA.access("google", org_id=org)
+    if not google.allowed:
+        raise HTTPException(status_code=403, detail="Google details are not available for your organisation.")
+    policy = await TP.effective(db)
+    try:
+        GG.check_rules(f, policy)
+        place, words = GG.place_of(f), GG.looked_for(f)
+    except GG.Refused as err:
+        raise HTTPException(status_code=422, detail=str(err))
+    ok, why = (True, "") if not google.charge else await K.can_start(db, "google_view")
+    if not ok:
+        raise HTTPException(status_code=402, detail=why)
+    if not _google_view_slot(org):
+        raise HTTPException(status_code=429, detail="You have opened a lot of Google details this hour. Try again later.")
+    where = GG.places.label(place)
+    found, outcome = await GG.ask_google(f"{words} in {where}", place)
+    if found is None:
+        logger.info("google group: no answer (%s)", outcome)
+        raise HTTPException(status_code=503, detail="Google did not answer. You have not been charged. Try again later.")
+    shown = await GG.rows(db, f, place, policy, found)
+    charged = 0
+    if shown and google.charge:
+        ref = "ggroup:" + hashlib.sha256(f"{words.lower()}|{where}".encode()).hexdigest()[:24]
+        try:
+            async with _once_lock(ref):
+                await _once_db_lock(db, ref)
+                if not await K.charged_recently(db, ref, "google_view", days=1):
+                    charged = await K.charge(db, "google_view", 1, ref, "Google list for a search")
+                await db.commit()
+        except Exception as err:
+            await db.rollback()
+            logger.warning("google group: charge failed: %s", type(err).__name__)
+            raise HTTPException(status_code=402, detail="Your credits have run out. Top up to see Google's list.")
+    return {"rows": shown, "looked_for": words, "place": where, "attribution": "Google", "note": GG.NOTE, "credits_charged": charged,
+            "no_staff_figures": bool({"employees_min", "employees_max", "size_bands"} & set(f))}
 
 
 class PersonEmailIn(BaseModel):

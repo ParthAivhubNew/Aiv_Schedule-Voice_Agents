@@ -35,7 +35,7 @@ from app.services import workflows as WF
 from app.services import journey_assistant as JA
 from app.services import agent_runs, business_records, credits, lead_filters, llm_gateway, phrase_understanding
 from app.services import data_access as DA
-from app.services import audit, search_guard, trading_places
+from app.services import audit, search_guard, trading_names, trading_places
 from app.services.safe_fetch import FetchRefused, fetch_text
 
 logger = logging.getLogger("lead_assistant")
@@ -227,7 +227,7 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any], left: Callable[[],
         if found["total_capped"] and time.monotonic() - t_start < 6.0 and left() > SPARE_S:
             found["total"], found["total_capped"], pending = await _exact_total(db, filters, found["total"], bool(found["total_capped"]), pending)
         out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "pending": pending, "asked": asked,
-               "broadened": bool(found.get("broadened")), "top": await RV.mask(db, await trading_places.mark_shared(db, [lead_filters.card(r) for r in found["rows"]]))}
+               "broadened": bool(found.get("broadened")), "top": await RV.mask(db, await trading_names.attach(db, await trading_places.mark_shared(db, [lead_filters.card(r) for r in found["rows"]])))}
         for c in out["top"]:
             c["why"] = search_guard.why_matched(c, out["filters"])
         with_phone = None
@@ -599,7 +599,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
             t.notes.append("Nobody matched the contact details asked for, and nothing was spent. The answer already says how many match without that "
                            "filter and offers to show them: don't repeat any number and don't quote a price.")
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees") and time.monotonic() - t0 < 6.0 and t.left() > SPARE_S:
-        from app.services import accounts_employees
+        from app.services import accounts_employees, employee_lookup
 
         t.doing = "Counting companies with no staff figure"
         try:
@@ -610,6 +610,8 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
                 cover = await accounts_employees.coverage_line()
                 t.notes.append(f"{many} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
                                + (f"{cover} " if cover else "") + "Tell the person that and ask: include them?")
+                if t.left() > SPARE_S + 3 and await employee_lookup.queue_missing(db, shown_f):
+                    t.notes.append("Their latest accounts are now being read for a staff figure, free, in the background. Say that searching again in a few minutes may show more.")
         except Exception:
             pass
     if checked.widen_offers and time.monotonic() - t0 < 6.0 and t.left() > SPARE_S:
