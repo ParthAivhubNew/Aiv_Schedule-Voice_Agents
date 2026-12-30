@@ -71,6 +71,10 @@ export function summaryChips(group, form, sicLabels = {}) {
     case "location":
       return [
         ...fromList(form, "town"),
+        ...(form.keep?.areas || []).map((v) => ({ id: `area:${v}`, text: v, patch: (f) => {
+          const left = (f.keep?.areas || []).filter((x) => x !== v);
+          return left.length ? { keep: { ...f.keep, areas: left } } : dropKept(f, "areas");
+        } })),
         ...postcodeChips(form),
         ...fromList(form, "notTown", "Not "),
         ...(form.keep?.local_authorities || []).map((v) => ({ id: `council:${v}`, text: `Council: ${v}`, patch: (f) => {
@@ -124,6 +128,7 @@ function employeeChip(form) {
   const lo = String(form.minEmployees || "").trim();
   const hi = String(form.maxEmployees || "").trim();
   if (!lo && !hi) return [];
-  const span = lo && hi ? `${lo} to ${hi}` : lo ? `≥ ${lo}` : `≤ ${hi}`;
-  return [{ id: "minEmployees", text: `Employees ${span} (filed accounts)`, patch: () => ({ minEmployees: "", maxEmployees: "", includeNoEmployees: false }) }];
+  const n = (v) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString("en-GB") : v);
+  const span = lo && hi ? (lo === hi ? `exactly ${n(lo)}` : `${n(lo)} to ${n(hi)}`) : lo ? `${n(lo)} or more` : `${n(hi)} or fewer`;
+  return [{ id: "minEmployees", text: `Employees: ${span} (filed accounts)`, patch: () => ({ minEmployees: "", maxEmployees: "", includeNoEmployees: false }) }];
 }

@@ -256,14 +256,17 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const setField = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const [words, setWords] = useState("");
   const [wordsBusy, setWordsBusy] = useState(false);
+  const [wordsAsk, setWordsAsk] = useState(null); // { question, options: [{ label, text }] }: what the sentence left unclear
   // A sentence fills the filter boxes below (including the leave-out ones) and runs the search; the filters stay editable.
-  const fillFromWords = async (e) => {
+  const fillFromWords = async (e, answer = "") => {
     e.preventDefault();
-    const t = words.trim();
+    const t = (answer || words).trim();
     if (!t || wordsBusy) return;
     setWordsBusy(true);
+    setWordsAsk(null);
     try {
       const r = await api.understandFilters(t, formToFilters(form));
+      if (!r.understood && r.options?.length) { setWordsAsk({ question: r.message, options: r.options }); return; }
       if (!r.understood) { notice(r.message || "I couldn't turn that into filters. Try something like: accountants in Leeds, leave out charities."); return; }
       const next = { ...filtersToForm(r.filters), title: form.title };
       setForm(next);
@@ -1011,7 +1014,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       <div className="pane-root fl-body" data-active={pane} style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
       <div className="fl-scrim" data-open={filtersShown} aria-hidden="true" onClick={() => setFiltersShown(false)} />
       {(
-      <FilterPanel open={filtersShown} onClose={() => setFiltersShown(false)} onNewestFirst={() => setSort((v) => (v === "name" ? v : "newest"))} isAdmin={isAdmin} onSeeRules={() => setRulesShown((v) => !v)} activeIn={activeIn} busy={busy} check={check} chipsFor={chipsFor} clearGroup={clearGroup} field={field} fillFromWords={fillFromWords} filterCount={filterCount} form={form} groups={groups} label={label} lookRadius={lookRadius} resetSearch={resetSearch} search={search} searchPeople={searchPeople} setExcluded={setExcluded} setField={setField} setForm={setForm} setGroup={setGroup} setSicLabels={setSicLabels} setWords={setWords} sicLabels={sicLabels} tab={tab} toggleSize={toggleSize} words={words} wordsBusy={wordsBusy} />
+      <FilterPanel open={filtersShown} onClose={() => setFiltersShown(false)} onNewestFirst={() => setSort((v) => (v === "name" ? v : "newest"))} isAdmin={isAdmin} onSeeRules={() => setRulesShown((v) => !v)} activeIn={activeIn} busy={busy} check={check} chipsFor={chipsFor} clearGroup={clearGroup} field={field} fillFromWords={fillFromWords} wordsAsk={wordsAsk} setWordsAsk={setWordsAsk} filterCount={filterCount} form={form} groups={groups} label={label} lookRadius={lookRadius} resetSearch={resetSearch} search={search} searchPeople={searchPeople} setExcluded={setExcluded} setField={setField} setForm={setForm} setGroup={setGroup} setSicLabels={setSicLabels} setWords={setWords} sicLabels={sicLabels} tab={tab} toggleSize={toggleSize} words={words} wordsBusy={wordsBusy} />
       )}
       {filtersShown && rulesShown ? <ExclusionSidePanel onClose={() => setRulesShown(false)} /> : null}
       <div data-pane="results" className="fl-main" style={{ display: "flex", flexDirection: "column", gap: 12 }}>

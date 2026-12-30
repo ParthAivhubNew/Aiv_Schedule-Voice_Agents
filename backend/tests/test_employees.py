@@ -39,8 +39,8 @@ def test_sentences_become_an_employee_filter_not_a_size_band():
 
 
 def test_chip_says_filed_accounts():
-    assert "Employees ≥ 20 (filed accounts)" in lead_filters.describe({"employees_min": 20, "status": "Active"})
-    assert "Employees 10 to 50 (filed accounts)" in lead_filters.describe({"employees_min": 10, "employees_max": 50})
+    assert "Employees: 20 or more (filed accounts)" in lead_filters.describe({"employees_min": 20, "status": "Active"})
+    assert "Employees: 10 to 50 (filed accounts)" in lead_filters.describe({"employees_min": 10, "employees_max": 50})
 
 
 def test_filters_are_normalised():

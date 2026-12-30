@@ -1,3 +1,4 @@
+import { addressRows } from "./addressLogic";
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, ArrowRight, Check, Copy, ExternalLink, Flag, Globe, Mail, Phone, Search } from "lucide-react";
 import { C } from "../../tokens";
@@ -163,7 +164,8 @@ export function CompanyDetails({ c }) {
       <FactList rows={[
         ["Reg. number", c.registration_number], ["Type", c.type], ["Incorporated", c.incorporated], ["Size", c.size],
         ["Industry", c.sic.map((s) => `${s.text} (${s.code})`).join("; ")],
-        ["Address", c.address ? <>{c.address} <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}`} target="_blank" rel="noreferrer" aria-label="Open the address in a map" title="Open the address in a map" style={{ color: C.cobalt }}><ExternalLink size={12} /></a></> : ""],
+        [addressRows(c)[0]?.[0] || "Address", c.address ? <>{c.address} <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}`} target="_blank" rel="noreferrer" aria-label="Open the address in a map" title="Open the address in a map" style={{ color: C.cobalt }}><ExternalLink size={12} /></a></> : ""],
+        ...addressRows(c).slice(1),
       ]} />
     </Section>
   );

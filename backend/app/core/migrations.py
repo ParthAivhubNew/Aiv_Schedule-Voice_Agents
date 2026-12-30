@@ -2090,3 +2090,20 @@ async def _site_forms(conn: AsyncConnection) -> None:
 
 
 STEPS += [("2027_01_14_site_forms", _site_forms)]
+
+
+async def _full_registered_address(conn: AsyncConnection) -> None:
+    """D-19: the second address line (the locality, "Langley") was never imported, so nothing said which part of a town a company is in.
+    New imports keep every line; scripts/backfill_registered_address.py fills the rows already here."""
+    row = (await conn.execute(text("SELECT config FROM data_sources WHERE id = 'ds_companies_house'"))).first()
+    if not row:
+        return
+    config = row[0] if isinstance(row[0], dict) else json.loads(row[0] or "{}")
+    if config.get("bulk_field_map"):
+        config["bulk_field_map"]["address"] = ["RegAddress.CareOf", "RegAddress.AddressLine1", "RegAddress.AddressLine2", "RegAddress.PostTown", "RegAddress.County", "RegAddress.PostCode"]
+    if config.get("field_map"):
+        config["field_map"]["address"] = [f"registered_office_address.{k}" for k in ("care_of", "address_line_1", "address_line_2", "locality", "region", "postal_code")]
+    await conn.execute(text("UPDATE data_sources SET config = CAST(:c AS JSON) WHERE id = 'ds_companies_house'"), {"c": json.dumps(config)})
+
+
+STEPS += [("2027_01_15_full_registered_address", _full_registered_address)]

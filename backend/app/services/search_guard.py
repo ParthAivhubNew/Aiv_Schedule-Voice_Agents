@@ -209,28 +209,34 @@ _NO_FIGURE = re.compile(r"\b(?:no|without|missing|unknown|blank|not have|don'?t 
 
 
 def _staff_numbers(message: str, filters: Dict[str, Any], current: Dict[str, Any], out: Guarded) -> None:
-    """AI-6: a staff count is an employee filter, never a size band. A limit the sentence plainly states is used. When the AI and the sentence
-    point opposite ways, or the number has no direction, the person is asked: "less then 20" was once silently searched as "20 or more"."""
+    """AI-6: a staff count is an employee filter, never a size band. D-18: a limit the sentence plainly states is used whatever the AI
+    sent, and wording this code cannot read is asked about, never guessed: "less then 20" was once silently searched as "20 or more"."""
     read = number_limits.staff(message)
-    if read.kind == "none":
-        return
     ai = (_whole(filters.get("employees_min")), _whole(filters.get("employees_max")))
-    said = {n + d for n in number_limits.numbers_in(message) for d in (-1, 0, 1)}
-    known = said | {_whole(current.get(k)) for k in ("employees_min", "employees_max")}
-    from_words = any(v is not None for v in ai) and all(v is None or v in known for v in ai)
+    on_screen = (_whole(current.get("employees_min")), _whole(current.get("employees_max")))
+    if read.kind == "none":
+        if ai in ((None, None), on_screen):
+            return
+        read = number_limits.loose(message, tuple(None if v == s else v for v, s in zip(ai, on_screen)))
+        if read.kind == "none":
+            return
+        if read.kind == "other":
+            for key, value in zip(("employees_min", "employees_max"), on_screen):
+                filters.pop(key, None)
+                if value is not None:
+                    filters[key] = value
+            return
     picked = number_limits.answered(message)
     want = ai
     ask: List[Any] = []
     if picked:
         want = picked
     elif read.kind == "limit":
-        opposite = from_words and any(v in said for v in ai if v is not None) and ((read.hi is None and ai[0] is None) or (read.lo is None and ai[1] is None))
-        fuller = from_words and None not in ai and (read.lo is None or read.hi is None) and ai[0] != ai[1]
-        if opposite:
-            ask = [(read.lo, read.hi), ai]
-        elif not fuller:
-            want = (read.lo, read.hi)
-    elif not from_words or (read.kind == "bare" and not read.odd_wording):
+        stated = (read.lo, read.hi)
+        # "under 50" with "20 or more" on screen: the AI sends 20 to 49, the stated end plus the one already there
+        kept = None not in ai and ai[0] <= ai[1] and all(a == s or (s is None and a == o) for a, s, o in zip(ai, stated, on_screen))
+        want = ai if kept else stated
+    else:
         ask = read.options
     if ask:
         ask = list(dict.fromkeys(ask))[:4]
@@ -252,7 +258,7 @@ def _staff_numbers(message: str, filters: Dict[str, Any], current: Dict[str, Any
 
 
 _TURNOVER = re.compile(r"\b(?:turnover|revenue|sales)\b", re.I)
-_MONEY = re.compile(rf"(?P<cmp>{number_limits.COMPARATOR})?\s*£\s*(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?P<unit>million|thousand|billion|bn|m|k)?\b(?:\s*(?P<suf>{number_limits.SUFFIX}))?", re.I)
+_MONEY = re.compile(rf"(?P<cmp>{number_limits.COMPARATOR})?\s*(?P<cur>£\s*)?(?<![\w.])(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?P<unit>million|thousand|billion|bn|m|k)?\b(?:\s*(?P<suf>{number_limits.SUFFIX}))?", re.I)
 _ANYWHERE = re.compile(r"\b(?:anywhere|nationwide|whole uk|all of the uk|across the uk|my territory)\b", re.I)
 
 
@@ -261,7 +267,7 @@ def _turnover(message: str, filters: Dict[str, Any], current: Dict[str, Any], ou
     text = str(message or "")
     if not _TURNOVER.search(text):
         return
-    m = _MONEY.search(text.replace(",", ""))
+    m = next((x for x in _MONEY.finditer(number_limits.plain(text)) if x.group("cur") or x.group("unit") or float(x.group("n")) >= 10_000), None)
     if not m:
         return
     amount = float(m.group("n")) * {"m": 1e6, "million": 1e6, "k": 1e3, "thousand": 1e3, "bn": 1e9, "billion": 1e9}.get((m.group("unit") or "").lower(), 1)
@@ -273,8 +279,8 @@ def _turnover(message: str, filters: Dict[str, Any], current: Dict[str, Any], ou
         return
     filters["size_bands"] = ["micro"]
     out.changes.append("Using micro-entity accounts (turnover under £1m) from filed accounts; Dun & Bradstreet is not connected, so there is no turnover estimate")
-    placed = any(filters.get(k) for k in ("towns", "postcode_prefixes", "local_authorities")) or _ANYWHERE.search(text)
-    if not placed and not any((current or {}).get(k) for k in ("towns", "postcode_prefixes", "local_authorities")):
+    placed = any(filters.get(k) for k in ("towns", "areas", "postcode_prefixes", "local_authorities")) or _ANYWHERE.search(text)
+    if not placed and not any((current or {}).get(k) for k in ("towns", "areas", "postcode_prefixes", "local_authorities")):
         out.clarify = {"question": "Where? Turnover is not held, so I can use micro-entity accounts (turnover under £1m). Which area should I search?",
                        "options": ["My territory", "Anywhere in the UK"], "append": True}
 
@@ -464,12 +470,12 @@ def _county(message: str, filters: Dict[str, Any], out: Guarded) -> None:
 
 def _county_spelling(message: str, out: Guarded) -> str:
     """AI-5: a misspelt county ("oxfordhisre") is matched against our county list before anything runs. Close enough: corrected, and said. Less close: one question."""
-    from app.services import search_towns
+    from app.services import places, search_towns
 
     one_word = [c for c in COUNTIES if " " not in c]
     fixed = str(message or "")
     for tok in dict.fromkeys(re.findall(r"[a-z]{6,}", fixed.lower())):
-        if tok in COUNTIES or tok in search_towns._LOWER or any(c.startswith(tok) for c in one_word) or search_synonyms._group_of(tok):
+        if tok in COUNTIES or tok in search_towns._LOWER or any(c.startswith(tok) for c in one_word) or search_synonyms._group_of(tok) or places.named(tok):
             continue
         best = max(one_word, key=lambda c: difflib.SequenceMatcher(None, tok, c).ratio())
         score = difflib.SequenceMatcher(None, tok, best).ratio()
@@ -482,7 +488,7 @@ def _county_spelling(message: str, out: Guarded) -> str:
     return fixed
 
 
-_WHO = ("keyword", "sector", "sic_codes", "industry_types", "towns", "postcode_prefixes", "local_authorities", "near")
+_WHO = ("keyword", "sector", "sic_codes", "industry_types", "towns", "areas", "postcode_prefixes", "local_authorities", "near")
 
 
 def _follow_up(filters: Dict[str, Any], current: Optional[Dict[str, Any]], out: Guarded, message: str = "") -> None:
@@ -561,7 +567,16 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     _staff_numbers(message, f, current or {}, out)
     if out.clarify:
         return out
+    from app.services import place_reader
+
+    said = place_reader.read(str(message or ""), f, current or {})
+    if said.clarify:
+        out.clarify = said.clarify
+        return out
+    if said.change:
+        out.changes.append(said.change)
     _follow_up(f, current, out, message)
+    place_reader.keep_on_screen(str(message or ""), f, current or {})
     _carry_trade(message, f, current, out)
     if f.get("legal_form") == "sole" and not any(f.get(k) for k in _WHO):
         out.clarify = {"question": "Where should I look for sole traders? Name a town or a postcode, for example Brighton or BN1.", "options": []}
@@ -574,12 +589,18 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     if not blab:
         _trades_to_sic(f, out, message)
         _widening(message, f, out, current)
-    _county(_county_spelling(message, out), f, out)
+    _county(_county_spelling(said.message, out), f, out)
     if out.clarify:
         return out
     if blab:
         _blab_trade_and_place(f, out)
     return out
+
+
+def answers(ask: Dict[str, Any], message: str) -> List[Any]:
+    """[(button, the sentence it sends)] for a question: the sentence rewritten, or with the answer after it, or the answer alone."""
+    options = list(ask.get("options") or [])
+    return list(zip(options, ask.get("prompts") or [f"{message}, {o}" if ask.get("append") else o for o in options]))
 
 
 def count_words(total: int, capped: bool = False, pending: bool = False) -> str:
@@ -591,7 +612,7 @@ def count_words(total: int, capped: bool = False, pending: bool = False) -> str:
 
 
 def _short(chip: str) -> str:
-    return chip[len("Town: "):] if chip.startswith("Town: ") else chip
+    return re.sub(r"^(?:Town|Area): ", "", chip)
 
 
 def summary_line(filters: Dict[str, Any], total: int, capped: bool = False, with_phone: Optional[int] = None, pending: bool = False) -> str:
@@ -606,6 +627,17 @@ def summary_line(filters: Dict[str, Any], total: int, capped: bool = False, with
     if with_phone is not None:
         parts.append(f"{int(with_phone):,} with a phone")
     return " · ".join(parts)
+
+
+def _area_of(card: Dict[str, Any], filters: Dict[str, Any]) -> str:
+    """The searched area this company is in, "" when it is on the list for its town instead."""
+    from app.services import places
+
+    areas = filters.get("areas") or []
+    pc = str(card.get("postcode") or "").upper()
+    lines = {places.key(x) for x in [*str(card.get("address") or "").split(","), card.get("region")]}
+    hit = next((a for a in areas if pc in places.cached_postcodes(a)), "") or next((a for a in areas if places.key(a.split(",")[0]) in lines), "")
+    return hit or (areas[0] if len(areas) == 1 and not filters.get("towns") else "")
 
 
 def why_parts(card: Dict[str, Any], filters: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -629,10 +661,13 @@ def why_parts(card: Dict[str, Any], filters: Dict[str, Any]) -> List[Dict[str, s
     pc = str(card.get("postcode") or "").upper().replace(" ", "")
     area = [p for p in filters.get("postcode_prefixes") or [] if pc.startswith(str(p).upper().replace(" ", ""))]
     where = "trading address" if card.get("address_kind") == "Trading address" else "registered office"
+    said_by = card.get("address_source") or register
     if area:
-        parts.append({"text": "Postcode " + str(card.get("postcode") or area[0]), "source": f"{where.capitalize()} postcode, from {register}"})
+        parts.append({"text": "Postcode " + str(card.get("postcode") or area[0]), "source": f"{where.capitalize()} postcode, from {said_by}"})
+    elif place := _area_of(card, filters):
+        parts.append({"text": "Area: " + place, "source": f"{where.capitalize()} postcode or address, from {said_by}"})
     elif filters.get("towns") and card.get("region"):
-        parts.append({"text": "Town: " + str(card["region"]), "source": f"{where.capitalize()} town, from {register}"})
+        parts.append({"text": "Town: " + str(card["region"]), "source": f"{where.capitalize()} town, from {said_by}"})
     lo, hi = filters.get("employees_min"), filters.get("employees_max")
     if (lo is not None or hi is not None) and card.get("employees") is not None:
         year = str(card.get("employees_on") or "")[:4]

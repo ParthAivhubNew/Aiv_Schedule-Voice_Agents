@@ -1,3 +1,4 @@
+import { addressRows } from "./addressLogic";
 import React from "react";
 import { C, FONT_BODY } from "../../tokens";
 import { ageOf, CompanyAvatar, Drawer, Fact, HowComplete, PROFILE, SIZE_LABEL, plainSector, profileOf } from "./FindLeadsParts";
@@ -37,7 +38,7 @@ function HeaderChips({ co, size, fit }) {
 }
 
 function KeyFacts({ co }) {
-  const facts = [["Registered no.", co.registration_number], ["Started", co.incorporation_date ? shortDate(co.incorporation_date) : ""], ["Address", co.address]].filter(([, v]) => v);
+  const facts = [["Registered no.", co.registration_number], ["Started", co.incorporation_date ? shortDate(co.incorporation_date) : ""], ...addressRows(co)].filter(([, v]) => v);
   if (!facts.length) return null;
   return (
     <dl aria-label="Company facts" style={{ margin: "18px 2px 0", display: "grid", gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "8px 20px", fontFamily: FONT_BODY, fontSize: 13 }}>
@@ -83,7 +84,7 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
               <Fact label="Type">{legalTag(openCo.company_category, openCo.registration_number)}</Fact>
               <Fact label="Incorporated">{openCo.incorporation_date}</Fact>
               <Fact label="Size (accounts)">{size}</Fact>
-              <Fact label="Address">{openCo.address}</Fact>
+              {addressRows(openCo).map(([k, v]) => <Fact key={k} label={k}>{v}</Fact>)}
             </Collapsible>
             <Collapsible id="drawer:profile" title="How complete" summary={PROFILE[profileOf(openCo)]?.short || ""}>
               <HowComplete co={openCo} />

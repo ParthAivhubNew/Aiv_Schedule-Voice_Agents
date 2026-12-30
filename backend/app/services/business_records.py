@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import JSON, String, and_, case, cast, func, literal, literal_column, or_, select, text
+from sqlalchemy import ARRAY, JSON, String, and_, any_, case, cast, false, func, literal, literal_column, or_, select, text
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -406,6 +406,7 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
 
     await strip_blocked(db, rows)  # a person who opted out is never put back by a later import
     now = datetime.utcnow()
+    sites: Dict[str, List[Dict[str, Any]]] = {}
     values_by_hash: Dict[str, Dict[str, Any]] = {}  # one row per company per statement (Postgres rejects the same key twice)
     joins: Dict[Tuple[str, str], str] = {}
     if match_companies:
@@ -425,6 +426,7 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
         key = company_match_key(name)
         joined = (joins.get((derived.get("postcode") or "", key)) or joins.get(("", key))) if joins else None
         if joined:
+            sites.setdefault(joined, []).append(data)
             ih = joined  # the shared row keeps its Companies House number: a second source only fills what is empty
         row: Dict[str, Any] = {
             "id": f"biz_{uuid.uuid4().hex[:16]}", "identity_hash": ih, "confidence_tier": "verified_registry",
@@ -487,6 +489,10 @@ async def bulk_upsert(db: AsyncSession, *, source_id: str, rows: List[Dict[str, 
     # xmax = 0 is how Postgres marks a row this very statement inserted (vs. one it updated).
     stmt = stmt.on_conflict_do_update(index_elements=["identity_hash"], set_=update_cols, where=changed).returning(literal_column("(xmax = 0)"))
     new = sum(1 for (inserted,) in (await db.execute(stmt)).all() if inserted)
+    from app.services import trading_places
+
+    if sites and source_id in trading_places.REGISTERS:
+        await trading_places.remember_sites(db, source_id, sites)
     try:  # the contacts of this batch go in the contact list too, so a load never leaves companies out of it
         from app.services import contact_points
 
@@ -616,7 +622,7 @@ async def lookup(db: AsyncSession, *, name: str = "", domain: str = "", registra
     return await lookup_scrape(db, query=query, scope=scope)
 
 
-FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "status", "company_category", "size_bands",
+FILTER_KEYS = ("keyword", "sector", "sic_codes", "towns", "areas", "postcode_prefixes", "local_authorities", "status", "company_category", "size_bands",
                "min_age_years", "max_age_years", "employees_min", "employees_max", "include_no_employees", "include_holding", "include_contacted", "contacted_days", "name_contains", "has_website", "has_email", "has_phone", "has_email_or_phone",
                "not_keyword", "not_towns", "not_company_category", "saved", "notes", "include_non_business", "include_secondary_activity",
                "company_types", "exclude_charities", "legal_form", "record_sources", "exclude_items", "industry_types",
@@ -878,7 +884,7 @@ BROADEN_BELOW = 5
 DIRECTORY_SITES = ("food.gov.uk", "facebook.com", "yell.com", "tripadvisor.", "linkedin.com", "instagram.com", "twitter.com", "companieshouse.gov.uk",
                    "company-information.service.gov.uk", "google.com/maps", "192.com", "yelp.")
 _POSTCODE_LIKE = re.compile(r"^[A-Z]{1,2}\d[A-Z\d]?( ?\d[A-Z]{2})?$")
-_NEEDS_ONE_OF = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "name_contains", "near", "signals", "site")
+_NEEDS_ONE_OF = ("keyword", "sector", "sic_codes", "towns", "areas", "postcode_prefixes", "local_authorities", "name_contains", "near", "signals", "site")
 SIGNAL_KEYS = ("new_director", "accounts_due", "filed_late", "new_company")
 # The windows offered for "New company" and "New director" (plan 16, step 1.2). Without one, fit_score's defaults stay (365 and 90 days).
 SIGNAL_WINDOWS = {"new_company": ("new_company_days", (30, 90, 365)), "new_director": ("new_director_days", (30, 90))}
@@ -940,7 +946,7 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     from app.services.fit_score import COMPANY_TYPES
 
-    for key in ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "local_authorities", "size_bands", "not_keyword", "not_towns", "not_company_category",
+    for key in ("keyword", "sector", "sic_codes", "towns", "areas", "postcode_prefixes", "local_authorities", "size_bands", "not_keyword", "not_towns", "not_company_category",
                 "company_types"):
         values = _as_list((filters or {}).get(key))
         if key == "sic_codes":
@@ -1079,17 +1085,18 @@ def _wants_non_business(f: Dict[str, Any]) -> bool:
     return bool(_NB_WORDS.search(typed))
 
 
-def _postcode_match(prefix: str) -> Any:
+def _postcode_match(prefix: str, col: Any = None) -> Any:
     """LS1 means the LS1 district (LS1 4AB), never LS10 to LS19; EC1 still takes EC1A to EC1Y, which are letters, not other districts.
     A prefix with a space, or ending in a letter (LS, LS1 4), is read as typed."""
     p = prefix.strip().upper()
-    like = BusinessRecord.postcode.like(_like(p, prefix_only=True), escape="\\")  # left bare so a postcode index can still serve it
+    col = BusinessRecord.postcode if col is None else col
+    like = col.like(_like(p, prefix_only=True), escape="\\")  # left bare so a postcode index can still serve it
     if " " not in p and p[-1:].isdigit():
         if p in _LETTER_SUBDISTRICTS:
-            return and_(like, ~BusinessRecord.postcode.op("~")("^" + re.escape(p) + "[0-9]"))
+            return and_(like, ~col.op("~")("^" + re.escape(p) + "[0-9]"))
         # Stored postcodes have their space (BN1 4AB), or are the bare district: "BN1 " reads only BN1 from the index, where "BN1"
         # would read BN10 to BN19 too and throw them away row by row (five times the rows for BN1 to BN3).
-        return or_(BusinessRecord.postcode.like(_like(p, exact=True) + " %", escape="\\"), BusinessRecord.postcode == p)  # _like trims the space
+        return or_(col.like(_like(p, exact=True) + " %", escape="\\"), col == p)  # _like trims the space
     return like
 
 
@@ -1238,6 +1245,59 @@ def enriched_condition(only: bool = True):
     return mine if only else ~mine
 
 
+def _where_it_trades(test: Any) -> Any:
+    """D-20: `test(postcode column)` on the trading postcode when we hold one, else on the registered office. Without the trading index that arm would
+    read the whole table, so the registered office alone is used and nobody drops out of the search."""
+    B = BusinessRecord
+    if _TRADING_IX[1] is False:
+        return test(B.postcode)
+    return or_(and_(test(B.postcode), B.trading_postcode.is_(None)), test(B.trading_postcode))
+
+
+def _in_postcodes(listed: Any, few: bool) -> Any:
+    """Companies at any postcode of a query. `few` (one council) is read as an array, so both postcode indexes serve it; a list of half the country
+    is joined instead, because an array that long is searched row by row."""
+    B = BusinessRecord
+    if _TRADING_IX[1] is False:
+        return B.postcode.in_(listed)
+    if few:
+        return _where_it_trades(lambda col: col == any_(func.array(listed.scalar_subquery(), type_=ARRAY(String))))
+    return func.coalesce(B.trading_postcode, B.postcode).in_(listed)
+
+
+def _town_is(town: str) -> Any:
+    """The company's town is `town`: the trading town when we hold a trading address, else the registered one."""
+    B = BusinessRecord
+    here = func.coalesce(B.region, "").ilike(_like(town, exact=True), escape="\\")
+    if _TRADING_IX[1] is False:
+        return here
+    trading = func.coalesce(func.json_extract_path_text(B.raw_data, "trading_address", "town"), "")
+    return case((B.trading_postcode.is_(None), here), else_=trading.ilike(_like(town, exact=True), escape="\\"))
+
+
+def _area_match(area: str, postcodes: Any) -> Any:
+    """D-19: companies in one area of a town ("Langley, Slough"): the postcode is in it, or the address names it as its locality. A name in an
+    address counts only in the area's own postcode districts, so another Langley never matches."""
+    from app.services import places
+
+    B = BusinessRecord
+    p = places.find(area)
+    if p is None:
+        return false()
+    if postcodes:
+        listed = cast(list(postcodes), ARRAY(String))
+        by_postcode = _where_it_trades(lambda col: col == any_(listed))
+    else:  # the ONS postcode file is not loaded: the area's postcode sectors, which is less exact
+        by_postcode = _where_it_trades(lambda col: or_(false(), *[_postcode_match(s, col) for s in p.sectors]))
+    if p.kind == "borough" and not postcodes:
+        return and_(B.region.ilike(_like(p.name, exact=True), escape="\\"), _town_is(p.name))
+    districts = sorted(({p.district} | {c.split(" ")[0] for c in (postcodes or p.sectors)}) - {""})
+    name = _like(p.name, exact=True)
+    in_address = or_(B.address.ilike(f"%, {name},%", escape="\\"), B.address.ilike(f"{name},%", escape="\\"), B.region.ilike(name, escape="\\"))
+    registered = [] if _TRADING_IX[1] is False else [B.trading_postcode.is_(None)]
+    return or_(by_postcode, and_(or_(false(), *[_postcode_match(d) for d in districts]), in_address, *registered))
+
+
 def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     B = BusinessRecord
     any_activity = any_activity or bool(f.get("include_secondary_activity"))
@@ -1245,37 +1305,39 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     if f["status"].lower() != "any":
         conds.append(func.lower(B.status) == f["status"].lower())
     conds += _trade_conditions(f, any_activity)
-    if f.get("towns"):
-        by_town = or_(*[B.region.ilike(_like(t, exact=True), escape="\\") for t in f["towns"]])
+    if f.get("towns") or f.get("areas"):
+        by_town = or_(false(), *[and_(B.region.ilike(_like(t, exact=True), escape="\\"), _town_is(t)) for t in f.get("towns") or []])
         if f.get("_town_districts"):  # register rows carry a council name or no town: matched by the town's postcode districts (D-1)
             by_town = or_(by_town, and_(~func.coalesce(B.registration_number, "").op("~")(_CH_NUMBER),
                                         or_(*[_postcode_match(d) for d in f["_town_districts"]])))
-        conds.append(by_town)
+            if _TRADING_IX[1] is not False:
+                by_town = or_(by_town, *[_postcode_match(d, B.trading_postcode) for d in f["_town_districts"]])
+        conds.append(or_(by_town, *[_area_match(a, (f.get("_area_postcodes") or {}).get(a) or ()) for a in f.get("areas") or []]))
     if f.get("postcode_prefixes"):
-        by_area = or_(*[_postcode_match(p) for p in f["postcode_prefixes"]])
         from app.services import search_guard as SG
 
         county = SG.COUNTY_CODES.get(SG.county_of_prefixes(f["postcode_prefixes"]), "")
-        if county:  # a whole county: its postcode areas, plus every postcode the ONS file puts in it (villages in a neighbouring area)
-            from app.models.models import PostcodeLookup as PL
 
-            by_area = or_(by_area, B.postcode.in_(select(PL.postcode).where(PL.county == county)))
-        if _TRADING_IX[1] is False:
-            conds.append(by_area)
-        else:
-            trading = or_(*[BusinessRecord.trading_postcode.like(_like(p, prefix_only=True) if " " in p or not p[-1:].isdigit() else _like(p, exact=True) + " %", escape="\\") for p in (x.strip().upper() for x in f["postcode_prefixes"]) if p])
-            conds.append(or_(by_area, trading))
+        def in_prefixes(col: Any) -> Any:
+            hit = or_(*[_postcode_match(p, col) for p in f["postcode_prefixes"]])
+            if county:  # a whole county: its postcode areas, plus every postcode the ONS file puts in it (villages in a neighbouring area)
+                from app.models.models import PostcodeLookup as PL
+
+                hit = or_(hit, col == any_(func.array(select(PL.postcode).where(PL.county == county).scalar_subquery(), type_=ARRAY(String))))
+            return hit
+
+        conds.append(_where_it_trades(in_prefixes))
     if f.get("local_authorities"):
         from app.models.models import PostcodeLookup as PL
 
-        conds.append(B.postcode.in_(select(PL.postcode).where(func.lower(PL.local_authority).in_([x.lower() for x in f["local_authorities"]]))))
+        conds.append(_in_postcodes(select(PL.postcode).where(func.lower(PL.local_authority).in_([x.lower() for x in f["local_authorities"]])), few=True))
     if f.get("area_kind") or f.get("imd_deciles"):
         from app.models.models import PostcodeLookup as PL
 
         area = [PL.area_kind == f["area_kind"]] if f.get("area_kind") else []
         if f.get("imd_deciles"):
             area.append(PL.imd_decile.in_(f["imd_deciles"]))
-        conds.append(B.postcode.in_(select(PL.postcode).where(*area)))
+        conds.append(_in_postcodes(select(PL.postcode).where(*area), few=False))
     if f.get("company_category"):
         conds.append(B.company_category.ilike(_like(f["company_category"]), escape="\\"))
     if f.get("size_bands"):
@@ -1328,7 +1390,7 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
     if f.get("not_keyword"):
         conds += _leave_out_words(f["not_keyword"])
     if f.get("not_towns"):
-        conds.append(~or_(*[func.coalesce(B.region, "").ilike(_like(t, exact=True), escape="\\") for t in f["not_towns"]]))
+        conds.append(~or_(*[_town_is(t) for t in f["not_towns"]]))
     if f.get("not_company_category"):
         conds.append(~or_(*[func.coalesce(B.company_category, "").ilike(_like(t), escape="\\") for t in f["not_company_category"]]))
     if f.get("complete_commercial"):  # the first half of the opening list (see complete_ids)
@@ -1343,7 +1405,7 @@ def _filter_conditions(f: Dict[str, Any], any_activity: bool = False) -> list:
         conds.append(~and_(func.coalesce(B.registration_number, "") == "",
                            or_(func.coalesce(B.industry, "").op("~*")(_NB_INDUSTRY), B.name.op("~*")(_NB_NAME))))
     if f.get("near"):
-        conds.append(or_(*[_postcode_match(d) for d in f["near"]["districts"]]))
+        conds.append(_where_it_trades(lambda col: or_(*[_postcode_match(d, col) for d in f["near"]["districts"]])))
     if f.get("signals"):
         conds.append(or_(*[_signal_condition(k, today, f) for k in f["signals"]]))
     if f.get("site"):  # SITE_READ first: it matches ix_business_records_site_signals, which holds only the companies whose site we read
@@ -1637,7 +1699,7 @@ def _order(sort: str, f: Optional[Dict[str, Any]] = None, broadened: bool = Fals
 
         lat0, lng0 = f["_centre"]
         gap = (select((PostcodeGeo.lat - lat0) * (PostcodeGeo.lat - lat0) + (PostcodeGeo.lng - lng0) * (PostcodeGeo.lng - lng0) * math.cos(math.radians(lat0)) ** 2)
-               .where(PostcodeGeo.postcode == func.upper(B.postcode)).scalar_subquery())
+               .where(PostcodeGeo.postcode == func.upper(func.coalesce(B.trading_postcode, B.postcode))).scalar_subquery())
         return [gap.asc().nullslast(), B.id]
     first = _primary_trade_first(f or {})
     if broadened:
@@ -1684,7 +1746,8 @@ async def geocode_matches(db: AsyncSession, where, cap: int = 3000) -> None:
     """Makes sure the postcodes of the matched companies have a point, so a nearest-first order has something to order by."""
     from app.services import geocoding
 
-    rows = (await db.execute(select(BusinessRecord.postcode).where(where, BusinessRecord.postcode.isnot(None)).distinct().limit(cap))).scalars().all()
+    at = func.coalesce(BusinessRecord.trading_postcode, BusinessRecord.postcode)
+    rows = (await db.execute(select(at).where(where, at.isnot(None)).distinct().limit(cap))).scalars().all()
     await geocoding.geocode(db, rows)
     await db.commit()
 
@@ -1735,7 +1798,7 @@ async def matching(db: AsyncSession, f: Dict[str, Any], extra: Optional[list] = 
 
 
 # The source and TPS filters are as selective as a trade or a town, and the opening list (complete_ids) is made without any filter, so they must count here.
-NARROWING = ("keyword", "sector", "sic_codes", "towns", "postcode_prefixes", "name_contains", "near", "signals",
+NARROWING = ("keyword", "sector", "sic_codes", "towns", "areas", "postcode_prefixes", "name_contains", "near", "signals",
              "tps_checked", "tps_status", "has_google_data", "data_from")
 # Main SIC divisions that are not trading: education, health, social work, membership and religious bodies, public bodies, dormant and non-trading.
 NON_COMMERCIAL_SIC = r"^(84|85|86|87|88|91|94|97|98|99|74990)"
@@ -1980,7 +2043,7 @@ RELAX_STEPS = (
     ("company size and type", ("size_bands", "company_category")),
     ("postcode", ("postcode_prefixes",)),
     ("the full company name", ("name_contains",)),
-    ("town", ("towns",)),
+    ("town", ("towns", "areas")),
 )
 _NAME_NOISE = {"the", "and", "ltd", "limited", "plc", "llp", "uk", "co", "company", "group", "services", "holdings"}
 
@@ -2467,7 +2530,11 @@ async def town_districts(db: AsyncSession, town: str) -> List[str]:
 
 
 async def with_town_districts(db: AsyncSession, f: Dict[str, Any]) -> Dict[str, Any]:
-    """The filters with `_town_districts` added for a town search (see town_districts); unchanged otherwise."""
+    """The filters with `_town_districts` added for a town search (see town_districts) and `_area_postcodes` for an area inside a town."""
+    if f.get("areas") and "_area_postcodes" not in f:
+        from app.services import places
+
+        f = {**f, "_area_postcodes": {a: await places.postcodes(db, a) for a in f["areas"]}}
     if not f.get("towns") or "_town_districts" in f:
         return f
     found: List[str] = []
@@ -2490,7 +2557,8 @@ async def _area_conditions(db: AsyncSession, filters: Dict[str, Any], poly, excl
     outcodes = await geocoding.outcodes_for_area(poly)
     if not outcodes:
         return f, None, False
-    extra = [or_(*[BusinessRecord.postcode.like(f"{oc} %") for oc in outcodes])]
+    await _check_trading_index(db)
+    extra = [_where_it_trades(lambda col: or_(*[col.like(f"{oc} %") for oc in outcodes]))]
     if exclude_ids:
         extra.append(BusinessRecord.id.notin_(list(exclude_ids)))
     if db.get_bind().dialect.name == "postgresql":
@@ -2536,10 +2604,11 @@ async def search_in_area(db: AsyncSession, filters: Dict[str, Any], area: Any, *
     )).scalars().all()
     more = len(rows) > chunk
     rows = rows[:chunk]
-    coords = await geocoding.geocode(db, [r.postcode for r in rows])
+    at = {r.id: (r.postcode if _TRADING_IX[1] is False else r.trading_postcode or r.postcode) for r in rows}
+    coords = await geocoding.geocode(db, list(at.values()))
     inside, points = [], {}
     for r in rows:
-        pt = coords.get(geocoding.norm_postcode(r.postcode))
+        pt = coords.get(geocoding.norm_postcode(at[r.id]))
         if pt and geocoding.point_in_polygon(pt[0], pt[1], poly):
             inside.append(r)
             points[r.id] = [pt[0], pt[1]]

@@ -383,7 +383,7 @@ def _resolve_bulk_columns(headers: List[str], alias_map: Dict[str, Any]) -> Dict
 DEFAULT_ALIAS_MAP = {
     "name": ["CompanyName"], "registration_number": ["CompanyNumber"],
     "industry": ["SICCode.SicText_1"], "region": ["RegAddress.PostTown"],
-    "address": ["RegAddress.AddressLine1", "RegAddress.PostTown", "RegAddress.PostCode"],
+    "address": ["RegAddress.CareOf", "RegAddress.AddressLine1", "RegAddress.AddressLine2", "RegAddress.PostTown", "RegAddress.County", "RegAddress.PostCode"],
     "status": ["CompanyStatus"], "company_category": ["CompanyCategory"], "incorporation_date": ["IncorporationDate"],
 }
 

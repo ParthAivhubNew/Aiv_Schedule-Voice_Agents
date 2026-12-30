@@ -84,8 +84,8 @@ def test_a_stated_limit_is_right_whatever_the_ai_sent(message, want):
 
 @pytest.mark.parametrize("message", NOT_UNDERSTOOD)
 @pytest.mark.parametrize("ai", [(None, 19), (None, 20), (20, None), (21, None), (20, 20)])
-def test_wording_the_code_does_not_know_leaves_the_ai_answer_alone(message, ai):
-    assert _staff(guard(message, _ai(*ai)).filters) == ai
+def test_wording_the_code_does_not_know_is_asked_about_whatever_the_ai_sent(message, ai):
+    assert len(guard(message, _ai(*ai)).clarify["options"]) >= 2
 
 
 @pytest.mark.parametrize("message", list(STATED) + NOT_UNDERSTOOD + NO_DIRECTION + NOT_A_FILTER)
@@ -93,12 +93,36 @@ def test_a_limit_from_the_sentence_is_never_turned_round(message):
     for n in number_limits.numbers_in(message):
         for key in ("employees_max", "employees_min"):
             g = guard(message, {key: n})
-            assert g.clarify or number_limits.answered(message) or g.filters.get(key) is not None
+            assert g.clarify or message in NOT_A_FILTER or _staff(g.filters) == STATED[message]
 
 
-def test_when_the_ai_and_the_sentence_disagree_the_person_is_asked():
+def test_when_the_ai_and_a_clear_sentence_disagree_the_sentence_wins():
     g = guard("companies with less than 20 employees", {"employees_min": 20})
-    assert g.clarify["options"] == ["19 or fewer employees", "20 or more employees"] and g.clarify["append"]
+    assert not g.clarify and _staff(g.filters) == (None, 19) and "19 or fewer" in g.changes[0]
+
+
+@pytest.mark.parametrize("said,want", {
+    "fewer than twenty employees": (None, 19), "twenty-five or more staff": (25, None), "between ten and twenty employees": (10, 20),
+    "up to a hundred staff": (None, 100), "over one hundred and fifty employees": (151, None), "at least two thousand five hundred staff": (2500, None),
+    "in excess of 20 employees": (21, None), "not in London with under 20 staff": (None, 19), "no website and under 20 staff": (None, 19)}.items())
+@pytest.mark.parametrize("ai", [(None, None), (20, None), (None, 20)])
+def test_spelt_numbers_and_unrelated_nots_are_read(said, want, ai):
+    g = guard(f"companies {said}", _ai(*ai))
+    assert not g.clarify and _staff(g.filters) == want
+
+
+@pytest.mark.asyncio
+async def test_the_search_box_offers_the_answers_as_buttons(monkeypatch):
+    from app.api import lead_accounts as API
+
+    async def model(**_kw):
+        return {"action": "search", "employees_min": 20}
+
+    monkeypatch.setattr(lead_filters.llm_gateway, "extract_structured", model)
+    got = await API.understand_filters(API.UnderstandIn(text="companies with 20 employees"), None)
+    assert not got["understood"] and got["options"][1] == {"label": "20 or fewer employees", "text": "companies with 20 employees, 20 or fewer employees"}
+    again = await API.understand_filters(API.UnderstandIn(text=got["options"][1]["text"]), None)
+    assert again["understood"] and "Employees: 20 or fewer (filed accounts)" in again["chips"]
 
 
 @pytest.mark.parametrize("message", NO_DIRECTION)
@@ -142,7 +166,7 @@ def test_a_new_limit_replaces_the_opposite_one_on_screen():
 
 @pytest.mark.parametrize("sent", ["19", 19.0, "19.0"])
 def test_the_ai_may_send_the_number_as_text(sent):
-    assert _staff(guard("firms with less thna 20 employees", {"employees_max": sent}).filters) == (None, 19)
+    assert _staff(guard("under 20 staff", {"employees_min": "10", "employees_max": sent}, {"employees_min": 10}).filters) == (10, 19)
 
 
 def test_junk_from_the_ai_does_not_break_the_search():
@@ -180,7 +204,7 @@ async def test_the_search_box_keeps_the_limit_too(monkeypatch):
     monkeypatch.setattr(lead_filters.llm_gateway, "extract_structured", model)
     got = await lead_filters.interpret(None, "find business with less then 20 employee in Langley, Slough", force=True)
     assert _staff(got["filters"]) == (None, 19)
-    assert "Employees ≤ 19 (filed accounts)" in lead_filters.describe(got["filters"])
+    assert "Employees: 19 or fewer (filed accounts)" in lead_filters.describe(got["filters"])
 
 
 @pytest.mark.asyncio
@@ -193,9 +217,41 @@ async def test_no_search_runs_until_the_question_is_answered(monkeypatch):
         raise AssertionError("a search ran")
 
     monkeypatch.setattr(LA.business_records, "search_filtered", never)
-    turn = SimpleNamespace(body=SimpleNamespace(message="companies with less than 20 employees", filters={}), asked=False, said="", choices=[], notes=[], steps=[], changes=[])
+    turn = SimpleNamespace(body=SimpleNamespace(message="companies with 20 employees", filters={}), asked=False, said="", choices=[], notes=[], steps=[], changes=[])
     await LA._tool_search(None, turn, {"employees_min": 20})
-    assert turn.asked and [c["label"] for c in turn.choices] == ["19 or fewer employees", "20 or more employees"]
-    assert turn.choices[0]["prompt"] == "companies with less than 20 employees, 19 or fewer employees"
+    assert turn.asked and [c["label"] for c in turn.choices] == ["20 or more employees", "20 or fewer employees", "exactly 20 employees"]
+    assert turn.choices[0]["prompt"] == "companies with 20 employees, 20 or more employees"
     await LA._tool_search(None, turn, {"employees_max": 19})
     assert not turn.changes and "answer the question first" in turn.notes[-1]
+
+
+@pytest.mark.parametrize("said,want", {
+    "over 20+ employees": (21, None), "up to 20 max employees": (None, 20), "headcount must be under 20": (None, 19), "employees should be less than 20": (None, 19),
+    "fewer than 20 personnel": (None, 19), "under 20 FTE": (None, 19), "less than 20 employes": (None, 19), "a workforce of under 20": (None, 19),
+    "smaller than 20 in Slough": (None, 19), "over 5 thousand employees": (5001, None), "over 2 hundred staff": (201, None), "at least 5k staff": (5000, None),
+    "more than 20 thousand five hundred staff": (20501, None)}.items())
+def test_a_reversed_ai_limit_never_gets_through(said, want):
+    n = want[0] if want[0] is not None else want[1]
+    for ai in ((n, None), (None, n)):
+        g = guard(f"firms {said}", _ai(*ai))
+        assert not g.clarify and _staff(g.filters) == want, ai
+
+
+def test_a_range_with_a_plus_is_asked_about():
+    assert guard("10-20+ staff", {"employees_max": 20}).clarify["options"] == ["10 to 20 employees", "20 or more employees"]
+
+
+def test_a_number_of_years_is_not_a_staff_limit():
+    assert _staff(guard("plumbers over 10 years old in Leeds", {"employees_min": 10}).filters) == (None, None)
+
+
+def test_an_impossible_range_from_the_ai_is_not_kept():
+    g = guard("less than 20 employees in Slough", {"towns": ["Slough"], "employees_min": 20, "employees_max": 19}, {"towns": ["Slough"], "employees_min": 20})
+    assert _staff(g.filters) == (None, 19)
+
+
+def test_turnover_is_read_without_a_pound_sign():
+    for said in ("under 1 million", "under 1m", "under one million", "less than 500 thousand", "under 500k"):
+        g = guard(f"firms in Leeds with turnover {said}", {"towns": ["Leeds"]})
+        assert not g.refuse and g.filters["size_bands"] == ["micro"], said
+    assert guard("firms in Leeds with turnover over 5 million", {"towns": ["Leeds"]}).refuse

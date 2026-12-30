@@ -327,11 +327,12 @@ async def web_contacts(db: AsyncSession, biz: BusinessRecord, *, refresh: bool =
         raise
     stamp = datetime.utcnow().isoformat() + "Z"
     if got.get("site_pages"):  # Phase 7d: what its own website says (software, Making Tax Digital, hiring), read from pages already fetched
-        from app.services import site_signals
+        from app.services import site_signals, trading_places
 
         keep = dict(biz.raw_data or {})
         keep["site_signals"] = site_signals.extract(got["site_pages"])
         biz.raw_data = keep
+        trading_places.keep_from_site(biz, got["site_pages"])
     options = await _remember_options(db, biz, got.get("options") or {})
     if got.get("ledger", {}).get("outcome") == "closed":
         return {"website": "", "phones": [], "emails": [], "team": [], "sources": [], "source": "web", "verified": False, "found": False, "cached": False,

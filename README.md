@@ -1,122 +1,165 @@
-# OutReach by Aivhub — Voice AI Agent & Post Scheduler
+# Outreach by Aivhub
 
-A production-ready, full-stack, Dockerized SaaS workspace featuring an autonomous **AI Voice SDR (Appointment Booking Agent)** and an AI-driven **Post Scheduler & Social Content Planner** with a **Radiant Redesign Glassmorphic UI**.
+Outreach is a multi-company web app for finding business leads, contacting them by AI phone call or email, booking meetings, and planning social media posts. It has three main apps that work together, plus a staff admin portal, a partner API, embeddable screens and a browser extension.
 
----
+- **Backend:** Python 3.11, FastAPI, async SQLAlchemy, PostgreSQL with pgvector, Redis
+- **Frontend:** React 19, Vite, served by Nginx in production
+- **Live audio:** LiveKit
 
-## 🌟 Key Features
+## What the app does
 
-1. **AI Voice SDR (Outbound Appointment Booker)**:
-   - **UK PECR Compliance Engine**: Enforces legal calling windows (08:00–21:00 vs 09:00–17:30 policies), lunch break avoidance (12:00–13:00), and TPS screening.
-   - **Smart Identity Registry & Deduplication**: Strips legal company suffixes (`Ltd`, `PLC`, `LLC`) and matches nicknames (*Jim* $\rightarrow$ *James*) to avoid duplicate dials.
-   - **4-Step Bulk Ingestion Wizard**: Import CSV / Excel lists with automatic column guessing, data validation, concurrency limits, and live finish ETA calculations.
-   - **Real-Time Live Activity & Supervisor Controls**: Audio waveform pulse, live streaming transcripts, Listen In, Take Over, End Call, and instant Meeting Booking confirmation.
-   - **Honored Callback Scheduler**: Locks verbatim quotes (*"Call me next Monday morning"*) and schedules follow-up calls automatically.
-   - **Pre-Call Briefings & Meeting Outcomes**: Pre-call prep notes synthesized from conversations with Google Meet / Teams link generation.
-   - **Dual Engine Architecture**: Supports real live carriers (Twilio, Vapi, LiveKit, Deepgram, ElevenLabs, DeepSeek) + built-in automated conversational simulator for instant zero-config testing.
+### Leads
+- Search companies and people with filters for industry, area, size and more, including searches on a map.
+- Company records built from public registers, bulk files and connected data suppliers, with the source of each value kept.
+- Saved lists, imports from CSV or Excel, notes, deals, territories and exclusion rules.
+- Email campaigns and multi-step journeys, connected mailboxes, inbound forms and website visitor tracking.
+- An AI assistant that searches, explains and drafts, with its steps shown.
 
-2. **AI Post Scheduler Plugin**:
-   - Natural language chat planner (*"Schedule 3 posts a week for LinkedIn and X"*).
-   - Knowledge Base topic synthesis from company profile and documents.
-   - Interactive Approval Inbox and Post Editor.
+### Voice
+- AI outbound and inbound calls, with campaigns, call lists, schedules, callbacks and live transcripts.
+- Calls made by a person from the browser, with recording and transcripts.
+- Meeting booking during a call, voice and assistant setup, phone numbers and WhatsApp.
+- Several voice engines behind one plan, chosen per call.
 
----
+### Social
+- Plan, write, approve, schedule and publish posts for LinkedIn, X, Facebook, Instagram, Threads and Reddit.
+- Images, carousels and video, brand look, results, reports, comments and an AI chat.
 
-## 🚀 Quick Start (Docker Deployment)
+### Shared
+- Organisations, roles, billing, credits, workflows, notifications and support.
+- **Admin portal** (`/admin`): clients, staff, credits, supplier keys, data feeds, consent records and logs.
+- **Partner tools:** public API at `/v1`, embedded screens at `/embed`, webhooks, starter kits and a browser extension.
 
-The fastest way to run the complete stack on any server or local machine with Docker:
+## Run it locally
 
-### 1. Configure Environment (Optional)
-```bash
-cp .env.example .env
+You need Docker Desktop, Python 3.11 and Node 20 or newer. Commands are for Windows PowerShell and start in the project folder.
+
+### 1. Database and Redis
+
+```powershell
+$env:PG_SHARED_BUFFERS="512MB"
+$env:PG_EFFECTIVE_CACHE_SIZE="2GB"
+docker compose up -d postgres redis
 ```
 
-### 2. Launch with Docker Compose
-```bash
-docker compose up --build -d
-```
+The two settings suit a normal PC; the defaults are sized for the server. The app needs PostgreSQL and does not run on SQLite.
 
-### 3. Access the Application
-- **Frontend Dashboard**: [http://localhost](http://localhost) (or your server's IP / domain)
-- **FastAPI Interactive Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **API Health Check**: [http://localhost:8000/health](http://localhost:8000/health)
+If you were given a copy of the team database, follow the `SETUP.md` that came with it instead.
 
----
+### 2. Settings
 
-## 🛠️ Local Development (Without Docker)
+Copy `backend/.env.example` to `backend/.env`, then set at least:
 
-You can also run the backend and frontend separately on your local machine:
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | `postgresql+asyncpg://postgres:<password>@localhost:5432/aivhub` |
+| `SECRET_KEY` | A long random text. It signs logins and encrypts saved keys, so keep it the same afterwards. |
+| `ADMIN_PASSWORD` | The first password for the `admin` user on a new database |
+| `PUBLIC_BASE_URL` | `http://localhost:8000` |
+| `FRONTEND_URL` | `http://localhost:5173` |
 
-### Backend Setup
-```bash
+Supplier keys (AI, phone, search, social, payments) are optional. A feature without its key stays unavailable. Many can also be added inside the app.
+
+### 3. Backend
+
+```powershell
 cd backend
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-pip install -r requirements.txt
-python -m app.main
+py -3.11 -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m uvicorn app.main:app --port 8000
 ```
-*The backend will automatically create SQLite database `aivhub.db` and seed it with initial campaigns, prospects, and company data.*
 
-### Frontend Setup
-```bash
+Tables and migrations are applied at start-up. Check it at http://localhost:8000/health. API docs at `/docs` appear only with `EXPOSE_API_DOCS=true`.
+
+### 4. Frontend
+
+In a second window:
+
+```powershell
 cd frontend
 npm install
 npm run dev
 ```
-*Frontend runs on [http://localhost:5173](http://localhost:5173) with automatic proxying to the FastAPI backend.*
 
-### Tests
+Open http://localhost:5173. The admin portal is at http://localhost:5173/admin. On a new database, sign in as `admin` with your `ADMIN_PASSWORD`; you choose a new password straight away. For a first admin portal account, set `STAFF_ADMIN_EMAIL` and `STAFF_ADMIN_PASSWORD`.
+
+For browser voice calls through LiveKit, run `.\start-livekit-local.ps1`.
+
+## Run everything in Docker
+
 ```bash
-# Backend: unit tests run as is. Flow tests (approval, schedules, voices, ...) need an
-# empty PostgreSQL database; it is wiped on each run.
+cp .env.example .env    # then set your own SECRET_KEY and passwords
+docker compose up --build -d
+```
+
+| Service | Address on the host |
+|---|---|
+| Frontend | http://localhost:8080 |
+| Backend | http://localhost:8000 |
+| PostgreSQL | localhost:5432 |
+| Redis | localhost:6379 |
+| LiveKit | localhost:7880 to 7882 |
+
+`docker-compose.override.yml` is picked up automatically and keeps these ports private to the machine. On a server, put a web server with HTTPS in front of the frontend. `docker-compose.new.yml` runs a second, separate copy of the app.
+
+## Tests
+
+```powershell
 cd backend
-pip install -r requirements-dev.txt
-TEST_DATABASE_URL=postgresql+asyncpg://user:pass@localhost/aiv_pytest pytest
+.venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest -m "not db"
+```
 
-# Frontend
-cd frontend
+Tests marked `db` need an empty PostgreSQL database with pgvector. **It is wiped on every run, so never point it at real data.**
+
+```powershell
+$env:TEST_DATABASE_URL="postgresql+asyncpg://user:pass@localhost/aiv_pytest"
+.venv\Scripts\python -m pytest
+```
+
+Frontend, from the `frontend` folder:
+
+```powershell
 npm test
+npm run build    # lint and production build
 ```
 
----
+`backend/tests/known_failures.txt` lists failures that existed before the CI setup. The workflow in `.gitea/workflows/tests.yml` is started by hand.
 
-## 📂 Project Architecture
+## Project layout
 
 ```
-├── docker-compose.yml       # Production multi-container composition
-├── .env.example             # Environment variable template
-├── README.md                # Project documentation
-├── .gitignore               # Git ignore rules (excludes local reference folders & caches)
-├── backend/
-│   ├── Dockerfile           # Python 3.11 slim image
-│   ├── requirements.txt     # FastAPI, SQLAlchemy, AsyncPG, Redis, etc.
-│   ├── app/
-│   │   ├── main.py          # FastAPI application & WebSockets
-│   │   ├── config.py        # Pydantic Settings
-│   │   ├── database.py      # Async database connection & sessions
-│   │   ├── models/          # SQLAlchemy data models
-│   │   ├── schemas/         # Pydantic request/response schemas
-│   │   ├── api/             # REST API routers (Missions, Calls, Schedule, Meetings, etc.)
-│   │   ├── services/        # Compliance engine, identity deduplication, call simulator
-│   │   ├── websockets/      # Live audio & transcript broadcast hub
-│   │   └── seed_data.py     # Initial database seeder
-└── frontend/
-    ├── Dockerfile           # Multi-stage build (Node -> Nginx Alpine)
-    ├── nginx.conf           # Reverse proxy configuration
-    ├── package.json         # React 19, Lucide, Recharts, PapaParse, XLSX, Vite
-    ├── vite.config.js       # Vite development proxy
-    └── src/
-        ├── App.jsx          # Root application coordinator & state
-        ├── api/             # REST & WebSocket client wrappers
-        ├── tokens.js        # Radiant Dark design tokens, neon gradients, typography
-        ├── components/      # UI component library (Sidebar, TopBar, Badges, etc.)
-        ├── views/           # Voice Operator App views (Missions, Live, Schedule, etc.)
-        ├── scheduler/       # Post Scheduler plugin
-        └── hub/             # LoginScreen and Workspace Hub
+backend/
+  app/
+    main.py          app start-up and routes
+    config.py        settings from the environment
+    api/             HTTP routes used by the app
+    public_api/      the partner API (/v1)
+    services/        business logic
+    providers/       data supplier connections
+    core/            sign-in, permissions, tenancy, migrations
+    models/          database tables
+    websockets/      live calls and audio
+    partner_kit/     partner starter kits and browser extension
+  docs/partners/     partner guides, shown as public help pages
+  scripts/           data loading and maintenance scripts
+  tests/
+frontend/
+  src/
+    plugins/         leadgen, voice, scheduler (Social), calendar
+    hub/             sign-in, home, navigation, settings
+    adminPortal/     staff admin portal
+    embed/           screens shown inside partner sites
+    workflows/       workflow editor
+ch_distributed_downloader/   tool for sharing a Companies House download across PCs
+searxng/, livekit.yaml       settings for web search and live audio
+test-data/                   sample import file
+extra codes for fsb demo and data injection/   old one-off scripts, not used by the app
 ```
 
----
+## Rules to know
 
-## 🔒 Security & Compliance
-- **UK GDPR / PECR Standard**: Calling windows enforced in code, explicit statutory recording disclosures, and DNC opt-outs immediately excluded from all dialers.
-- **Append-Only Call Log**: Call transcripts and exact prospect quotes are immutable and words-locked.
+- **Company data is separated** by PostgreSQL row-level security. New tables that hold a company's data must follow `backend/app/core/tenancy.py`.
+- **Calling rules** are in `backend/app/services/compliance.py`. The default is Monday to Friday, 09:00 to 17:30, outside lunch; the wider option is 08:00 to 21:00. Numbers that opted out are always refused.
+- **Never commit** `.env` files, database copies or lead files. `.env.local` is the one exception: it is shared and must hold test keys only.
+- **Notes stay local.** `.md` files are ignored by Git, except this README and the partner guides. Demo screens go in `demo screens/`, which is also ignored.

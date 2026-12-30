@@ -35,7 +35,7 @@ from app.services import workflows as WF
 from app.services import journey_assistant as JA
 from app.services import agent_runs, business_records, credits, lead_filters, llm_gateway, phrase_understanding
 from app.services import data_access as DA
-from app.services import audit, search_guard
+from app.services import audit, search_guard, trading_places
 from app.services.safe_fetch import FetchRefused, fetch_text
 
 logger = logging.getLogger("lead_assistant")
@@ -227,7 +227,7 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any], left: Callable[[],
         if found["total_capped"] and time.monotonic() - t_start < 6.0 and left() > SPARE_S:
             found["total"], found["total_capped"], pending = await _exact_total(db, filters, found["total"], bool(found["total_capped"]), pending)
         out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "pending": pending, "asked": asked,
-               "broadened": bool(found.get("broadened")), "top": await RV.mask(db, [lead_filters.card(r) for r in found["rows"]])}
+               "broadened": bool(found.get("broadened")), "top": await RV.mask(db, await trading_places.mark_shared(db, [lead_filters.card(r) for r in found["rows"]]))}
         for c in out["top"]:
             c["why"] = search_guard.why_matched(c, out["filters"])
         with_phone = None
@@ -495,7 +495,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         said = checked.refuse or (checked.clarify or {}).get("question", "")
         t.said = said
         t.asked = bool(checked.clarify)
-        t.choices = [make_choice(f"ask{i}", o, prompt=(f"{t.body.message}, {o}" if checked.clarify.get("append") else o)) for i, o in enumerate((checked.clarify or {}).get("options") or [])]
+        t.choices = [make_choice(f"ask{i}", o, prompt=p) for i, (o, p) in enumerate(search_guard.answers(checked.clarify or {}, t.body.message))]
         t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {said}")
         t.steps.append({"label": "Checked the search", "detail": said, "ms": _ms(t0)})
         return
@@ -505,7 +505,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     councils = [str(x).strip() for x in args.pop("local_authorities", None) or [] if str(x).strip()]
     if councils:
         named = ", ".join(councils)
-        if not (args.get("towns") or args.get("postcode_prefixes") or near_place):
+        if not (args.get("towns") or args.get("areas") or args.get("postcode_prefixes") or near_place):
             t.notes.append(f"No search was run: companies are filed by town, not by council. Search again now with the main towns of {named} "
                            "council in towns (keep the same trade), without asking the person.")
             t.steps.append({"label": "Checked the search", "detail": f"Asked for the towns in {named}", "ms": _ms(t0)})
@@ -522,6 +522,10 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
             t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {err}")
             t.steps.append({"label": "Checked the search", "detail": str(err), "ms": _ms(t0)})
             return
+        from app.services import places
+
+        around = places.key(near_place["place"])
+        args["areas"] = [a for a in args.get("areas") or [] if places.key(a.split(",")[0]) not in around]  # the distance says it already
         spelled = {str(near_place["place"]).strip().lower(), got["label"].lower()}
         for key in ("towns", "postcode_prefixes"):
             if args.get(key):
@@ -868,7 +872,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     pre = search_guard.turnover_precheck(body.message, body.filters)
     if pre:  # a turnover request is answered by the checks, not by the model's own words
         said = pre.refuse or (pre.clarify or {}).get("question", "")
-        asks = [make_choice(f"ask{i}", o, prompt=(f"{body.message}, {o}" if pre.clarify.get("append") else o)) for i, o in enumerate((pre.clarify or {}).get("options") or [])]
+        asks = [make_choice(f"ask{i}", o, prompt=p) for i, (o, p) in enumerate(search_guard.answers(pre.clarify or {}, body.message))]
         yield {"type": "final", "result": {"reply": said, "sig": AE.sign_reply(said), "steps": [{"label": "Checked the search", "detail": said, "ms": 0}], "proposals": [],
                                            "took_ms": int((time.time() - started) * 1000), "suggestions": [], "found": None, "view": None, "choices": asks,
                                            "filters": body.filters or {}, "state": {"last_total": last.get("last_total"), "last_names": last.get("last_names", [])}}}

@@ -296,10 +296,13 @@ async def build(db: AsyncSession, biz: BusinessRecord, today: Optional[date] = N
     accounts = {"category": ACCOUNTS_WORDS.get(cat, cat.title()), "last_made": _human(_date(ch.get("Accounts.LastMadeUpDate"))), "next_due": _human(_date(ch.get("Accounts.NextDueDate"))),
                 "overdue": bool(_date(ch.get("Accounts.NextDueDate")) and (today - _date(ch.get("Accounts.NextDueDate"))).days > FS.OVERDUE_GRACE_DAYS and status_tone(biz.status or "") == "green"
                                 and FS.risk_badges_apply(biz) and (ch.get("Accounts.AccountCategory") or "").upper() not in ("GROUP", "FULL", "DORMANT"))}
+    from app.services import town_fill, trading_places
+
+    where = (await trading_places.mark_shared(db, await town_fill.fill(db, [trading_places.view(biz)])))[0]
     out = {
         "id": biz.id, "name": biz.name, "registration_number": biz.registration_number or "", "status": biz.status or "", "status_tone": status_tone(biz.status or ""),
         "type": biz.company_category or "", "incorporated": _human(born), "age": age_words(born, today), "size": SIZE_WORDS.get(biz.size_band or "", ""),
-        "region": biz.region or "", "postcode": biz.postcode or "", "address": biz.address or "", "sic": sic,
+        **where, "sic": sic,
         "profile": business_records.profile_of(biz.rank_score), "contact": contact, "linkedin": (linked.get("company") or {}).get("url", ""),
         "registers": _registers_of(biz.raw_data),
         "links": links_of(biz.raw_data),

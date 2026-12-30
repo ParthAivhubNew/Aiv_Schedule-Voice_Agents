@@ -824,9 +824,9 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     if body.area:
         await db.commit()  # keeps the postcode points just looked up, so the next search is instant
         chips.append("Inside the area drawn on the map")
-    from app.services import town_fill
+    from app.services import town_fill, trading_places
 
-    cards = await town_fill.fill(db, [lead_filters.card(r) for r in out["rows"]])
+    cards = await trading_places.mark_shared(db, await town_fill.fill(db, [lead_filters.card(r) for r in out["rows"]]))
     cards = await with_distance(db, cards, out["filters"])
     mine = await business_records.saved_ids(db, [c["id"] for c in cards])
     shown = await RV.mask(db, cards)  # the page cache below keeps the unmasked cards: it is shared, each organisation is masked on the way out
@@ -1065,10 +1065,13 @@ async def understand_filters(body: UnderstandIn, db: AsyncSession = Depends(get_
     text = (body.text or "").strip()[:500]
     if not text:
         raise HTTPException(status_code=422, detail="Type what you are looking for.")
+    from app.services import search_guard
     plan = await lead_filters.interpret(db, text, body.filters or None, force=True)
     if plan["action"] != "search":
-        said = plan.get("refuse") or ((plan.get("clarify") or {}).get("question") or "")
-        return {"understood": False, "filters": body.filters or {}, "chips": [], **({"message": said} if said else {})}
+        ask = plan.get("clarify") or {}
+        said = plan.get("refuse") or ask.get("question") or ""
+        options = [{"label": o, "text": t} for o, t in search_guard.answers(ask, text)]
+        return {"understood": False, "filters": body.filters or {}, "chips": [], **({"message": said} if said else {}), **({"options": options} if options else {})}
     try:  # the same checks /search makes, so the panel is never filled with a state that then fails to run
         business_records.check_filters(plan["filters"])
     except ValueError as err:

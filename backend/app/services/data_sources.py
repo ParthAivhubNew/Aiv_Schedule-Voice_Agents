@@ -252,6 +252,13 @@ async def run_bulk(run_id: str) -> None:
             return
         await _finish("done")
         logger.info(f"[data_sources] {source.name} bulk run {run_id}: done -- {processed} row(s) processed.")
+        from app.services import trading_places
+
+        if source.id in trading_places.REGISTERS:
+            try:
+                await trading_places.refresh()
+            except Exception as err:
+                logger.error(f"[data_sources] trading addresses not worked out after {source.name}: {err}")
 
 
 # ── The people job: read each company's directors (and owners) from the registry in the background ──────────────
