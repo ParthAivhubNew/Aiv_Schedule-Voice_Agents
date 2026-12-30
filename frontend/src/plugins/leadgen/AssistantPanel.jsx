@@ -574,11 +574,11 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     return () => watch.disconnect();
   }, [input, view, render]);
 
-  // A page can hand the assistant a message ("Ask AI" on a company): it is sent once, when the panel is open.
+  // A page can hand the assistant a message ("Ask AI" on a company): it is sent once, when the panel is open and drawn (send does not exist before that).
   // Kept above the early return so the hook count never changes between renders.
   const lastSeed = useRef(0);
   useEffect(() => {
-    if (seed && seed.id !== lastSeed.current && open && !busy) { lastSeed.current = seed.id; send(seed.text); }
+    if (seed && seed.id !== lastSeed.current && open && (render || page) && !busy) { lastSeed.current = seed.id; send(seed.text); }
   });
   // An offer that finishes ("Saved 20 to Leeds dentists") is saved with the chat, so reopening it does not offer it again.
   const saveRef = useRef(null);
