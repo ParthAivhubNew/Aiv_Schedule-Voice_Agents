@@ -18,6 +18,8 @@ import { webResultText } from "./foundText";
 import { addedText } from "./journeyLogic";
 import { announceCreditsChanged, creditWord, useLeadCredits, useRatePrice } from "./CreditsChip";
 import { ownModelNote, useRate } from "../../app/usePrice";
+import { WrittenPosts } from "./WrittenPosts";
+import { OutlineNetworks, newPostCount, pickedNetworks, withNetworks } from "./OutlineNetworks";
 import { RichText } from "./RichText";
 import { PictureStrip, PicturesButton, chatPicturesCss } from "./ChatPictures";
 import { LiveLog, StatusLine, WorkLog, useStepsOpen } from "./WorkLog";
@@ -205,7 +207,7 @@ function OutlineRows({ plan }) {
   const rows = (plan?.posts || []).filter((x) => !x.existing);
   const changed = (plan?.posts || []).filter((x) => x.existing);
   const cap = (v) => { const t = String(v || ""); return t ? t[0].toUpperCase() + t.slice(1) : ""; };
-  const line = (x) => [x.date, x.time, cap(x.channel)].filter(Boolean).join(" · ");
+  const line = (x) => [x.date, x.time, plan?.networkChoice ? "" : cap(x.channel)].filter(Boolean).join(" · ");
   if (!rows.length && !changed.length && !(plan?.deleteIds || []).length) return null;
   return (
     <div style={{ margin: "0 0 8px", display: "grid", gap: 4 }}>
@@ -452,7 +454,7 @@ export function panelWidth(win, { wide = false, slim = false } = {}) {
   return wide ? Math.round(Math.min(720, Math.max(least, win * 0.41))) : least;
 }
 
-export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, onPicture, footerTop, boxNote = null, wide = false, intro = null }) {
+export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, onPicture, postOf, onOpenPost, footerTop, boxNote = null, wide = false, intro = null }) {
   const cfg = PLUGINS[plugin] || PLUGINS.leads;
   const sh = storeFor(cfg.id);
   const [render, setRender] = useState(open);
@@ -771,12 +773,14 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
       return;
     }
     if (p.kind === "plan_outline") {
-      setActs((a) => ({ ...a, [p.id]: { state: "running" } }));
+      const nets = acts[p.id]?.nets; // the networks ticked on the card, when it offered a choice
+      setActs((a) => ({ ...a, [p.id]: { state: "running", nets } }));
       try {
-        const said = await onPlanOutline?.(p.params.plan, p.params.text);
-        setActs((a) => ({ ...a, [p.id]: { state: "done", text: said || "Added to the calendar. The captions and images are being written." } }));
+        const out = await onPlanOutline?.(withNetworks(p.params.plan, nets), p.params.text);
+        const said = typeof out === "string" ? out : out?.text; // Social also says which posts it started, so the card can show them
+        setActs((a) => ({ ...a, [p.id]: { state: "done", text: said || "Added to the calendar. The captions and images are being written.", posts: (out && out.ids) || [] } }));
       } catch (err) {
-        setActs((a) => ({ ...a, [p.id]: { state: "error", text: err.message || "Couldn't add them." } }));
+        setActs((a) => ({ ...a, [p.id]: { state: "error", text: err.message || "Couldn't add them.", nets } }));
       }
       return;
     }
@@ -1083,9 +1087,11 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                         </div>
                         <div style={{ ...muted, margin: "2px 0 8px" }}>{a.text || (p.kind === "web_search" ? `${p.detail} ${webRate == null ? "" : `${creditWord(webRate)} per company found${p.params?.count ? `, at most ${creditWord(webRate * p.params.count)} for up to ${p.params.count}` : ""}.`}` : p.detail)}</div>
                         {p.kind === "plan_outline" && a.state !== "done" ? <OutlineRows plan={p.params.plan} /> : null}
+                        {p.kind === "plan_outline" && a.state !== "done" ? <OutlineNetworks plan={p.params.plan} chosen={a.nets} disabled={a.state === "running"} onChange={(nets) => setActs((all) => ({ ...all, [p.id]: { ...all[p.id], nets } }))} /> : null}
+                        {p.kind === "plan_outline" && a.state === "done" ? <WrittenPosts ids={a.posts} postOf={postOf} onOpen={onOpenPost} /> : null}
                         {a.state === "done" ? <span style={{ ...muted, color: C.green, display: "inline-flex", gap: 4, alignItems: "center" }}><Check size={14} aria-hidden="true" /> Done</span> : (
-                          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={a.state === "running"} onClick={() => confirm(p)}>
-                            {a.state === "running" ? <><Spinner size={13} /> {p.kind === "picture" ? "Drawing" : p.kind === "web_search" ? "Searching the web" : p.kind === "plan_outline" ? "Adding them" : p.kind === "switch" ? "Asking" : p.kind === "call_list" ? "Making the list" : p.kind.startsWith("journey_") ? "Working" : "Saving"}</> : p.kind === "picture" ? (a.state === "error" ? "Try again" : p.title) : p.kind === "switch" ? (a.state === "error" ? "Try again" : "Switch and ask") : p.kind === "call_list" ? (a.state === "error" ? "Try again" : "Make the list") : p.kind === "go" ? "Open it" : p.kind === "plan" ? "Open the planner" : p.kind === "plan_outline" ? (a.state === "error" ? "Try again" : p.params.plan?.posts?.length === 1 ? "Write this post" : "Write these posts") : p.kind === "web_search" ? (a.state === "error" ? "Try again" : "Search the web") : p.kind === "add_to_list" ? (a.state === "error" ? "Try again" : "Save them") : p.kind === "check_list" ? "Open the check" : p.kind === "journey_open" || p.kind === "company_open" ? "Open it" : p.kind === "journey_edit" ? (a.state === "error" ? "Try again" : "Make the change") : p.kind === "journey_people" ? (a.state === "error" ? "Try again" : "Add them") : p.kind === "journey_control" ? (a.state === "error" ? "Try again" : { start: "Start it", pause: "Pause it", stop: "Stop it" }[p.params.action]) : p.kind === "journey_tasks" ? (a.state === "error" ? "Try again" : "Mark them") : "Set up the campaign"}
+                          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={a.state === "running" || (p.kind === "plan_outline" && Boolean(p.params.plan?.networkChoice) && !pickedNetworks(p.params.plan, a.nets).length)} onClick={() => confirm(p)}>
+                            {a.state === "running" ? <><Spinner size={13} /> {p.kind === "picture" ? "Drawing" : p.kind === "web_search" ? "Searching the web" : p.kind === "plan_outline" ? "Adding them" : p.kind === "switch" ? "Asking" : p.kind === "call_list" ? "Making the list" : p.kind.startsWith("journey_") ? "Working" : "Saving"}</> : p.kind === "picture" ? (a.state === "error" ? "Try again" : p.title) : p.kind === "switch" ? (a.state === "error" ? "Try again" : "Switch and ask") : p.kind === "call_list" ? (a.state === "error" ? "Try again" : "Make the list") : p.kind === "go" ? "Open it" : p.kind === "plan" ? "Open the planner" : p.kind === "plan_outline" ? (a.state === "error" ? "Try again" : p.params.plan?.networkChoice ? (newPostCount(p.params.plan, a.nets) === 1 ? "Write this post" : `Write ${newPostCount(p.params.plan, a.nets) || ""} posts`.replace("  ", " ")) : p.params.plan?.posts?.length === 1 ? "Write this post" : "Write these posts") : p.kind === "web_search" ? (a.state === "error" ? "Try again" : "Search the web") : p.kind === "add_to_list" ? (a.state === "error" ? "Try again" : "Save them") : p.kind === "check_list" ? "Open the check" : p.kind === "journey_open" || p.kind === "company_open" ? "Open it" : p.kind === "journey_edit" ? (a.state === "error" ? "Try again" : "Make the change") : p.kind === "journey_people" ? (a.state === "error" ? "Try again" : "Add them") : p.kind === "journey_control" ? (a.state === "error" ? "Try again" : { start: "Start it", pause: "Pause it", stop: "Stop it" }[p.params.action]) : p.kind === "journey_tasks" ? (a.state === "error" ? "Try again" : "Mark them") : "Set up the campaign"}
                           </button>
                         )}
                         {(a.results || []).map((r, i) => {

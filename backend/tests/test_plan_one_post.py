@@ -166,3 +166,15 @@ def test_with_an_account_nothing_is_said_about_connecting(monkeypatch):
 def test_an_answer_without_a_plan_never_claims_an_outline(monkeypatch):
     t = _assistant(monkeypatch, {"status": "ok", "reply": "Try a tip a day.", "plan": None})
     assert not t.cards and t.verbatim == ["Try a tip a day."] and "no outline or card is on screen" in t.notes[-1]
+
+
+def test_the_networks_are_offered_when_none_was_named():
+    plan = {"posts": [{"channel": "instagram", "date": "2099-01-01"}]}
+    both = {"instagram", "linkedin", "facebook"}
+    assert S.network_choice(plan, "a post for new year by our organization", both) == {
+        "options": ["linkedin", "facebook", "instagram"], "picked": ["linkedin", "facebook", "instagram"]}
+    assert S.network_choice(plan, "a new year post on Instagram", both) is None  # they said where
+    assert S.network_choice(plan, "a new year post", {"instagram"}) is None  # only one to offer
+    assert S.network_choice({"posts": [{"id": "p1", "existing": True, "channel": "x"}]}, "reword it", both) is None
+    test_mode = S.network_choice(plan, "a new year post", None)  # nothing connected in test mode: all on offer, the planned one ticked
+    assert test_mode["picked"] == ["instagram"] and len(test_mode["options"]) > 3

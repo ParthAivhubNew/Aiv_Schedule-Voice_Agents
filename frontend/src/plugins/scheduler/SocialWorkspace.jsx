@@ -3541,8 +3541,10 @@ export function SocialWorkspace({
     if (off.length) bits.push("No " + off.map(channelTitle).join(" or ") + " account is connected, so " + (off.length === nets.length ? "they stay" : "those posts stay") + " drafts until you connect one under Accounts.");
     if (result.updated.length) bits.push("Updated " + result.updated.length + " post" + (result.updated.length === 1 ? "" : "s") + ".");
     if (result.deleted.length) bits.push("Removed " + result.deleted.length + " post" + (result.deleted.length === 1 ? "" : "s") + ".");
-    return bits.join(" ") || "Nothing needed changing.";
+    // The posts it started go back with the words, so the assistant's card can show each one and open it.
+    return { text: bits.join(" ") || "Nothing needed changing.", ids: [...result.created, ...result.updated].map((p) => p.id).filter(Boolean) };
   };
+  const postOf = (id) => posts.find((p) => p.id === id) || null;
 
 
   const closeApprovals = () => {
@@ -4022,7 +4024,7 @@ export function SocialWorkspace({
           </div>
         ) : page === "assistant" && !pluginLocked ? (
           <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-            <AssistantPanel page plugin="social" boxNote={pinNote} workspace={workspaceNow} onPlanOutline={applyOutline} onPicture={pictureFromChat} open onClose={() => goPage("plan")} />
+            <AssistantPanel page plugin="social" boxNote={pinNote} workspace={workspaceNow} onPlanOutline={applyOutline} postOf={postOf} onOpenPost={(id) => openApprovals(id)} onPicture={pictureFromChat} open onClose={() => goPage("plan")} />
           </div>
         ) : page === "accounts" ? (
           <>
@@ -4412,7 +4414,7 @@ export function SocialWorkspace({
           </div>
         </div>
       ) : null}
-      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" boxNote={pinNote} workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} onPicture={pictureFromChat} open={assistantOpen}
+      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" boxNote={pinNote} workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} postOf={postOf} onOpenPost={(id) => openApprovals(id)} onPicture={pictureFromChat} open={assistantOpen}
         wide={showDeck && !!deckOpenPost} intro={showDeck && deckOpenPost ? ({ busy, send }) => <DeckChatIntro connectedTo={connectedTo} post={deckOpenPost} brandKit={brandKit} busy={busy} onAsk={send} onFix={() => openApprovals(deckOpenPost.id)} /> : null}
         footerTop={showDeck ? ({ busy, send }) => <DeckSuggestions rec={deckSuggestions(deckCtx, posts, brandKit)} busy={busy} onPick={(a) => runDeckAction(a, send)} onReset={deckCtx ? () => pickDeck(null) : null} /> : null} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
       {!pluginLocked && page !== "assistant" && !assistantOpen ? (
