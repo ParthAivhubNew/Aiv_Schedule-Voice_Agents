@@ -86,8 +86,12 @@ def in_window(camp: EmailCampaign, local: datetime) -> bool:
 
 
 def render(template: str, enr: EmailEnrollment, booking_link: str = "") -> str:
-    values = {"first_name": enr.first_name, "firstname": enr.first_name, "last_name": enr.last_name,
-              "lastname": enr.last_name, "company": enr.company, "email": enr.email,
+    from app.services import contact_names
+
+    held_back = not contact_names.may_greet(f"{enr.first_name or ''} {enr.last_name or ''}", enr.email, enr.company)  # the address is somebody else's
+    first, last = ("", "") if held_back else (enr.first_name, enr.last_name)
+    values = {"first_name": first, "firstname": first, "last_name": last,
+              "lastname": last, "company": enr.company, "email": enr.email,
               "personalline": str((getattr(enr, "vars", None) or {}).get("personal_line") or "").strip(),
               "sourceline": str((getattr(enr, "vars", None) or {}).get("source_line") or "").strip(),
               "bookinglink": booking_link}
@@ -98,6 +102,8 @@ def render(template: str, enr: EmailEnrollment, booking_link: str = "") -> str:
         return values.get(key, "") or ""
     out = re.sub(r"\{\{\s*([A-Za-z_]+)\s*\}\}", sub, template or "")
     out = re.sub(r"[ \t]+([,.!?])", r"\1", out)
+    if held_back:
+        out = re.sub(r"(?m)^[ \t]*,[ \t]*(\w?)", lambda m: m.group(1).upper(), out)  # "{{first_name}}, a question" -> "A question"
     return re.sub(r"\n{3,}", "\n\n", out)  # an empty {{personal_line}} leaves no gap
 
 

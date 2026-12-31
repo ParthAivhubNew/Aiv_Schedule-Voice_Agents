@@ -38,8 +38,8 @@ import { MISSING, bucket, completenessOf, duplicateFlags, FLAG_WORDS, firstSeen,
 import { AccountAvatar, SelectionBar } from "../FindLeadsParts";
 import { originKey, originOptions } from "../originLabels";
 import { EmptyState } from "../../../app/ui";
-import { HIDDEN_KEY, checkState, checkedOn, completeFirst, nothingNew, contactFor, customColumns, emailFor, foundCount, isNew, lastRunId, openFixes, otherEmails, phoneFor, readHidden, readiness, wasLookedUp } from "./accountsLogic";
-import { Completeness, Empty, Loading, MoreMenu, NewTag, QualityBar, SiteLink, ViewsMenu, muted, text } from "./accountParts";
+import { HIDDEN_KEY, checkState, checkedOn, completeFirst, nothingNew, shownContact, customColumns, emailFor, foundCount, isNew, lastRunId, openFixes, otherEmails, phoneFor, readHidden, readiness, wasLookedUp } from "./accountsLogic";
+import { CheckNameTag, Completeness, Empty, Loading, MoreMenu, NewTag, QualityBar, SiteLink, ViewsMenu, muted, text } from "./accountParts";
 import { NeedsChoiceTable } from "./ImportView";
 
 const TABS = [["all", "All Companies", "Every company in this list, whatever its status"], ["ready", "Ready to Contact", "Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, and every detail filled in"], ["needs", "Needs Attention", "Something is still missing before these are Ready to Contact. The Missing filters under the tabs show what"], ["other", "Other Contact Methods", "Sole traders and individuals: a call, letter or LinkedIn task instead of email, until they agree to email"], ["contacted", "Already Contacted", "You have already been in touch"]];
@@ -441,7 +441,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
             {paged.map((a) => {
               const ph = phoneFor(a);
               const em = emailFor(a);
-              const ct = contactFor(a);
+              const ct = shownContact(a);
               const stop = (e) => e.stopPropagation();
               return (
                 <article key={a.id} className="fl-co" data-on={sel.has(a.id)} style={a.verification?.verdict === "problem" ? { background: C.redSoft } : undefined} onClick={() => onOpen(a)}>
@@ -470,7 +470,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                         </span>
                       ) : <Empty a={a} field="email" />}
                     </div>
-                    {ct ? <div className="fl-co-meta">{ct.text}{ct.title ? ` · ${ct.title}` : ""}</div> : null}
+                    {ct ? <div className="fl-co-meta">{ct.text}{ct.title ? ` · ${ct.title}` : ""}<CheckNameTag check={ct.check} /></div> : null}
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }} onClick={stop}>
                       <StageBadge stage={a.connection?.stage || "new"} />
                       <VerdictBadge verification={a.verification} />
@@ -582,10 +582,10 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                     </>) : <Empty a={a} field="email" />}</td> : null}
                   {showing("contact") ? (
                     <td>
-                      {contactFor(a)
-                        ? <>{contactFor(a).text}{contactFor(a).title ? <span style={{ color: C.slate }}> · {contactFor(a).title}</span> : null}
-                          {contactFor(a).fromResearch ? <span style={{ color: C.slateLight, fontSize: 11.5 }}> · from research</span> : null}{isNew(a, "contact_name") ? <NewTag /> : null}</>
-                        : a.registry_contact ? <>{a.registry_contact.name}{a.registry_contact.role ? <span style={{ color: C.slate }}> · {a.registry_contact.role}</span> : null}<span style={{ color: C.slateLight, fontSize: 11.5 }}> · from the register</span></>
+                      {shownContact(a)
+                        ? <>{shownContact(a).text}{shownContact(a).title ? <span style={{ color: C.slate }}> · {shownContact(a).title}</span> : null}
+                          {shownContact(a).fromResearch || shownContact(a).fromRegister ? <span style={{ color: C.slateLight, fontSize: 11.5 }}> · {shownContact(a).fromRegister ? "from the register" : "from research"}</span> : null}
+                          <CheckNameTag check={shownContact(a).check} />{isNew(a, "contact_name") && !shownContact(a).fromRegister ? <NewTag /> : null}</>
                         : <Empty a={a} />}
                     </td>
                   ) : null}

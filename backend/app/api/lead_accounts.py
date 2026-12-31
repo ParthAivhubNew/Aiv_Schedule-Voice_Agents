@@ -27,7 +27,7 @@ from app.services import company_check, lead_cleaner, next_action, normalise, se
 from app.services import business_lookup, business_records, site_check, source_catalog
 from app.services import audit
 from app.services import data_access as DA
-from app.services import check_picks, page_identity, search_guard
+from app.services import check_picks, contact_names, page_identity, search_guard
 from app.services import tenant_policy as TP
 from app.services import contact_points as CP
 from app.services import reveals as RV
@@ -256,7 +256,8 @@ def _registry_contact(biz: Optional[BusinessRecord]) -> Optional[Dict[str, str]]
         return None
     from app.services import company_contacts as CC
 
-    first = next(iter(CC.active_officers(biz.officers)), None)
+    current = CC.active_officers(biz.officers)
+    first = next((o for o in current if o.get("first_name") and o.get("last_name")), current[0] if current else None)
     if not first:
         return None
     joined = " ".join(x for x in (first.get("first_name"), first.get("last_name")) if x)
@@ -295,8 +296,9 @@ def _out(a: LeadAccount, biz: Optional[BusinessRecord] = None, seen: Optional[se
         "from_record": from_record, "on_file": on_file, "registry_contact": reg, "completeness": _completeness_of(a, shown, biz),
         "id": a.id, "name": a.name, "domain": a.domain or _domain(shown["website"]), "website": shown["website"], "phone": shown["phone"],
         "email": shown["email"], "contact_name": a.contact_name or "", "contact_title": a.contact_title or "",
+        "contact_check": contact_names.check(a.contact_name, shown["email"], biz.officers if biz else None, a.name),
         "industry": shown["industry"], "region": shown["region"], "notes": a.notes or "", "source": a.source or "manual",
-        "source_url": a.source_url or "", "business_record_id": a.business_record_id or "", "research": drop_named_emails(page_identity.usable(a.research)) or None,
+        "source_url": a.source_url or "", "business_record_id": a.business_record_id or "", "research": contact_names.with_full_names(drop_named_emails(page_identity.usable(a.research)), biz.officers if biz else None) or None,
         "researched_at": a.researched_at.isoformat() + "Z" if a.researched_at else None, "researched_by": a.researched_by or "",
         "research_history": [{**h, "research": drop_named_emails(h.get("research"))} for h in (a.research_history or []) if isinstance(h, dict) and page_identity.proven(h.get("research"))],
         "verification": check_picks.shown_check(a), "custom": a.custom or {},
@@ -1682,10 +1684,9 @@ async def company_add_to_journey(company_id: str, body: JourneyIn, db: AsyncSess
     if not lead:
         raise HTTPException(status_code=400, detail="This company couldn't be saved, so it can't be added.")
     first = (CC.active_officers(biz.officers) or [{}])[0]
-    parts = (lead.contact_name or "").split()
+    names = contact_names.merge_names(lead.contact_name) if (lead.contact_name or "").strip() else {k: first.get(k, "") for k in ("first_name", "last_name")}
     card = lead_filters.card(biz)
-    person = {"email": lead.email or card["email"] or card["web_email"] or "", "first_name": parts[0] if parts else first.get("first_name", ""),
-              "last_name": " ".join(parts[1:]) if parts else first.get("last_name", ""), "company": biz.name, "lead_id": lead.id}
+    person = {"email": lead.email or card["email"] or card["web_email"] or "", **names, "company": biz.name, "lead_id": lead.id}
     out = await J.enrol(db, camp, [person], current_org())
     await db.commit()
     if not out["added"]:
@@ -2518,6 +2519,7 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
                 continue
             warned += bool(verdict["warn"])
             flags = [{"code": c, "text": t} for c, t in zip(verdict["warn"], lead_cleaner.explain(verdict["warn"]))]
+        item.contact_name = contact_names.clean(normalise.person_name(item.contact_name))  # "MEEKING, Nigel" in a file is Nigel Meeking
         regno = normalise.company_number(item.registration_number)
         postcode = normalise.postcode(item.postcode)
         if not item.business_record_id and item.linkedin_url:
@@ -2932,7 +2934,7 @@ async def _apply_shared_record(db: AsyncSession, row: LeadAccount) -> Optional[B
             row.researched_at = row.updated_at = shared.updated_at or datetime.utcnow()
             team = [t for t in shared.shared_research.get("team") or [] if isinstance(t, dict) and looks_like_person_name(t.get("name"))]
             if team and not row.contact_name:
-                row.contact_name = team[0].get("name") or row.contact_name
+                row.contact_name = contact_names.completed(team[0].get("name"), shared.officers) or team[0].get("name") or row.contact_name
                 row.contact_title = row.contact_title or team[0].get("title") or ""
         await db.commit()
     return shared
@@ -3149,7 +3151,9 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
             _set_source(row, "email", "web")
         row.email = row.email or found_email
     if people and not row.contact_name:
-        row.contact_name, row.contact_title = people[0]["name"], row.contact_title or people[0]["role"]
+        on_register = await db.get(BusinessRecord, row.business_record_id) if row.business_record_id else None
+        full = contact_names.completed(people[0]["name"], on_register.officers if on_register else None)
+        row.contact_name, row.contact_title = full or people[0]["name"], row.contact_title or people[0]["role"]
     elif not row.contact_name:
         # No titled exec found by name -- fall back to the first named mailbox (person, not a
         # role inbox); leave the title blank rather than guessing one.

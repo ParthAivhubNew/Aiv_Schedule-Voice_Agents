@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.models import LeadAccount, LeadNote
+from app.services import contact_names
 from app.services import lead_notes as N
 from app.services.person_emails import person_key
 
@@ -171,8 +172,7 @@ async def journey_add(body: JourneyAddIn, request: Request, db: AsyncSession = D
     camp = (await db.execute(select(EmailCampaign).where(EmailCampaign.id == body.journey_id))).scalars().first()
     if not camp:
         raise HTTPException(status_code=404, detail="That email campaign isn't there any more.")
-    parts = (lead.contact_name or "").split()
-    person = {"email": lead.email or "", "first_name": parts[0] if parts else "", "last_name": " ".join(parts[1:]), "company": lead.name, "lead_id": lead.id}
+    person = {"email": lead.email or "", **contact_names.merge_names(lead.contact_name), "company": lead.name, "lead_id": lead.id}
     out = await J.enrol(db, camp, [person], current_org())
     await db.commit()
     if not out["added"]:

@@ -35,6 +35,7 @@ from app.models.models import (
 from app.public_api import book_page
 from app.services import connection_handlers as H
 from app.services import connections as C
+from app.services import contact_names
 from app.services import post_ideas as PI
 from app.services import social_engagement as SE
 from app.services.icp import _sic_label
@@ -535,8 +536,7 @@ async def share_post_to_list(post_id: str, body: ShareIn, request: Request, db: 
         if p["skip"]:
             skipped += 1
             continue
-        first = (a.contact_name or "").split()[0] if (a.contact_name or "").strip() else ""
-        db.add(EmailEnrollment(id=f"en_{uuid.uuid4().hex[:12]}", campaign_id=camp.id, lead_id=a.id, email=addr, first_name=first,
+        db.add(EmailEnrollment(id=f"en_{uuid.uuid4().hex[:12]}", campaign_id=camp.id, lead_id=a.id, email=addr, **contact_names.merge_names(a.contact_name),
                                company=a.name[:160], current_step=1, status="active", next_action_at=datetime.utcnow()))
         added += 1
     await db.commit()

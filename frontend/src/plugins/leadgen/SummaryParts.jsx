@@ -6,6 +6,7 @@ import { Spinner } from "../../app/Loader";
 import { Avatar } from "./FindLeadsParts";
 import { FitBadge } from "./FitParts";
 import { nextTarget, summaryRows } from "./summaryLogic";
+import { CheckNameTag } from "./accounts/accountParts";
 import { AccessNotice } from "./AccessNotice";
 import { isOutsideAccess } from "./accessLogic";
 import { onCompanyChanged } from "../../api/companySync";
@@ -154,7 +155,7 @@ export function SummaryTab({ profile, account, loading, error, denied = false, o
         <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px", borderBottom: `1px solid ${C.borderLight}`, background: C.neutralBg }}>
           <Avatar name={rows.who?.name || "?"} size={36} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ ...text, fontSize: 15, fontWeight: 600, color: rows.who ? C.ink : C.slate, overflowWrap: "anywhere" }}>{rows.who?.name || (loading ? "Reading…" : "No named person yet")}</div>
+            <div style={{ ...text, fontSize: 15, fontWeight: 600, color: rows.who ? C.ink : C.slate, overflowWrap: "anywhere" }}>{rows.who?.name || (loading ? "Reading…" : "No named person yet")}<CheckNameTag check={rows.who?.check} /></div>
             <div style={{ ...muted, fontSize: 12.5 }}>{rows.who ? [rows.who.role, sourceNote(rows.who.source)].filter(Boolean).join(" · ") : "Who to contact"}</div>
           </div>
         </div>

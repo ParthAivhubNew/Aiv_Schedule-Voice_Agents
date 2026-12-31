@@ -44,6 +44,11 @@ export function SiteLink({ account }) {
   );
 }
 
+export function CheckNameTag({ check }) {
+  if (!check) return null;
+  return <span title={check.text} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 600, color: C.warningInk, background: C.warningSoft, borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap" }}>Check name</span>;
+}
+
 export function NewTag() {
   return <span title="We found this: it was empty before" style={{ ...text, marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: C.green, background: C.successSoft, borderRadius: 4, padding: "1px 5px" }}>NEW</span>;
 }

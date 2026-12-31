@@ -10,6 +10,7 @@ import { LookupCost, useLookupPrice } from "./CreditsChip";
 import { NotesButton } from "./Notes";
 import { FactList, Section } from "./Section";
 import { FieldMark } from "./SourceMark";
+import { CheckNameTag } from "./accounts/accountParts";
 import { PendingPick } from "./SummaryParts";
 import { originWords } from "./originLabels";
 import { daysUntil, dueWords, duplicateText, extraPoints } from "./companyPageLogic";
@@ -192,7 +193,7 @@ export function AccountCard({ c, onOpenJourney }) {
         ["Lists", c.saved ? c.lists.join(", ") || "Not in a list" : ""],
         ["Campaigns", campaigns.length ? campaigns : c.saved ? "None yet" : ""],
         ["Added", c.mine ? [mine.added ? shortDate(mine.added) : "", mine.source ? originWords(mine.source) : "Saved by you"].filter(Boolean).join(" · ") : ""],
-        ["Contact", [mine.contact_name, mine.contact_title].filter(Boolean).join(" · ")],
+        ["Contact", mine.contact_name ? <>{[mine.contact_check?.suggest || mine.contact_name, mine.contact_title].filter(Boolean).join(" · ")}<CheckNameTag check={mine.contact_check?.suggest ? null : mine.contact_check} /></> : mine.contact_title],
         ["Your website", marked("website")], ["Your phone", marked("phone")], ["Your email", marked("email")],
         ["Your number", mine.registration_number && mine.registration_number !== c.registration_number ? mine.registration_number : ""],
         ...Object.entries(mine.custom || {}).filter(([, v]) => String(v || "").trim()),

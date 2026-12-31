@@ -124,15 +124,26 @@ export function fileContact(a) {
 }
 
 export function contactFor(a) {
-  if (a.contact_name) return { text: a.contact_name, title: a.contact_title || "", fromResearch: false };
+  if (a.contact_name) {
+    const check = a.contact_check;
+    return { text: check?.suggest || a.contact_name, title: a.contact_title || "", fromResearch: false, ...(check && !check.suggest ? { check } : {}) };
+  }
   const r = a.research || {};
-  const person = (r.team || []).find((t) => t.name) || (r.people || []).find((t) => t.name);
+  const full = (t) => /\S\s+\S/.test(String(t?.name || "").trim());
+  const person = (r.team || []).find(full) || (r.people || []).find(full);
   if (person) return { text: person.name, title: person.title || person.role || "", fromResearch: true };
-  const named = (r.email_contacts || []).find((c) => c.name);
+  const named = (r.email_contacts || []).find(full);
   if (named) return { text: named.name, title: "", fromResearch: true };
   const mailbox = [...(r.team || []).map((t) => t.email), ...(r.emails || [])].find((e) => /^[a-z]{2,}[._-][a-z]{2,}@/i.test(e || "") && inboxKind(e) === "person");
   if (mailbox) return { text: mailbox, title: "", fromResearch: true };
   return null;
+}
+// What a screen shows: a saved name with no surname gives way to the register's contact, and keeps its "Check name" note.
+export function shownContact(a) {
+  const own = contactFor(a);
+  const reg = a.registry_contact;
+  if (reg?.name && (!own || own.check?.code === "no_surname")) return { text: reg.name, title: reg.role || "", fromResearch: false, fromRegister: true, ...(own?.check ? { check: own.check } : {}) };
+  return own;
 }
 export function emailFor(a) {
   return a?.email ? { text: a.email, fromResearch: false } : null;

@@ -27,6 +27,7 @@ from app.models.models import (
     Prospect,
 )
 from app.services import connections as C
+from app.services import contact_names
 
 logger = logging.getLogger("connection_handlers")
 
@@ -34,8 +35,9 @@ SENDING = ("warming", "graduated", "active")
 
 
 def _first_name(lead: LeadAccount) -> str:
-    name = (lead.contact_name or "").strip()
-    return name.split()[0] if name else ""
+    if not contact_names.may_greet(lead.contact_name, lead.email, lead.name):
+        return ""
+    return contact_names.merge_names(lead.contact_name)["first_name"]
 
 
 def fill(template: str, lead: LeadAccount) -> str:

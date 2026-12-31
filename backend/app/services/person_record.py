@@ -5,7 +5,6 @@ company to look up: asking a company register or the open web about "Mayur Doshi
 businesses, so those lookups are skipped for it and only its phone and email are checked."""
 from __future__ import annotations
 
-import re
 from typing import Any
 
 # General inboxes that belong to a company, not to a named person.
@@ -15,10 +14,10 @@ _ROLE = {"info", "support", "sales", "admin", "contact", "hello", "office", "enq
 
 def is_person(name: Any, contact_name: Any = "", domain: Any = "", website: Any = "", record: Any = "") -> bool:
     """Named for one person, with no company website and no registry record behind it. A row saved under a personal mailbox (gmail, hotmail...) is one too."""
+    from app.services.contact_names import clean
     from app.services.send_readiness import is_webmail
 
-    n = re.sub(r"\s+", " ", str(name or "")).strip().lower()
-    c = re.sub(r"\s+", " ", str(contact_name or "")).strip().lower()
+    n, c = clean(name).lower(), clean(contact_name).lower()
     return bool(n) and (n == c or (not c and is_webmail(n))) and not str(domain or "").strip() and not str(website or "").strip() and not str(record or "").strip()
 
 

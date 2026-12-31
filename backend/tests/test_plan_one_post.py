@@ -3,6 +3,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from app.api import plugin_assistant as PA
 from app.api import scheduler as S
 from app.services import org_settings
@@ -166,3 +168,36 @@ def test_with_an_account_nothing_is_said_about_connecting(monkeypatch):
 def test_an_answer_without_a_plan_never_claims_an_outline(monkeypatch):
     t = _assistant(monkeypatch, {"status": "ok", "reply": "Try a tip a day.", "plan": None})
     assert not t.cards and t.verbatim == ["Try a tip a day."] and "no outline or card is on screen" in t.notes[-1]
+
+
+def test_a_reply_that_claims_posts_is_told_from_advice():
+    for said in ("I've planned **5 posts** for next week.", "They're on the calendar now as an outline.", "I scheduled three posts for Monday."):
+        assert S._CLAIMS_POSTS.search(said), said
+    for said in ("Try posting on Tuesdays.", "I've added a hook to your caption.", "Your calendar has three posts planned."):
+        assert not S._CLAIMS_POSTS.search(said), said
+
+
+@pytest.mark.db
+async def test_a_plan_left_out_is_asked_for_again_and_never_claimed(client, monkeypatch):
+    from app.services import llm_gateway
+
+    claim, asked = "I've planned 5 posts. They're on the calendar now as an outline.", []
+    replies = []
+
+    async def fake(**kw):
+        asked.append([m["content"] for m in kw["messages"]])
+        return {"success": True, "reply": replies.pop(0)}
+
+    async def ai(*_a, **_k):
+        return {"error": "", "api_key": "k", "provider": "openai", "model": "m", "base_url": ""}
+
+    monkeypatch.setattr(llm_gateway, "call_open_chat_llm", fake)
+    monkeypatch.setattr(S, "_resolve_text_ai", ai)
+    ask = {"text": "Plan 1 post for next week"}
+    block = json.dumps({"countGiven": True, "posts": [{"date": "2030-01-10", "channel": "linkedin", "headline": "H"}]})
+    replies[:] = [claim, f"Planned one post.\n```plan\n{block}\n```"]
+    good = (await client.post("/api/scheduler/chat-plan", json=ask)).json()
+    assert len(good["posts"]) == 1 and asked[1][-1] == S.PLAN_MISSING
+    replies[:] = [claim, claim]
+    bad = (await client.post("/api/scheduler/chat-plan", json=ask)).json()
+    assert bad["status"] == "error" and not bad["posts"] and "nothing was added" in bad["reply"]
