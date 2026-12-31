@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lists</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="lists" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Lists</h1><div class="tabs" style=""><sc-for list="{{kind}}" as="tt" hint-placeholder-count="3"><button type="button" class="{{tt.cls}}" onClick="{{tt.go}}">{{tt.label}}</button></sc-for></div></div></div><div class="acts"><div class="rel"><button type="button" class="btn quiet" aria-expanded="{{m.imp.open}}" onClick="{{m.imp.t}}">Import<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg></button><sc-if value="{{m.imp.open}}" hint-placeholder-val="{{ false }}"><div class="menu"><sc-for list="{{m.imp.items}}" as="x" hint-placeholder-count="3"><button type="button" onClick="{{x.go}}">{{x.label}}</button></sc-for></div></sc-if></div><button type="button" class="btn quiet" onClick="{{src}}">Where this data comes from</button><button type="button" class="btn pri" onClick="{{mk}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>New list</button></div></div><sc-if value="{{making}}" hint-placeholder-val="{{ false }}"><div class="bar"><input class="field" aria-label="List name" placeholder="Name your list" value="{{f.nm.v}}" onChange="{{f.nm.on}}" style="width: 300px"><button type="button" class="btn pri" onClick="{{create}}">Create list</button><button type="button" class="btn quiet" onClick="{{mk}}">Cancel</button></div></sc-if><div class="bar"><select class="btn" aria-label="Whose lists"><option>Everyone, 6</option><option>Mine</option></select><input class="field srch" aria-label="Search lists" placeholder="Search lists or people" value="{{f.q.v}}" onChange="{{f.q.on}}"><span class="sp"></span><button type="button" class="btn quiet" onClick="{{grp}}">{{grpL}}</button><div class="rel"><button type="button" class="btn quiet" aria-expanded="{{m.sort.open}}" onClick="{{m.sort.t}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M5 8l3-3 3 3M16 19V5M13 16l3 3 3-3"></path></svg>Sort<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg></button><sc-if value="{{m.sort.open}}" hint-placeholder-val="{{ false }}"><div class="menu"><sc-for list="{{m.sort.items}}" as="x" hint-placeholder-count="3"><button type="button" onClick="{{x.go}}">{{x.label}}</button></sc-for></div></sc-if></div></div><sc-if value="{{some}}" hint-placeholder-val="{{ false }}"><div class="bar" style="background: #E6F4EF; margin: 0 24px 12px; padding: 8px 12px; border-radius: 10px"><strong style="font-weight: 600">{{n}} selected</strong><button type="button" class="btn " onClick="{{ex}}">Export</button><button type="button" class="btn " onClick="{{gv}}">Give to someone</button><button type="button" class="btn danger" onClick="{{dl}}">Delete</button></div></sc-if><div class="body"><sc-if value="{{isL}}" hint-placeholder-val="{{ true }}"><div class="wrap"><table class="tbl box" style="min-width: 940px"><thead><tr><th scope="col" style="width: 44px"><br></th><th scope="col">List</th><th scope="col">Companies</th><th scope="col">Ready to email</th><th scope="col">With an email</th><th scope="col">Owner</th><th scope="col">Source</th><th scope="col">Made</th><th scope="col">Last edited</th><th scope="col">Next step</th></tr></thead><tbody><sc-for list="{{lists}}" as="l" hint-placeholder-count="6"><tr><td><input type="checkbox" aria-label="{{l.lab}}" checked="{{l.on}}" onChange="{{l.pick}}"></td><td><a class="name" href="ListDetail.dc.html">{{l.n}}</a></td><td>{{l.c}}</td><td><span class="{{l.pc}}">{{l.r}}</span></td><td>{{l.e}}</td><td class="mut">{{l.o}}</td><td class="mut">{{l.s}}</td><td class="mut">{{l.m}}</td><td class="mut">{{l.d}}</td><td><a href="{{l.href}}" style="font-weight: 500">{{l.nx}}</a></td></tr></sc-for></tbody></table></div><details class="card" style="margin-top: 20px; padding: 4px 20px"><summary>Where your leads came from</summary><div class="wrap"><table class="tbl" style="min-width: 600px"><thead><tr><th scope="col" style="width: 28%">Came from</th><th scope="col" style="width: 15%">Companies</th><th scope="col" style="width: 15%">Contacted</th><th scope="col" style="width: 14%">Meeting</th><th scope="col" style="width: 12%">Won</th><th scope="col" style="width: 16%">Credits</th></tr></thead><tbody>
+<tr><th scope="row">Your file</th><td>437</td><td>0</td><td>0</td><td>0</td><td>266</td></tr>
+<tr><th scope="row">Find leads</th><td>69</td><td>28</td><td>1</td><td>0</td><td>83</td></tr>
+<tr><th scope="row">Added by hand</th><td>2</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><th scope="row">AI Assistant</th><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><th scope="row">Social</th><td>1</td><td>1</td><td>1</td><td>0</td><td>0</td></tr>
+</tbody></table></div></details></sc-if><sc-if value="{{isC}}" hint-placeholder-val="{{ false }}"><div class="next" style="margin: 0 0 16px"><span>All 510 saved companies, from every list, in the same table as one list.</span><a class="btn" href="ListDetail.dc.html">Open the table</a></div></sc-if><sc-if value="{{isP}}" hint-placeholder-val="{{ false }}"><div class="next" style="margin: 0 0 16px"><span>Every person at your saved companies, in the same table as one list.</span><a class="btn" href="ListDetail.dc.html">Open the table</a></div></sc-if></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+L = [["Brighton transport", 10, 3, 8, "Parth", "Find leads", "19 Oct", "Today"], ["Langley and Slough, small firms", 31, 0, 1, "Parth", "Find leads", "Today", "Today"], ["Care homes, autumn", 24, 24, 24, "Jitendra", "Find leads", "2 Sep", "18 Dec"], ["Trade show contacts", 437, 0, 5, "Parth", "Your file", "1 Dec", "1 Dec"], ["Google finds", 4, 4, 4, "Parth", "Find leads", "30 Nov", "30 Nov"], ["Referrals", 2, 1, 2, "Jitendra", "Mixed", "18 Dec", "18 Dec"]];
+state = { menu: '', msg: '', kind: 'l', q: '', nm: '', making: false, grp: false, sort: '', sel: {}, extra: [] };
+renderVals() { const s = this.state;
+const M = this.menus({ imp: ['Import a file|Choose a CSV or Excel file.', 'Add one company|Type a company name or number.'], sort: [] });
+M.m.sort.items = ['Last edited', 'Date made', 'Name', 'Owner', 'Companies', 'Ready to email', 'With an email', 'Average fit', 'Source'].map((k) => ({ label: k, go: () => this.setState({ sort: k, menu: '' }) }));
+let x = s.extra.concat(this.L).filter((l) => (l[0] + l[4]).toLowerCase().includes(s.q.toLowerCase())); const col = { Name: 0, Owner: 4, Source: 5 }[s.sort], num = { Companies: 1, 'Ready to email': 2, 'With an email': 3 }[s.sort];
+if (col !== undefined) x.sort((a, b) => a[col] < b[col] ? -1 : 1); if (num) x.sort((a, b) => b[num] - a[num]); if (s.grp) x.sort((a, b) => a[4] < b[4] ? -1 : 1);
+const n = Object.values(s.sel).filter(Boolean).length, go = (m) => () => this.setState({ msg: m, sel: {} });
+return { ...M, kind: this.tabs('kind', ['l|Lists', 'c|All companies', 'p|All people']), isL: s.kind === 'l', isC: s.kind === 'c', isP: s.kind === 'p', f: this.inp(['q', 'nm']), making: s.making, mk: this.set({ making: !s.making }), create: () => s.nm && this.setState({ extra: [[s.nm, 0, 0, 0, 'Parth', 'New', 'Today', 'Today'], ...s.extra], nm: '', making: false, msg: 'List created. Next: add companies from Find leads.' }),
+grp: this.set({ grp: !s.grp }), grpL: s.grp ? 'Grouped by person' : 'Group by person', src: this.say('Your file, Find leads, AI Assistant, Social and companies added by hand.'), n, some: n > 0, ex: go('Exporting. Google and licensed details are left out.'), gv: go('Choose who looks after these lists.'), dl: go('In the live app this asks you to confirm first.'),
+lists: x.map((l) => ({ n: l[0], c: l[1], r: l[2], e: l[3], o: l[4], s: l[5], m: l[6], d: l[7], lab: 'Select ' + l[0], pc: l[2] ? 'pill ok' : 'pill', on: !!s.sel[l[0]], pick: () => this.setState({ sel: { ...s.sel, [l[0]]: !s.sel[l[0]] } }), nx: !l[1] ? 'Add companies' : l[2] === l[1] ? 'Start campaign' : 'Check details', href: !l[1] ? 'FindLeads.dc.html' : l[2] === l[1] ? 'Campaigns.dc.html' : 'ListDetail.dc.html' })) }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

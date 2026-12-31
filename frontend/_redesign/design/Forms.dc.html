@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forms</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="forms" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Forms</h1></div></div><div class="acts"><button type="button" class="btn pri" onClick="{{mk}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Create form</button></div></div><div class="body"><sc-if value="{{no}}" hint-placeholder-val="{{ true }}"><div class="card empty"><h2 style="font-size: 18px; font-weight: 600">Turn website enquiries into leads</h2><p class="mut">Share a link or put the form on your site. Every answer with a working email becomes a lead.</p><div class="acts" style="justify-content: center"><button type="button" class="btn pri" onClick="{{mk}}">Create your first form</button></div></div></sc-if><sc-if value="{{yes}}" hint-placeholder-val="{{ false }}"><div class="two" style="align-items: start"><section class="card pad" style="display: flex; flex-direction: column; gap: 14px"><h2 class="sec" style="margin: 0">Your form</h2><label class="lab">Title<input class="field" value="{{f.ti.v}}" onChange="{{f.ti.on}}"></label><div><div style="font-weight: 500; margin-bottom: 4px">Ask for</div><label class="ck"><input type="checkbox" checked="{{t}}" onChange="{{nop}}">Name (always)</label><label class="ck"><input type="checkbox" checked="{{t}}" onChange="{{nop}}">Email (always)</label><label class="ck"><input type="checkbox" checked="{{k.ph.on}}" onChange="{{k.ph.t}}">Phone</label><label class="ck"><input type="checkbox" checked="{{k.co.on}}" onChange="{{k.co.t}}">Company</label><label class="ck"><input type="checkbox" checked="{{k.ms.on}}" onChange="{{k.ms.t}}">Message</label></div><div class="acts"><button type="button" class="btn pri" onClick="{{cl}}">Copy link</button><button type="button" class="btn " onClick="{{cc}}">Copy code for my site</button></div></section><section class="card pad" style="display: flex; flex-direction: column; gap: 12px"><h2 style="font-size: 18px; font-weight: 600">{{f.ti.v}}</h2><label class="lab">Name<input class="field"></label><label class="lab">Email<input class="field"></label><sc-if value="{{k.ph.on}}" hint-placeholder-val="{{ false }}"><label class="lab">Phone<input class="field"></label></sc-if><sc-if value="{{k.co.on}}" hint-placeholder-val="{{ true }}"><label class="lab">Company<input class="field"></label></sc-if><sc-if value="{{k.ms.on}}" hint-placeholder-val="{{ true }}"><label class="lab">Message<textarea class="field" rows="3"></textarea></label></sc-if><button type="button" class="btn pri" style="align-self: flex-start">Send</button></section></div></sc-if></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '', mkf: false, ti: 'Ask for a call back', ph: false, co: true, ms: true };
+renderVals() { const s = this.state; const M = this.menus({});  return { ...M, no: !s.mkf, yes: s.mkf, t: true, nop: () => {}, mk: this.set({ mkf: true }), f: this.inp(['ti']), k: this.chk(['ph', 'co', 'ms']), cl: this.say('Form link copied.'), cc: this.say('Code copied. Paste it into your page.') }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

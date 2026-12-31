@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Administration</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="admin" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Administration</h1><span class="pill">Aivhub</span></div></div><div class="acts"><button type="button" class="btn pri" onClick="{{au}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add user</button></div></div><div class="bar"><div class="tabs" style=""><sc-for list="{{tb}}" as="tt" hint-placeholder-count="3"><button type="button" class="{{tt.cls}}" onClick="{{tt.go}}">{{tt.label}}</button></sc-for></div></div><div class="body"><sc-if value="{{t1}}" hint-placeholder-val="{{ true }}"><div class="acts" style="margin-bottom: 12px"><input class="field srch" aria-label="Search users" placeholder="Name, email or role"><select class="btn" aria-label="Role"><option>All roles</option><option>Admin</option><option>Manager</option><option>Membership advisor</option><option>Regional manager</option><option>Viewer</option></select></div><div class="wrap"><table class="tbl box" style="min-width: 700px"><thead><tr><th scope="col" style="width: 30%">User</th><th scope="col" style="width: 14%">Role</th><th scope="col" style="width: 16%">Created</th><th scope="col" style="width: 16%">Last sign-in</th><th scope="col" style="width: 12%">Status</th><th scope="col" style="width: 12%"><br></th></tr></thead><tbody>
+<tr><th scope="row">Parth Barot (you)<div class="mut sm">parth@yourdomain.example</div></th><td>Admin</td><td>23 Sep 2026</td><td>29 Dec 2026</td><td><span class="pill ok">Active</span></td><td><button type="button" class="btn quiet" onClick="{{ed}}">Edit</button></td></tr>
+<tr><th scope="row">Jitendra Mehta<div class="mut sm">jitendra@yourdomain.example</div></th><td>Admin</td><td>23 Sep 2026</td><td>Never</td><td><span class="pill ok">Active</span></td><td><button type="button" class="btn quiet" onClick="{{ed}}">Edit</button></td></tr>
+</tbody></table></div></sc-if><sc-if value="{{t2}}" hint-placeholder-val="{{ false }}"><div class="acts" style="margin-bottom: 12px"><select class="btn" aria-label="Role"><option>Admin, 2 people</option><option>Manager</option><option>Membership advisor</option><option>Regional manager</option><option>Viewer</option></select><button type="button" class="btn " onClick="{{nr}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>New role</button><button type="button" class="btn " onClick="{{ap}}">Add people</button></div><div class="wrap"><table class="tbl box" style="min-width: 700px"><thead><tr><th scope="col" style="width: 40%">Can do</th><th scope="col" style="width: 20%">See</th><th scope="col" style="width: 20%">Change</th><th scope="col" style="width: 20%">Delete</th></tr></thead><tbody>
+<tr><th scope="row">Find leads and lists</th><td><input type="checkbox" aria-label="Find leads and lists: see"></td><td><input type="checkbox" aria-label="Find leads and lists: change"></td><td><input type="checkbox" aria-label="Find leads and lists: delete"></td></tr>
+<tr><th scope="row">Email campaigns</th><td><input type="checkbox" aria-label="Email campaigns: see"></td><td><input type="checkbox" aria-label="Email campaigns: change"></td><td><input type="checkbox" aria-label="Email campaigns: delete"></td></tr>
+<tr><th scope="row">Deals</th><td><input type="checkbox" aria-label="Deals: see"></td><td><input type="checkbox" aria-label="Deals: change"></td><td><input type="checkbox" aria-label="Deals: delete"></td></tr>
+<tr><th scope="row">Email center</th><td><input type="checkbox" aria-label="Email center: see"></td><td><input type="checkbox" aria-label="Email center: change"></td><td><input type="checkbox" aria-label="Email center: delete"></td></tr>
+<tr><th scope="row">Settings</th><td><input type="checkbox" aria-label="Settings: see"></td><td><input type="checkbox" aria-label="Settings: change"></td><td><input type="checkbox" aria-label="Settings: delete"></td></tr>
+<tr><th scope="row">Plan and credits</th><td><input type="checkbox" aria-label="Plan and credits: see"></td><td><input type="checkbox" aria-label="Plan and credits: change"></td><td><input type="checkbox" aria-label="Plan and credits: delete"></td></tr>
+</tbody></table></div><div style="margin-top: 14px"><button type="button" class="btn pri" onClick="{{sv}}">Save changes</button></div></sc-if><sc-if value="{{t3}}" hint-placeholder-val="{{ false }}"><div class="wrap"><table class="tbl box" style="min-width: 700px"><thead><tr><th scope="col" style="width: 30%">Advisor</th><th scope="col" style="width: 30%">Sees</th><th scope="col" style="width: 40%">Postcode districts</th></tr></thead><tbody>
+<tr><th scope="row">Parth Barot</th><td><select class="field" aria-label="What Parth Barot sees"><option>Everything</option><option>Only their area</option><option>Only their own lists</option></select></td><td><input class="field" aria-label="Postcodes for Parth Barot" placeholder="RG1, RG2, SL3"></td></tr>
+<tr><th scope="row">Jitendra Mehta</th><td><select class="field" aria-label="What Jitendra Mehta sees"><option>Everything</option><option>Only their area</option><option>Only their own lists</option></select></td><td><input class="field" aria-label="Postcodes for Jitendra Mehta" placeholder="RG1, RG2, SL3"></td></tr>
+</tbody></table></div><div style="margin-top: 14px"><button type="button" class="btn pri" onClick="{{sv}}">Save areas</button></div></sc-if><sc-if value="{{t4}}" hint-placeholder-val="{{ false }}"><section class="card pad" style="max-width: 720px"><h2 class="sec">Never show these companies</h2><div class="acts"><input class="field" aria-label="Exclusion" placeholder="Industry code, word or postcode: 85200, church, BN9" style="flex: 1 1 280px; width: auto" value="{{f.ex.v}}" onChange="{{f.ex.on}}"><button type="button" class="btn pri" onClick="{{ax}}">Add</button><button type="button" class="btn " onClick="{{ce}}">Check effect</button></div><div class="acts" style="margin: 14px 0"><sc-for list="{{exs}}" as="x" hint-placeholder-count="2"><button type="button" class="btn" onClick="{{x.go}}">{{x.t}} &times;</button></sc-for></div><label class="ck"><input type="checkbox" checked="{{k.act.on}}" onChange="{{k.act.t}}">Active companies only</label><label class="ck"><input type="checkbox" checked="{{k.sole.on}}" onChange="{{k.sole.t}}">Keep sole traders on a register</label><details style="border: 0"><summary>Recent changes</summary><p class="mut">No changes yet.</p></details></section></sc-if><sc-if value="{{t5}}" hint-placeholder-val="{{ false }}"><div class="acts" style="margin-bottom: 12px"><select class="btn" aria-label="Period"><option>Last 30 days</option><option>Last 7 days</option><option>Last 90 days</option></select></div><div class="wrap"><table class="tbl box" style="min-width: 860px"><thead><tr><th scope="col" style="width: 22%">Person</th><th scope="col" style="width: 11%">Searches</th><th scope="col" style="width: 17%">Companies revealed</th><th scope="col" style="width: 11%">Exports</th><th scope="col" style="width: 14%">Rows exported</th><th scope="col" style="width: 12%">Credits used</th><th scope="col" style="width: 13%">Last active</th></tr></thead><tbody>
+<tr><th scope="row">Parth Barot</th><td>87</td><td>0</td><td>1</td><td>31</td><td>161</td><td>Today, 16:15</td></tr>
+<tr><th scope="row">Jitendra Mehta</th><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>Never</td></tr>
+</tbody></table></div><h2 class="sec" style="margin-top: 22px">Recent searches</h2><div class="wrap"><table class="tbl box" style="min-width: 700px"><thead><tr><th scope="col" style="width: 46%">Search</th><th scope="col" style="width: 20%">Person</th><th scope="col" style="width: 14%">Found</th><th scope="col" style="width: 20%">When</th></tr></thead><tbody>
+<tr><th scope="row">Town: Langley, Slough. Status: active</th><td>Parth</td><td>31</td><td>Today, 16:15</td></tr>
+<tr><th scope="row">Town: Brighton. Trade: transport</th><td>Parth</td><td>96</td><td>Today, 14:23</td></tr>
+</tbody></table></div></sc-if></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '', tb: '1', ex: '', X: ['church', 'BN9'], act: true, sole: false };
+renderVals() { const s = this.state; const M = this.menus({});  return { ...M, tb: this.tabs('tb', ['1|Users', '2|Roles', '3|Data access and areas', '4|Exclusions', '5|Search log']), t1: s.tb === '1', t2: s.tb === '2', t3: s.tb === '3', t4: s.tb === '4', t5: s.tb === '5', f: this.inp(['ex']), k: this.chk(['act', 'sole']), exs: s.X.map((t) => ({ t, go: () => this.setState({ X: s.X.filter((y) => y !== t) }) })), ax: () => s.ex && this.setState({ X: [...s.X, s.ex], ex: '' }), au: this.say('Type their email and choose a role.'), ed: this.say('Change role, pause or remove this user.'), nr: this.say('Name the role, then tick what it can do.'), ap: this.say('Choose who has this role.'), sv: this.say('Saved.'), ce: this.say('This would hide 212 companies.') }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

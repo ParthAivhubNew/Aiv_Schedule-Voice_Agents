@@ -1,0 +1,685 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader, Spinner } from "../../app/Loader";
+import {
+  Archive, ArrowLeft, Ban, Bold, MessageSquare, Forward, FileText, Inbox, Italic, Link2, List, Mail, MailOpen, Paperclip, PenSquare,
+  ChevronDown, ChevronRight, Plus, RefreshCw, Reply, ReplyAll, Search, Send, ShieldAlert, Star, Trash2, Underline, X,
+} from "lucide-react";
+import { api } from "../../api/apiClient";
+import { useBulkSelect } from "../../components/bulkSelect";
+import { SelectAllNotice } from "../../components/SelectAllNotice";
+import { notice } from "../../utils/notice";
+import { ConnectMailboxForm, DoNotEmailView, RepliesList, ReplyWithTimes, SentList } from "./OutreachViews";
+import { bulkDoneText, conversations, deliverability, deliverabilityChecks, DMARC_NOTE, MAIL_SELECT_CAP, MORE_FOLDERS, REPLY_CHIP, replyNextStep } from "./mailBulk";
+import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
+import { askYes, askText } from "../../utils/ask";
+
+const FOLDERS = [
+  ["inbox", "Inbox", Inbox], ["sent", "Sent", Send], ["drafts", "Drafts", FileText],
+  ["archive", "Archive", Archive], ["spam", "Spam", ShieldAlert], ["trash", "Trash", Trash2],
+];
+
+const CAMPAIGN_VIEWS = [["c_replies", "Replies", MessageSquare], ["c_sent", "Sent by email campaigns", Send], ["c_dnc", "Do not email", Ban]];
+
+const CSS = `
+.ml{display:grid;grid-template-columns:200px 350px minmax(0,1fr);height:calc(100vh - 150px);min-height:460px;background:#fff;border:1px solid ${C.border};border-radius:12px;overflow:hidden}
+.ml-rail{border-right:1px solid ${C.border};padding:12px;display:flex;flex-direction:column;gap:4px;overflow-y:auto;background:${C.paperSoft}}
+.ml-list{border-right:1px solid ${C.border};display:flex;flex-direction:column;min-width:0;min-height:0}
+.ml-read{display:flex;flex-direction:column;min-width:0;min-height:0}
+.ml-folder{all:unset;cursor:pointer;display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:8px;font:500 13.5px ${FONT_BODY};color:${C.slate};box-sizing:border-box}
+.ml-folder:hover{background:#fff}
+.ml-folder.on{background:#fff;color:var(--ui-accent);font-weight:600;box-shadow:0 1px 3px rgba(18,20,28,.08)}
+.ml-row{all:unset;cursor:pointer;display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid ${C.borderLight};box-sizing:border-box;flex:1;min-width:0}
+.ml-row:hover{background:${C.paperSoft}}
+.ml-row.on{background:var(--ui-accent-soft)}
+.ml-chip{all:unset;cursor:pointer;padding:3px 10px;border-radius:999px;border:1px solid ${C.border};font:500 12px ${FONT_BODY};color:${C.slate}}
+.ml-chip.on{background:var(--ui-accent-soft);border-color:var(--ui-accent);color:var(--ui-accent-ink)}
+.ml-wide{grid-column:2 / -1;min-width:0;min-height:0;overflow-y:auto;padding:16px 20px}
+.ml-group{font:700 10.5px ${FONT_BODY};text-transform:uppercase;letter-spacing:.05em;color:${C.slate};margin:14px 10px 4px}
+.ml-ibtn{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:32px;height:32px;padding:0 8px;box-sizing:border-box;border-radius:8px;color:${C.slate};font:500 12.5px ${FONT_BODY}}
+.ml-ibtn:hover{background:${C.paperSoft};color:${C.ink}}
+.ml-ibtn[disabled]{opacity:.4;cursor:default}
+.ml-back{display:none}
+.ml-tag{display:inline-block;padding:1px 8px;border-radius:999px;font:600 11px ${FONT_BODY};white-space:nowrap}
+.ml-tag.green{background:#f0fdf4;color:#166534}.ml-tag.blue{background:#eff6ff;color:#1e40af}.ml-tag.slate{background:#f1f2f5;color:#4b5563}.ml-tag.red{background:#fef2f2;color:#b91c1c}
+.ml-step{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid ${C.border};background:${C.paperSoft}}
+.ml-step .ui-btn{min-height:40px}
+.ml-add{all:unset;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;margin:8px 0 0;padding:9px 10px;border-radius:8px;border:1.5px dashed var(--ui-accent);background:var(--ui-accent-soft);color:var(--ui-accent-ink);font:600 13px ${FONT_BODY};box-sizing:border-box}
+.ml-add:hover{background:var(--ui-accent);color:#fff;border-style:solid}
+.ml-add:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
+.ml-modal{position:fixed;inset:0;z-index:1000;background:rgba(15,18,28,.45);display:flex;align-items:flex-start;justify-content:center;padding:5vh 16px;overflow-y:auto}
+.ml-modal-box{width:min(100%,640px);background:#fff;border-radius:14px;padding:20px;display:grid;gap:12px;box-shadow:0 12px 40px rgba(15,18,28,.25)}
+.ml-card{margin:10px 0 0;padding:10px;border:1px solid ${C.border};border-radius:10px;background:#fff;font:12px/1.5 ${FONT_BODY};color:${C.slate}}
+@keyframes ml-spin{to{transform:rotate(360deg)}}
+@media (max-width:900px){
+  .ml{grid-template-columns:1fr;height:calc(100dvh - 170px)}
+  .ml>*{display:none}
+  .ml[data-pane="list"]>.ml-wide{display:block}
+  .ml[data-pane="folders"]>.ml-rail,.ml[data-pane="list"]>.ml-list,.ml[data-pane="read"]>.ml-read{display:flex}
+  .ml-back{display:inline-flex}
+}
+`;
+
+const small = { fontFamily: FONT_BODY, fontSize: 12, color: C.slate };
+const inputStyle = { width: "100%", boxSizing: "border-box", padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.border}`, fontFamily: FONT_BODY, fontSize: 13, background: "#fff", color: C.ink };
+
+const asDate = (iso) => (iso ? new Date(/Z|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`) : null);
+function shortWhen(iso) {
+  const d = asDate(iso);
+  if (!d) return "";
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString([], now.getFullYear() === d.getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+}
+const fullWhen = (iso) => { const d = asDate(iso); return d ? d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""; };
+const who = (p) => (p && (p.name || p.email)) || "";
+const esc = (s) => String(s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const size = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+// An email's own HTML, shown in a locked frame: no scripts, and pictures from the web only when asked for.
+function Body({ msg, images }) {
+  if (!msg.body_html) return <div style={{ whiteSpace: "pre-wrap", fontFamily: FONT_BODY, fontSize: 13.5, color: C.ink, overflowWrap: "anywhere" }}>{msg.body_text}</div>;
+  const policy = `default-src 'none'; style-src 'unsafe-inline'; img-src data: ${images ? "https: http:" : ""}`;
+  const doc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><base target="_blank"><style>body{margin:0;font:14px/1.5 system-ui,sans-serif;color:#12141c;overflow-wrap:anywhere}img{max-width:100%;height:auto}blockquote{margin:8px 0 8px 4px;padding-left:10px;border-left:3px solid #ddd;color:#555}</style>${msg.body_html}`;
+  return <Frame doc={doc} />;
+}
+
+function Frame({ doc }) {
+  const ref = useRef(null);
+  const fit = () => {
+    try { const d = ref.current.contentDocument; ref.current.style.height = `${Math.min(d.documentElement.scrollHeight + 4, 4000)}px`; } catch (_) { /* a locked frame can refuse */ }
+  };
+  return <iframe ref={ref} title="Email" sandbox="allow-same-origin allow-popups" srcDoc={doc} onLoad={fit} style={{ width: "100%", border: "none", minHeight: 40, display: "block" }} />;
+}
+
+async function save(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// ── Writing ─────────────────────────────────────────────────────────────────
+export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
+  const [form, setForm] = useState(() => ({
+    mailbox_id: start.mailbox_id || boxes[0]?.id || "", from_address: "", to: start.to || "", cc: start.cc || "", bcc: "",
+    subject: start.subject || "", in_reply_to_id: start.in_reply_to_id || "", draft_id: start.draft_id || "",
+  }));
+  const [showCc, setShowCc] = useState(Boolean(start.cc));
+  const [files, setFiles] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+  const editor = useRef(null);
+  const dirty = useRef(false);
+  const box = boxes.find((b) => b.id === form.mailbox_id);
+
+  useEffect(() => {
+    const sig = start.draft_id || start.in_reply_to_id ? "" : (box?.signature ? `<br><br>${esc(box.signature).replace(/\n/g, "<br>")}` : "");
+    if (editor.current) editor.current.innerHTML = (start.html || "") + sig;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const body = () => editor.current?.innerHTML || "";
+  const payload = () => ({ ...form, body_html: body() });
+  const set = (k) => (e) => { dirty.current = true; setForm((f) => ({ ...f, [k]: e.target.value })); };
+
+  const saveDraft = useCallback(async () => {
+    if (!form.mailbox_id) return;
+    try {
+      const r = await api.mailSaveDraft({ ...payload(), id: form.draft_id });
+      setForm((f) => ({ ...f, draft_id: r.message.id }));
+      setSaved("Saved as draft");
+      onDraftSaved && onDraftSaved();
+      return true;
+    } catch (_) { setSaved(""); return false; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form]);
+
+  useEffect(() => {
+    if (!dirty.current) return undefined;
+    const t = setTimeout(saveDraft, 2500);
+    return () => clearTimeout(t);
+  }, [form, saveDraft]);
+
+  // Closing keeps what was typed: anything changed since the last auto-save goes to Drafts first.
+  const closeKeep = async () => {
+    const kept = dirty.current ? await saveDraft() : Boolean(form.draft_id);
+    onClose(kept || Boolean(form.draft_id));
+  };
+  const send = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api.mailSend(payload(), files);
+      onSent(r.message);
+    } catch (e) { setError(e.message || "Could not send."); setBusy(false); }
+  };
+  const discard = async () => {
+    if (form.draft_id) { try { await api.mailActions([form.draft_id], "delete_forever"); } catch (_) { /* nothing to remove */ } }
+    notice(form.draft_id ? "Draft discarded." : "Discarded.");
+    onClose(false);
+  };
+  const cmd = (name, arg) => { editor.current?.focus(); document.execCommand(name, false, arg); dirty.current = true; setSaved(""); };
+  const link = async () => {
+    const sel = window.getSelection();
+    const spot = sel && sel.rangeCount && editor.current?.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+    const u = await askText({ title: "Add a link", label: "Link address", placeholder: "https://…", confirm: "Add link", maxLength: 2000 });
+    if (!u || !/^https?:\/\//i.test(u)) return;
+    window.setTimeout(() => { // once the dialog has closed and given the focus back
+      editor.current?.focus();
+      if (spot) { sel.removeAllRanges(); sel.addRange(spot); }
+      cmd("createLink", u);
+    }, 0);
+  };
+  const addFiles = (e) => { setFiles((f) => [...f, ...Array.from(e.target.files || [])].slice(0, 10)); e.target.value = ""; };
+  const row = { display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${C.borderLight}`, padding: "4px 0" };
+
+  return (
+    <div role="presentation" style={{ position: "fixed", inset: 0, zIndex: 130, background: "rgba(18,20,28,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
+      <div role="dialog" aria-label="Write an email" style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 720, maxHeight: "calc(100dvh - 24px)", display: "flex", flexDirection: "column", boxShadow: "0 24px 70px rgba(0,0,0,.25)" }}>
+        <div style={{ display: "flex", alignItems: "center", padding: "12px 16px", borderBottom: `1px solid ${C.border}` }}>
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15, flex: 1, color: C.ink }}>{start.in_reply_to_id ? "Reply" : "New email"}</div>
+          <button type="button" className="ml-ibtn" aria-label="Close" onClick={closeKeep}><X size={18} /></button>
+        </div>
+        <div style={{ padding: "8px 16px", overflowY: "auto", flex: 1, minHeight: 0 }}>
+          <div style={row}>
+            <span style={{ ...small, width: 44 }}>From</span>
+            <select value={form.from_address || form.mailbox_id} aria-label="From" style={{ ...inputStyle, border: "none", padding: "6px 0" }}
+              onChange={(e) => { dirty.current = true; const v = e.target.value; const b = boxes.find((x) => x.id === v); setForm((f) => (b ? { ...f, mailbox_id: b.id, from_address: "" } : { ...f, from_address: v })); }}>
+              {boxes.map((b) => (
+                <optgroup key={b.id} label={b.email}>
+                  <option value={b.id}>{b.name ? `${b.name} <${b.email}>` : b.email}</option>
+                  {(b.aliases || []).map((a) => <option key={a.address} value={a.address}>{a.name ? `${a.name} <${a.address}>` : a.address}</option>)}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+          <div style={row}>
+            <span style={{ ...small, width: 44 }}>To</span>
+            <input aria-label="To" value={form.to} onChange={set("to")} placeholder="name@company.com, another@company.com" style={{ ...inputStyle, border: "none", padding: "6px 0" }} />
+            {!showCc ? <button type="button" className="ml-chip" style={{ whiteSpace: "nowrap" }} onClick={() => setShowCc(true)}>Cc / Bcc</button> : null}
+          </div>
+          {showCc ? (
+            <>
+              <div style={row}><span style={{ ...small, width: 44 }}>Cc</span><input aria-label="Cc" value={form.cc} onChange={set("cc")} style={{ ...inputStyle, border: "none", padding: "6px 0" }} /></div>
+              <div style={row}><span style={{ ...small, width: 44 }}>Bcc</span><input aria-label="Bcc" value={form.bcc} onChange={set("bcc")} style={{ ...inputStyle, border: "none", padding: "6px 0" }} /></div>
+            </>
+          ) : null}
+          <div style={row}>
+            <span style={{ ...small, width: 44 }}>Subject</span>
+            <input aria-label="Subject" value={form.subject} onChange={set("subject")} style={{ ...inputStyle, border: "none", padding: "6px 0" }} />
+          </div>
+          <div style={{ display: "flex", gap: 2, padding: "8px 0 4px" }}>
+            <button type="button" className="ml-ibtn" aria-label="Bold" onClick={() => cmd("bold")}><Bold size={15} /></button>
+            <button type="button" className="ml-ibtn" aria-label="Italic" onClick={() => cmd("italic")}><Italic size={15} /></button>
+            <button type="button" className="ml-ibtn" aria-label="Underline" onClick={() => cmd("underline")}><Underline size={15} /></button>
+            <button type="button" className="ml-ibtn" aria-label="Bulleted list" onClick={() => cmd("insertUnorderedList")}><List size={15} /></button>
+            <button type="button" className="ml-ibtn" aria-label="Link" onClick={link}><Link2 size={15} /></button>
+          </div>
+          <div ref={editor} contentEditable suppressContentEditableWarning role="textbox" aria-label="Message" aria-multiline="true"
+            onInput={() => { dirty.current = true; setSaved(""); setForm((f) => ({ ...f })); }}
+            style={{ minHeight: 200, outline: "none", fontFamily: FONT_BODY, fontSize: 14, lineHeight: 1.5, color: C.ink, overflowWrap: "anywhere", padding: "6px 0" }} />
+          {files.length ? (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 8 }}>
+              {files.map((f, i) => (
+                <span key={`${f.name}${i}`} className="ml-chip on" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "default" }}>
+                  <Paperclip size={12} /> {f.name} · {size(f.size)}
+                  <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} style={{ all: "unset", cursor: "pointer", display: "flex" }}><X size={12} /></button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        {error ? <div role="alert" style={{ padding: "8px 16px", background: "#fdecea", color: "#b3261e", fontFamily: FONT_BODY, fontSize: 12.5 }}>{error}</div> : null}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 16px", borderTop: `1px solid ${C.border}`, flexWrap: "wrap" }}>
+          <button type="button" className="ui-btn ui-btn--primary" disabled={busy || !form.to.trim()} onClick={send}>{busy ? "Sending…" : "Send"}</button>
+          <label className="ml-ibtn" style={{ cursor: "pointer" }} title="Attach files"><Paperclip size={16} /> Attach<input type="file" multiple hidden onChange={addFiles} /></label>
+          <span style={{ ...small, flex: 1 }}>{saved}</span>
+          <button type="button" className="ml-ibtn" onClick={discard}><Trash2 size={15} /> Discard</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// The three steps for connecting an account, shown above the form.
+function MailHowTo() {
+  const step = { display: "flex", gap: 10, alignItems: "flex-start" };
+  const num = { flex: "none", width: 22, height: 22, borderRadius: 999, background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)", font: `700 12px ${FONT_BODY}`, display: "grid", placeItems: "center" };
+  return (
+    <ol style={{ listStyle: "none", margin: 0, padding: 12, display: "grid", gap: 8, background: C.paperSoft, borderRadius: 10, fontFamily: FONT_BODY, fontSize: 13, color: C.ink }}>
+      <li style={step}><span style={num}>1</span><span><b>Enter the address and password</b> of the account you send from, and pick your provider so the server settings fill in for you.</span></li>
+      <li style={step}><span style={num}>2</span><span><b>Gmail or Outlook:</b> turn on IMAP and use an app password (2-step verification on), not your normal password.</span></li>
+      <li style={step}><span style={num}>3</span><span><b>Press Test and connect.</b> We check the login first. Your mail then appears here, and you can add more accounts any time with Add mailbox.</span></li>
+    </ol>
+  );
+}
+
+// ── The screen ──────────────────────────────────────────────────────────────
+export function MailView({ operator, outreach, start, composeTo = "", onComposeUsed, onOpenMailboxes }) {
+  const [boxes, setBoxes] = useState(null);
+  const [counts, setCounts] = useState({});
+  const [folder, setFolder] = useState(start?.sub === "sent" ? "c_sent" : start?.sub === "suppression" ? "c_dnc" : start?.sub === "replies" ? "c_replies" : "inbox");
+  const [boxId, setBoxId] = useState(start?.mailboxId || "");
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState({ unread: false, starred: false, attachments: false });
+  const [data, setData] = useState({ threads: [], total: 0, total_capped: false });
+  const [loading, setLoading] = useState(true);
+  const [more, setMore] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const sel = useBulkSelect(`${folder}|${boxId}|${query}|${filter.unread}|${filter.starred}|${filter.attachments}`);
+  const [open, setOpen] = useState("");
+  const [thread, setThread] = useState(null);
+  const [images, setImages] = useState(false);
+  const [compose, setCompose] = useState(null);
+  const [syncing, setSyncing] = useState(false);
+  const [pane, setPane] = useState("list");
+  const [openMeta, setOpenMeta] = useState({ category: "", lead_id: "" }); // reply category and saved company of the open conversation
+  const [moreFolders, setMoreFolders] = useState(false);
+  const [health, setHealth] = useState([]); // /email/mailboxes: the last 7 days per mailbox
+  const [adding, setAdding] = useState(false); // the "add an email account" popup
+  const alive = useRef(true);
+  // A new message asked for from another screen: opened once the mailboxes are known, with the address filled in.
+  useEffect(() => {
+    if (!composeTo || boxes === null) return;
+    onComposeUsed?.();
+    if (!boxes.length) { window.location.href = `mailto:${composeTo}`; return; }
+    setCompose({ mailbox_id: boxId || boxes[0].id, to: composeTo });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [composeTo, boxes]);
+
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => { const t = setTimeout(() => setQuery(q.trim()), 300); return () => clearTimeout(t); }, [q]);
+
+  const flash = notice;
+  const loadCounts = useCallback(() => api.mailCounts(boxId).then((r) => alive.current && setCounts(r.folders)).catch(() => {}), [boxId]);
+  const loadList = useCallback(() => {
+    if (folder.startsWith("c_")) { setLoading(false); return Promise.resolve(); }
+    return api.mailMessages({ folder, mailbox_id: boxId, q: query, ...filter })
+      .then((r) => { if (alive.current) { setData(r); setLoading(false); } })
+      .catch(() => alive.current && setLoading(false));
+  }, [folder, boxId, query, filter]);
+  const loadMore = async () => {
+    setMore(true);
+    try {
+      const r = await api.mailMessages({ folder, mailbox_id: boxId, q: query, ...filter, offset: data.threads.length });
+      if (!alive.current) return;
+      setData((d) => {
+        const have = new Set(d.threads.map((t) => t.id));
+        return { ...r, threads: [...d.threads, ...(r.threads || []).filter((t) => !have.has(t.id))] };
+      });
+    } catch (e) { notice(e.message || "Couldn't load more. Try again."); } finally { alive.current && setMore(false); }
+  };
+  const selectAll = async () => {
+    const shown = data.threads.map((t) => t.id);
+    if (data.total <= shown.length && !data.total_capped) { sel.selectAll(shown); return; }
+    setSelecting(true);
+    try {
+      const r = await api.mailSelectAll({ folder, mailbox_id: boxId, q: query, ...filter });
+      if (alive.current) sel.selectAll(r.ids || []);
+    } catch (e) { notice(e.message || "Couldn't select them all. Try again."); } finally { alive.current && setSelecting(false); }
+  };
+  const loadBoxes = useCallback(() => api.mailMailboxes().then((r) => alive.current && setBoxes(r.mailboxes)).catch(() => alive.current && setBoxes([])), []);
+
+  const sync = useCallback(async (force) => {
+    setSyncing(true);
+    try {
+      const r = await api.mailSync(boxId, force);
+      if (r.errors?.length) flash(`Could not read ${r.errors[0].mailbox}: ${r.errors[0].error}`);
+      else if (force) flash(r.added ? `${r.added} new email${r.added === 1 ? "" : "s"}` : "You are up to date");
+      await Promise.all([loadList(), loadCounts(), loadBoxes()]);
+    } catch (e) { force && flash(e.message || "Could not check for mail."); } finally { alive.current && setSyncing(false); }
+  }, [boxId, loadList, loadCounts, loadBoxes]);
+
+  useEffect(() => { loadBoxes(); }, [loadBoxes]);
+  useEffect(() => { api.emailMailboxes().then((r) => alive.current && setHealth(r.mailboxes || [])).catch(() => {}); }, []);
+  useEffect(() => { setLoading(true); loadList(); loadCounts(); }, [loadList, loadCounts]);
+  useEffect(() => {
+    sync(false);
+    const t = setInterval(() => sync(false), 60000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boxId]);
+
+  const openThread = async (t) => {
+    if ("reply_category" in t) setOpenMeta({ category: t.reply_category || "", lead_id: t.lead_id || "" });
+    setOpen(t.thread_key);
+    setPane("read");
+    setImages(false);
+    try {
+      const r = await api.mailThread(t.thread_key, folder);
+      if (!alive.current) return;
+      setThread(r.messages);
+      const unread = r.messages.filter((m) => !m.is_read).map((m) => m.id);
+      if (unread.length) {
+        await api.mailActions(unread, "read");
+        loadList(); loadCounts(); loadBoxes();
+      }
+    } catch (e) { flash(e.message || "Could not open it."); setThread([]); }
+  };
+
+  // bulk: the ids are conversations ticked in the list, so the whole of each one in this folder is acted on.
+  const act = async (ids, action, done, bulk = false) => {
+    if (!ids.length) return;
+    try {
+      await api.mailActions(ids, action, bulk ? { threads: true } : {});
+      if (bulk) sel.clear(); else sel.drop(ids);
+      flash(done || bulkDoneText(action, bulk ? ids.length : 0));
+      const touched = thread && (thread.some((m) => ids.includes(m.id)) || (bulk && data.threads.some((t) => t.thread_key === open && ids.includes(t.id))));
+      if (["archive", "trash", "spam", "inbox", "delete_forever"].includes(action) && touched) { setOpen(""); setThread(null); setPane("list"); }
+      else if (touched) openThread({ thread_key: open });
+      await Promise.all([loadList(), loadCounts()]);
+    } catch (e) { flash(e.message || "That did not work."); }
+  };
+
+  const last = thread?.[thread.length - 1];
+  const reply = (all) => {
+    if (!last) return;
+    const mine = new Set((boxes || []).map((b) => b.email.toLowerCase()));
+    const sender = last.folder === "sent" ? (last.to[0]?.email || "") : last.from.email;
+    const others = all ? [...last.to, ...(last.cc || [])].map((p) => p.email).filter((e) => !mine.has(e) && e !== sender) : [];
+    const quoted = `<br><br><blockquote style="margin:0 0 0 4px;padding-left:10px;border-left:3px solid #ccc;color:#555">On ${esc(fullWhen(last.sent_at))}, ${esc(who(last.from))} wrote:<br>${esc(last.body_text).replace(/\n/g, "<br>")}</blockquote>`;
+    setCompose({ mailbox_id: last.mailbox_id, to: sender, cc: others.join(", "), subject: /^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`, in_reply_to_id: last.id, html: quoted });
+  };
+  const forward = () => {
+    if (!last) return;
+    const quoted = `<br><br>---------- Forwarded message ----------<br>From: ${esc(who(last.from))} &lt;${esc(last.from.email)}&gt;<br>Date: ${esc(fullWhen(last.sent_at))}<br>Subject: ${esc(last.subject)}<br><br>${esc(last.body_text).replace(/\n/g, "<br>")}`;
+    setCompose({ mailbox_id: last.mailbox_id, subject: /^fwd?:/i.test(last.subject) ? last.subject : `Fwd: ${last.subject}`, html: quoted });
+  };
+  const editDraft = (m) => setCompose({ mailbox_id: m.mailbox_id, to: m.to.map((p) => p.email).join(", "), cc: (m.cc || []).map((p) => p.email).join(", "), subject: m.subject, html: m.body_html || esc(m.body_text).replace(/\n/g, "<br>"), draft_id: m.id, in_reply_to_id: "" });
+
+  const markLost = async () => {
+    if (!openMeta.lead_id) { flash("Save this company in Leads first, then you can mark it lost."); return; }
+    try { await api.setLeadStage(openMeta.lead_id, "lost", "Not interested, from Mail"); flash("Marked as lost."); }
+    catch (e) { flash(e.message || "Couldn't mark it lost."); }
+  };
+  const nextStep = replyNextStep(openMeta.category);
+  const runStep = () => {
+    if (!nextStep) return;
+    if (nextStep.key === "reply") reply(false);
+    else if (nextStep.key === "lost") markLost();
+    else if (nextStep.key === "wait") flash("Leave it for 3 days, then follow up.");
+  };
+
+  const pageIds = useMemo(() => data.threads.map((t) => t.id), [data.threads]);
+  const allPicked = pageIds.length > 0 && pageIds.every((id) => sel.has(id));
+  const chosen = useMemo(() => Array.from(sel.ids), [sel.ids]);
+  const chosenWord = conversations(chosen.length);
+  const inTrash = folder === "trash";
+  const wide = folder.startsWith("c_");
+  const current = boxes?.find((b) => b.id === boxId);
+  const folderButton = ([id, label, Icon]) => {
+    const c = counts[id] || {};
+    const n = id === "drafts" ? c.total : c.unread;
+    return (
+      <button key={id} type="button" className={`ml-folder${folder === id ? " on" : ""}`} aria-current={folder === id} onClick={() => { setFolder(id); setOpen(""); setThread(null); setPane("list"); }}>
+        <Icon size={16} /> <span style={{ flex: 1 }}>{label}</span>{n ? <span style={{ ...small, fontWeight: 700, color: id === "inbox" ? "var(--ui-accent)" : C.slate }} title={id === "drafts" ? `${n} draft${n === 1 ? "" : "s"}` : `${n} unread`}>{n}</span> : null}
+      </button>
+    );
+  };
+  const shownHealth = health.filter((m) => !boxId || m.id === boxId);
+
+  // A new account was saved: show it here straight away, with its mail, instead of sending the person to another screen.
+  const mailboxAdded = async () => { setAdding(false); await Promise.all([loadBoxes(), loadCounts(), loadList()]); outreach?.reloadMailboxes?.(); sync(true); };
+
+  // Until the mailboxes are known the whole page waits, with the ring in the middle of it.
+  if (boxes === null) return <Loader fill label="Loading your mail" />;
+  if (boxes && !boxes.length) {
+    return (
+      <div className="ui-card" style={{ padding: "28px", maxWidth: 720, margin: "24px auto", display: "grid", gap: 12 }}>
+        <div style={{ display: "grid", justifyItems: "center", gap: 8, textAlign: "center" }}>
+          <Mail size={28} color={C.slate} aria-hidden="true" />
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 17, color: C.ink }}>Add your email account</div>
+          <div style={{ ...small, fontSize: 13.5, maxWidth: 440 }}>Fill in the details below. Once it connects, your inbox, replies and sent emails show here.{operator?.is_admin ? "" : " You only see the accounts you connected."}</div>
+        </div>
+        <MailHowTo />
+        <ConnectMailboxForm onConnected={mailboxAdded} />
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <style>{CSS}</style>
+      {adding ? (
+        <div className="ml-modal" onClick={() => setAdding(false)}>
+          <div className="ml-modal-box" role="dialog" aria-modal="true" aria-label="Add an email account" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Escape") setAdding(false); }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <strong style={{ fontFamily: FONT_DISPLAY, fontSize: 17, color: C.ink, flex: 1 }}>Add an email account</strong>
+              <button type="button" className="ml-ibtn" aria-label="Close" onClick={() => setAdding(false)}><X size={16} /></button>
+            </div>
+            <MailHowTo />
+            <ConnectMailboxForm onConnected={mailboxAdded} onCancel={() => setAdding(false)} />
+          </div>
+        </div>
+      ) : null}
+      {health.filter((m) => m.bounce_health?.state === "warning").map((m) => (
+        <div key={m.id} role="status" style={{ marginBottom: 10, padding: "9px 12px", borderRadius: 10, background: "#fffbeb", border: "1px solid #f3d28a", color: "#92400e", fontFamily: FONT_BODY, fontSize: 13 }}>
+          <strong>{m.email}.</strong> {m.bounce_health.text}
+        </div>
+      ))}
+      <div className="ml" data-pane={pane}>
+        <nav className="ml-rail" aria-label="Folders">
+          <button type="button" className="ui-btn ui-btn--primary" style={{ marginBottom: 8 }} onClick={() => setCompose({ mailbox_id: boxId || boxes?.[0]?.id })} disabled={!boxes?.length}>
+            <PenSquare size={15} /> Write
+          </button>
+          {FOLDERS.filter(([id]) => !MORE_FOLDERS.includes(id)).map(folderButton)}
+          <button type="button" className="ml-folder" aria-expanded={moreFolders || MORE_FOLDERS.includes(folder)} onClick={() => setMoreFolders((v) => !v)}>
+            {moreFolders || MORE_FOLDERS.includes(folder) ? <ChevronDown size={16} /> : <ChevronRight size={16} />} <span style={{ flex: 1 }}>More folders</span>
+          </button>
+          {moreFolders || MORE_FOLDERS.includes(folder) ? FOLDERS.filter(([id]) => MORE_FOLDERS.includes(id)).map(folderButton) : null}
+          <div className="ml-group">Email campaigns</div>
+          {CAMPAIGN_VIEWS.map(([id, label, Icon]) => (
+            <button key={id} type="button" className={`ml-folder${folder === id ? " on" : ""}`} aria-current={folder === id} onClick={() => { setFolder(id); setOpen(""); setThread(null); setPane("list"); }}>
+              <Icon size={16} /> <span style={{ flex: 1 }}>{label}</span>
+            </button>
+          ))}
+          <div style={{ ...small, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em", fontSize: 10.5, margin: "14px 10px 4px" }}>Mailbox</div>
+          <button type="button" className={`ml-folder${!boxId ? " on" : ""}`} onClick={() => setBoxId("")}><Mail size={16} /> <span style={{ flex: 1 }}>All mailboxes</span></button>
+          {(boxes || []).map((b) => (
+            <button key={b.id} type="button" className={`ml-folder${boxId === b.id ? " on" : ""}`} onClick={() => setBoxId(b.id)} title={b.email}>
+              <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.email}</span>{b.unread ? <span style={{ ...small, fontWeight: 700 }} title={`${b.unread} unread in this mailbox's Inbox`}>{b.unread} unread</span> : null}
+            </button>
+          ))}
+          <button type="button" className="ml-add" onClick={() => setAdding(true)} title="Connect another email account to read and send from"><Plus size={15} /> Add mailbox</button>
+          {shownHealth.length ? (
+            <div className="ml-card" aria-label="Deliverability">
+              <div style={{ fontWeight: 700, color: C.ink, marginBottom: 4 }}>Deliverability, last 7 days</div>
+              {shownHealth.map((m) => {
+                const d = deliverability(m);
+                return (
+                  <div key={m.id} style={{ marginBottom: 8, color: d.warn ? C.warningInk : C.slate }}>
+                    <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: C.ink, fontWeight: 600 }} title={m.email}>{m.email}</div>
+                    <div title="Counted from campaign emails only. Bounce messages in the inbox from other mail are not included.">Campaign bounces: {d.bounce}</div>
+                    <div>Complaints: {d.complaints}</div>
+                    {deliverabilityChecks(m).map((c) => {
+                      const tone = c.state === "ok" ? [C.successInk, C.successSoft] : c.state === "warn" ? [C.warningInk, C.warningSoft] : [C.pillBadInk, C.pillBadBg];
+                      return (
+                        <div key={c.key} style={{ margin: "3px 0" }}>
+                          <span>{c.label}: </span><span style={{ background: tone[1], color: tone[0], borderRadius: 999, padding: "1px 8px", fontWeight: 600, fontSize: 11.5 }}>{c.word}</span>
+                          {c.how ? <details style={{ marginTop: 2 }}><summary style={{ cursor: "pointer", color: C.cobalt, fontSize: 12 }}>How to fix</summary><div style={{ fontSize: 12, lineHeight: 1.45, marginTop: 2 }}>{c.how}</div></details> : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+              <div>{DMARC_NOTE}</div>
+            </div>
+          ) : null}
+        </nav>
+
+        {wide ? (
+          <section className="ml-wide" aria-label={CAMPAIGN_VIEWS.find(([id]) => id === folder)[1]}>
+            {folder === "c_replies" ? <RepliesList /> : folder === "c_sent" ? <SentList outreach={outreach} initialMailbox={boxId} key={boxId || "all"} /> : <DoNotEmailView />}
+          </section>
+        ) : (<>
+        <section className="ml-list" aria-label="Messages">
+          <div style={{ padding: 10, borderBottom: `1px solid ${C.border}`, display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <button type="button" className="ml-ibtn ml-back" aria-label="Folders" onClick={() => setPane("folders")}><ArrowLeft size={16} /></button>
+              <div style={{ position: "relative", flex: 1 }}>
+                <Search size={14} color={C.slate} style={{ position: "absolute", left: 10, top: 10 }} />
+                <input aria-label="Search mail" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search mail" style={{ ...inputStyle, paddingLeft: 30 }} />
+              </div>
+              <button type="button" className="ml-ibtn" aria-label="Check for new mail" title={current?.synced_at ? `Last checked ${fullWhen(current.synced_at)}` : "Check for new mail"} onClick={() => sync(true)} disabled={syncing}>
+                {syncing ? <Spinner size={15} /> : <RefreshCw size={15} />}
+              </button>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {[["unread", "Unread"], ["starred", "Starred"], ["attachments", "Has attachment"]].map(([k, label]) => (
+                <button key={k} type="button" className={`ml-chip${filter[k] ? " on" : ""}`} aria-pressed={filter[k]} onClick={() => setFilter((f) => ({ ...f, [k]: !f[k] }))}>{label}</button>
+              ))}
+            </div>
+            <label style={{ ...small, display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+              <input type="checkbox" checked={allPicked} disabled={!pageIds.length} onChange={() => sel.togglePage(pageIds)} /> Select shown
+              <span style={{ marginLeft: "auto" }} title="Emails on the same subject are grouped into one conversation">{conversations(data.total)}{data.total_capped ? "+" : ""}</span>
+            </label>
+            {chosen.length ? (
+              <div style={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap" }} aria-label={`Actions for ${chosenWord}`}>
+                {inTrash ? (
+                  <>
+                    <button type="button" className="ml-ibtn" title={`Move ${chosenWord} back to Inbox`} onClick={() => act(chosen, "inbox", "", true)}><Inbox size={15} /> Restore</button>
+                    <button type="button" className="ml-ibtn" style={{ color: C.red }} onClick={async () => { if (await askYes(`Delete ${chosenWord} for good? This cannot be undone.`)) act(chosen, "delete_forever", "", true); }}><Trash2 size={15} /> Delete forever</button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className="ml-ibtn" title={`Archive ${chosenWord}`} onClick={() => act(chosen, "archive", "", true)}><Archive size={15} /> Archive</button>
+                    <button type="button" className="ml-ibtn" title={`Move ${chosenWord} to Trash`} onClick={() => act(chosen, "trash", "", true)}><Trash2 size={15} /> Delete</button>
+                    <button type="button" className="ml-ibtn" title={`Mark ${chosenWord} as read`} onClick={() => act(chosen, "read", "", true)}><MailOpen size={15} /> Read</button>
+                    <button type="button" className="ml-ibtn" title={`Mark ${chosenWord} as unread`} onClick={() => act(chosen, "unread", "", true)}><Mail size={15} /> Unread</button>
+                    {folder !== "spam" ? <button type="button" className="ml-ibtn" title={`Move ${chosenWord} to Spam`} onClick={() => act(chosen, "spam", "", true)}><ShieldAlert size={15} /> Spam</button> : null}
+                  </>
+                )}
+              </div>
+            ) : null}
+          </div>
+          <SelectAllNotice sel={sel} pageIds={pageIds} total={data.total} capped={data.total_capped} reach={Math.min(data.total, MAIL_SELECT_CAP)}
+            unit={["conversation", "conversations"]} busy={selecting} onSelectAll={selectAll} />
+          <div style={{ overflowY: "auto", flex: 1, minHeight: 0 }}>
+            {loading || !boxes ? <Loader fill label="Loading your mail" /> : !data.threads.length ? (
+              <div style={{ ...small, padding: 20, fontSize: 13.5 }}>{query || filter.unread || filter.starred || filter.attachments ? "Nothing matches." : inTrash ? "Trash is empty." : folder === "inbox" ? "Your inbox is empty." : "Nothing here yet."}</div>
+            ) : data.threads.map((t) => (
+              <div key={t.id} style={{ display: "flex", alignItems: "stretch" }}>
+                <input type="checkbox" aria-label={`Select ${t.subject || "email"}`} checked={sel.has(t.id)} onChange={() => sel.toggle(t.id)} style={{ margin: "14px 0 0 10px" }} />
+                <button type="button" className={`ml-row${open === t.thread_key ? " on" : ""}`} onClick={() => (folder === "drafts" ? api.mailMessage(t.id).then((r) => editDraft(r.message)).catch((e) => notice(e.message || "Couldn't open that draft.")) : openThread(t))}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", gap: 6, alignItems: "baseline" }}>
+                      <span style={{ fontFamily: FONT_BODY, fontSize: 13.5, fontWeight: t.unread_count ? 700 : 500, color: C.ink, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {folder === "sent" || folder === "drafts" ? `To: ${who(t.to[0]) || "(no one)"}` : who(t.from)}{t.count > 1 ? <span style={{ ...small, marginLeft: 6 }}>{t.count}</span> : null}
+                      </span>
+                      <span style={small}>{shortWhen(t.sent_at)}</span>
+                    </div>
+                    <div style={{ fontFamily: FONT_BODY, fontSize: 13, fontWeight: t.unread_count ? 600 : 400, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.subject || "(no subject)"}</div>
+                    {t.reply_category && REPLY_CHIP[t.reply_category] ? <div><span className={`ml-tag ${REPLY_CHIP[t.reply_category][1]}`}>{REPLY_CHIP[t.reply_category][0]}</span></div> : null}
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <span style={{ ...small, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.snippet}</span>
+                      {t.has_attachments ? <Paperclip size={13} color={C.slate} aria-label="Has attachment" /> : null}
+                      {t.is_starred ? <Star size={13} color="#d9a400" fill="#d9a400" aria-label="Starred" /> : null}
+                      {t.unread_count ? <span aria-label="Unread" style={{ width: 8, height: 8, borderRadius: 999, background: "var(--ui-accent)" }} /> : null}
+                    </div>
+                  </div>
+                </button>
+              </div>
+            ))}
+            {!loading && data.threads.length && data.threads.length < data.total ? (
+              <div style={{ padding: 10, textAlign: "center" }}>
+                <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={more} onClick={loadMore}>{more ? "Loading…" : `Show more (${data.threads.length.toLocaleString()} of ${data.total.toLocaleString()}${data.total_capped ? "+" : ""})`}</button>
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="ml-read" aria-label="Conversation">
+          {!thread ? (
+            <div style={{ ...small, margin: "auto", textAlign: "center", padding: 24, fontSize: 13.5 }}>
+              <Mail size={26} color={C.slate} style={{ opacity: 0.6 }} /><div style={{ marginTop: 8 }}>Pick a conversation to read it.</div>
+            </div>
+          ) : (
+            <>
+              <div style={{ padding: "10px 14px", borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+                <button type="button" className="ml-ibtn ml-back" aria-label="Back to list" onClick={() => setPane("list")}><ArrowLeft size={16} /></button>
+                <button type="button" className="ml-ibtn" onClick={() => reply(false)}><Reply size={15} /> Reply</button>
+                <button type="button" className="ml-ibtn" onClick={() => reply(true)}><ReplyAll size={15} /> Reply all</button>
+                <button type="button" className="ml-ibtn" onClick={forward}><Forward size={15} /> Forward</button>
+                <span style={{ flex: 1 }} />
+                {last ? <button type="button" className="ml-ibtn" aria-label={last.is_starred ? "Remove star" : "Star"} onClick={() => act([last.id], last.is_starred ? "unstar" : "star")}><Star size={15} fill={last.is_starred ? "#d9a400" : "none"} color={last.is_starred ? "#d9a400" : undefined} /></button> : null}
+                {inTrash ? (
+                  <>
+                    <button type="button" className="ml-ibtn" onClick={() => act(thread.map((m) => m.id), "inbox", "Moved to Inbox")}><Inbox size={15} /> Restore</button>
+                    <button type="button" className="ml-ibtn" style={{ color: C.red }} onClick={async () => { if (await askYes("Delete this conversation for good? This cannot be undone.")) act(thread.map((m) => m.id), "delete_forever", "Deleted for good"); }}><Trash2 size={15} /> Delete forever</button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className="ml-ibtn" aria-label="Archive" title="Archive" onClick={() => act(thread.map((m) => m.id), "archive", "Archived")}><Archive size={15} /></button>
+                    <button type="button" className="ml-ibtn" aria-label="Mark unread" title="Mark unread" onClick={() => act(thread.map((m) => m.id), "unread")}><Mail size={15} /></button>
+                    <button type="button" className="ml-ibtn" aria-label="Spam" title="Spam" onClick={() => act(thread.map((m) => m.id), "spam", "Moved to Spam")}><ShieldAlert size={15} /></button>
+                    <button type="button" className="ml-ibtn" aria-label="Delete" title="Delete" onClick={() => act(thread.map((m) => m.id), "trash", "Moved to Trash")}><Trash2 size={15} /></button>
+                  </>
+                )}
+              </div>
+              {nextStep && last && last.folder !== "sent" ? (
+                <div className="ml-step">
+                  <span className={`ml-tag ${REPLY_CHIP[openMeta.category][1]}`}>{REPLY_CHIP[openMeta.category][0]}</span>
+                  {nextStep.key === "times" ? <ReplyWithTimes r={{ email: last.from.email, name: last.from.name, subject: last.subject }} />
+                    : nextStep.passive ? <span style={small}>{nextStep.label}</span>
+                    : <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={runStep}>{nextStep.label}</button>}
+                </div>
+              ) : null}
+              <div style={{ overflowY: "auto", flex: 1, minHeight: 0, padding: "14px 18px" }}>
+                <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 18, fontWeight: 700, color: C.ink, margin: "0 0 12px", overflowWrap: "anywhere" }}>{last?.subject || "(no subject)"}</h2>
+                {thread.some((m) => m.body_html) ? (
+                  <label style={{ ...small, display: "flex", gap: 6, alignItems: "center", marginBottom: 10 }}>
+                    <input type="checkbox" checked={images} onChange={(e) => setImages(e.target.checked)} /> Show pictures from the web
+                  </label>
+                ) : null}
+                {thread.map((m, i) => <Message key={m.id} m={m} images={images} startOpen={i === thread.length - 1} />)}
+              </div>
+            </>
+          )}
+        </section>
+        </>)}
+      </div>
+      {compose ? (
+        <Compose boxes={boxes || []} start={compose}
+          onClose={(drafted) => { setCompose(null); if (drafted) flash("Kept in Drafts."); loadList(); loadCounts(); }}
+          onDraftSaved={() => { loadCounts(); if (folder === "drafts") loadList(); }}
+          onSent={() => { setCompose(null); flash("Sent"); loadList(); loadCounts(); if (open) openThread({ thread_key: open }); }} />
+      ) : null}
+    </div>
+  );
+}
+
+function Message({ m, images, startOpen }) {
+  const [openIt, setOpenIt] = useState(startOpen);
+  const [busy, setBusy] = useState("");
+  const download = async (a) => {
+    setBusy(a.name);
+    try { save(await api.mailAttachment(m.id, a.index), a.name); } catch (e) { notice(e.message || "Couldn't download that file."); } finally { setBusy(""); }
+  };
+  return (
+    <div style={{ border: `1px solid ${C.border}`, borderRadius: 10, marginBottom: 10, overflow: "hidden" }}>
+      <button type="button" onClick={() => setOpenIt((o) => !o)} style={{ all: "unset", cursor: "pointer", display: "flex", gap: 10, alignItems: "baseline", padding: "10px 14px", width: "100%", boxSizing: "border-box", background: openIt ? C.paperSoft : "#fff" }}>
+        <span style={{ fontFamily: FONT_BODY, fontWeight: 600, fontSize: 13.5, color: C.ink }}>{who(m.from)}</span>
+        {openIt ? <span style={{ ...small, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>to {m.to.map(who).join(", ")}</span> : <span style={{ ...small, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.snippet}</span>}
+        <span style={small}>{fullWhen(m.sent_at)}</span>
+      </button>
+      {openIt ? (
+        <div style={{ padding: "6px 14px 14px" }}>
+          {m.cc?.length ? <div style={{ ...small, marginBottom: 6 }}>Cc: {m.cc.map(who).join(", ")}</div> : null}
+          <Body msg={m} images={images} />
+          {m.attachments?.length ? (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12 }}>
+              {m.attachments.map((a) => (
+                <button key={a.index} type="button" className="ml-chip" disabled={!a.available || busy === a.name} onClick={() => download(a)} title={a.available ? "Download" : "Too large to keep here"} style={{ display: "inline-flex", gap: 6, alignItems: "center", opacity: a.available ? 1 : 0.5 }}>
+                  <Paperclip size={12} /> {a.name} · {size(a.size)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
