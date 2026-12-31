@@ -29,6 +29,8 @@ GRAPH = "https://graph.facebook.com/v19.0"
 THREADS = "https://graph.threads.net/v1.0"
 LIST_NAME = "Social audience"
 READABLE = ("facebook", "instagram", "threads", "linkedin", "reddit")
+# Meta's App Review answers say commenters on these networks are never added to leads or lists.
+NO_LEADS = ("facebook", "instagram")
 
 
 def _when(raw: Any) -> Optional[datetime]:
@@ -173,6 +175,7 @@ async def refresh_post(db: AsyncSession, post: SocialPost) -> Dict[str, Any]:
 def view(e: SocialEngager) -> Dict[str, Any]:
     return {"id": e.id, "post_id": e.post_id, "network": e.network, "handle": e.handle, "name": e.name, "company": e.company,
             "profile_url": e.profile_url, "kind": e.kind, "text": e.text, "lead_id": e.lead_id or "",
+            "can_lead": e.network not in NO_LEADS,
             "at": e.at.isoformat() + "Z" if e.at else None}
 
 
@@ -201,7 +204,8 @@ async def link_warm(db: AsyncSession, post_id: str) -> int:
         for key in ((a.contact_name or "").strip().lower(), (a.name or "").strip().lower()):
             if key:
                 by_name.setdefault(key, a)
-    for e in (await db.execute(select(SocialEngager).where(SocialEngager.post_id == post_id, SocialEngager.lead_id.is_(None)))).scalars().all():
+    for e in (await db.execute(select(SocialEngager).where(SocialEngager.post_id == post_id, SocialEngager.lead_id.is_(None),
+                                                               SocialEngager.network.notin_(NO_LEADS)))).scalars().all():
         hit = by_name.get((e.name or "").strip().lower()) or by_name.get((e.company or "").strip().lower())
         if hit:
             e.lead_id = hit.id
@@ -216,7 +220,7 @@ async def add_to_list(db: AsyncSession, engager_ids: List[str], list_name: str =
     """Make leads of the chosen engagers (source "Social", linked to the post) and put them in a list."""
     from app.api.lead_lists import put_in_list
 
-    rows = (await db.execute(select(SocialEngager).where(SocialEngager.id.in_(engager_ids)))).scalars().all()
+    rows = (await db.execute(select(SocialEngager).where(SocialEngager.id.in_(engager_ids), SocialEngager.network.notin_(NO_LEADS)))).scalars().all()
     created, ids = 0, []
     for e in rows:
         if e.lead_id:

@@ -47,7 +47,7 @@ export const socialResultsDoc = {
         {
           type: "steps",
           items: [
-            "People who commented: open a published post to see who commented or replied, and add them to your leads. You can also copy a booking link for the post, or email the post to one of your lead lists.",
+            "People who commented: open a published post to see who commented or replied, and add them to your leads. People from Facebook and Instagram are shown but can't be added. You can also copy a booking link for the post, or email the post to one of your lead lists.",
             "Ideas for new posts: ideas from your saved companies, your calls, your events and your meetings. Press “Write a draft” and the AI writes it. It waits under “Posts to approve” until you approve it.",
           ],
         },

@@ -120,6 +120,8 @@ async def engagers_to_list(body: ToListIn, request: Request, db: AsyncSession = 
     if not body.ids:
         raise HTTPException(status_code=400, detail="Pick at least one person.")
     out = await SE.add_to_list(db, body.ids[:500], (body.list_name or SE.LIST_NAME).strip()[:80])
+    if not out["list"]["id"]:
+        raise HTTPException(status_code=400, detail="People who commented on Facebook or Instagram can't be added to leads.")
     await db.commit()
     return out
 

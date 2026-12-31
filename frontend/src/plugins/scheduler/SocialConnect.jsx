@@ -146,7 +146,9 @@ function PostRow({ post, toast, lists, meetings, counts, seen, onLooked }) {
   const foundPage = usePaged(found, 30);
   const act = !counts || info ? "See who commented" : shares ? "Check for comments" : "Add someone by hand";
   const toggle = () => { setOpen(!open); if (!open && counts && !info && shares) refresh(); };
-  const addable = data ? data.engagers.filter((e) => !e.lead_id).map((e) => e.id) : [];
+  const addable = data ? data.engagers.filter((e) => !e.lead_id && e.can_lead !== false).map((e) => e.id) : [];
+  const someLeads = Boolean(data) && data.engagers.some((e) => e.can_lead !== false);
+  const viewOnly = Boolean(data) && data.engagers.some((e) => e.can_lead === false);
   return (
     <article style={{ ...card, borderColor: open ? TEAL : C.border, overflow: "hidden" }}>
       <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", padding: "12px 14px" }}>
@@ -230,7 +232,7 @@ function PostRow({ post, toast, lists, meetings, counts, seen, onLooked }) {
             {shares ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy === "refresh"} onClick={refresh}>
               <RefreshCw size={13} /> {busy === "refresh" ? "Checking…" : "Check the networks for comments"}
             </button> : null}
-            <span style={{ ...muted, fontSize: 12 }}>Only people who commented or replied in public are listed. Tick them, then add them to your leads.</span>
+            <span style={{ ...muted, fontSize: 12 }}>Only people who commented or replied in public are listed.{someLeads ? " Tick them, then add them to your leads." : ""}{someLeads && viewOnly ? " People from Facebook and Instagram are shown only." : ""}</span>
           </div>
           {!data ? <Loader compact label="Loading" /> : !data.engagers.length ? (
             <div style={{ ...muted, background: C.surface, border: `1px dashed ${C.border}`, borderRadius: 10, padding: 12 }}>
@@ -252,9 +254,9 @@ function PostRow({ post, toast, lists, meetings, counts, seen, onLooked }) {
               <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
                 {listed.rows.map((e) => (
                   <li key={e.id}>
-                    <label style={{ display: "flex", gap: 10, alignItems: "flex-start", ...text, fontSize: 13, background: C.surface, border: `1px solid ${picked.has(e.id) ? TEAL : C.border}`, borderRadius: 10, padding: "8px 10px", cursor: e.lead_id ? "default" : "pointer" }}>
-                      <input type="checkbox" style={{ marginTop: 3, accentColor: TEAL }} disabled={Boolean(e.lead_id)} checked={picked.has(e.id)}
-                        onChange={(ev) => setPicked((p) => { const n = new Set(p); if (ev.target.checked) n.add(e.id); else n.delete(e.id); return n; })} />
+                    <label style={{ display: "flex", gap: 10, alignItems: "flex-start", ...text, fontSize: 13, background: C.surface, border: `1px solid ${picked.has(e.id) ? TEAL : C.border}`, borderRadius: 10, padding: "8px 10px", cursor: e.lead_id || e.can_lead === false ? "default" : "pointer" }}>
+                      {e.can_lead === false ? null : <input type="checkbox" style={{ marginTop: 3, accentColor: TEAL }} disabled={Boolean(e.lead_id)} checked={picked.has(e.id)}
+                        onChange={(ev) => setPicked((p) => { const n = new Set(p); if (ev.target.checked) n.add(e.id); else n.delete(e.id); return n; })} />}
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                           <b>{e.name || e.handle}</b>
@@ -268,7 +270,7 @@ function PostRow({ post, toast, lists, meetings, counts, seen, onLooked }) {
                 ))}
               </ul>
               {listed.pager ? <Pager {...listed.pager} /> : null}
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {someLeads ? <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {data.can_add_to_leads ? (
                   <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!picked.size || busy === "list"} onClick={() => toList(false)}>
                     <UserPlus size={13} /> Add {picked.size || ""} to my leads
@@ -279,7 +281,7 @@ function PostRow({ post, toast, lists, meetings, counts, seen, onLooked }) {
                     <Phone size={13} /> Add and call
                   </button>
                 ) : null}
-              </div>
+              </div> : null}
             </>
           )}
           <details open={!shares || undefined}>

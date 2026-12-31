@@ -75,7 +75,7 @@ async def privacy() -> HTMLResponse:
 <li><b>An access token:</b> a key from the network that lets us act for you. We store it encrypted and use it only for the features you use.</li>
 <li><b>Your posts:</b> we publish the posts, pictures, videos and first comments that you wrote or approved in Outreach.</li>
 <li><b>Results:</b> figures such as reach, views, likes, comments and clicks on those posts, and follower numbers, shown in your reports.</li>
-<li><b>Comments and replies:</b> where the network allows it, the public comments on your posts, with the commenter's name or username. They are shown to you, and you can choose to save a commenter as a contact in your own Outreach account.</li>
+<li><b>Comments and replies:</b> where the network allows it, the public comments on your posts, with the commenter's name or username. They are shown to you, and on networks other than Facebook and Instagram you can choose to save a commenter as a contact in your own Outreach account.</li>
 </ul>
 <p>We do not post anything you have not approved, or set up to be approved automatically. We do not sell data from these networks or use it for advertising.</p>
 
