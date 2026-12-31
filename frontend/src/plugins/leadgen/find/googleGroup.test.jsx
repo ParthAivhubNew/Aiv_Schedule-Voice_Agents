@@ -1,7 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { GoogleGroupBody, googleGroupPlace } from "./GoogleGroup";
+import { GoogleGroupBody, creditsUsedLine, googleGroupPlace } from "./GoogleGroup";
 
 const result = { looked_for: "garages", place: "Langley, Slough", note: "Shown live from Google.", attribution: "Google", no_staff_figures: true,
   rows: [{ name: "Unlisted Motors", address: "1 High St SL3 8HA", phone: "+44 1753 000001", website: "javascript:alert(1)", maps_url: "https://maps.google.com/?cid=9" }] };
@@ -16,6 +16,12 @@ describe("the Google group under the results", () => {
   });
   it("says what it costs before it is opened", () => {
     expect(renderToStaticMarkup(<GoogleGroupBody place="Slough" price="1 credit" phase="idle" />)).toContain("Uses 1 credit");
+  });
+  it("shows the price on the button, and what was used once the list is open", () => {
+    expect(renderToStaticMarkup(<GoogleGroupBody place="Slough" price="1 credit" phase="idle" />)).toMatch(/See what Google lists<span[^>]*> · 1 credit<\/span>/);
+    expect(renderToStaticMarkup(<GoogleGroupBody phase="done" result={{ ...result, credits_charged: 1 }} />)).toContain("1 credit used for this list.");
+    expect(renderToStaticMarkup(<GoogleGroupBody phase="done" result={{ ...result, credits_charged: 0 }} />)).toContain("No credits used this time.");
+    expect(creditsUsedLine(2)).toBe("2 credits used for this list.");
   });
   it("is view only: nothing to tick, save, call or download", () => {
     const html = renderToStaticMarkup(<GoogleGroupBody phase="done" result={result} />);

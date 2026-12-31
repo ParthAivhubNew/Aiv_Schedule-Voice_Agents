@@ -1396,8 +1396,11 @@ button, input, select, textarea {
   .fl-fit .fl-top { flex-shrink: 0; }
   .fl-fit .fl-body { flex: 1 1 auto; min-height: 0; flex-wrap: nowrap !important; align-items: stretch !important; }
   .fl-fit .fl-filters { position: static; max-height: none; overflow-y: auto; }
-  .fl-fit .fl-main { min-height: 0; }
-  .fl-fit .fl-card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  /* The results column scrolls when what sits around the table (notes, the Google list) is taller than the screen; the
+     table keeps a usable height instead of being squeezed away. */
+  .fl-fit .fl-main { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--ui-line-strong) transparent; }
+  .fl-fit .fl-main > * { flex-shrink: 0; }
+  .fl-fit .fl-card { flex: 1 0 0; min-height: min(380px, 60vh); display: flex; flex-direction: column; }
   .fl-fit .fl-card[data-map="true"] { overflow: auto !important; }
   .fl-fit .fl-card > * { flex-shrink: 0; }
   .fl-fit .fl-card > .fl-table { flex: 1 1 auto; flex-shrink: 1; min-height: 0; max-height: none; }
