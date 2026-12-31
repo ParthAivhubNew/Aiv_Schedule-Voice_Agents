@@ -72,6 +72,31 @@ LABELS: Dict[str, str] = {
 }
 _BY_WORD: Dict[str, str] = {w: g for g, (words, _) in GROUPS.items() for w in words}
 
+# The same trades as the food hygiene and care registers name them. Their records carry no SIC code (Companies House gives codes, these
+# registers give a type), so a trade searched by its codes alone misses every one of them: "restaurants in Leeds" found 6 of about 1,950.
+# The food register has one type for restaurants and cafes, so either trade takes it. Only types that ARE the trade: "Caring Premises"
+# (also hospitals and nurseries) and "Retailers - other" (any shop) are left out.
+TYPES: Dict[str, Tuple[str, ...]] = {
+    "restaurants": ("Restaurant/Cafe/Canteen",),
+    "cafes": ("Restaurant/Cafe/Canteen",),
+    "takeaways": ("Takeaway/sandwich shop",),
+    "pubs": ("Pub/bar/nightclub",),
+    "hotels": ("Hotel/bed & breakfast/guest house",),
+    "catering": ("Other catering premises", "Mobile caterer"),
+    "care homes": ("Residential homes", "Nursing homes"),
+    "dental": ("Dentist",),
+}
+
+
+def register_types(groups: List[str]) -> List[str]:
+    """The register types of these trades, each once, in the order given."""
+    return list(dict.fromkeys(t for g in groups for t in TYPES.get(g, ())))
+
+
+def group_of(term: str) -> str:
+    """The trade a word belongs to ("" for none): "coffee shop" -> "cafes"."""
+    return _group_of(_norm(term))
+
 
 def _norm(term: str) -> str:
     return re.sub(r"\s+", " ", str(term or "").strip().lower())
@@ -84,7 +109,16 @@ def _group_of(t: str) -> str:
         return group or ""
     import difflib
 
-    near = difflib.get_close_matches(t, [w for w in _BY_WORD if len(w) >= 6], n=1, cutoff=0.85)
+    # Word by word: a misspelt word must be near the same word of the trade, and a short word must be exact. Compared as whole strings,
+    # "companies" and "the companies" were near "it companies", so any message with the word "companies" in it was read as naming IT
+    # companies, and a follow-up ("include the companies with no employee figure") had its own trade taken off the search.
+    parts = t.split(" ")
+
+    def close(a: str, b: str) -> bool:
+        return a == b or (len(a) >= 6 and len(b) >= 6 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.85)
+
+    near = [w for w in difflib.get_close_matches(t, [w for w in _BY_WORD if len(w) >= 6], n=5, cutoff=0.85)
+            if len(w.split(" ")) == len(parts) and all(close(a, b) for a, b in zip(parts, w.split(" ")))]
     return _BY_WORD[near[0]] if near else ""
 
 

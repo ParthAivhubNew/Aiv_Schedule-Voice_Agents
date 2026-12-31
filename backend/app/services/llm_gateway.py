@@ -772,7 +772,15 @@ async def call_open_chat_llm_with_tools(
 
     try:
         client = _get_llm_client()
-        res = await client.post(endpoint, headers=headers, json=payload)
+        try:
+            res = await client.post(endpoint, headers=headers, json=payload)
+        except httpx.TimeoutException:
+            raise
+        except httpx.TransportError as dropped:
+            # The provider closed the connection before answering (a reused connection it had already hung up, most often). Nothing was
+            # run, so one more try is safe: without it the chat waited and then answered with half a sentence ("I'll check the register for ...").
+            logger.warning(f"[TOOLS] connection to {endpoint} dropped ({dropped}); trying once more")
+            res = await client.post(endpoint, headers=headers, json=payload)
         if res.status_code != 200:
             err_text = res.text[:300]
             logger.error(f"[TOOLS] LLM API error ({endpoint}) status {res.status_code}: {err_text}")

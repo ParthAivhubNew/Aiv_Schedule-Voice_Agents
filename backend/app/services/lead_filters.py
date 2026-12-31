@@ -307,7 +307,7 @@ def describe(filters: Dict[str, Any]) -> List[str]:
     if filters.get("min_age_years") is not None:
         chips.append(f"Age: {filters['min_age_years']:g}+ years")
     if filters.get("max_age_years") is not None:
-        chips.append(f"Age: under {filters['max_age_years']:g} years")
+        chips.append(f"Age: under {filters['max_age_years']:g} year{'' if filters['max_age_years'] == 1 else 's'}")
     if not filters.get("include_contacted"):
         chips.append(f"Excluding companies contacted in the last {int(filters.get('contacted_days') or business_records.CONTACTED_DAYS)} days or in a campaign")
     if not business_records.wants_holding(filters):

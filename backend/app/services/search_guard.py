@@ -70,6 +70,7 @@ class Guarded:
     clarify: Optional[Dict[str, Any]] = None  # {"question": ..., "options": [...]}
     refuse: str = ""  # why the search was not run
     widen_offers: List[Dict[str, Any]] = field(default_factory=list)  # D-10: related trades not asked for, offered as one-tap buttons instead of widened by default
+    trades: List[str] = field(default_factory=list)  # the trades (search_synonyms groups) this message was searched for by their SIC codes
 
 
 def _squash(text: str) -> str:
@@ -276,12 +277,17 @@ def turnover_precheck(message: str, current: Dict[str, Any]) -> Optional[Guarded
 _DROP_CONTACT = re.compile(r"\b(?:without|remove|removing|drop|dropping|clear|take off|turn off|no need for|don'?t need|do not need|regardless of|"
                            r"whether or not|with or without|ignore|ignoring)\b(?:\W+\w+){0,3}?\W+(?:e-?mails?|phones?|telephone|mobile|landline)\b")
 
+_DROP_WEBSITE = re.compile(r"\b(?:without|remove|removing|drop|dropping|clear|take off|turn off|no need for|don'?t need|do not need|regardless of|"
+                           r"whether or not|with or without|ignore|ignoring)\b(?:\W+\w+){0,3}?\W+(?:websites?|web ?sites?)\b")
+
 
 def _contact_logic(message: str, filters: Dict[str, Any], out: Guarded) -> None:
     """AI-7: "phone and email" means both; "phone or email" means either. What the message says decides, not what the model picked."""
     low = str(message or "").lower()
     wants_phone = bool(re.search(r"\b(phone|phones|telephone|number|mobile|landline)\b", low))
     wants_email = bool(re.search(r"\be-?mails?\b", low))
+    if _DROP_WEBSITE.search(low) and filters.pop("has_website", None):
+        out.changes.append("Took off the website filter")  # the assistant's own offer when nobody has a website on file
     if (wants_phone or wants_email) and _DROP_CONTACT.search(low):
         # "Show them all, without the email or phone filter" (the assistant's own offer, tester 13 Dec) took the filter off, not on
         gone = [k for k in ("has_email_or_phone", *(["has_phone"] if wants_phone else []), *(["has_email"] if wants_email else [])) if filters.pop(k, None)]
@@ -320,6 +326,7 @@ def _trades_to_sic(filters: Dict[str, Any], out: Guarded, message: str = "") -> 
         dropped = [str(s) for s in filters.get("sector") or [] if not re.search(rf"\b{re.escape(str(s).lower())}\b", message.lower())]
         kept = [str(s) for s in filters.get("sector") or [] if str(s) not in dropped and not search_synonyms.expand(str(s))[1]]
         filters["sic_codes"] = codes
+        out.trades += [g for g in named if g not in out.trades]
         label = ", ".join(f'"{search_synonyms.LABELS.get(g, g)}"' for g in named)
         out.changes.append(f"Searched {label} by {'its' if len(named) == 1 else 'their'} SIC codes ({', '.join(codes)}), the company's main activity")
         if kept:
@@ -338,6 +345,8 @@ def _trades_to_sic(filters: Dict[str, Any], out: Guarded, message: str = "") -> 
             for c in sics:
                 if c not in codes:
                     codes.append(c)
+            if search_synonyms.group_of(word) and search_synonyms.group_of(word) not in out.trades:
+                out.trades.append(search_synonyms.group_of(word))
             out.changes.append(f"Searched \"{word}\" by its SIC codes ({', '.join(sics)}), the company's main activity")
         else:
             rest.append(word)
@@ -397,6 +406,25 @@ def _widening(message: str, filters: Dict[str, Any], out: Guarded, current: Opti
                 seen_offer.add(rel)
                 offers.append({"term": search_synonyms.sic_label([rel]), "short": search_synonyms.trade_short_name([rel]), "sic_codes": [rel]})
     out.widen_offers = offers
+
+
+def _register_types(message: str, filters: Dict[str, Any], out: Guarded) -> None:
+    """A trade searched by its SIC codes also takes the food hygiene and care registers' own type for it. Their records have no SIC code,
+    so the codes alone left them all out: "restaurants in Leeds" answered 6 when the register holds about 1,950, and "pubs in Cherwell" 0.
+    Only for a trade named in this message and still searched by all its codes; a follow-up carries the types with the rest of the search,
+    and SIC codes the person picked themselves stay exactly those codes."""
+    have = {str(c) for c in filters.get("sic_codes") or []}
+    if not have or filters.get("record_sources"):
+        return
+    named = list(out.trades)
+    if re.match(r"^\s*also\s+include\b", str(message or ""), re.I):
+        named += [g for g in search_synonyms.groups_in(message) if g not in named]
+    kept = [g for g in named if set(search_synonyms.GROUPS[g][1]) <= have]
+    types = [t for t in search_synonyms.register_types(kept) if t not in (filters.get("industry_types") or [])]
+    if not types:
+        return
+    filters["industry_types"] = list(filters.get("industry_types") or []) + types
+    out.changes.append("Included the food hygiene and care registers' entries listed as " + ", ".join(types) + ", which carry no SIC code")
 
 
 def county_label(prefixes: List[str]) -> str:
@@ -541,6 +569,7 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
     if not blab:
         _trades_to_sic(f, out, message)
         _widening(message, f, out, current)
+        _register_types(message, f, out)
     _county(_county_spelling(message, out), f, out)
     if out.clarify:
         return out
@@ -687,4 +716,5 @@ def thin_contacts(total: int, with_phone: Optional[int]) -> str:
         return ""
     if not with_phone:  # "Only 0% of these..." read like a broken figure
         return "None of these has a phone number on file yet; use Get contacts on the ones you want to look them up."
-    return f"Only {share:.0%} of these have a phone number on file; use Get contacts on the ones you want to look for the rest."
+    few = "Fewer than 1%" if share < 0.005 else f"Only {share:.0%}"  # 1 in 1,947 read "Only 0%", beside "1 with a phone"
+    return f"{few} of these have a phone number on file; use Get contacts on the ones you want to look for the rest."
