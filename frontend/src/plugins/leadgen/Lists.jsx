@@ -3,16 +3,16 @@ import { createPortal } from "react-dom";
 import { lastList, takePendingList } from "./openList";
 import { GridTools } from "../../components/GridTools";
 import { CardsSkeleton } from "../../app/Loader";
-import { Check, Download, ListChecks, Megaphone, Pencil, Plus, ShieldCheck, X } from "lucide-react";
+import { Archive, ArrowLeft, Check, CheckCheck, ClipboardCheck, Download, FolderOpen, Headphones, ListChecks, Megaphone, MoreHorizontal, Pencil, PhoneCall, Plus, ShieldCheck, Trash2, UserPlus, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
-import { AccountsView, contactFor, emailFor, MoreMenu, openFixes, phoneFor } from "./AccountsViews";
+import { AccountsView, contactFor, emailFor, openFixes, phoneFor } from "./AccountsViews";
 import { SavedPeople } from "./SavedPeople";
 import { ExportDialog } from "./ExportDialog";
 import { EnrichmentSourcesModal } from "./EnrichmentSourcesModal";
 import { LeadSourcesCard } from "./LeadSources";
 import { useIcp } from "./FitParts";
-import { listStats } from "./listLogic";
+import { listStats, nextInList, nextStepOf } from "./listLogic";
 import { useConnection } from "../../hooks/useConnections";
 import { buildCallList, LISTS_CHANGED, setOpenList, stageCallList } from "../../utils/leadToVoice";
 import { navigateHash } from "../../utils/route";
@@ -20,7 +20,8 @@ import { useCallDialog } from "./CallFlow";
 import { CheckDialog, CheckRun, LOCK_TIP, useCompanyCheck, useLocked } from "./CheckCompanies";
 import { askConfirm, askText } from "./Dialogs";
 import { offerLists } from "./listOffer";
-import { AdminBar, CSS as LISTS_CSS, GiveListDialog, PersonSelect, SortHead } from "./ListsAdmin";
+import { ActionMenu } from "./ActionMenu";
+import { AdminBar, CSS as LISTS_CSS, GiveListDialog, PersonSelect, SortHead, SortMenu } from "./ListsAdmin";
 import { BulkBar, MergeDialog } from "./ListsBulk";
 import { bulkSummary, listsWord, mergedName, splitLocked } from "./listsBulkLogic";
 import { filterLists, groupByPerson, peopleOf, personLine, sortLists } from "./listsAdminLogic";
@@ -35,12 +36,12 @@ const LIST_PAGE_SIZES = [10, 25, 50, 100];
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
 
-// The action buttons sit at the right end of the row with the people dropdown, search and Sort (admins). That row holds an empty slot and the
-// buttons are drawn into it; with no such row (non-admins) they stay in a row of their own.
+// The action buttons sit at the right end of the row with the tabs (LeadGenerationPlugin). That row holds an empty slot and the
+// buttons are drawn into it; without one they stay in a row of their own.
 export const ACTIONS_SLOT = "saved-actions-slot";
 function ActionsRow({ children }) {
   const [slot, setSlot] = useState(null);
-  useEffect(() => { const el = document.getElementById(ACTIONS_SLOT); if (el !== slot) setSlot(el); }); // every render: the admin row can appear after the viewer loads
+  useEffect(() => { const el = document.getElementById(ACTIONS_SLOT); if (el !== slot) setSlot(el); }); // every render: the row moves between the page and the top bar
   if (slot) return createPortal(children, slot);
   return <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>{children}</div>;
 }
@@ -89,14 +90,14 @@ export function listReach(list, accounts) {
 }
 
 // A list's name, editable in place: the pencil (or a click on the name) turns it into a box.
-function ListName({ list, editing, onEdit, onSave, onStop, size = 15 }) {
+function ListName({ list, editing, onEdit, onSave, onStop, size = 15, pencil = true }) {
   const [draft, setDraft] = useState(list.name);
   useEffect(() => { if (editing) setDraft(list.name); }, [editing, list.name]);
   if (!editing) {
     return (
       <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
         <span style={{ ...text, fontSize: size, fontWeight: 600, color: C.ink, overflowWrap: "anywhere" }}>{list.name}</span>
-        {list.id !== "all" ? (
+        {pencil && list.id !== "all" ? (
           <span role="button" tabIndex={0} aria-label={`Rename ${list.name}`} title="Rename this list"
             onClick={(e) => { e.stopPropagation(); onEdit(); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); onEdit(); } }}
             style={{ display: "inline-flex", cursor: "pointer", color: C.slate, padding: 2 }}><Pencil size={14} /></span>
@@ -207,6 +208,8 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
     const scope = open ? new Set(open.ids) : null;
     const { members, withEmail } = open ? listReach(open, store.accounts) : listReach({ ids: allIds }, store.accounts);
     const fixIds = members.filter((a) => openFixes(a).length).map((a) => a.id);
+    const memberIds = members.map((m) => m.id);
+    const reachNow = contactLine(memberIds);
     // Asked only for a list that was imported, or that has someone who could be a sole trader; a list of confirmed register companies has nothing to declare.
     const askHowTheyAgreed = members.some((m) => m.source === "import" || (m.email_route || {}).group !== "ready");
     const act = async (fn, done) => {
@@ -223,63 +226,57 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
     };
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <button title="Back to all your lists" type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setOpenId("")}>← All lists</button>
-          {open ? <ListName list={open} size={17} editing={renaming === open.id} onEdit={() => setRenaming(open.id)} onStop={() => setRenaming("")} onSave={(n) => rename(open.id, n)} />
-            : <div style={{ ...text, fontSize: 17, fontWeight: 600, color: C.ink }}>All companies</div>}
-          <span style={muted}>{members.length.toLocaleString()} companies · {withEmail.length.toLocaleString()} with an email{contactLine(members.map((m) => m.id))}{progress(members.map((m) => m.id))}</span>
-          <span style={{ flex: 1 }} />
-          {open ? (
-            <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!withEmail.length} onClick={() => onCampaign(open.id)}
-              title={withEmail.length ? "" : "None of these companies has an email yet. Use Enrich contact first."}>
-              <Megaphone size={14} /> Start email campaign
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="ui-btn ui-btn--secondary ui-btn--sm"
-            onClick={() => setEnrichModalOpen(true)}
-            title="See where the data in this list comes from: the official registers and checks we use"
-            style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "#0A6F63", borderColor: C.teal, background: "#F0FAF8", fontWeight: 600, minHeight: 36 }}
-          >
-            <ShieldCheck size={15} color={C.teal} aria-hidden="true" /> Where this data comes from
-          </button>
-          {canExport && open ? (
-            <button
-              type="button"
-              className="ui-btn ui-btn--secondary ui-btn--sm"
-              onClick={() => setExportTarget({ list_id: open.id })}
-              title="Export the companies in this list as a spreadsheet"
-            >
-              <Download size={14} /> Export list
-            </button>
-          ) : null}
-          <MoreMenu items={[
-            { label: canCall ? "Call this list" : "Call this list · add Voice", disabled: busy || !members.length, title: "Have your AI caller phone them",
+        <div style={{ display: "flex", gap: "10px 16px", alignItems: "flex-end", flexWrap: "wrap" }}>
+          <div style={{ flex: "1 1 320px", minWidth: 0, display: "grid", gap: 4, justifyItems: "start" }}>
+            <button title="Back to all your lists" type="button" className="ui-link" style={{ display: "inline-flex", alignItems: "center", gap: 4, minHeight: 28, fontSize: 13 }} onClick={() => setOpenId("")}><ArrowLeft size={14} aria-hidden="true" /> All lists</button>
+            <div style={{ display: "flex", gap: "8px 14px", alignItems: "center", flexWrap: "wrap" }}>
+              {open ? <ListName list={open} size={20} editing={renaming === open.id} onEdit={() => setRenaming(open.id)} onStop={() => setRenaming("")} onSave={(n) => rename(open.id, n)} />
+                : <div style={{ ...text, fontSize: 20, fontWeight: 600, color: C.ink }}>All companies</div>}
+              {open ? (
+                <div role="tablist" aria-label="What this list shows" className="sv-tabs">
+                  {[["companies", "Companies"], ["people", "People"]].map(([id, name]) => (
+                    <button key={id} type="button" role="tab" aria-selected={listShows === id} data-on={listShows === id} className="sv-tab" onClick={() => setListShows(id)}>{name}</button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <span style={muted}>{members.length.toLocaleString()} {members.length === 1 ? "company" : "companies"} · {withEmail.length.toLocaleString()} with an email{/[1-9]/.test(reachNow) ? reachNow : ""}{progress(memberIds)}</span>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            {open && members.length ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Find more companies to put in this list" onClick={() => onGo("find_leads")}><Plus size={14} aria-hidden="true" /> Add companies</button> : null}
+            {canExport && open ? (
+              <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => setExportTarget({ list_id: open.id })} title="Export the companies in this list as a spreadsheet">
+                <Download size={14} /> Export list
+              </button>
+            ) : null}
+            {open ? (
+              <button type="button" className={`ui-btn ui-btn--sm ${nextInList(members).step === "campaign" ? "ui-btn--primary" : "ui-btn--secondary"}`} disabled={!withEmail.length} onClick={() => onCampaign(open.id)}
+                title={withEmail.length ? "Start an email campaign on this list" : "None of these companies has an email yet. Use Enrich contact first."}>
+                <Megaphone size={14} /> Start campaign
+              </button>
+            ) : null}
+            <ActionMenu bare icon={MoreHorizontal} ariaLabel="More list actions" title="Call, rename, delete and more" items={[
+            { icon: PhoneCall, label: canCall ? "Call this list" : "Call this list · add Voice", disabled: busy || !members.length, title: "Have your AI caller phone them",
               onClick: () => call.open({ kind: "list", id: open ? open.id : "all", name: open ? open.name : "All companies" }, !canCall) },
-            canCall ? { label: "Review in Voice", disabled: busy || !members.length, title: "Open these companies on the Voice call list to look them over first", onClick: () => reviewInVoice(open ? open.name : "All companies", members) } : null,
-            open && askHowTheyAgreed ? { label: "How they agreed", title: "Tell us how these contacts agreed to hear from you, so sole traders among them can be emailed", onClick: () => setConsentFor(consentFor === open.id ? "" : open.id) } : null,
-            { label: "Review old contacts", title: "See contacts you haven't touched in a long time and decide which to keep or delete", onClick: () => onGo("retention") },
-            open ? { label: "Rename", disabled: busy, title: "Change the name of this list", onClick: () => setRenaming(open.id) } : null,
-            open ? { label: "Delete list", danger: true, disabled: busy || open.ids.some((i) => locked.has(i)), title: open.ids.some((i) => locked.has(i)) ? LOCK_TIP : "Delete the list only. The companies stay in your account",
-              onClick: async () => { if (await askConfirm({ title: `Delete the list ${open.name}?`, body: "The companies stay in your account and in your other lists.", confirm: "Delete list", danger: true })) act(async () => { await api.deleteLeadList(open.id); setOpenId(""); }, "List deleted."); } } : null,
-            fixIds.length ? { label: `Accept all fixes (${fixIds.length.toLocaleString()})`, disabled: busy, title: "Apply every suggested fix in this list. The value you had is kept in the company's check details",
+            canCall ? { label: "Review in Voice", icon: Headphones, disabled: busy || !members.length, title: "Open these companies on the Voice call list to look them over first", onClick: () => reviewInVoice(open ? open.name : "All companies", members) } : null,
+            open && askHowTheyAgreed ? { label: "How they agreed", icon: ClipboardCheck, title: "Tell us how these contacts agreed to hear from you, so sole traders among them can be emailed", onClick: () => setConsentFor(consentFor === open.id ? "" : open.id) } : null,
+            { label: "Where this data comes from", icon: ShieldCheck, title: "See where the data in this list comes from: the official registers and checks we use", onClick: () => setEnrichModalOpen(true) },
+            { label: "Review old contacts", icon: Archive, title: "See contacts you haven't touched in a long time and decide which to keep or delete", onClick: () => onGo("retention") },
+            open && admin && !open.virtual ? { label: "Give to…", icon: UserPlus, title: "Give this list to a person", onClick: () => setGiving(open) } : null,
+            open ? { label: "Rename", icon: Pencil, disabled: busy, title: "Change the name of this list", onClick: () => setRenaming(open.id) } : null,
+            fixIds.length ? { icon: CheckCheck, label: `Accept all fixes (${fixIds.length.toLocaleString()})`, disabled: busy, title: "Apply every suggested fix in this list. The value you had is kept in the company's check details",
               onClick: async () => {
                 if (!(await askConfirm({ title: `Apply ${fixIds.length.toLocaleString()} ${fixIds.length === 1 ? "company's" : "companies'"} suggested fixes?`, body: "The values you had stay noted in each company's check details.", confirm: "Apply fixes" }))) return;
                 try { const r = await api.acceptCheckFixes(fixIds); await store.reload(); store.toast(r.applied ? `Applied ${r.applied} ${r.applied === 1 ? "fix" : "fixes"}.` : "Nothing to apply."); } catch (e) { store.toast(e.message || "Couldn't apply the fixes."); }
               } } : null,
-          ]} />
+            open ? { label: "Delete list", icon: Trash2, danger: true, disabled: busy || open.ids.some((i) => locked.has(i)), title: open.ids.some((i) => locked.has(i)) ? LOCK_TIP : "Delete the list only. The companies stay in your account",
+              onClick: async () => { if (await askConfirm({ title: `Delete the list ${open.name}?`, body: "The companies stay in your account and in your other lists.", confirm: "Delete list", danger: true })) act(async () => { await api.deleteLeadList(open.id); setOpenId(""); }, "List deleted."); } } : null,
+            ]} />
+          </div>
         </div>
         {open && consentFor === open.id ? (
           <ConsentDeclaration key={open.id} listId={open.id} scope="list" count={open.ids.length} onClose={() => setConsentFor("")}
             onDone={(_, msg) => { store.toast?.(msg); store.reload?.(); }} />
-        ) : null}
-        {open ? (
-          <div role="tablist" aria-label="What this list shows" className="sv-tabs" style={{ alignSelf: "flex-start" }}>
-            {[["companies", "Companies"], ["people", "People"]].map(([id, name]) => (
-              <button key={id} type="button" role="tab" aria-selected={listShows === id} data-on={listShows === id} className="sv-tab" onClick={() => setListShows(id)}>{name}</button>
-            ))}
-          </div>
         ) : null}
         {open && listShows === "people" ? (
           <SavedPeople store={{ ...store, accounts: store.accounts.filter((a) => scope && scope.has(a.id)) }} onOpen={onOpen} onGo={onGo} />
@@ -287,6 +284,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
           <AccountsView store={store} listsStore={listsStore} onOpen={onOpen} onAdd={() => onAdd(open ? { id: open.id, name: open.name } : null)} onGo={onGo} onCampaign={onCampaign} scopeIds={scope} listId={open ? open.id : ""} moreInHeader canExport={canExport} />
         )}
         {call.dialog}
+        {giving ? <GiveListDialog lists={Array.isArray(giving) ? giving : [giving]} onClose={() => setGiving(null)} onDone={(_, who, n) => { setGiving(null); setPicked(new Set()); reload(); store.toast(`Gave ${n > 1 ? `${n} lists` : "the list"} to ${who ? who.name : "them"}.`); }} /> : null}
         {exportTarget && canExport ? <ExportDialog kind="companies" scope={exportTarget} onClose={() => setExportTarget(null)} /> : null}
         <EnrichmentSourcesModal open={enrichModalOpen} onClose={() => setEnrichModalOpen(false)} />
       </div>
@@ -301,12 +299,11 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
       <ActionsRow>
         <button
           type="button"
-          className="ui-btn ui-btn--secondary ui-btn--sm"
+          className="ui-btn ui-btn--ghost ui-btn--sm ls-where"
           onClick={() => setEnrichModalOpen(true)}
           title="See where the data in your lists comes from: the official registers and checks we use"
-          style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "#0A6F63", borderColor: C.teal, background: "#F0FAF8", fontWeight: 600, minHeight: 36 }}
         >
-          <ShieldCheck size={15} color={C.teal} aria-hidden="true" /> Where this data comes from
+          <ShieldCheck size={15} aria-hidden="true" /> Where this data comes from
         </button>
         <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Create an empty list, then add companies to it" onClick={async () => {
           const name = await askText({ title: "Name your new list", label: "For example Leeds dentists", confirm: "Create list", maxLength: 80 });
@@ -323,7 +320,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
       </ActionsRow>
       {!lists.length && !store.accounts.length ? (
         <div className="ui-card" style={{ padding: "40px 24px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
-          <ListChecks size={28} color="var(--ui-accent, #3457D5)" />
+          <ListChecks size={28} color={C.cobalt} />
           <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink }}>No lists yet</div>
           <div style={{ ...muted, maxWidth: 420 }}>Search for companies or import your own file in Find Leads. What you save lands here as a list.</div>
           <button title="Search for companies or import a file" type="button" className="ui-btn ui-btn--primary" onClick={() => onGo("find_leads")}>Go to Find Leads</button>
@@ -337,7 +334,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
         const pinned = rowsAll[0]; // "All companies" stays on top when nothing is filtered
         const flat = admin ? (person === "all" && !find.trim() && !grouped ? [pinned, ...shown] : shown) : userSorted ? [pinned, ...shown] : rowsAll;
         const ownerCol = admin || showOwner;
-        const cols = 7 + (showFit ? 1 : 0) + (ownerCol ? 1 : 0) + (admin ? 1 : 0);
+        const cols = 8 + (showFit ? 1 : 0) + (ownerCol ? 1 : 0) + (admin ? 1 : 0);
         // The "All companies" row sits on top of every page as a summary; the page count and "Lists 1 to 10 of N" cover real lists only.
         const paged = admin && grouped ? shown : flat.filter((r) => r.id !== "all");
         const summaryRow = flat.find((r) => r.id === "all");
@@ -397,48 +394,60 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
               <SortHead label="Source" k="source" sort={headSort} onSort={onHeadSort} title="Where most of these companies came from" />
               {admin ? <SortHead label="Made" k="made" sort={headSort} onSort={onHeadSort} title="When the list was made" /> : null}
               <SortHead label={admin ? "Last edited" : "Last changed"} k="edited" sort={headSort} onSort={onHeadSort} title={admin ? "When its name or companies last changed" : "When companies were last added or taken out"} />
-              <th style={{ textAlign: "right" }} aria-label="Actions" />
+              <th className="ls-do">Next step</th>
+              <th className="ls-menu" aria-label="More actions" />
             </tr>
           </thead>
         );
-        const row = (l) => (
+        const NEXT = {
+          add: ["Add companies", "This list is empty. Find companies to put in it", () => onGo("find_leads")],
+          check: ["Check details", "Some companies here still miss something before you can email them", (l) => setOpenId(l.id)],
+          campaign: ["Start campaign", "Everyone still to contact is ready. Start an email campaign on this list", (l) => onCampaign(l.id)],
+          open: ["Open list", "See the companies in this list", (l) => setOpenId(l.id)],
+        };
+        const row = (l) => {
+          const all = l.id === "all";
+          const [nextLabel, nextTip, goNext] = NEXT[all ? "open" : nextStepOf(l.members)];
+          const reachLine = (contactLine(l.members.map((m) => m.id)) + progress(l.members.map((m) => m.id))).replace(/^ · /, "");
+          return (
           <tr key={l.id} title={`Open ${l.name}`} data-picked={picked.has(l.id) || undefined} style={{ cursor: "pointer" }} onClick={() => { if (renaming !== l.id) setOpenId(l.id); }}>
             <td className="lb-c" style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}>
-              {l.id === "all" ? null : <label className="row-tick" title="Tick this list"><input type="checkbox" aria-label={`Tick ${l.name}`} checked={picked.has(l.id)} onChange={() => toggle(l.id)} /></label>}
+              {all ? null : <label className="row-tick" title="Tick this list"><input type="checkbox" aria-label={`Tick ${l.name}`} checked={picked.has(l.id)} onChange={() => toggle(l.id)} /></label>}
             </td>
-            <td>
-              <ListName list={l} editing={renaming === l.id} onEdit={() => setRenaming(l.id)} onStop={() => setRenaming("")} onSave={(n) => rename(l.id, n)} size={14} />
-              {l.stats.held ? <div style={{ ...muted, fontSize: 12 }}>{l.stats.held.toLocaleString()} moved to Choose Contact Details after the register check</div> : null}
-              {(contactLine(l.members.map((m) => m.id)) + progress(l.members.map((m) => m.id))) ? <div style={{ ...muted, fontSize: 12 }}>{(contactLine(l.members.map((m) => m.id)) + progress(l.members.map((m) => m.id))).replace(/^ · /, "")}</div> : null}
+            <td className="ls-name">
+              <ListName list={l} pencil={false} editing={renaming === l.id} onEdit={() => setRenaming(l.id)} onStop={() => setRenaming("")} onSave={(n) => rename(l.id, n)} size={14} />
+              {l.stats.held ? <div style={{ ...muted, fontSize: 12.5 }}>{l.stats.held.toLocaleString()} moved to Choose contact details after the register check</div> : null}
+              {/[1-9]/.test(reachLine) ? <div style={{ ...muted, fontSize: 12.5 }}>{reachLine}</div> : null}
             </td>
-            <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{l.members.length.toLocaleString()}</td>
-            <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{l.stats.ready.toLocaleString()}</td>
-            <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{l.withEmail.length.toLocaleString()}</td>
-            {showFit ? <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{icp.isSet && l.stats.avgFit != null ? l.stats.avgFit : "–"}</td> : null}
-            {ownerCol ? <td style={{ color: C.slate, whiteSpace: "nowrap" }}>{l.id === "all" ? "–" : l.owner || "–"}</td> : null}
-            <td style={{ color: C.slate, whiteSpace: "nowrap" }}>{l.stats.source || "–"}</td>
-            {admin ? <td style={{ color: C.slate, whiteSpace: "nowrap" }}>{l.id === "all" ? "–" : whenShort(l.created_at)}</td> : null}
-            <td style={{ color: C.slate, whiteSpace: "nowrap" }}>{whenShort(l.updated_at || l.created_at)}</td>
-            <td style={{ textAlign: "right", whiteSpace: "nowrap" }} onClick={(e) => e.stopPropagation()}>
-              <span style={{ display: "inline-flex", gap: 4 }}>
-                {canExport ? (
-                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={`Export ${l.name} as a spreadsheet`} onClick={() => setExportTarget({ list_id: l.id })}>
-                    <Download size={13} /> Export
-                  </button>
-                ) : null}
-                {admin && l.id !== "all" ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Give this list to a person" onClick={() => setGiving(l)}>Give to…</button> : null}
-                <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setOpenId(l.id)}>Open</button>
-              </span>
+            <td className="ls-num" data-label="Companies">{l.members.length.toLocaleString()}</td>
+            <td className="ls-num" data-label="Ready to email"><span className="ls-pill" data-ok={l.stats.ready > 0}>{l.stats.ready.toLocaleString()}</span></td>
+            <td className="ls-num" data-label="With an email">{l.withEmail.length.toLocaleString()}</td>
+            {showFit ? <td className="ls-num" data-label="Avg fit" data-empty={l.stats.avgFit == null}>{icp.isSet && l.stats.avgFit != null ? l.stats.avgFit : "–"}</td> : null}
+            {ownerCol ? <td className="ls-quiet" data-label="Owner" data-empty={all || !l.owner}>{all ? "–" : l.owner || "–"}</td> : null}
+            <td className="ls-quiet" data-label="Source" data-empty={!l.stats.source}>{l.stats.source || "–"}</td>
+            {admin ? <td className="ls-quiet ls-made">{all ? "–" : whenShort(l.created_at)}</td> : null}
+            <td className="ls-quiet" data-label="Edited" data-empty={!(l.updated_at || l.created_at)}>{whenShort(l.updated_at || l.created_at)}</td>
+            <td className="ls-do" onClick={(e) => e.stopPropagation()}><button type="button" className="ls-next" title={nextTip} onClick={() => goNext(l)}>{nextLabel}</button></td>
+            <td className="ls-menu" style={{ textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
+              <ActionMenu bare icon={MoreHorizontal} ariaLabel={`More for ${l.name}`} title="More for this list" items={[
+                { label: "Open", icon: FolderOpen, title: `Open ${l.name}`, onClick: () => setOpenId(l.id) },
+                all ? null : { label: "Start email campaign", icon: Megaphone, disabled: !l.withEmail.length, title: l.withEmail.length ? "Start an email campaign on this list" : "None of these companies has an email yet. Use Enrich contact first.", onClick: () => onCampaign(l.id) },
+                all ? null : { label: "Rename", icon: Pencil, disabled: busy, title: "Change the name of this list", onClick: () => setRenaming(l.id) },
+                canExport ? { label: "Export", icon: Download, title: `Export ${l.name} as a spreadsheet`, onClick: () => setExportTarget({ list_id: l.id }) } : null,
+                admin && !all ? { label: "Give to…", icon: UserPlus, title: "Give this list to a person", onClick: () => setGiving(l) } : null,
+              ]} />
             </td>
           </tr>
-        );
+          );
+        };
         const who = people.find((p) => p.key === person) || (person === "me" ? people.find((p) => p.me) : null);
         const table = (
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="ui-card" style={{ overflow: "hidden", flex: "0 1 auto", minHeight: 120, display: "flex", flexDirection: "column" }}>
+            {admin ? null : <div className="ls-phone" style={{ padding: 6 }}><SortMenu sort={headSort} onSort={onHeadSort} /></div>}
             {admin ? null : <GridTools id="my-lists" />}
             <div className="ui-scroll" style={{ overflowX: "auto", overflowY: pageSize > LIST_PAGE_SIZES[0] ? "visible" : "auto", flex: "0 1 auto", minHeight: 0 }}>
-              <table className="ui-table ls-tbl" style={{ minWidth: admin ? 980 : 820 }}>
+              <table className="ui-table ls-tbl ls-lists" style={{ minWidth: admin ? 940 : 820 }}>
                 {head}
                 <tbody>
                   {admin && grouped
@@ -449,13 +458,13 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
                       </React.Fragment>
                     ))
                     : [...(summaryRow ? [summaryRow] : []), ...pageRows].map(row)}
-                  {admin && !flat.length && !(grouped && shown.length) ? <tr><td colSpan={cols} style={{ color: C.slate, padding: 16 }}>{find.trim() ? "No list or person matches that search." : "No lists to show here."}</td></tr> : null}
+                  {admin && !flat.length && !(grouped && shown.length) ? <tr className="ls-none"><td colSpan={cols} style={{ color: C.slate, padding: 16 }}>{find.trim() ? "No list or person matches that search." : "No lists to show here."}</td></tr> : null}
                 </tbody>
               </table>
             </div>
             {paged.length ? <Pager page={at} size={pageSize} total={paged.length} shown={pageRows.length} onPage={setPage} sizes={LIST_PAGE_SIZES} onSize={setPageSize} unit="Lists" /> : null}
           </div>
-          {(store.accounts || []).length ? <div className="ls-src" style={{ flex: "0 0 auto" }}><LeadSourcesCard /></div> : null}
+          {(store.accounts || []).length ? <div style={{ flex: "0 0 auto" }}><LeadSourcesCard /></div> : null}
           </div>
         );
         const bar = pickedRows.length ? (

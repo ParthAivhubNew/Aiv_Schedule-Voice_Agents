@@ -1,16 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarCheck, Clock } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Copy } from "lucide-react";
 import { Loader, Spinner } from "../../app/Loader";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { api } from "../../api/apiClient";
 import { notice } from "../../utils/notice";
+import { DayAgenda } from "../../components/DayAgenda";
 import { MeetingCalendar } from "./MeetingCalendar";
+import { NextLine } from "./StatStrip";
+import { meetingsAhead, meetingsNext } from "./pageNext";
+import { copyText } from "./territory/territoryLogic";
+import { CSS as LISTS_CSS } from "./ListsAdmin";
 import { DAYS, card, meetingDaysFromSettings, SaveStatus, saveResult } from "../voice/calling/WorkingHoursTab";
 
 const DURATIONS = [15, 30, 45, 60];
 const PAGE = 5;
 const muted = { fontSize: 12.5, color: C.slate };
-const head = { fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16 };
+const head = { fontFamily: FONT_DISPLAY, fontWeight: 600, fontSize: 15, color: C.ink, margin: 0 };
 const time = { height: 34, borderRadius: 8, border: `1px solid ${C.border}`, padding: "0 8px", fontFamily: FONT_BODY, fontSize: 13, background: C.surface };
 
 export function howBooked(m) {
@@ -19,11 +24,6 @@ export function howBooked(m) {
   if (/lead gen/i.test(m.mission || "")) return "Booked by you in Leads";
   if (m.channel === "calendar") return "Booking link in an email";
   return "Calendar";
-}
-
-function stamp(m) {
-  const d = Date.parse(`${m.date}T${m.time || "00:00"}`);
-  return Number.isNaN(d) ? 0 : d;
 }
 
 const clock = (t) => {
@@ -44,12 +44,13 @@ function summarise(meet) {
 }
 
 function Availability({ meet, setMeet, lunch, setLunch, duration, setDuration, canEdit, saving, onSave, zone, dirty, result }) {
+  const hours = summarise(meet);
   const set = (d, patch) => setMeet({ ...meet, [d]: { ...meet[d], ...patch } });
   return (
-    <div style={card}>
-      <div style={head}>Your Availability</div>
+    <div style={{ ...card, maxWidth: 640 }}>
+      <h2 style={head}>When people can book you</h2>
       <div style={{ ...muted, margin: "4px 0 14px" }}>
-        When meetings can be booked{zone ? `, in the company time zone (${zone})` : ""}. The same hours apply in Leads, Voice and the booking link in your emails.
+        Now: {hours.days ? `${hours.days}, ${hours.hours.charAt(0).toLowerCase()}${hours.hours.slice(1)}` : "no meeting days set"}{zone ? `, in the company time zone (${zone})` : ""}. The same hours apply in Leads, Voice and the booking link in your emails.
       </div>
       <div style={{ display: "grid", gap: 8 }}>
         {DAYS.map((d) => {
@@ -68,7 +69,7 @@ function Availability({ meet, setMeet, lunch, setLunch, duration, setDuration, c
                   <input type="time" aria-label={`${d} to`} disabled={!canEdit} value={s.end} onChange={(e) => set(d, { end: e.target.value })} style={time} />
                   {bad ? <span style={{ color: C.red, fontSize: 12 }}>End must be after start</span> : null}
                 </div>
-              ) : <span style={{ fontSize: 12.5, color: C.slateLight }}>Closed – No work this day</span>}
+              ) : <span style={{ fontSize: 12.5, color: C.slateLight }}>Closed</span>}
             </div>
           );
         })}
@@ -93,55 +94,34 @@ function Availability({ meet, setMeet, lunch, setLunch, duration, setDuration, c
         </select>
       </label>
       {canEdit ? (
-        <div style={{ marginTop: 16 }}>
-          <button type="button" onClick={onSave} disabled={saving} className="ui-btn ui-btn--primary" style={{ width: "100%" }}>
-            {saving && <Spinner size={13} />} Save Availability
+        <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <button type="button" onClick={onSave} disabled={saving} className="ui-btn ui-btn--primary">
+            {saving && <Spinner size={13} />} Save times
           </button>
-          <div style={{ display: "flex", justifyContent: "center", marginTop: 10 }}>
-            <SaveStatus saving={saving} dirty={dirty} result={result} />
-          </div>
+          <SaveStatus saving={saving} dirty={dirty} result={result} />
         </div>
       ) : null}
     </div>
   );
 }
 
-function WorkHours({ meet }) {
-  const s = summarise(meet);
-  return (
-    <div style={{ ...card, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: 8, minHeight: 200 }}>
-      <Clock size={40} aria-hidden="true" color={C.info} />
-      <div style={muted}>Your work hours</div>
-      <div style={{ ...head, fontSize: 22 }}>{s.hours}</div>
-      {s.days ? <div style={{ fontSize: 14, color: C.textInk }}>{s.days}</div> : null}
-    </div>
-  );
-}
-
-function Upcoming({ rows, error, isAdmin }) {
+function Upcoming({ rows, ahead, error, isAdmin }) {
   const [all, setAll] = useState(false);
-  const ahead = useMemo(() => {
-    const now = Date.now();
-    return (rows || [])
-      .filter((m) => !["cancelled", "canceled"].includes(String(m.status).toLowerCase()) && stamp(m) >= now)
-      .sort((a, b) => stamp(a) - stamp(b));
-  }, [rows]);
   const shown = all ? ahead : ahead.slice(0, PAGE);
   return (
     <div style={card}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <CalendarCheck size={16} aria-hidden="true" />
-        <div style={head}>Upcoming Meetings</div>
+        <h2 style={head}>Coming up</h2>
         {ahead.length > PAGE ? (
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ marginLeft: "auto" }} onClick={() => setAll((v) => !v)}>
-            {all ? "Show less" : "View all →"}
+            {all ? "Show less" : `See all ${ahead.length}`}
           </button>
         ) : null}
       </div>
       <div style={{ ...muted, margin: "4px 0 10px" }}>{isAdmin ? "Every meeting in the company, with whose calendar it is in." : "Only the meetings in your own calendar."}</div>
       {error ? <div style={{ color: C.red, fontSize: 13 }}>{error}</div> : null}
       {!rows && !error ? <Loader compact label="Loading meetings" /> : null}
-      {rows && !ahead.length ? <div style={muted}>No upcoming meetings. Book one from a company, or put your booking link in an email.</div> : null}
+      {rows && !ahead.length ? <div style={muted}>Nothing is booked yet.</div> : null}
       <div style={{ display: "grid" }}>
         {shown.map((m) => (
           <div key={m.id} style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "baseline", padding: "9px 0", borderTop: `1px solid ${C.borderLight}` }}>
@@ -157,7 +137,7 @@ function Upcoming({ rows, error, isAdmin }) {
   );
 }
 
-export default function MeetingHoursView({ operator }) {
+export default function MeetingHoursView({ operator, onBook }) {
   const canEdit = Boolean(operator?.is_admin || operator?.permissions?.company === "full");
   const [meet, setMeet] = useState(null);
   const [lunch, setLunch] = useState({ on: true, start: "12:00", end: "13:00" });
@@ -222,29 +202,43 @@ export default function MeetingHoursView({ operator }) {
   if (!meet) return error ? <div style={{ fontFamily: FONT_BODY, fontSize: 13, color: C.red }}>{error}</div> : <Loader compact label="Loading availability" />;
 
   const live = (rows || []).filter((m) => !["cancelled", "canceled"].includes(String(m.status).toLowerCase()));
+  const ahead = meetingsAhead(rows);
+  const next = tab === "calendar" && rows ? meetingsNext({ openDays: DAYS.filter((d) => meet[d].open).length, ahead: ahead.length, canEdit }) : null;
+  const copyLink = async () => {
+    try { notice((await copyText((await api.getBookingLink()).url)) ? "Booking link copied. Paste it into an email." : "Couldn't copy the booking link."); } catch (e) { notice(e.message || "Couldn't get your booking link."); }
+  };
   const tabBtn = (id, label) => (
-    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={"ui-btn ui-btn--sm " + (tab === id ? "ui-btn--primary" : "ui-btn--ghost")}>{label}</button>
+    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} data-on={tab === id}>{label}</button>
   );
   return (
     <div style={{ fontFamily: FONT_BODY, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16, width: "100%" }}>
-      <div role="tablist" aria-label="Meeting Scheduler" style={{ display: "flex", gap: 8 }}>
-        {tabBtn("calendar", "Calendar")}
-        {tabBtn("availability", "Your Availability")}
+      <style>{LISTS_CSS}</style>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div role="tablist" aria-label="Meetings" className="lad-seg">
+          {tabBtn("calendar", "Calendar")}
+          {tabBtn("availability", "Your availability")}
+        </div>
+        <span style={{ flex: 1 }} />
+        <button type="button" className="ui-btn ui-btn--ghost" onClick={copyLink}><Copy size={14} aria-hidden="true" /> Copy booking link</button>
+        {onBook ? <button type="button" className={next ? "ui-btn ui-btn--secondary" : "ui-btn ui-btn--primary"} title="Pick a saved company, then book a time under its Activity" onClick={onBook}>Book a meeting</button> : null}
       </div>
+      {next ? <NextLine what={next.what} why={next.why} button={next.button} onGo={next.go === "times" ? () => setTab("availability") : copyLink} /> : null}
       {tab === "availability" ? (
         <>
           {!canEdit && <div style={muted}>You can view these hours. Only admins or people with Company profile: Full access can change them.</div>}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start", width: "100%" }}>
             <Availability meet={meet} setMeet={setMeet} lunch={lunch} setLunch={setLunch} duration={duration} setDuration={setDuration} canEdit={canEdit} saving={saving} onSave={save} zone={zone} dirty={key !== base} result={result} />
-            <WorkHours meet={meet} />
-          </div>
         </>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)", gap: 16, alignItems: "start" }}>
-          <div style={{ minWidth: 0 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
+          <div style={{ flex: "3 1 min(480px, 100%)", minWidth: 0 }}>
             <MeetingCalendar selected={day} onSelect={setDay} openDays={Object.fromEntries(DAYS.map((d) => [d, meet[d].open]))} meetings={live} />
           </div>
-          <Upcoming rows={rows} error={rowsError} isAdmin={Boolean(operator?.is_admin)} />
+          <div style={{ flex: "1 1 min(280px, 100%)", minWidth: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
+            <div style={card}>
+              <DayAgenda date={day} focus="leads" heading={new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} />
+            </div>
+            <Upcoming rows={rows} ahead={ahead} error={rowsError} isAdmin={Boolean(operator?.is_admin)} />
+          </div>
         </div>
       )}
     </div>

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
-import { DayAgenda, OtherAppsMarks, useMonthAgenda } from "../../components/DayAgenda";
+import { OtherAppsMarks, useMonthAgenda } from "../../components/DayAgenda";
 import { DAYS, card } from "../voice/calling/WorkingHoursTab";
 
 const HEAD = DAYS.map((d) => d.slice(0, 3));
@@ -11,8 +11,6 @@ const isoOf = (dt) => iso(dt.getFullYear(), dt.getMonth(), dt.getDate());
 const weekdayOf = (dt) => DAYS[(dt.getDay() + 6) % 7];
 const parse = (s) => new Date(`${s}T12:00:00`);
 const shift = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return isoOf(d); };
-const GREEN = "#e6f6ec";
-const GREEN_DOT = "#2f9e5b";
 
 export function MeetingCalendar({ selected, onSelect, openDays, meetings = [] }) {
   const now = new Date();
@@ -59,12 +57,12 @@ export function MeetingCalendar({ selected, onSelect, openDays, meetings = [] })
     return (
       <button key={date} type="button" role="gridcell" aria-selected={on} aria-label={`${date}${closed ? ", unavailable" : ", available"}`} onClick={() => onSelect(date)}
         title={closed ? `${weekdayOf(parse(date))} is not a meeting day` : "Open this day"}
-        style={{ minHeight: big ? 150 : 62, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 3, padding: 6, borderRadius: 10, cursor: "pointer", fontFamily: FONT_BODY, textAlign: "left",
-          border: `1px solid ${on ? C.ink : C.border}`, background: on ? C.ink : closed ? C.borderLight : GREEN, color: on ? C.onAccent : closed ? C.slate : C.ink }}>
+        style={{ width: "100%", minHeight: big ? 150 : 72, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 3, padding: 6, borderRadius: 10, cursor: "pointer", fontFamily: FONT_BODY, textAlign: "left",
+          border: `1px solid ${on ? C.cobalt : C.borderLight}`, background: on ? C.cobalt : closed ? C.neutralBg : C.surface, color: on ? C.onAccent : closed ? C.slate : C.ink }}>
         <span style={{ fontSize: 13, fontWeight: date === today ? 800 : 600, textDecoration: date === today ? "underline" : "none" }}>{label2}</span>
         {big ? mine.map((m) => (
           <span key={m.id} style={{ fontSize: 11.5, lineHeight: 1.3, color: on ? C.onAccent : C.ink }}><strong>{m.time}</strong> {m.prospect || m.attendee || "Meeting"}</span>
-        )) : mine.length ? <span style={{ width: 6, height: 6, borderRadius: 3, background: on ? C.onAccent : GREEN_DOT }} /> : null}
+        )) : mine.length ? <span style={{ fontSize: 11.5, fontWeight: 600, color: on ? C.onAccent : C.cobalt }}>{mine.length}<span className="hide-mobile"> {mine.length === 1 ? "meeting" : "meetings"}</span></span> : null}
         {!big && counts[date] ? <OtherAppsMarks counts={counts[date]} own="" /> : null}
       </button>
     );
@@ -76,17 +74,13 @@ export function MeetingCalendar({ selected, onSelect, openDays, meetings = [] })
         <div role="tablist" aria-label="Calendar view" style={{ display: "inline-flex", border: `1px solid ${C.border}`, borderRadius: 10, overflow: "hidden" }}>
           {MODES.map((m) => (
             <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
-              style={{ ...btn, border: "none", borderRadius: 0, background: mode === m ? C.ink : C.surface, color: mode === m ? C.onAccent : C.ink }}>{m}</button>
+              style={{ ...btn, border: "none", borderRadius: 0, background: mode === m ? C.cobaltSoft : C.surface, color: mode === m ? C.cobaltDeep : C.ink }}>{m}</button>
           ))}
         </div>
         <button type="button" style={btn} onClick={() => onSelect(today)} title="Back to today">Today</button>
         <button type="button" style={btn} onClick={() => move(-1)} aria-label="Previous" title="Previous"><ChevronLeft size={15} /></button>
         <button type="button" style={btn} onClick={() => move(1)} aria-label="Next" title="Next"><ChevronRight size={15} /></button>
         <strong style={{ fontFamily: FONT_DISPLAY, fontSize: 16, color: C.ink, marginLeft: "auto" }}>{label}</strong>
-      </div>
-      <div style={{ display: "flex", gap: 14, fontSize: 12, color: C.slate, marginBottom: 10 }}>
-        <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: GREEN, border: `1px solid ${GREEN_DOT}`, marginRight: 5 }} />Available</span>
-        <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: C.borderLight, border: `1px solid ${C.border}`, marginRight: 5 }} />Unavailable</span>
       </div>
       {mode === "Month" && (
         <div role="grid" aria-label={`Calendar for ${label}`} style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 4 }}>
@@ -100,11 +94,8 @@ export function MeetingCalendar({ selected, onSelect, openDays, meetings = [] })
           {weekDays.map((d) => tile(d, parse(d).getDate(), true))}
         </div>
       )}
-      {(mode === "Day" || selected) && (
-        <div style={{ marginTop: 14, borderTop: `1px solid ${C.borderLight}`, paddingTop: 12 }}>
-          <DayAgenda date={focus} focus="leads" heading={dt.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} />
-        </div>
-      )}
+      {mode === "Day" ? <div role="grid" aria-label={label}>{tile(focus, dt.getDate(), true)}</div> : null}
+      <div style={{ fontSize: 12, color: C.slate, marginTop: 10 }}>Grey days are not meeting days. Change them under Your availability.</div>
     </div>
   );
 }

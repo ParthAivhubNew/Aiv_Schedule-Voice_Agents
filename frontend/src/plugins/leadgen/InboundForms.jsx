@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, EyeOff, FileText, GripVertical, Link2, Plus, Search, ShieldCheck, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, EyeOff, FileText, Link2, MoreHorizontal, Plus, Search, Trash2, X } from "lucide-react";
 import { CardsSkeleton } from "../../app/Loader";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
@@ -7,6 +7,9 @@ import { askConfirm, askText } from "./Dialogs";
 import { Pill } from "../../app/ui";
 import { CSS as LISTS_CSS, SortHead } from "./ListsAdmin";
 import { BulkFrame, Btn } from "./ListsBulk";
+import { ActionMenu } from "./ActionMenu";
+import { NextLine, StatStrip } from "./StatStrip";
+import { formsNext } from "./pageNext";
 import { fieldTypeLabel, formLinks, moveItem, newField, whenShort } from "./inboundFormLogic";
 
 // Inbound forms: build a web form, share its link or iframe, and review the answers. An answer waits as
@@ -21,7 +24,6 @@ const MAP_CHOICES = [["", "Keep as the form's own question"], ["contact_name", "
 const css = ".ifm .ui-input{width:100%;box-sizing:border-box}.ifm .ifm-auto{width:auto}.ifm .ui-table td{white-space:normal;overflow-wrap:anywhere}";
 const GREEN = { ink: C.successInk, bg: C.successBg, solid: C.green };
 const RED = { ink: C.pillBadInk, bg: C.dangerBg, solid: C.redSolid };
-const tile = { padding: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, borderRadius: 14 };
 const seg = (on) => ({ border: "none", cursor: "pointer", borderRadius: 7, padding: "7px 16px", font: "600 13px Inter, sans-serif", background: on ? C.surface : "transparent", color: on ? C.ink : "var(--ui-muted)", boxShadow: on ? "0 1px 2px rgba(15,23,42,.12)" : "none" });
 const MAP_NAME = Object.fromEntries(MAP_CHOICES.map(([k, v]) => [k, v]));
 const savesTo = (f) => (f.maps_to && !f.maps_to.startsWith("custom:") ? MAP_NAME[f.maps_to] || f.maps_to : "the form's own question");
@@ -30,20 +32,22 @@ const STATUS_TEXT = { pending: "Checking", approved: "Saved as a lead", blocked:
 export function InboundFormsView({ toast, onOpenLead }) {
   const [forms, setForms] = useState(null);
   const [openId, setOpenId] = useState("");
+  const [openTab, setOpenTab] = useState("fields");
+  const open = (id, tab = "fields") => { setOpenTab(tab); setOpenId(id); };
   const load = useCallback(async () => {
     try { setForms((await api.listInboundForms()).forms || []); } catch (e) { setForms([]); toast?.(e.message || "Couldn't load your forms."); }
   }, [toast]);
   useEffect(() => { load(); }, [load]);
 
   if (forms === null) return <CardsSkeleton count={3} label="Loading your forms" />;
-  if (openId) return <FormEditor id={openId} toast={toast} onOpenLead={onOpenLead} onBack={() => { setOpenId(""); load(); }} />;
+  if (openId) return <FormEditor id={openId} startTab={openTab} toast={toast} onOpenLead={onOpenLead} onBack={() => { setOpenId(""); load(); }} />;
 
   const create = async () => {
     const name = await askText({ title: "Name your form", label: "For example Contact us", confirm: "Create form", maxLength: 80 });
     if (!name) return;
-    try { setOpenId((await api.createInboundForm(name.trim())).id); toast?.("Form created. Add fields, then publish it."); } catch (e) { toast?.(e.message || "Couldn't create the form."); }
+    try { open((await api.createInboundForm(name.trim())).id); toast?.("Form created. Add fields, then publish it."); } catch (e) { toast?.(e.message || "Couldn't create the form."); }
   };
-  return <FormsOverview forms={forms} create={create} open={setOpenId} reload={load} toast={toast} />;
+  return <FormsOverview forms={forms} create={create} open={open} reload={load} toast={toast} />;
 }
 
 const FORM_SORTS = {
@@ -58,7 +62,7 @@ const FILTERS = [["all", "All"], ["published", "Published"], ["draft", "Draft"]]
 const statusPill = (f) => (f.status === "published" ? (f.dirty ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>);
 
 // The forms overview, laid out like Lists: a switch and search above, a table with sortable headings, and a few actions on every row.
-function FormsOverview({ forms, create, open, reload, toast }) {
+export function FormsOverview({ forms, create, open, reload, toast }) {
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState({ key: "changed", dir: "desc" });
@@ -82,6 +86,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
     if (!(await askConfirm({ title: `Delete ${f.name}?`, body: "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true }))) return;
     try { await api.deleteInboundForm(f.id); toast?.(`Deleted ${f.name}.`); await reload(); } catch (e) { toast?.(e.message || "Couldn't delete the form."); }
   };
+  const next = formsNext(forms);
   const pickedForms = forms.filter((f) => picked.has(f.id));
   const live = pickedForms.filter((f) => f.status === "published");
   const tickedHere = shown.filter((f) => picked.has(f.id)).length;
@@ -104,8 +109,8 @@ function FormsOverview({ forms, create, open, reload, toast }) {
     return (
       <div className="ui-card" style={{ padding: "40px 24px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
         <FileText size={28} color={C.cobalt} />
-        <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink }}>No forms yet</div>
-        <div style={{ ...muted, maxWidth: 420 }}>A form asks for a name and email, plus anything else you add. Visitors fill it in on a page we host, or in an iframe on your own site.</div>
+        <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink }}>Turn website enquiries into leads</div>
+        <div style={{ ...muted, maxWidth: 420 }}>Share a link or put the form on your site. It asks for a name and email, plus anything else you add. Every answer with a working email becomes a lead.</div>
         <button type="button" className="ui-btn ui-btn--primary" onClick={create}>Create your first form</button>
       </div>
     );
@@ -113,40 +118,13 @@ function FormsOverview({ forms, create, open, reload, toast }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <style>{LISTS_CSS}</style>
-      <section aria-label="Forms summary" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
-        <div className="ui-card" style={tile}>
-          <div>
-            <div style={{ ...muted, fontSize: 12, fontWeight: 600 }}>Answers collected</div>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-              <span style={{ ...text, fontSize: 22, fontWeight: 700, color: C.ink, fontVariantNumeric: "tabular-nums" }}>{totals.answers.toLocaleString()}</span>
-              <span style={{ ...muted, fontSize: 12 }}>from {counts.published} live {counts.published === 1 ? "form" : "forms"}</span>
-            </div>
-          </div>
-          <div style={{ minWidth: 130, flex: "0 1 170px" }} aria-label={`${totals.answers - totals.waiting} checked, ${totals.waiting} waiting`}>
-            <div style={{ height: 10, borderRadius: 99, background: "var(--ui-sunken)", overflow: "hidden", display: "flex" }}>
-              <div style={{ width: totals.answers ? `${((totals.answers - totals.waiting) / totals.answers) * 100}%` : 0, background: GREEN.solid }} />
-              <div style={{ width: totals.answers ? `${(totals.waiting / totals.answers) * 100}%` : 0, background: C.red }} />
-            </div>
-            <div style={{ ...muted, fontSize: 12, marginTop: 6, display: "flex", gap: 12 }}>
-              <span style={{ color: GREEN.ink }}>{(totals.answers - totals.waiting).toLocaleString()} checked</span>
-              <span style={{ color: C.orgOrangeInk }}>{totals.waiting.toLocaleString()} waiting</span>
-            </div>
-          </div>
-        </div>
-        <div className="ui-card" style={tile}>
-          <div>
-            <div style={{ ...muted, fontSize: 12, fontWeight: 600 }}>Email check</div>
-            <div style={{ ...text, fontSize: 14, color: C.ink }}>{totals.waiting ? `${totals.waiting.toLocaleString()} waiting` : "All checked"}</div>
-          </div>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 12px", borderRadius: 99, background: GREEN.bg, color: GREEN.ink, font: "600 12px Inter, sans-serif" }}><ShieldCheck size={14} aria-hidden="true" /> Active</span>
-        </div>
-        <div className="ui-card" style={tile}>
-          <div>
-            <div style={{ ...muted, fontSize: 12, fontWeight: 600 }}>Forms live</div>
-            <div style={{ ...text, fontSize: 14, color: C.ink, fontVariantNumeric: "tabular-nums" }}>{counts.published} published · {counts.draft} draft</div>
-          </div>
-        </div>
-      </section>
+      {next ? <NextLine what={next.what} why={next.why} button={next.button} onGo={() => (next.go === "copy" ? copy(forms.find((f) => f.id === next.id)) : open(next.id, next.go === "answers" ? "answers" : "fields"))} /> : null}
+      <StatStrip label="Forms summary" min={120} note="Every answer's email is checked before it becomes a lead." items={[
+        { key: "answers", label: "Answers", value: totals.answers.toLocaleString() },
+        { key: "checked", label: "Checked", value: (totals.answers - totals.waiting).toLocaleString() },
+        { key: "waiting", label: "Being checked", value: totals.waiting.toLocaleString() },
+        { key: "live", label: counts.published === 1 ? "Form live" : "Forms live", value: counts.published, note: counts.draft ? `${counts.draft} ${counts.draft === 1 ? "draft" : "drafts"}` : "" },
+      ]} />
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <div role="group" aria-label="Show forms" className="lad-seg">
           {FILTERS.map(([k, name]) => <button key={k} type="button" aria-pressed={filter === k} data-on={filter === k} onClick={() => setFilter(k)}>{name} {counts[k]}</button>)}
@@ -156,9 +134,8 @@ function FormsOverview({ forms, create, open, reload, toast }) {
           <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, top: 11, color: C.slate }} />
           <input className="ui-input" value={q} placeholder="Search forms" onChange={(e) => setQ(e.target.value)} style={{ height: 36, paddingLeft: 30, width: "100%" }} />
         </label>
-        <span style={{ ...muted, whiteSpace: "nowrap" }}>{totals.answers.toLocaleString()} {totals.answers === 1 ? "answer" : "answers"}</span>
         <span style={{ flex: 1 }} />
-        <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={create}><Plus size={14} /> New form</button>
+        <button type="button" className={next ? "ui-btn ui-btn--secondary" : "ui-btn ui-btn--primary"} onClick={create}><Plus size={14} aria-hidden="true" /> Create form</button>
       </div>
       <div className="ui-card" style={{ overflow: "hidden" }}>
         <div className="ui-scroll" style={{ overflowX: "auto" }}>
@@ -189,7 +166,7 @@ function FormsOverview({ forms, create, open, reload, toast }) {
                   <td style={{ whiteSpace: "nowrap", textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
                     {f.status === "published" ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Copy the link to the form page" onClick={() => copy(f)}><Copy size={14} /> Copy link</button> : null}
                     <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => open(f.id)}>Open</button>
-                    <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={`Delete ${f.name}`} title="Delete this form" onClick={() => remove(f)}><Trash2 size={14} /></button>
+                    <ActionMenu bare icon={MoreHorizontal} ariaLabel={`More for ${f.name}`} items={[{ label: "See answers", icon: FileText, onClick: () => open(f.id, "answers") }, { label: "Delete form", icon: Trash2, danger: true, onClick: () => remove(f) }]} />
                   </td>
                 </tr>
               ))}
@@ -210,10 +187,10 @@ function FormsOverview({ forms, create, open, reload, toast }) {
   );
 }
 
-function FormEditor({ id, toast, onBack, onOpenLead }) {
+function FormEditor({ id, startTab = "fields", toast, onBack, onOpenLead }) {
   const [form, setForm] = useState(null);
   const [draft, setDraft] = useState(null); // { name, fields, settings }: what the screen holds before Save
-  const [tab, setTab] = useState("fields");
+  const [tab, setTab] = useState(startTab);
   const [lists, setLists] = useState([]);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState("");
@@ -236,12 +213,18 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
   const save = () => run(() => api.saveInboundForm(id, draft), "Saved.");
   const publish = async () => {
     if (changed && !(await save())) return;
-    run(() => api.publishInboundForm(id), "Published. The link is live.");
+    const first = form.status !== "published";
+    if (await run(() => api.publishInboundForm(id), "Published. The link is live.") && first) setTab("share"); // the next thing to do with a new form
   };
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
   const setSettings = (patch) => setDraft((d) => ({ ...d, settings: { ...d.settings, ...patch } }));
   const setField = (fid, patch) => set({ fields: draft.fields.map((f) => (f.id === fid ? { ...f, ...patch } : f)) });
   const links = formLinks(window.location.origin, form.public_key);
+  const copyLink = async () => { try { await navigator.clipboard.writeText(links.page); toast?.("Form link copied."); } catch (_) { toast?.("Couldn't copy the link."); } };
+  const remove = async () => {
+    if (!(await askConfirm({ title: `Delete ${form.name}?`, body: "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true }))) return;
+    if (await run(() => api.deleteInboundForm(id).then(() => null), `Deleted ${form.name}.`)) onBack();
+  };
 
   return (
     <div className="ifm" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -252,10 +235,13 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
         <input aria-label="Form name" value={draft.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} className="ui-input ifm-auto" style={{ ...text, fontSize: 16, fontWeight: 600, minWidth: 200, flex: "1 1 200px", maxWidth: 360 }} />
         {form.status === "published" ? (form.dirty || changed ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>}
         <span style={{ flex: 1 }} />
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={async () => { if (await askConfirm({ title: `Delete ${form.name}?`, body: "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true })) { if (await run(() => api.deleteInboundForm(id).then(() => null), `Deleted ${form.name}.`)) onBack(); } }}><Trash2 size={14} /> Delete</button>
         <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || !changed} onClick={save}>Save</button>
         <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy || (form.status === "published" && !changed && !form.dirty)} onClick={publish}>{form.status === "published" ? "Publish changes" : "Publish"}</button>
-        {form.status === "published" ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} title="Take the link offline. You can publish again later." onClick={() => run(() => api.unpublishInboundForm(id), "Unpublished.")}>Unpublish</button> : null}
+        <ActionMenu bare icon={MoreHorizontal} ariaLabel="More for this form" items={[
+          form.status === "published" && { label: "Copy link", icon: Copy, onClick: copyLink },
+          form.status === "published" && { label: "Unpublish", icon: EyeOff, disabled: busy, title: "Take the link offline. You can publish again later.", onClick: () => run(() => api.unpublishInboundForm(id), "Unpublished.") },
+          { label: "Delete form", icon: Trash2, danger: true, disabled: busy, onClick: remove },
+        ]} />
       </div>
 
       <div role="tablist" aria-label="Form editor sections" style={{ display: "inline-flex", alignSelf: "flex-start", gap: 3, padding: 3, borderRadius: 10, background: "var(--ui-sunken)", border: "1px solid var(--ui-line)" }}>
@@ -270,7 +256,7 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               <div>
                 <div style={{ ...text, fontSize: 15, fontWeight: 600, color: C.ink }}>Form fields</div>
-                <div style={{ ...muted, fontSize: 12 }}>Click any field to edit its label or mapping.</div>
+                <div style={{ ...muted, fontSize: 12 }}>Click a field to change it. Name and email are what a lead needs.</div>
               </div>
               <span style={{ padding: "2px 8px", borderRadius: 99, background: "var(--ui-sunken)", color: C.slate, font: "600 11px Inter, sans-serif", fontVariantNumeric: "tabular-nums" }}>{draft.fields.length} / 20</span>
             </div>
@@ -279,8 +265,7 @@ function FormEditor({ id, toast, onBack, onOpenLead }) {
               return (
                 <div key={f.id} style={{ border: open ? `2px solid ${C.cobalt}` : `1px solid ${C.border}`, background: open ? `color-mix(in srgb, ${C.cobalt} 6%, ${C.surface})` : C.surface, borderRadius: 12, padding: open ? 11 : 12, display: "flex", flexDirection: "column", gap: 10 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <GripVertical size={16} aria-hidden="true" color={C.slate} style={{ flex: "none" }} />
-                    <button type="button" aria-expanded={open} onClick={() => setSelected(open ? "" : f.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}>
+                                        <button type="button" aria-expanded={open} onClick={() => setSelected(open ? "" : f.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}>
                       <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
                         <span style={{ ...text, fontSize: 14, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.label}</span>
                         {f.required ? <span style={{ padding: "1px 8px", borderRadius: 99, background: "var(--ui-sunken)", color: C.slate, font: "600 11px Inter, sans-serif" }}>Required</span> : null}

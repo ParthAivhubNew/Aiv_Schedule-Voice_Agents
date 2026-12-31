@@ -221,8 +221,8 @@ export function MonthlyUsage({ wallets, only = "" }) {
   const cell = { padding: "7px 12px", borderTop: `1px solid ${C.border}`, fontSize: 12.5 };
   return (
     <>
-      <div style={{ ...heading, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span>{only ? "Where your credits went" : "Usage by month"}</span>
+      <div style={{ ...heading, ...(only ? { margin: "12px 0" } : {}), display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span>{only ? "" : "Usage by month"}</span>
         <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <input type="month" aria-label="Month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} style={input} />
           {!only && (
@@ -248,7 +248,7 @@ export function MonthlyUsage({ wallets, only = "" }) {
           {usage.days.length > 0 && (
             <div aria-label="Credits used per day" style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 70, padding: "0 2px", marginBottom: 10, borderBottom: `1px solid ${C.border}` }}>
               {usage.days.map((d) => (
-                <div key={d.day} title={`${d.day}: ${fmt(d.credits)} credits`} style={{ flex: 1, minWidth: 3, maxWidth: 18, height: `${Math.max(4, (d.credits / peak) * 100)}%`, background: WALLET_COLOUR[wallet] || C.cobalt, borderRadius: "3px 3px 0 0" }} />
+                <div key={d.day} title={`${d.day}: ${fmt(d.credits)} credits`} style={{ flex: 1, minWidth: 3, maxWidth: 18, height: `${Math.max(4, (d.credits / peak) * 100)}%`, background: only ? C.cobalt : WALLET_COLOUR[wallet] || C.cobalt, borderRadius: "3px 3px 0 0" }} />
               ))}
             </div>
           )}

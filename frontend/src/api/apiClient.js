@@ -414,7 +414,7 @@ export const api = {
   accountRegisterPage: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}/register`, { method: 'POST' }),
   deleteLeadAccounts: (ids, doNotContact = false) => apiRequest('/leads/accounts/bulk-delete', { method: 'POST', body: { ids, do_not_contact: doNotContact } }),
   deleteLeadAccount: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  searchCompanies: (body) => apiRequest('/leads/search', { method: 'POST', body, timeoutMs: 40000 }),
+  searchCompanies: (body, opts = {}) => apiRequest('/leads/search', { method: 'POST', body, timeoutMs: 40000, signal: opts.signal }),
   searchSelectAll: (body) => apiRequest('/leads/search/ids', { method: 'POST', body, timeoutMs: 90000 }),
   findCompanyWebsite: (id, kind = 'website', hint = '') => apiRequest(`/leads/companies/${encodeURIComponent(id)}/find-website`, { method: 'POST', body: { kind, hint }, timeoutMs: 60000 }),
   revealMany: (ids) => apiRequest('/leads/companies/reveal-many', { method: 'POST', body: { ids } }),

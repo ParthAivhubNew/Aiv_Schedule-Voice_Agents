@@ -10,10 +10,10 @@ export const HEX = {
   paperSoft: "#F0F2F5",
   border: "#E3E6EB",
   borderLight: "#EDEFF2",
-  borderHover: "#3457D5",
-  cobalt: "#3457D5",
-  cobaltSoft: "#EEF2FE", // the shared --ui-accent-soft (was #EAEEFC, a near-identical second pale blue)
-  cobaltDeep: "#26409E",
+  borderHover: "#0E6652",
+  cobalt: "#0E6652", // the app's accent: green since the Dec 2026 redesign (the name is kept, as every screen uses it)
+  cobaltSoft: "#E6F4EF", // the shared --ui-accent-soft (was #EAEEFC, a near-identical second pale blue)
+  cobaltDeep: "#0A4C3D",
   teal: "#0A6F63",
   tealSoft: "#E4F5F2",
   amber: "#B8760A",
@@ -96,7 +96,7 @@ export const CSS_VARS = Object.fromEntries(Object.keys(HEX).map((k) => [k, ACCEN
 export const C = {
   ...Object.fromEntries(Object.entries(HEX).map(([k, v]) => [k, `var(${CSS_VARS[k]}, ${v})`])),
   // Gradients & Accents for clean modern polish
-  gradientPrimary: "linear-gradient(135deg, var(--ui-accent, #3457D5) 0%, var(--ui-accent-ink, #26409E) 100%)",
+  gradientPrimary: "linear-gradient(135deg, var(--ui-accent, #0E6652) 0%, var(--ui-accent-ink, #0A4C3D) 100%)",
   gradientTeal: "linear-gradient(135deg, var(--c-teal, #0C8C7D) 0%, var(--c-green, #15803D) 100%)",
   shadowCard: "0 1px 3px rgba(0,0,0,0.05), 0 1px 2px rgba(0,0,0,0.03)",
   shadowCardHover: "0 4px 12px rgba(0,0,0,0.08)",

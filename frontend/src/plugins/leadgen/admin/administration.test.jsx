@@ -143,10 +143,9 @@ describe("User management", () => {
   });
   it("shows rows, role chips with counts, status, crown, sortable headers and paging", () => {
     const h = html(<UserManagementBody {...base} />);
-    expect(h).toContain("User management");
-    expect(h).toContain("Filter users");
-    expect(h).toContain("All 3");
-    expect(h).toContain("Operator 2");
+    expect(h).toContain('aria-label="Search users"');
+    expect(h).toContain("All roles (3)"); // the role filter is one menu
+    expect(h).toContain("Operator (2)");
     expect(h).toContain("Ada Boss");
     expect(h).toContain('title="Administrator"');
     expect(h).toContain(">active<");
@@ -154,7 +153,7 @@ describe("User management", () => {
     expect(h).toContain("02-11-2026");
     expect(h).toContain("Never");
     expect(h).toContain('aria-sort="descending"');
-    expect(h).toContain("Sort by Last login");
+    expect(h).toContain("Sort by Last sign-in");
     expect(h).toContain("Showing 1-3 of 3");
     expect(h).toContain("Page 1 of 1");
     expect(h).toContain('aria-label="Edit Sam Lee"');
@@ -164,7 +163,7 @@ describe("User management", () => {
     const h = html(<UserManagementBody {...base} initial={{ roleId: "r1" }} />);
     expect(h).toMatch(/aria-label="Delete Ada Boss"[^>]*disabled/);
     expect(h).not.toContain("Sam Lee");
-    expect(h).toContain('aria-pressed="true"');
+    expect(h).toMatch(/<option value="r1" selected="">/);
   });
   it("sets the drawer fields and labels", () => {
     const h = html(<UserDrawer user={users[1]} roles={roles} me={users[0]} onClose={noop} onSaved={noop} />);
@@ -412,9 +411,7 @@ describe("Administration page and wiring", () => {
   });
   it("shows the three tabs", () => {
     const h = html(<AdministrationBody operator={{ is_admin: true }} tab="roles" onTab={noop}>panel</AdministrationBody>);
-    expect(h).toContain("User management");
-    expect(h).toContain("Role management");
-    expect(h).toContain("Data access");
+    for (const name of ["Users", "Roles", "Data access and areas", "Exclusions", "Search log"]) expect(h).toContain(name);
     expect(h).toContain('aria-selected="true"');
     expect(h).toContain("panel");
   });

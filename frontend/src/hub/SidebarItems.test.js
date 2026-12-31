@@ -57,20 +57,20 @@ describe("Support and Documentation in the sidebars", () => {
     return renderToStaticMarkup(React.createElement(SidebarMenu, { groups: work, settings: setupPages(activeId), name: "Leads" }));
   };
 
-  it("shows the work pages and an open SETTINGS heading with its pages while you work", async () => {
+  it("shows the work pages, with Settings folded until you open it", async () => {
     const html = await menuHtml(null);
     expect(html).toContain("Find Leads");
     expect(html).toContain("Lists");
     expect(html).toContain("Settings");
-    expect(html).toContain('aria-expanded="true"'); // open unless you folded it
-    expect(html).toContain("Administration");
+    expect(html).toContain('aria-expanded="false"'); // folded, so a new user sees the work first
+    expect(html).not.toContain("Administration");
     expect(html).not.toContain("Back to");
   });
 
-  it("files the Leads pages under LEADS and ENGAGEMENT, with no app switcher in any app's menu", () => {
+  it("files the Leads pages under Leads, Engage, Win deals and Automate, with no app switcher in any app's menu", () => {
     expect(leads).toContain('group: "Leads"');
-    expect(leads).toContain('{ id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engagement" }');
-    expect(leads).toContain("groups={embedViews ? [leadsGroup, engageGroup, setupGroup] : [leadsGroup, engageGroup]}");
+    expect(leads).toContain('{ id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engage" }');
+    expect(leads).toContain("groups={embedViews ? [leadsGroup, engageGroup, winGroup, automateGroup, setupGroup] : [leadsGroup, engageGroup, winGroup, automateGroup]}");
     expect(shell).not.toContain("<AppSwitcher");
     expect(voice).not.toContain("<AppSwitcher");
   });

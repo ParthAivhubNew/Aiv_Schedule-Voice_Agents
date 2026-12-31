@@ -121,6 +121,31 @@ export function firstSeen(a) {
   return [how, when].filter(Boolean).join(" · ");
 }
 
+// The one thing to do next with a list: put companies in it, check the ones that still miss something, or email the ones that are ready.
+// "open" is a list with nothing waiting: everyone in it was contacted, or needs a call or a letter instead.
+export function nextStepOf(members) {
+  const at = (members || []).map(bucket);
+  if (!at.length) return "add";
+  if (at.includes("needs")) return "check";
+  return at.includes("ready") ? "campaign" : "open";
+}
+
+// The same question inside an open list, where each company is in view: check the ones never checked, then email the ones that are ready, then
+// look at what the rest still miss. A company that was already checked is not offered again, as another check would cost again.
+export function nextInList(members) {
+  const rows = members || [];
+  const needs = rows.filter((a) => bucket(a) === "needs");
+  const ready = rows.filter((a) => bucket(a) === "ready").length;
+  const never = needs.filter((a) => !a.verification?.checked_at);
+  if (!rows.length) return { step: "add", ids: [], ready };
+  if (never.length) return { step: "check", ids: never.map((a) => a.id), ready };
+  if (ready) return { step: "campaign", ids: [], ready };
+  if (!needs.length) return { step: "open", ids: [], ready };
+  const count = (k) => needs.filter((a) => missingOf(a).includes(k)).length;
+  const top = [...MISSING].sort((x, y) => count(y[0]) - count(x[0]))[0];
+  return { step: "fix", ids: needs.map((a) => a.id), ready, top: count(top[0]) ? top : null };
+}
+
 // The numbers a list row shows: how many are ready, the average fit of the scored ones, and where most came from.
 export function listStats(members) {
   const rows = members || [];

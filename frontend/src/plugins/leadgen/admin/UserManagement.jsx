@@ -9,10 +9,10 @@ import { AdminCrown } from "../../../components/AdminCrown";
 import { confirmTwice, deleteUserChanges, isAskingTwice, newUserReview, newUserSureBody, switchUserChanges, userChanges, accessChanges } from "./confirmChange";
 import { AccessEditor, ADMIN_SEES_ALL_HELP, ADMIN_SEES_ALL_LINE, NEED_AREAS_LINE, useAccessDraft } from "./AccessEditor";
 import { PAGE_SIZES, filterUsers, formatDate, formatLastLogin, isActiveItem, isAdminUser, nextSort, paginate, plural, roleCapabilities, roleChips, showingLine, sortUsers, userRoles, userStatus } from "./adminLogic";
-import { ADMIN_CSS, DrawerShell, ItemActions, Live, PageHead, RoleChip, Section, StatusChip, card, field, muted, text } from "./adminUi";
+import { NextLine } from "../StatStrip";
+import { usersNext } from "../settingsNext";
+import { ADMIN_CSS, DrawerShell, ItemActions, Live, RoleChip, Section, StatusChip, card, field, muted, text } from "./adminUi";
 
-export const USERS_TITLE = "User management";
-export const USERS_SUB = "Manage users, roles and areas across your organisation.";
 export const EMPTY_USERS = "No users match. Clear the search or pick All.";
 export const NO_USERS_YET = "There are no users yet. Add the first one.";
 
@@ -20,7 +20,7 @@ const COLUMNS = [
   { key: "user", label: "User" },
   { key: "role", label: "Role" },
   { key: "created", label: "Created" },
-  { key: "last_login", label: "Last login" },
+  { key: "last_login", label: "Last sign-in" },
   { key: "status", label: "Status" },
 ];
 
@@ -47,39 +47,31 @@ export function UserManagementBody({ users, roles = [], me, error = "", notice =
   const chips = roleChips(all, roles);
   const shown = sortUsers(filterUsers(all, { query, roleId }), sort.key, sort.dir);
   const pg = paginate(shown, page, size);
+  const next = usersNext(users, me);
   const reset = (fn) => (v) => { fn(v); setPage(1); };
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
       <style>{ADMIN_CSS}</style>
-      <PageHead
-        title={USERS_TITLE}
-        sub={USERS_SUB}
-        action={<button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 44 }} onClick={onAdd}><Plus size={15} aria-hidden="true" /> Add user</button>}
-      />
-      <div style={{ ...card, padding: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <label htmlFor="adm-user-search" style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: "0.05em" }}>Filter users</label>
-        <div style={{ position: "relative", flex: "1 1 220px", minWidth: 0 }}>
-          <Search size={15} aria-hidden="true" style={{ position: "absolute", left: 10, top: 14, color: C.slateLight }} />
-          <input id="adm-user-search" type="search" value={query} onChange={(e) => reset(setQuery)(e.target.value)} placeholder="Search name, email or role…" style={{ ...field, width: "100%", paddingLeft: 32 }} />
+      {next ? <NextLine what={next.what} why={next.why} button={next.button} onGo={() => (next.go === "edit" ? onEdit(next.user) : onAdd())} /> : null}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <div style={{ position: "relative", flex: "0 1 280px", minWidth: 0 }}>
+          <Search size={15} aria-hidden="true" style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: C.slateLight }} />
+          <input type="search" aria-label="Search users" value={query} onChange={(e) => reset(setQuery)(e.target.value)} placeholder="Name, email or role" style={{ ...field, width: "100%", paddingLeft: 32 }} />
         </div>
-      </div>
-      <div className="adm-chips" role="group" aria-label="Filter by role">
-        {chips.map((c) => (
-          <button key={c.id} type="button" className={`ui-btn ${roleId === c.id ? "ui-btn--primary" : "ui-btn--secondary"}`} style={{ minHeight: 44 }} aria-pressed={roleId === c.id} onClick={() => reset(setRoleId)(c.id)}>{c.name} {c.count}</button>
-        ))}
+        <select aria-label="Role" value={roleId} onChange={(e) => reset(setRoleId)(e.target.value)} style={field}>
+          {chips.map((c) => <option key={c.id} value={c.id}>{c.id === "all" ? "All roles" : c.name} ({c.count})</option>)}
+        </select>
+        <span style={{ flex: 1 }} />
+        <button type="button" className={next ? "ui-btn ui-btn--secondary" : "ui-btn ui-btn--primary"} onClick={onAdd}><Plus size={15} aria-hidden="true" /> Add user</button>
       </div>
       <Live message={notice} error={error} />
-      {error && loading && onRetry ? <div><button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={onRetry}>Try again</button></div> : null}
+      {error && loading && onRetry ? <div><button type="button" className="ui-btn ui-btn--secondary" onClick={onRetry}>Try again</button></div> : null}
       {loading && !error ? <CardsSkeleton count={3} label="Loading users" /> : null}
       {!loading ? (
         <section style={{ ...card, overflow: "hidden" }} aria-label="Users">
-          <div style={{ padding: "12px 14px", display: "flex", gap: 8, alignItems: "baseline" }}>
-            <h3 style={{ ...text, margin: 0, fontSize: 14, color: C.textInk }}>Users</h3>
-            <span style={muted}>{plural(shown.length, "user")} · page {pg.page} of {pg.pages}</span>
-          </div>
           {pg.rows.length === 0 ? (
-            <div style={{ ...muted, padding: "8px 14px 18px" }}>{all.length === 0 ? NO_USERS_YET : EMPTY_USERS}</div>
+            <div style={{ ...muted, padding: "18px 14px" }}>{all.length === 0 ? NO_USERS_YET : EMPTY_USERS}</div>
           ) : (
             <table className="adm-table">
               <thead>
@@ -105,11 +97,11 @@ export function UserManagementBody({ users, roles = [], me, error = "", notice =
                       </td>
                       <td data-label="Role"><span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>{rs.length ? rs.map((r) => <RoleChip key={r.id} role={r} />) : <span style={muted}>No role</span>}</span></td>
                       <td data-label="Created">{formatDate(u.member_since)}</td>
-                      <td data-label="Last login">{formatLastLogin(u.last_login_at)}</td>
+                      <td data-label="Last sign-in">{formatLastLogin(u.last_login_at)}</td>
                       <td data-label="Status"><StatusChip status={userStatus(u)} /></td>
                       <td data-label="Actions">
                         <ItemActions name={u.name} active={isActiveItem(u)}
-                          onView={() => onEdit(u)} onToggle={() => onToggle(u)} onEdit={() => onEdit(u)} onDelete={() => onDelete(u)}
+                          onToggle={() => onToggle(u)} onEdit={() => onEdit(u)} onDelete={() => onDelete(u)}
                           toggleOff={isMe ? "You cannot switch off your own account" : ""} deleteOff={isMe ? "You cannot delete your own account" : ""} />
                       </td>
                     </tr>
@@ -127,9 +119,9 @@ export function UserManagementBody({ users, roles = [], me, error = "", notice =
               <span style={muted} aria-live="polite">{showingLine(pg)}</span>
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={pg.page <= 1} onClick={() => setPage(pg.page - 1)}>Previous</button>
+              <button type="button" className="ui-btn ui-btn--secondary" disabled={pg.page <= 1} onClick={() => setPage(pg.page - 1)}>Previous</button>
               <span style={muted}>Page {pg.page} of {pg.pages}</span>
-              <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={pg.page >= pg.pages} onClick={() => setPage(pg.page + 1)}>Next</button>
+              <button type="button" className="ui-btn ui-btn--secondary" disabled={pg.page >= pg.pages} onClick={() => setPage(pg.page + 1)}>Next</button>
             </div>
           </div>
         </section>
@@ -435,8 +427,8 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
     <DrawerShell title={adding ? "Add user" : `${user.name}'s profile`} subtitle={adding ? "" : (user.email || `@${user.username}`)} onClose={onClose}
       footer={temp ? null : (
         <>
-          <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={onClose}>Cancel</button>
-          <button type="submit" form="adm-user-form" className="ui-btn ui-btn--primary" style={{ minHeight: 44, minWidth: 120 }} disabled={busy || (!adding && profileChanges.length === 0)}>{busy ? "Saving…" : adding ? "Create user" : "Save"}</button>
+          <button type="button" className="ui-btn ui-btn--secondary" onClick={onClose}>Cancel</button>
+          <button type="submit" form="adm-user-form" className="ui-btn ui-btn--primary" style={{ minWidth: 120 }} disabled={busy || (!adding && profileChanges.length === 0)}>{busy ? "Saving…" : adding ? "Create user" : "Save"}</button>
         </>
       )}>
         {temp ? (
@@ -445,8 +437,8 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
             <div style={muted}>{temp.emailed ? "Emailed to them with their username and a sign-in link. " : "The email could not be sent. Send them the username and this password privately. "}Shown only now.</div>
             <code style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, background: C.surface, padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.border}`, overflowWrap: "anywhere" }}>{temp.value}</code>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={copy}><Copy size={14} aria-hidden="true" /> Copy</button>
-              <button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 44 }} onClick={onClose}>Done</button>
+              <button type="button" className="ui-btn ui-btn--secondary" onClick={copy}><Copy size={14} aria-hidden="true" /> Copy</button>
+              <button type="button" className="ui-btn ui-btn--primary" onClick={onClose}>Done</button>
             </div>
             <div role="status" aria-live="polite" style={muted}>{copied}</div>
             {newWarning ? <div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>{newWarning}</div> : null}
@@ -517,8 +509,8 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
                   <input type="checkbox" checked={newMust} onChange={(e) => { setNewMust(e.target.checked); }} style={{ width: 18, height: 18 }} /> They must change it when they first sign in
                 </label>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy || !passwordOk(newPw) || newPw !== confirmNew} onClick={() => resetPw(true)}>Set password</button>
-                  <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => resetPw(false)}>Make a random one</button>
+                  <button type="button" className="ui-btn ui-btn--secondary" disabled={busy || !passwordOk(newPw) || newPw !== confirmNew} onClick={() => resetPw(true)}>Set password</button>
+                  <button type="button" className="ui-btn ui-btn--secondary" disabled={busy} onClick={() => resetPw(false)}>Make a random one</button>
                 </div>
               </Section>
             ) : null}
@@ -539,7 +531,7 @@ export function UserDrawer({ user, roles, sections = [], me, onClose, onSaved, i
                 {!adding && accessState === "failed" ? (
                   <div style={{ display: "grid", gap: 8, justifyItems: "start" }}>
                     <div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>Data access: {parts.access}</div>
-                    <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={loadAccess}>Try again</button>
+                    <button type="button" className="ui-btn ui-btn--secondary" onClick={loadAccess}>Try again</button>
                   </div>
                 ) : null}
               </Section>

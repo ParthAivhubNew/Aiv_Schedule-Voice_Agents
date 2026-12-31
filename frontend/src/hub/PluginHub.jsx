@@ -69,7 +69,7 @@ export function UserProfileMenu({ operator, onLogout, commonAi, onOpenCommonAi, 
           borderRadius: 999,
           padding: compact ? "3px 8px 3px 3px" : "4px 14px 4px 5px",
           cursor: "pointer",
-          boxShadow: open ? "0 4px 14px rgba(52,87,213,0.14)" : "0 2px 8px rgba(18,20,28,0.04)",
+          boxShadow: open ? "0 4px 14px rgba(14,102,82,0.14)" : "0 2px 8px rgba(18,20,28,0.04)",
           transition: "all 0.15s ease",
         }}
       >

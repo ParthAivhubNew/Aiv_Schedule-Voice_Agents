@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
-import { ChevronDown, Pencil, Trash2, X } from "lucide-react";
+import { ChevronDown, ListPlus, Mail, MoreHorizontal, Pencil, Phone, Trash2, X } from "lucide-react";
+import { AccountAvatar } from "../FindLeadsParts";
+import { ActionMenu } from "../ActionMenu";
+import { AddToListDialog } from "../Lists";
+import { askConfirm } from "../Dialogs";
+import { useCallDialog } from "../CallFlow";
+import { useConnection } from "../../../hooks/useConnections";
+import { actionTip, callState, emailState } from "../activityLogic";
+import { openJourney } from "../../../utils/openJourney";
+import { writeEmail } from "../../../utils/writeEmail";
 import { TpsChip } from "../ListFilterBar";
 import { PhoneNumbers } from "../NumbersPanel";
 import { numberCounts } from "../phoneNumbers";
@@ -7,10 +16,10 @@ import { SearchStatus } from "../SearchStatus";
 import { C } from "../../../tokens";
 import { api } from "../../../api/apiClient";
 import { CheckDetails, DetailChecks, EndedBanner, LOCK_TIP, VERDICTS, useLocked } from "../CheckCompanies";
-import { LeadActivity } from "../LeadActivity";
+import { LeadActivity, StageBadge } from "../LeadActivity";
 import { BottomBar, Collapsible, JourneyControl, ProfileTabs, TabPanel, openNextOn, useProfileTab } from "../ProfileLayout";
 import { LatestNote, NotesTab, useNotes } from "../Notes";
-import { filledSummary } from "../profileState";
+import { filledSummary, writeOpen } from "../profileState";
 import { niceName } from "../companyLogic";
 import { SummaryTab, useCompanyProfile } from "../SummaryParts";
 import { Completeness, FoundSummary, SiteLink, TipsCard, muted, text } from "./accountParts";
@@ -48,7 +57,7 @@ const PANEL_TABS = [
   { id: "activity", label: "Activity", tip: "Call, email or book a meeting, set the stage, and see everything that has happened" },
 ];
 
-export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegister, page = false }) {
+export function AccountPanel({ account, store, listsStore = null, onClose, onOpenPage, onOpenRegister, page = false }) {
   const live = store.accounts.find((a) => a.id === account.id) || account;
   const lockedIds = useLocked();
   const inCheck = lockedIds.has(live.id);
@@ -66,6 +75,19 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
   const tabBase = `acct-${live.id}`;
   const custom = Object.entries(live.custom || {});
   const openNotes = () => setTab("notes");
+  const [campaign, setCampaign] = useState(null); // the email campaign it is in, as the bottom bar read it
+  const [addAsk, setAddAsk] = useState(0); // bumped to open the bottom bar's menu of campaigns
+  const [listing, setListing] = useState(false); // the Add to a list box is open
+  const voice = useConnection("call_leads");
+  const call = useCallDialog(store.toast);
+  const stage = live.connection?.stage || "new";
+  const canCall = callState({ lead: { ...(live.connection || {}), stage }, phone: phoneFor(live)?.text || "", voice });
+  const canEmail = emailState({ lead: { stage }, email: emailFor(live)?.text || "" });
+  const complete = live.completeness ? completenessOf(live) : null;
+  const removeCompany = async () => {
+    if (!(await askConfirm({ title: `Remove ${niceName(live.name)}?`, body: "It leaves your account and every list for good.", confirm: "Remove", danger: true }))) return;
+    if (await store.remove(live.id)) onClose();
+  };
   useEffect(() => {
     if (page) return undefined;
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -87,34 +109,46 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
           : { width: "min(100%, 520px)", height: "100%", background: C.surface, overflowY: "auto", display: "flex", flexDirection: "column" }}>
         <div style={{ position: "sticky", top: 0, background: C.surface, zIndex: 4, borderRadius: page ? "14px 14px 0 0" : 0 }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "16px 16px 10px 20px", flexWrap: "wrap" }}>
-          <div style={{ flex: "1 1 220px", minWidth: 0 }}>
-            <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, overflowWrap: "anywhere" }}>{niceName(live.name)}</div>
-            <LatestNote note={notesApi.notes[0]} onOpen={openNotes} style={{ marginTop: 2, maxWidth: "100%" }} />
-            <div style={{ ...muted, fontSize: 12.5, display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <SiteLink account={live} /><span title="How this company got into your account">{sourceWords(live.source)}</span>
+          <AccountAvatar a={live} size={44} />
+          <div style={{ flex: "1 1 200px", minWidth: 0 }}>
+            <div style={{ ...text, fontSize: 17, lineHeight: 1.35, fontWeight: 600, color: C.ink, overflowWrap: "anywhere" }}>{niceName(live.name)}</div>
+            <div style={{ ...muted, fontSize: 12.5, display: "flex", gap: "0 8px", flexWrap: "wrap" }}>
+              {[live.industry, live.region].filter(Boolean).length ? <span>{[live.industry, live.region].filter(Boolean).join(" · ")}</span> : null}
+              <SiteLink account={live} />
             </div>
-            {live.completeness ? (
-              <div style={{ ...muted, fontSize: 12.5, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 4 }}>
-                <span>Record</span><Completeness c={completenessOf(live)} wide />
-                {completenessOf(live).missing?.length ? <span>Missing: {completenessOf(live).missing.join(", ")}</span> : null}
-              </div>
-            ) : null}
           </div>
-          {!page && onOpenPage ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Everything about this company on one page: what you gave us, what we found, checks, research, email campaigns and activity" onClick={() => onOpenPage(live.id)}>Open full profile</button> : null}
           {page && live.business_record_id && onOpenRegister ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="The register page for this company" onClick={() => onOpenRegister(live.business_record_id)}>Register page</button> : null}
           {page ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Go back to the list" onClick={onClose}>Back</button> : <button type="button" className="ui-icon-btn" aria-label="Close the company panel" title="Close the company panel" onClick={onClose}><X size={18} /></button>}
+        </div>
+        <div style={{ padding: "0 20px 10px", display: "grid", gap: 10 }}>
+          <div style={{ display: "flex", gap: "6px 12px", alignItems: "center", flexWrap: "wrap", ...muted, fontSize: 12.5 }}>
+            <StageBadge stage={stage} />
+            {complete ? <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>Record <Completeness c={complete} /></span> : null}
+            <span title="How this company got into your account">{sourceWords(live.source)}</span>
+          </div>
+          {notesApi.notes[0] ? <LatestNote note={notesApi.notes[0]} onOpen={openNotes} style={{ maxWidth: "100%" }} /> : null}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {voice.available ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!canCall.ok} title={canCall.ok ? "Have your AI caller phone them. You confirm before it dials" : actionTip("call", canCall)} onClick={() => call.open({ kind: "one", id: live.id, name: live.name })}><Phone size={14} aria-hidden="true" /> Call</button> : null}
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!canEmail.ok} title={actionTip("email", canEmail)} onClick={() => writeEmail(emailFor(live).text)}><Mail size={14} aria-hidden="true" /> Email</button>
+            {!page && onOpenPage ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Everything about this company on one page: what you gave us, what we found, checks, research, email campaigns and activity" onClick={() => onOpenPage(live.id)}>Full profile</button> : null}
+            <ActionMenu bare icon={MoreHorizontal} ariaLabel="More for this company" title="Edit or remove this company" items={[
+              { label: "Edit details", icon: Pencil, title: "Change the saved name, website, phone, email, contact, industry or town", onClick: () => { writeOpen("account:contact", true); setTab("overview"); setEditing(true); } },
+              { label: "Remove company", icon: Trash2, danger: true, disabled: inCheck, title: inCheck ? LOCK_TIP : "Remove this company from your account. You will be asked to confirm", onClick: removeCompany },
+            ]} />
+          </div>
         </div>
         <ProfileTabs idBase={tabBase} label={`${live.name} sections`} value={tab} onChange={setTab} style={{ padding: "0 12px" }}
           tabs={tabs.map((t) => (t.id === "notes" ? { ...t, count: notesApi.notes.length || 0 } : t))} />
         </div>
         <div style={{ padding: "4px 20px 20px", display: "flex", flexDirection: "column", gap: 0, flex: 1 }}>
           <TabPanel idBase={tabBase} id="summary" value={tab}>
-            <SummaryTab profile={summary.profile} account={live} loading={summary.loading} error={summary.error} onGoTab={goTab} companyId={live.business_record_id || ""} onPicked={summary.reload} />
+            <SummaryTab profile={summary.profile} account={live} loading={summary.loading} error={summary.error} onGoTab={goTab} companyId={live.business_record_id || ""} onPicked={summary.reload}
+              campaign={campaign} onCampaign={(open) => (open ? openJourney(campaign.id) : setAddAsk((n) => n + 1))} />
           </TabPanel>
           <TabPanel idBase={tabBase} id="overview" value={tab}>
             <EndedBanner account={live} />
             {["problem", "not_found"].includes(live.verification?.verdict) ? <div style={{ paddingTop: 12 }}><CheckDetails account={live} /></div> : null}
-            <Collapsible id="account:contact" defaultOpen title="Contact details"
+            <Collapsible key={editing ? "edit" : "view"} id="account:contact" defaultOpen title="Contact details"
               summary={editing ? (changed ? "Changes not saved" : "Editing") : filledSummary([live.website, phoneFor(live)?.text, emailFor(live)?.text, contactFor(live)?.text, live.industry, live.region, live.address])}
               right={editing ? null : <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Change the saved name, website, phone, email, contact, industry or town" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> Edit</button>}>
               {editing ? (
@@ -143,6 +177,11 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
             <Collapsible id="account:numbers" defaultOpen title="Phone numbers" summary={(() => { const c = numberCounts([live]); return c.total ? `${c.checked} of ${c.total} checked for TPS and CTPS` : ""; })()}>
               <PhoneNumbers account={live} onChecked={() => store.reload()} />
             </Collapsible>
+            {complete ? (
+              <Collapsible id="account:complete" defaultOpen title="How complete" summary={`${complete.pct}%`}>
+                <div style={{ ...muted, fontSize: 13 }}>{complete.missing?.length ? `Still missing: ${complete.missing.join(", ")}.` : "Nothing is missing."}</div>
+              </Collapsible>
+            ) : null}
             <Collapsible id="account:checks" title="Checks" summary={live.verification?.verdict ? (VERDICTS[live.verification.verdict]?.label || "Checked") : "Not checked yet"}>
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 <DetailChecks account={live} />
@@ -180,14 +219,14 @@ export function AccountPanel({ account, store, onClose, onOpenPage, onOpenRegist
             <NotesTab notesApi={notesApi} />
           </TabPanel>
           <TabPanel idBase={tabBase} id="activity" value={tab}>
-            <Collapsible id="account:activity" defaultOpen title="Activity" summary={live.connection?.stage ? `Stage: ${String(live.connection.stage).replace(/_/g, " ")}` : ""}>
-              <LeadActivity account={live} store={store} onGoTab={setTab} find={page ? { text: "Use Research this company on the Research tab.", tab: "research" } : { text: "Open full profile and use Research there.", tab: "" }} />
-            </Collapsible>
+            <div style={{ paddingTop: 14 }}><LeadActivity account={live} store={store} onGoTab={setTab} find={page ? { text: "Use Research this company on the Research tab.", tab: "research" } : { text: "Open Full profile and use Research there.", tab: "" }} /></div>
           </TabPanel>
         </div>
-        <BottomBar note={notesApi.notes[0]} onOpenNotes={openNotes}
-          journey={<JourneyControl companyId={live.business_record_id || ""} accountId={live.id} companyName={live.name} />}
-          />
+        <BottomBar 
+          journey={<JourneyControl compact openKey={addAsk} onState={setCampaign} companyId={live.business_record_id || ""} accountId={live.id} companyName={live.name} />}
+          actions={listsStore ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Put this company in one of your lists" onClick={() => setListing(true)}><ListPlus size={14} aria-hidden="true" /> Add to a list</button> : null} />
+        {listing && listsStore ? <AddToListDialog ids={[live.id]} listsStore={listsStore} onToast={store.toast} onClose={() => setListing(false)} /> : null}
+        {call.dialog}
       </div>
     </div>
   );

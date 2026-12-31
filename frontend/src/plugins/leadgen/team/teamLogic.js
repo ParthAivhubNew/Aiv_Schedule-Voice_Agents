@@ -1,4 +1,3 @@
-import { C } from "../../../tokens";
 // The Regional manager (plan 17, workstream D): who has the role, who manages whom, and the words the Data access screen uses for it.
 
 export const REGIONAL_MANAGER = "Regional manager";
@@ -58,8 +57,25 @@ export const TERRITORY_FILTER = { contacted: "contacted", visits: "visited", cal
   interested: "interested", joined: "all", follow_ups_overdue: "follow_up", flagged_calls: "called" };
 
 export function statCards(totals, active) {
-  return COLUMNS.map((c) => ({ id: c.id, label: c.label, tip: c.title || "", count: Number(totals?.[c.id] ?? 0),
-    tone: c.id === "flagged_calls" ? C.red : active === c.id ? "var(--ui-accent)" : C.slateLight }));
+  return COLUMNS.map((c) => ({ id: c.id, label: c.label, tip: c.title || "", count: Number(totals?.[c.id] ?? 0), bad: c.id === "flagged_calls" || c.id === "follow_ups_overdue", on: active === c.id }));
+}
+
+// The columns the table starts without (turn them on under Columns). One that a number was picked for shows, as the table is sorted by it.
+const QUIET_COLUMNS = ["Last signed in", "Letters", "Email OK", "To check"];
+export const hiddenColumns = (card) => QUIET_COLUMNS.filter((name) => name !== (COLUMNS.find((c) => c.id === card) || {}).short);
+
+// The one next step for the page, or null: calls to check, then overdue follow-ups, then an advisor who may need support.
+export function teamNext(data) {
+  if (!data?.rows?.length) return null;
+  const own = data.scope === "self";
+  const n = (id) => Number(data.totals?.[id] ?? 0);
+  const flagged = n("flagged_calls");
+  const late = n("follow_ups_overdue");
+  if (flagged) return { card: "flagged_calls", what: `Next: check ${flagged} ${flagged === 1 ? "call" : "calls"}.`, why: `${flagged === 1 ? "It was" : "They were"} logged to a number the rules didn't allow.`, button: flagged === 1 ? "See it" : "See them" };
+  if (late) return { card: "follow_ups_overdue", what: own ? `Next: do ${late} overdue ${late === 1 ? "follow-up" : "follow-ups"}.` : `Next: ask about ${late} overdue ${late === 1 ? "follow-up" : "follow-ups"}.`, why: "The follow-up date has passed.", button: late === 1 ? "See it" : "See them" };
+  const quiet = data.rows.filter((r) => (r.badges || []).includes("support"));
+  if (!own && quiet.length) return { badge: "support", what: `Next: talk to ${quiet[0].name}${quiet.length > 1 ? ` and ${quiet.length - 1} more` : ""}.`, why: "They may need support.", button: "Show in the table" };
+  return null;
 }
 
 const KIND_WORDS = { visit: "Visit", call: "Call", letter: "Letter", note: "Note", email: "Email", permission: "Email permission" };

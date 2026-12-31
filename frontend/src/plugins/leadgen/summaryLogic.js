@@ -72,3 +72,18 @@ export function nextTarget(next) {
     default: return null;
   }
 }
+
+// What the green box at the top of the Summary says and does: { title, why, button, act, tab }.
+// act: "save" | "add" (put it in an email campaign) | "campaign" (open the one it is in) | "tab" (go to that tab) | "" (nothing to press).
+// campaign: the email campaign the company is in, if any, so nobody is told to add it a second time.
+export function nextMove({ next, saved, canSave = false, campaign = null, loading = false }) {
+  const target = nextTarget(next);
+  if (!next?.label) return { title: loading ? "Reading…" : next?.why || "Nothing to do here", why: "", button: "", act: "", tab: "" };
+  if (!saved && target) {
+    return canSave ? { title: "Save this company", why: "It goes into your Unsorted list. Then you can call, email and book meetings here.", button: "Save", act: "save", tab: "" }
+      : { title: next.label, why: "Save this company first, then you can do this here.", button: "", act: "", tab: "" };
+  }
+  if (next.key === "email" && campaign) return { title: "Follow its email campaign", why: `It is in ${campaign.name}.`, button: "Open campaign", act: "campaign", tab: "" };
+  if (next.key === "email") return { title: next.label, why: next.why, button: "Add", act: "add", tab: "" };
+  return { title: next.label, why: next.why, button: target ? "Open" : "", act: target ? "tab" : "", tab: target?.tab || "" };
+}

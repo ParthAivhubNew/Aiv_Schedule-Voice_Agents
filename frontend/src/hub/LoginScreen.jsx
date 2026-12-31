@@ -465,11 +465,11 @@ const AUTH_CSS = `
 .auth-input { width: 100%; box-sizing: border-box; height: 40px; border-radius: 6px; border: 1px solid ${C.border}; background: ${C.surface}; padding: 0 12px; font-family: ${FONT_BODY}; font-size: 14px; color: ${C.textInk}; outline: none; transition: border-color .12s, box-shadow .12s; }
 .auth-input::placeholder { color: ${C.slateLight}; }
 .auth-input:hover { border-color: ${C.lineStrong}; }
-.auth-input:focus { border-color: ${C.cobalt}; box-shadow: 0 0 0 3px rgba(52,87,213,.22); }
+.auth-input:focus { border-color: ${C.cobalt}; box-shadow: 0 0 0 3px var(--ui-ring); }
 .auth-eye { position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; border: none; background: none; color: ${C.slateLight}; cursor: pointer; display: flex; align-items: center; justify-content: center; border-radius: 6px; }
 .auth-eye:hover { color: ${C.ink}; background: ${C.paperSoft}; }
 .auth-primary { height: 40px; border-radius: 6px; border: none; color: ${C.onAccent}; background: ${C.cobalt}; font-family: ${FONT_BODY}; font-weight: 500; font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 1px 2px rgba(38,64,158,.25); transition: background .12s; }
-.auth-primary:hover:not(:disabled) { background: #2A49BD; }
+.auth-primary:hover:not(:disabled) { background: var(--ui-accent-hover); }
 .auth-primary:disabled { opacity: .75; cursor: wait; }
 .auth-secondary { height: 40px; border-radius: 6px; border: 1px solid ${C.border}; background: ${C.surface}; display: flex; align-items: center; justify-content: center; gap: 10px; font-family: ${FONT_BODY}; font-weight: 500; font-size: 14px; color: ${C.textInk}; cursor: pointer; transition: background .12s, border-color .12s; }
 .auth-secondary:hover:not(:disabled) { background: #F8F9FB; border-color: ${C.lineStrong}; }

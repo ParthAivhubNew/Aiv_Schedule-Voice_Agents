@@ -21,6 +21,10 @@ export const REPLY_CHIP = {
   interested: ["Interested", "green"], question: ["Question", "blue"], not_interested: ["Not interested", "slate"],
   ooo: ["Out of office", "slate"], unsubscribe: ["Unsubscribe", "red"],
 };
+const SAY = {
+  interested: "Next: offer them a time.", question: "Next: answer their question.", not_interested: "Next: mark the company as lost.",
+  ooo: "Next: wait 3 days, then follow up.", unsubscribe: "Nothing to do. They are on your Do not email list.",
+};
 const NEXT_STEP = {
   interested: { key: "times", label: "Send times" },
   question: { key: "reply", label: "Reply" },
@@ -29,6 +33,8 @@ const NEXT_STEP = {
   unsubscribe: { key: "done", label: "Added to Do not email", passive: true },
 };
 export const replyNextStep = (category) => NEXT_STEP[category] || null;
+// The same step as a sentence, for the line above the conversation.
+export const replyNextSay = (category) => SAY[category] || "";
 
 // The folders kept out of the way until asked for.
 export const MORE_FOLDERS = ["drafts", "spam", "trash"];

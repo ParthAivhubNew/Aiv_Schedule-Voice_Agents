@@ -12,6 +12,7 @@ import { SidebarBrand, useEmbedded } from "../embed/EmbedContext";
 import { WORKFLOWS_HEADER, useWorkflowsOpen } from "../workflows/openWorkflows";
 import { useBrand } from "../brand/BrandContext";
 import { SidebarAccountBadge } from "./SidebarAccountBadge";
+import { SidebarStart } from "./SidebarStart";
 import { settingsNavItem } from "./settingsNav";
 import { setHeadSlot } from "./headSlot";
 
@@ -89,7 +90,7 @@ export function SidebarHead({ icon, accent, name, collapsed, onToggle, onHome })
     <div className="sb-head">
       {onHome && !embedded ? (
         <button type="button" className="sb-home" onClick={onHome} title={home}>
-          <BrandMark size={34} tone="dark" />
+          <BrandMark size={30} />
           <span className="sb-home-text" style={{ display: "flex", flexDirection: "column", lineHeight: 1.1, minWidth: 0 }}>
             <span style={{ fontWeight: 650, fontSize: 20, letterSpacing: "-0.02em", color: `var(--ui-side-strong, ${C.onAccent})`, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Outreach</span>
             <span style={{ fontSize: 9, fontWeight: 600, letterSpacing: "0.2em", color: "var(--ui-side-muted, #9BA3B4)", marginTop: 2 }}>BY AIVHUB</span>
@@ -119,8 +120,9 @@ export function SidebarGroups({ groups, label }) {
 }
 
 // The middle of every app's menu (plan 13): the everyday work under its headings, always there, then SETTINGS, a heading that folds
-// its setup pages away. It is open unless you folded it (remembered in this browser), and always open while a setup page is on screen.
-let settingsOpenSaved = (() => { try { return localStorage.getItem("aivhub_settings_menu") !== "closed"; } catch { return true; } })();
+// its setup pages away. It is folded until you open it (remembered in this browser), so a new user sees the work first, and always open
+// while a setup page is on screen.
+let settingsOpenSaved = (() => { try { return localStorage.getItem("aivhub_settings_menu") === "open"; } catch { return false; } })();
 
 export function SidebarMenu({ groups, settings, name }) {
   const setup = settingsNavItem(settings);
@@ -170,6 +172,7 @@ export function PluginSidebar({ appId, name, icon: Icon, accent, groups, setting
       <a className="skip-link" href="#main-content" onClick={skipToContent}>Skip to content</a>
       <SidebarHead icon={Icon} accent={accent} name={name} collapsed={collapsed} onToggle={toggleCollapsed} onHome={onHome} />
       <SidebarMenu groups={groups} settings={settings} name={name} />
+      {!embedded ? <SidebarStart operator={operator} refreshKey={refreshKey} /> : null}
       {wallet && !embedded && !hideCredits ? <div className="sb-credits"><PluginCredits wallet={wallet} operator={operator} onOpen={onOpenPlan} refreshKey={refreshKey} /></div> : null}
       {!embedded ? <SidebarAccountBadge operator={operator} collapsed={collapsed} /> : null}
     </div>

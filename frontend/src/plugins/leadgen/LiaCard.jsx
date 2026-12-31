@@ -30,17 +30,17 @@ export function LiaCard({ onChanged }) {
     } catch (e) { setNote(e.message || "Couldn't download it."); }
   };
   return (
-    <section className="ui-card" aria-label="Legitimate interests assessment" style={{ padding: 16, display: "grid", gap: 10, marginTop: 14 }}>
-      <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 15, fontWeight: 600, color: C.ink, margin: 0 }}>LIA: why you may email these companies</h2>
-      <div style={muted}>A short record of why contacting them is fair. It starts with our suggested wording. Change it to fit how you work, then save. {liaStatus(doc)}</div>
+    <section className="ui-card" aria-label="Legitimate interests assessment" style={{ padding: 18, display: "grid", gap: 14, maxWidth: 760 }}>
+      <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 15, fontWeight: 600, color: C.ink, margin: 0 }}>Why it is fair to email them</h2>
+      <div style={muted}>UK GDPR asks you to record your reason. It starts with our suggested wording: change it to fit how you work, then save. {liaStatus(doc)}</div>
       {LIA_FIELDS.map(([k, title]) => (
         <label key={k} style={{ ...text, fontSize: 12.5, fontWeight: 600, color: C.ink, display: "grid", gap: 4 }}>{title}
           <textarea className="ui-input" rows={3} value={doc[k] || ""} onChange={set(k)} maxLength={4000} style={{ height: "auto", padding: "8px 10px", fontWeight: 400 }} />
         </label>
       ))}
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={download}>Download as text</button>
+        <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className="ui-btn ui-btn--ghost" onClick={download}>Download as text</button>
         {note ? <span role="status" style={muted}>{note}</span> : null}
       </div>
     </section>

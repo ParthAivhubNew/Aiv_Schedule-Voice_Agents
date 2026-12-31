@@ -51,7 +51,8 @@ import { AccountPanel, AccountsView, AddAccountForm, useLeadAccounts } from "./A
 import { FindLeadsView } from "./FindLeadsView";
 import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "./AssistantPanel";
 import { WORKFLOWS_HEADER, workflowsOpenNow } from "../../workflows/openWorkflows";
-import { ListsView, useLeadLists } from "./Lists";
+import { ActionMenu } from "./ActionMenu";
+import { ACTIONS_SLOT, ListsView, useLeadLists } from "./Lists";
 import { NewCampaign } from "./CampaignSimple";
 import { JourneysView } from "./JourneysView";
 import { InboundFormsView } from "./InboundForms";
@@ -344,31 +345,32 @@ export default function LeadGenerationPlugin({
     return () => window.removeEventListener(OPEN_JOURNEY_EVENT, onOpen);
   });
 
-  // Pages of the app (plan 13): the everyday work in the menu, the setup under Settings. The AI Assistant is the header's button
+  // Pages of the app: the everyday work in the menu, grouped by what you are doing (find leads, engage them, win deals, automate), and the
+  // setup under Settings. The AI Assistant is the header's button
   // (the same chat); only a partner's embed, which has no header of ours, lists it as a page.
   const allNavItems = onlyEmbedViews([
     ...(embedViews ? [{ id: "assistant", label: "AI Assistant", short: "Ask", icon: Bot, group: "Leads", embedIds: ["assistant"] }] : []),
     { id: "find_leads", label: "Find Leads", short: "Find", icon: Search, group: "Leads" },
     { id: "lists", label: "Lists", short: "Lists", icon: List, count: store.accounts.length || null, group: "Leads", embedIds: ["lists", "saved_people", "saved_companies"] }, // Companies and People are tabs on the same page
     { id: "territory", label: "My territory", short: "Territory", icon: MapPin, group: "Leads", title: "Who you may contact in your postcode districts, and how" },
-    ...(embedViews ? [] : showTeam ? [{ id: "team", label: "Team activity", short: "Team", icon: UsersRound, group: "Leads", title: "What each advisor logged, for their regional manager" }]
-      : [{ id: "team", label: "My activity", short: "Activity", icon: BarChart3, group: "Leads", title: "What you logged: businesses contacted, visits, calls, letters and follow-ups" }]),
-    { id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engagement" },
-    { id: "deals", label: "Deals", icon: BarChart3, group: "Engagement", title: "Your deal pipeline, its report, and sending it to your CRM" },
-    { id: "mail", label: "Email Center", icon: Mail, group: "Engagement", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
-    { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
-    { id: "mailboxes", label: "Email accounts", icon: Mail, group: "Settings", title: "Connect the email accounts you send from, warm them up and check their health" },
+    { id: "outreach", label: "Email campaigns", icon: Megaphone, group: "Engage" },
+    { id: "mail", label: "Email Center", icon: Mail, group: "Engage", embedIds: ["mail", "mailboxes"] }, // its Email accounts page is under Settings
+    { id: "meeting_hours", label: "Meetings", icon: CalendarClock, group: "Engage", title: "Your availability, your calendar and upcoming meetings" },
+    { id: "deals", label: "Deals", icon: BarChart3, group: "Win deals", title: "Your deal pipeline, its report, and sending it to your CRM" },
+    ...(embedViews ? [] : showTeam ? [{ id: "team", label: "Team activity", short: "Team", icon: UsersRound, group: "Win deals", title: "What each advisor logged, for their regional manager" }]
+      : [{ id: "team", label: "My activity", short: "Activity", icon: BarChart3, group: "Win deals", title: "What you logged: businesses contacted, visits, calls, letters and follow-ups" }]),
+    { id: "workflows", label: "Workflows", icon: Workflow, group: "Automate", title: "When something happens, do something automatically" },
+    { id: "inbound_forms", label: "Forms", icon: FileText, group: "Automate", title: "Web forms that turn visitors into leads" },
+    { id: "visitors", label: "Website visitors", icon: Eye, group: "Automate", title: "Who visited your website, and what people ask on calls" },
     { id: "business", label: "Company profile", icon: Building2, group: "Settings", title: "What the AI may say about you, and who your ideal customer is" },
-    { id: "meeting_hours", label: "Meeting Scheduler", icon: CalendarClock, group: "Settings", title: "Your availability, your calendar and upcoming meetings" },
-    { id: "inbound_forms", label: "Forms", icon: FileText, group: "Settings", title: "Web forms that turn visitors into leads" },
-    { id: "visitors", label: "Visitors", icon: Eye, group: "Settings", title: "Who visited your website, and what people ask on calls" },
-    { id: "workflows", label: "Workflows", icon: Workflow, group: "Settings", title: "When something happens, do something automatically" },
+    { id: "mailboxes", label: "Email accounts", icon: Mail, group: "Settings", title: "Connect the email accounts you send from, warm them up and check their health" },
+    { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
     ...(showDataAccess ? [{ id: "administration", label: "Administration", icon: Shield, group: "Settings", title: "Users, roles and what each person can see and do" }] : []),
     { id: "subscription", label: "Plan & credits", icon: CreditCard, group: "Settings", title: "Your Leads plan and credits" },
   ], embedViews);
   const sidebarPages = new Set(allNavItems.flatMap((item) => [item.id, ...(item.embedIds || [])])); // a page opened from the menu has no Back
   const navItems = managerOnly ? allNavItems.filter((item) => item.id === "team") : allNavItems;
-  const [leadsGroup, engageGroup, setupGroup] = [["Leads"], ["Engagement"], ["Settings"]].map(([label]) => ({
+  const [leadsGroup, engageGroup, winGroup, automateGroup, setupGroup] = [["Leads"], ["Engage"], ["Win deals"], ["Automate"], ["Settings"]].map(([label]) => ({
     label,
     items: navItems.filter((item) => item.group === label).map((item) => ({
       id: item.id,
@@ -407,28 +409,28 @@ export default function LeadGenerationPlugin({
   const viewTitles = {
     assistant: { title: "AI Assistant", desc: "Ask in plain words. It reads your companies, email campaigns and mailboxes, and does nothing that costs credits until you confirm." },
     find_leads: { title: "Find Leads", desc: "Every company on the register, best profiles first. Filter them, or ask the AI Assistant." },
-    saved_people: { title: "Lists · People", desc: "Every person at the companies you saved: who they are, how to reach them, and where each company stands." },
-    saved_companies: { title: "Lists · Companies", desc: "Every company you saved or imported, whichever list it is in. Check and improve them, then start an email campaign." },
+    saved_people: { title: "Lists · All people", desc: "Every person at the companies you saved: who they are, how to reach them, and where each company stands." },
+    saved_companies: { title: "Lists · All companies", desc: "Every company you saved or imported, whichever list it is in. Check and improve them, then start an email campaign." },
     lists: { title: "Lists", desc: "Everything you save or import lands in a list. Get contact details, fix what is wrong, then start an email campaign." },
     territory: { title: "My territory", desc: "Every business in your postcode districts, and whether you may visit, write, call or email it. The rules are checked on the server." },
     team: showTeam ? { title: "Team activity", desc: "What each advisor logged: visits, calls, letters, email permissions and follow-ups." }
       : { title: "My activity", desc: "What you logged in your territory: businesses contacted, visits, calls, letters, email permissions and follow-ups." },
-    outreach: { title: "Email campaigns", desc: "A path through emails, calls and tasks for each person: set it up once, and it stops when they reply, book or opt out." },
-    mail: { title: "Email Center", desc: "Everything your email campaigns sent and got back: replies, sent emails and the do-not-email list." },
-    deals: { title: "Deals", desc: "Every deal on one pipeline, what you have won, and sending your own records to your CRM." },
-    visitors: { title: "Visitors", desc: "People you emailed who opened your website, and the questions people keep asking on your calls." },
-    inbound_forms: { title: "Forms", desc: "Build a web form, share its link, and every answer with a working email becomes a lead in the list you choose." },
+    outreach: { title: "Email campaigns", desc: "Emails, calls and tasks in order. It stops for anyone who replies, books or opts out." },
+    mail: { title: "Email Center", desc: "Read and answer your email, and see what your campaigns sent." },
+    deals: { title: "Deals", desc: "Every deal by stage, and what you have won." },
+    visitors: { title: "Website visitors", desc: "Who opened your website, and what people ask on your calls." },
+    inbound_forms: { title: "Forms", desc: "Every answer with a working email becomes a lead." },
     import_match: { title: "Import & match", desc: "Upload your customer records, match them to the Companies House register, and confirm the ones we are not sure about." },
     changes: { title: "Monthly changes", desc: "What changed each month at the companies you follow: status, name, address, directors and insolvency notices." },
-    connectors: { title: "Data sources", desc: "Data enrichment sources, CRM integrations and custom AI engine connections." },
+    connectors: { title: "Data sources", desc: "Where company details come from, and what is switched on for you." },
     retention: { title: "Review old contacts", desc: "Companies nobody has contacted for 12 months. Keep what you need and delete the rest." },
-    mailboxes: { title: "Email accounts", desc: "Connect the email accounts you send from, warm them up, and keep their sender reputation healthy." },
+    mailboxes: { title: "Email accounts", desc: "The accounts your campaigns send from." },
     data_access: { title: "Data access", desc: "Choose what each person in your organisation can see and do. Admins always see everything." },
-    administration: { title: "Administration", desc: "Add users, set their roles and permissions, and choose what each person can see and do." },
+    administration: { title: "Administration", desc: "Who can sign in, and what each person can see and do." },
     member_list: { title: "Member list", desc: "Companies on this list never appear as prospects." },
-    business: { title: "Company profile", desc: "What the AI may say about you when it writes emails, and who your ideal customer is. It is your company profile, shared with your other Outreach tools." },
-    meeting_hours: { title: "Meeting Scheduler", desc: "The days and hours meetings can be booked, your calendar, and every upcoming meeting however it was booked." },
-    subscription: { title: "Plan & credits", desc: "Your Leads plan and credits. Change plan, top up, or cancel." },
+    business: { title: "Company profile", desc: "Set this up once. AI uses it in every email, and it ranks the companies you find." },
+    meeting_hours: { title: "Meetings", desc: "Your calendar, and when people can book you." },
+    subscription: { title: "Plan & credits", desc: "What you have left, and what each thing costs." },
   };
 
   return (
@@ -436,7 +438,7 @@ export default function LeadGenerationPlugin({
       <MobileNavBackdrop nav={nav} />
       
       <AppChrome />
-      <PluginSidebar appId="leadgen" name="Leads" icon={Search} accent={LEADS_ACCENT} groups={embedViews ? [leadsGroup, engageGroup, setupGroup] : [leadsGroup, engageGroup]} settings={embedViews ? null : setupGroup.items} wallet="leadgen" operator={operator}
+      <PluginSidebar appId="leadgen" name="Leads" icon={Search} accent={LEADS_ACCENT} groups={embedViews ? [leadsGroup, engageGroup, winGroup, automateGroup, setupGroup] : [leadsGroup, engageGroup, winGroup, automateGroup]} settings={embedViews ? null : setupGroup.items} wallet="leadgen" operator={operator}
         onOpenPlan={() => setView("subscription")} onHome={onBackToHub} onLogout={onLogout} refreshKey={view} nav={nav} tabs={["find_leads", "lists", "outreach", "mail"]} />
 
       {/* ----------------- RIGHT WORKSPACE AREA ----------------- */}
@@ -445,16 +447,6 @@ export default function LeadGenerationPlugin({
         <PluginHeader assistant={false} nav={nav} onBack={trailLen > 0 && !sidebarPages.has(view) && view !== "company" && view !== "account" ? goPrev : null} slot={(view === "find_leads" || SAVED_VIEWS.includes(view) || view === "administration" || view === "team" || view === "territory") && !isLocked} title={viewTitles[view]?.title || "Leads"} sub={view === "find_leads" ? "" : viewTitles[view]?.desc || ""}
           accountBar={accountBar ? cloneElement(accountBar, { wallet: !isLocked || view === "subscription" ? "leadgen" : null, app: "Leads", onOpenPlan: () => setView("subscription") }) : null}>
           {!isLocked && !embedViews && !managerOnly && view !== "assistant" ? <AssistantButton open={assistantOpen} onClick={() => setAssistantOpen((v) => !v)} /> : null}
-          {(view === "lists" || view === "saved_companies" || view === "saved_people") && (
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm phone-gone" title="Type in one company yourself" onClick={() => openAddForm(addTarget(listsStore.lists, lastList.id, view))}>
-              <Plus size={14} /> Add one company
-            </button>
-          )}
-          {(view === "lists" || view === "saved_companies") && !isLocked && !embedViews ? (
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm phone-gone" title="Import a spreadsheet of companies into your lists" onClick={goImport}>
-              <Upload size={14} /> Import
-            </button>
-          ) : null}
         </PluginHeader>
 
         {/* Main Content Area */}
@@ -479,9 +471,16 @@ export default function LeadGenerationPlugin({
           )}
 
           {SAVED_VIEWS.includes(view) && (() => {
+            // Bringing companies in: a file, or one typed by hand. Where a file can't be imported (All people, a partner's embed) only the second is left.
+            const addOne = { label: "Add one company", icon: Plus, title: "Type in one company yourself", onClick: () => openAddForm(addTarget(listsStore.lists, lastList.id, view)) };
             const tabs = (
               <>
                 <SavedTabs view={view} onChange={setView} counts={{ lists: listsStore.lists.length, saved_companies: store.accounts.length, saved_people: savedPeopleCount }} />
+                <span style={{ flex: 1 }} />
+                {view !== "saved_people" && !embedViews ? (
+                  <ActionMenu label="Import" icon={Upload} title="Bring companies in from a file, or type one in" items={[{ label: "Import a file", icon: Upload, title: "Import a spreadsheet of companies into your lists", onClick: goImport }, addOne]} />
+                ) : <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title={addOne.title} onClick={addOne.onClick}><Plus size={14} /> {addOne.label}</button>}
+                <div id={ACTIONS_SLOT} style={{ display: "contents" }} />
               </>
             );
             // On a wide screen the tabs and their buttons sit in the top bar, so the page starts right under it.
@@ -499,7 +498,7 @@ export default function LeadGenerationPlugin({
           {view === "lists" && <ListsView key={listsKey} canExport={isAdminOperator(operator) || !access.exportOff} store={store} listsStore={listsStore} onGo={goTo} onOpen={setOpenAccount} onAdd={openAddForm} onCampaign={startJourney} onOpenJourney={openJourney} />}
 
           {view === "account" && accountPageId && (store.accounts.find((a) => a.id === accountPageId)
-            ? <AccountPanel key={accountPageId} page account={store.accounts.find((a) => a.id === accountPageId)} store={store}
+            ? <AccountPanel key={accountPageId} page account={store.accounts.find((a) => a.id === accountPageId)} store={store} listsStore={listsStore}
                 onClose={() => goBack("saved_companies")} onOpenRegister={openCompany} />
             : <div style={{ padding: 24 }}>{store.loading ? "Loading…" : "That company is no longer in your account."}</div>)}
           {view === "company" && companyId && (
@@ -521,12 +520,12 @@ export default function LeadGenerationPlugin({
           {view === "mail" && <MailView operator={operator} outreach={outreach} start={inboxStart} onOpenMailboxes={() => setView("mailboxes")} key={inboxStart ? `${inboxStart.sub}${inboxStart.mailboxId || ""}` : "mail"} />}
 
           {view === "mailboxes" && <MailboxesView outreach={outreach} onViewSent={(id) => { setInboxStart({ sub: "sent", mailboxId: id }); setView("mail"); }} />}
-          {view === "territory" && !managerOnly && <TerritoryView isAdmin={isAdminOperator(operator)} toast={showToast} userKey={String(operator?.id || operator?.email || "")} />}
-          {view === "team" && <TeamActivity toast={showToast} own={!showTeam} onShowInTerritory={(tile) => {
+          {view === "territory" && !managerOnly && <TerritoryView isAdmin={isAdminOperator(operator)} onGiveArea={showDataAccess ? () => setView("administration") : null} toast={showToast} userKey={String(operator?.id || operator?.email || "")} />}
+          {view === "team" && <TeamActivity toast={showToast} own={!showTeam} onGiveArea={showDataAccess ? () => setView("administration") : null} onShowInTerritory={(tile) => {
             try { sessionStorage.setItem("territory.own.tile", tile); sessionStorage.setItem("territory.own.q", ""); } catch (_) { /* private mode */ }
             setView("territory");
           }} />}
-          {view === "deals" && <DealsView accounts={store.accounts} onOpenLead={async (id) => { setWantedLead(id); setView("saved_companies"); }} />}
+          {view === "deals" && <DealsView accounts={store.accounts} accountsLoading={store.loading} onFind={() => setView("find_leads")} onOpenLead={async (id) => { setWantedLead(id); setView("saved_companies"); }} />}
           {view === "visitors" && <SiteVisitorsView onOpenLead={async (id) => { await store.reload(); setWantedLead(id); setView("saved_companies"); }} />}
           {view === "inbound_forms" && <InboundFormsView toast={showToast} onOpenLead={async (id) => { await Promise.all([store.reload(), listsStore.reload()]); setWantedLead(id); setView("saved_companies"); }} />}
           {view === "import_match" && !embedViews && canUseRecords(operator) && <ImportMatchView operator={operator} toast={showToast} onReviewCount={setReviewWaiting} />}
@@ -534,7 +533,7 @@ export default function LeadGenerationPlugin({
           {view === "connectors" && !embedViews && <ConnectorsView />}
           {view === "retention" && !embedViews && <RetentionReview toast={showToast} onGo={goTo} />}
           {view === "business" && <CompanyProfilePage />}
-          {view === "meeting_hours" && !embedViews && <MeetingHoursView operator={operator} />}
+          {view === "meeting_hours" && !embedViews && <MeetingHoursView operator={operator} onBook={() => { setView("saved_companies"); showToast("Pick a company, open its Activity, then choose a day and time."); }} />}
           {view === "member_list" && memberSuppression && operator?.is_admin && <MemberList toast={showToast} />}
           {view === "data_access" && showDataAccess && <DataAccess />}
           {view === "administration" && showDataAccess && <AdministrationView operator={operator} />}
@@ -568,7 +567,7 @@ export default function LeadGenerationPlugin({
           }} />
       ) : null}
 
-      {openAccount && <AccountPanel key={openAccount.id} account={openAccount} store={store} onClose={() => setOpenAccount(null)} onOpenPage={openAccountPage} />}
+      {openAccount && <AccountPanel key={openAccount.id} account={openAccount} store={store} listsStore={listsStore} onClose={() => setOpenAccount(null)} onOpenPage={openAccountPage} />}
 
       {showAddModal && <AddAccountForm store={store} list={addToList} lists={listsStore.lists} onClose={() => setShowAddModal(false)} />}
 

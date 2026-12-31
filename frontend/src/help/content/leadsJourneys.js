@@ -18,7 +18,7 @@ export const leadsJourneysDoc = {
         },
         {
           type: "paragraph",
-          text: "Open Email campaigns in the left menu, under Outreach. The list on the left shows your email campaigns in four groups: \"Running\", \"Drafts\", \"Finished\" and \"Archived\". \"Running\" also holds paused email campaigns. Pick one to see it on one page: its steps, its people, its results and its rules.",
+          text: "Open Email campaigns in the left menu, under Outreach. A line at the top says what to do next, and a row of numbers shows what was sent, opened, replied to and booked. The tabs are \"All\", \"Running\", \"Drafts\", \"Finished\" and \"Tasks for you\", plus \"Archived\" once you archive one. \"Running\" also holds paused email campaigns, and \"Tasks for you\" holds the calls and messages every campaign asks you to do. The button at the end of each row is that campaign's next step. Click a campaign to see its steps, its people, its results and its rules.",
         },
         {
           type: "callout",
@@ -34,21 +34,21 @@ export const leadsJourneysDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "Press \"New email campaign\". You have four ways to start. All of them make a draft that you then check and change.",
+          text: "Press \"New campaign\". It asks three things: \"Who is it for?\", \"What will you say?\" and \"Ready to save?\". You have four ways to start. All of them make a draft that you then check and change.",
         },
         {
           type: "table",
           headers: ["Way to start", "What it does"],
           rows: [
             ["Say what it is for and we write it", "Type one sentence, such as \"Introduce us to dental practices in Leeds\". Press \"Write it for me\". The email campaign is written from what you entered in About your business and never invents facts. You can tick \"Add a call\" (needs the Voice plan) and \"Add a task for me\"."],
-            ["Or start from a ready-made email campaign", "Pick one of the saved templates and press \"Use\". Each shows how many steps it has and what it suits best."],
-            ["Start from a blank email", "Makes an email campaign with a single email step for you to write."],
-            ["Guided setup with a personal opening line for each person", "The one-page setup. It asks who, what to say, when to send, then shows a check before you launch."],
+            ["Pick a starting point", "Press one of the ready-made email campaigns beside the box, or \"All\" to see every one with how many steps it has and what it suits best."],
+            ["Or write the steps yourself", "Write the first email and add more emails, calls or tasks. Then press \"Next: review\" and \"Save as draft\"."],
+            ["Guided setup with a personal opening line for each person", "The link on the first step opens the one-page setup. It asks who, what to say, when to send, then shows a check before you launch."],
           ],
         },
         {
           type: "paragraph",
-          text: "The optional \"Who is it for?\" list at the top of \"New email campaign\" adds the people from one of your lists as a draft. You can also leave it empty and add people later.",
+          text: "Choosing a list under \"Who is it for?\" is optional. It adds the people from one of your lists as a draft. You can also leave it empty and add people later.",
         },
         {
           type: "paragraph",
@@ -126,7 +126,7 @@ export const leadsJourneysDoc = {
         },
         {
           type: "paragraph",
-          text: "Task steps appear under \"Needs you today\" on the email campaign page, grouped as \"Overdue\", \"Today\" and \"Later\". Press \"Done\" or \"Skip\". For a call task, choose how it went: \"Spoke to them\", \"Interested\", \"Call me back\", \"No answer\", \"Left a voicemail\", \"Wrong number\", \"Not interested\" or \"Don't call again\". The person waits at a task until you mark it done.",
+          text: "Task steps appear under \"Needs you today\" on the email campaign page, and under \"Tasks for you\" on the Email campaigns page for all of them together, grouped as \"Overdue\", \"Today\" and \"Later\". Press \"Done\" or \"Skip\". For a call task, choose how it went: \"Spoke to them\", \"Interested\", \"Call me back\", \"No answer\", \"Left a voicemail\", \"Wrong number\", \"Not interested\" or \"Don't call again\". The person waits at a task until you mark it done.",
         },
       ],
     },
@@ -275,7 +275,7 @@ export const leadsJourneysDoc = {
         },
         {
           type: "paragraph",
-          text: "Every email carries an unsubscribe link, your business name and postal address, and a \"Why you got this\" link. You do not add these yourself. Replies appear in Mail under \"Replies\". The email campaign page shows \"Needs you today\" with the number who have replied and a \"Read replies\" button.",
+          text: "Every email carries an unsubscribe link, your business name and postal address, and a \"Why you got this\" link. You do not add these yourself. Replies appear in the Email Center under \"Campaign replies\". The email campaign page shows \"Needs you today\" with the number who have replied and a \"Read replies\" button.",
         },
       ],
     },
@@ -303,7 +303,7 @@ export const leadsJourneysDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "Once emails are sent, a results bar sits under the email campaign's name. Click it, or choose \"Results and advice\" from the \"...\" menu, to see the numbers for each step.",
+          text: "Once emails are sent, a row of results sits under the email campaign's name. Click it, or choose \"Results and advice\" from the \"...\" menu, to see the numbers for each step.",
         },
         {
           type: "table",

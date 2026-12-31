@@ -310,7 +310,7 @@ const pinned = (left, z = 2) => ({ position: "sticky", left, zIndex: z, backgrou
 // Pinned by default through GridTools, so the person can unpin them and the unpin is remembered.
 const COMPANY_PIN = ["Company"];
 const NAME_PIN = ["Name"];
-const HIDDEN_COLUMNS = ["Age"];
+const HIDDEN_COLUMNS = ["Age", "Size (accounts)"]; // one click away under Columns
 const COLUMN_NAMES = { industry: "Industry", location: "Location", website: "Website", phone: "Phone", email: "Email", links: "Links", size: "Size (accounts)", employees: "Employees", age: "Age", distance: "Distance" };
 const COLUMN_STORE = "aivhub_column_order_find-companies";
 export const DEFAULT_COLUMNS = ["industry", "location", "website", "phone", "email", "links", "size", "employees", "age", "distance"];
@@ -620,7 +620,7 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
               industry: <Cell style={{ maxWidth: 210, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={c.why ? `Why it matched: ${c.why}` : plainSector(c.industry)}>{plainSector(c.industry) || "–"}</Cell>,
               location: <Cell style={{ whiteSpace: "nowrap" }} title={[c.address_kind, c.region_derived ? "Town worked out from the postcode" : ""].filter(Boolean).join(" · ") || undefined}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}{c.address_kind ? <span style={{ ...text, fontSize: 10.5, color: C.slate, marginLeft: 6 }}>{c.address_kind === "Trading address" ? "Trading" : "Reg. office"}</span> : null}</Cell>,
               website: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:website`}>{link(c.website) || <Reach value="" kind="website" quiet enriched={enrichedWord(c)} first={firstMissing(c) === "website"} onGet={() => onGetContacts?.([c])} listing={c.listing_page} web={c.confirmed_website || c.web_website} confirmed={Boolean(c.confirmed_website)} closed={(c.closed || {}).website} onOpen={() => onReveal(c, "website")} state={(lookups || {})[`${c.id}:website`]} missed={(c.missed || {}).website} onFind={() => onFindSite(c, "website")} />}<FieldMark flags={c.restricted} field="website" /></span>{(newOn[c.id] || []).includes("website") ? <NewTag /> : null}</Cell>,
-              phone: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" picks={(c.picks || {}).phone} onChoose={() => onOpen(c)} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" />{c.restricted?.phone ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Google numbers are not stored: opens the company and shows it live from Google" onClick={(e) => { e.stopPropagation(); onOpen(c); }} style={{ marginLeft: 4 }}>Google · view</button> : null}</span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}<MoreContacts kind="phone" values={otherValues(c.more_phones, c.phone || c.confirmed_phone || c.web_phone, "phone")} /></Cell>,
+              phone: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" picks={(c.picks || {}).phone} onChoose={() => onOpen(c)} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" />{c.restricted?.phone ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm fl-row-extra" title="Google numbers are not stored: opens the company and shows it live from Google" onClick={(e) => { e.stopPropagation(); onOpen(c); }} style={{ marginLeft: 4 }}>Google · view</button> : null}</span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}<MoreContacts kind="phone" values={otherValues(c.more_phones, c.phone || c.confirmed_phone || c.web_phone, "phone")} /></Cell>,
               email: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:email`}><Reach source={(c.field_sources || {}).email} note={(c.contact_notes || {}).email} value={c.email} kind="email" picks={(c.picks || {}).email} onChoose={() => onOpen(c)} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>{(newOn[c.id] || []).includes("email") ? <NewTag /> : null}<MoreContacts kind="email" values={otherValues(c.more_emails, c.email || c.web_email, "email")} /></Cell>,
               links: <Cell style={{ whiteSpace: "nowrap" }}><LinksCell c={c} onFind={onFindSite} onReveal={onReveal} lookups={lookups} /></Cell>,
               size: <Cell>{c.size_band && c.size_band !== "unknown" ? SIZE_LABEL[c.size_band] || c.size_band : "–"}</Cell>,
@@ -646,12 +646,12 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
                           {legalTag(c.company_category, c.registration_number) ? <span className="fl-row-extra" style={{ ...text, fontSize: 10.5, fontWeight: 600, color: C.slate, background: C.paperSoft, borderRadius: 4, padding: "1px 5px" }}>{legalTag(c.company_category, c.registration_number)}</span> : null}
                           <NotesButton companyId={c.id} name={c.name} />
                           {c.tier === "premises_listing" ? <span title="Listed as a premises (for example a food register), not matched to a company number" style={{ ...text, fontSize: 11, color: C.slate }}>Premises listing</span> : c.tier !== "verified_registry" ? <span title="Found on the web, not read from the official registry" style={{ ...text, fontSize: 11, color: C.slate }}>Web</span> : null}
-                          {grouped ? null : <ProfileBadge profile={c.profile} />}
+                          {grouped ? null : <span className="fl-row-extra"><ProfileBadge profile={c.profile} /></span>}
                         </div>
                         {/* The company number and where its details came from share one line, so a row is two lines, not three. */}
                         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, marginTop: 1 }}>
                           {c.registration_number || c.register ? <span data-register title={c.register ? `Listed on the ${c.register}` : undefined} style={{ ...muted, fontSize: 11, lineHeight: 1.25, whiteSpace: "nowrap" }}>{c.registration_number ? regNumberLabel(c.registration_number) : c.register}</span> : null}
-                          <span onClick={(e) => e.stopPropagation()} style={{ display: "inline-flex", minWidth: 0, gap: 8, alignItems: "center" }}><SourceBadge account={c} /><SearchedMark company={c} /></span>
+                          <span className="fl-row-extra" onClick={(e) => e.stopPropagation()} style={{ display: "inline-flex", minWidth: 0, gap: 8, alignItems: "center" }}><SourceBadge account={c} /><SearchedMark company={c} /></span>
                         </div>
                         {c.why ? <div title={c.why_sources || c.why} data-why-matched style={{ ...muted, fontSize: 11, lineHeight: 1.25, marginTop: 1, whiteSpace: "normal", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>Matched: {c.why}</div> : null}
                         {c.signals?.length ? <div style={{ marginTop: 3 }}><SignalTags signals={c.signals} /></div> : null}
@@ -787,7 +787,7 @@ export function SelectionBar({ count, label, onClear, children, noun = "companie
 }
 
 // The profile of one company, sliding in from the right.
-export function Drawer({ open, title, sub, onClose, actions, avatar, children, footer }) {
+export function Drawer({ open, title, sub, onClose, actions, avatar, children, footer, corner = null }) {
   const ref = useRef(null);
   // The parent passes a new onClose on every render, and it re-renders on a timer. Depending on it here re-ran this effect and
   // pulled focus back to the drawer in the middle of typing, so the text box stopped taking input. Read it through a ref instead.
@@ -812,6 +812,7 @@ export function Drawer({ open, title, sub, onClose, actions, avatar, children, f
             <div style={{ ...text, fontSize: 16, fontWeight: 700, color: C.ink, overflowWrap: "anywhere" }}>{title}</div>
             {sub ? <div style={{ ...muted, fontSize: 12.5, minWidth: 0 }}>{sub}</div> : null}
           </div>
+          {corner}
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label="Close profile" title="Close the profile" onClick={onClose}><X size={16} /></button>
         </div>
         {actions ? <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "10px 16px", borderBottom: `1px solid ${C.borderLight}` }}>{actions}</div> : null}

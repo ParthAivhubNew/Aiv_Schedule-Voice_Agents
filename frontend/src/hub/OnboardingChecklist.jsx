@@ -1,25 +1,18 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Circle, X } from "lucide-react";
-import { C, FONT_DISPLAY, FONT_BODY } from "../tokens";
+import { C, FONT_BODY } from "../tokens";
 import { api } from "../api/apiClient";
 import { sendDraft } from "../utils/draftHandoff";
+import { nextFirstStep } from "./homeNext";
 
 const HIDE_KEY = "outreach_onboarding_hidden";
-
-function hidden(orgId) {
-  try {
-    return localStorage.getItem(`${HIDE_KEY}:${orgId}`) === "1";
-  } catch (_) {
-    return false;
-  }
-}
 
 // First steps for a new organisation, shown to admins on the home screen until done or hidden (plan 11, C.6). The steps and whether each
 // is done come from the server (GET /auth/onboarding), which picks them for the apps the company has.
 // A step's "go" is either an in-app path ("#/voice/hours") or "team:<tab>". A step with a "sample" ({filters, label}) opens Find Leads
 // on that search, already run: the company's own ideal customers, or a sample (GET /auth/onboarding).
-// It now lives in Settings → Company → Getting started (plan 13, step 5), always shown there, done or not; Home shows only the next
-// step (NextStep below).
+// It now lives in Settings → Company → Getting started (plan 13, step 5), always shown there, done or not; Home shows them as
+// its own page (HomeSteps.jsx), then only the next one (NextStep below).
 export function OnboardingChecklist({ operator, onGo }) {
   const [data, setData] = useState(null);
 
@@ -44,8 +37,7 @@ export function OnboardingChecklist({ operator, onGo }) {
             type="button"
             onClick={() => {
               if (s.done) return;
-              if (s.sample?.filters) sendDraft({ filters: s.sample.filters, meta: { sample: !s.sample.own, own: Boolean(s.sample.own) } });
-              onGo(s.go);
+              openStep(s, onGo);
             }}
             style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 10, border: `1px solid ${s.done ? "transparent" : C.border}`, background: s.done ? C.paperSoft : C.surface, cursor: s.done ? "default" : "pointer", fontFamily: FONT_BODY, fontSize: 13, color: s.done ? C.slate : C.textInk, textAlign: "left", textDecoration: s.done ? "line-through" : "none" }}
           >
@@ -67,37 +59,34 @@ export function OnboardingChecklist({ operator, onGo }) {
   );
 }
 
-// Home's one card (plan 13, 3.3): the single most useful unfinished first step, not the whole list. It goes once every step is done or
-// the person hides it; the full list stays in Settings → Getting started.
-export function NextStep({ operator, onGo }) {
-  const [data, setData] = useState(null);
-  const [closed, setClosed] = useState(() => hidden(operator?.org_id));
-  useEffect(() => {
-    if (!operator?.is_admin || closed) return;
-    api.getOnboarding().then(setData).catch(() => setData(null));
-  }, [operator, closed]);
-  const step = data && data.steps.find((s) => !s.done);
-  if (!operator?.is_admin || closed || !step) return null;
-  const hide = () => {
-    try { localStorage.setItem(`${HIDE_KEY}:${operator.org_id}`, "1"); } catch (_) {}
-    setClosed(true);
-  };
-  const go = () => {
-    if (step.sample?.filters) sendDraft({ filters: step.sample.filters, meta: { sample: !step.sample.own, own: Boolean(step.sample.own) } });
-    onGo(step.go);
-  };
+// Opens a first step. One with a sample search opens Find Leads on that search, already run.
+export function openStep(step, onGo) {
+  if (!step.done && step.sample?.filters) sendDraft({ filters: step.sample.filters, meta: { sample: !step.sample.own, own: Boolean(step.sample.own) } });
+  onGo(step.go);
+}
+
+// What the person chose about the first steps on Home: "" (show them), "skip" (just the one line below) or "1" (hidden).
+export function stepsChoice(orgId) {
+  try { return localStorage.getItem(`${HIDE_KEY}:${orgId}`) || ""; } catch (_) { return ""; }
+}
+export function saveStepsChoice(orgId, choice) {
+  try { localStorage.setItem(`${HIDE_KEY}:${orgId}`, choice); } catch (_) {}
+}
+
+// One quiet line on Home once the first steps are skipped, or while something else needs the person first. The full list stays in
+// Settings → Getting started.
+export function NextStep({ data, onGo, onHide }) {
+  const step = nextFirstStep(data?.steps);
+  if (!step) return null;
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: "14px 16px", marginBottom: 28 }}>
-      <div style={{ flex: "1 1 260px", minWidth: 0 }}>
-        <div style={{ fontFamily: FONT_BODY, fontSize: 12, fontWeight: 600, color: C.slate }}>Next step · {data.done} of {data.total} done</div>
-        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 15.5, fontWeight: 600, color: C.textInk, marginTop: 2 }}>{step.label}</div>
-        {step.sample?.label ? <div style={{ fontFamily: FONT_BODY, fontSize: 12.5, color: C.slate, marginTop: 2 }}>{step.sample.label}</div> : null}
+    <section className="ui-card" aria-label="Finish setting up" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "12px 12px 12px 18px", fontFamily: FONT_BODY }}>
+      <div style={{ flex: "1 1 240px", minWidth: 0 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 600, color: C.textInk }}>Finish setting up: {step.label}</div>
+        <div style={{ fontSize: 13, color: C.slate }}>{data.done} of {data.total} done</div>
       </div>
       <button type="button" className="ui-btn ui-btn--ghost" onClick={() => onGo("#/settings/getting-started")}>See all steps</button>
-      <button type="button" className="ui-btn ui-btn--primary" onClick={go}>Start</button>
-      <button type="button" aria-label="Hide the next step" title="Hide" onClick={hide} style={{ background: "none", border: "none", cursor: "pointer", color: C.slateLight, display: "flex" }}>
-        <X size={16} />
-      </button>
-    </div>
+      <button type="button" className="ui-btn ui-btn--secondary" onClick={() => openStep(step, onGo)}>Start</button>
+      <button type="button" className="ui-icon-btn" aria-label="Hide setting up" title="Hide" onClick={onHide}><X size={15} /></button>
+    </section>
   );
 }

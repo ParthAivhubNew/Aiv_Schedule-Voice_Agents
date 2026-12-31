@@ -79,10 +79,10 @@ function AreaFields({ form, setField, field, label }) {
   );
 }
 
-export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = false, onSeeRules, activeIn, busy, check, chipsFor, clearGroup, field, fillFromWords, filterCount, form, groups, label, lookRadius, resetSearch, search, searchPeople, setExcluded, setField, setForm, setGroup, setSicLabels, setWords, sicLabels, tab, toggleSize, words, wordsBusy }) {
+export function FilterPanel({ open = false, docked = false, onClose, onNewestFirst, isAdmin = false, onSeeRules, activeIn, busy, check, chipsFor, clearGroup, field, fillFromWords, filterCount, form, groups, label, lookRadius, resetSearch, search, searchPeople, setExcluded, setField, setForm, setGroup, setSicLabels, setWords, sicLabels, tab, toggleSize, words, wordsBusy }) {
   return (
     <aside data-pane="chat" aria-label="Filters" className="ui-card fl-filters" data-open={open} style={{ padding: "4px 14px 0", display: "flex", flexDirection: "column" }}>
-      <form onSubmit={(e) => { setExcluded([]); if (tab === "people") searchPeople(e); else search(e); onClose?.(); }}>
+      <form onSubmit={(e) => { setExcluded([]); if (tab === "people") searchPeople(e); else search(e); if (!docked) onClose?.(); }}>
         <div className="fl-pin">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span style={{ ...text, fontSize: 12, fontWeight: 600, color: C.slate, textTransform: "uppercase", letterSpacing: ".04em", marginRight: "auto" }}>Filters</span>
@@ -274,7 +274,7 @@ export function FilterPanel({ open = false, onClose, onNewestFirst, isAdmin = fa
               style={form.notes === "only" ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : undefined}>With notes</button>
           </div>
         </FilterGroup>
-        <div style={{ position: "sticky", bottom: 0, background: C.surfaceCool, borderTop: `1px solid ${C.lineStrong}`, display: "flex", alignItems: "center", gap: 8, padding: "10px 0 12px", marginTop: "auto" }}>
+        <div style={{ position: "sticky", bottom: 0, background: C.surface, borderTop: `1px solid ${C.lineStrong}`, display: "flex", alignItems: "center", gap: 8, padding: "10px 0 12px", marginTop: "auto" }}>
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={resetSearch} title="Clear every filter, the drawn area and the results, and start again">
             <RotateCcw size={14} /> Clear all{filterCount ? ` · ${filterCount}` : ""}
           </button>

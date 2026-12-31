@@ -111,8 +111,8 @@ export function AccessEditor({ draft, allowed = [], idBase, disabled = false }) 
           <label htmlFor={`${idBase}-area`} style={hidden}>Add a postcode district or area</label>
           <input id={`${idBase}-area`} value={entry} onChange={(e) => setEntry(e.target.value)} placeholder="Add a district, e.g. LS1, M1 or EC2A" autoComplete="off" spellCheck={false}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addArea(); } }} style={{ ...field, flex: "1 1 220px" }} />
-          <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={addArea} disabled={!entry.trim()}>Add</button>
-          {districts.length ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 44 }} onClick={() => set({ districts: [] })}>Clear all</button> : null}
+          <button type="button" className="ui-btn ui-btn--secondary" onClick={addArea} disabled={!entry.trim()}>Add</button>
+          {districts.length ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => set({ districts: [] })}>Clear all</button> : null}
         </div> : null}
         {entryError ? <div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>{entryError}</div> : null}
         {only && districts.length ? (
@@ -144,7 +144,7 @@ export function AccessEditor({ draft, allowed = [], idBase, disabled = false }) 
       </div>
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={disabled || draft.previewBusy} onClick={draft.look}><Eye size={15} aria-hidden="true" /> {draft.previewBusy ? "Working it out…" : "What will they see?"}</button>
+        <button type="button" className="ui-btn ui-btn--secondary" disabled={disabled || draft.previewBusy} onClick={draft.look}><Eye size={15} aria-hidden="true" /> {draft.previewBusy ? "Working it out…" : "What will they see?"}</button>
       </div>
       <div role="status" aria-live="polite" style={{ display: "grid", gap: 4 }}>
         {draft.preview ? <div style={{ ...text, fontSize: 13.5, color: C.textInk }}>{previewLine(draft.preview)}{draft.dirty ? <span style={muted}> (as last saved)</span> : null}</div> : null}

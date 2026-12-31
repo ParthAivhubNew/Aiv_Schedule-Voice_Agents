@@ -2916,7 +2916,7 @@ export function CallingWorkspace({
           .calling-scroll::-webkit-scrollbar-thumb { background: ${C.lineStrong}; border-radius: 99px; }
           .calling-scroll::-webkit-scrollbar-track { background: transparent; }
         `}</style>
-        <div data-wf-anchor="" style={{ minHeight: 56, padding: "8px 16px 8px 24px", boxSizing: "border-box", borderBottom: `1px solid ${C.border}`, ...headerTint(C.cobalt), display: "flex", alignItems: "center", gap: 12, position: "relative", zIndex: 60, overflow: "visible", flexShrink: 0 }}>
+        <div data-wf-anchor="" style={{ minHeight: 56, padding: "8px 16px 8px 24px", boxSizing: "border-box", borderBottom: `1px solid ${C.border}`, ...headerTint(), display: "flex", alignItems: "center", gap: 12, position: "relative", zIndex: 60, overflow: "visible", flexShrink: 0 }}>
           <MobileNavButton nav={nav} />
           {page === "list" && !pluginLocked && !workflowsOn ? (
             <div style={{ position: "relative", flexShrink: 0 }}>

@@ -10,7 +10,7 @@ export const leadsBusinessDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "\"About your business\" is your company profile. Open it from the left menu, under Setup. The AI Assistant and the email writer read it every time they write. They are allowed to say about you only what is on this page, and nothing more.",
+          text: "\"About your business\" is your company profile. Open it from the left menu, under Settings. A line at the top says which section to finish next. The AI Assistant and the email writer read it every time they write. They are allowed to say about you only what is on this page, and nothing more.",
         },
         {
           type: "paragraph",
@@ -97,7 +97,7 @@ export const leadsBusinessDoc = {
         },
         {
           type: "paragraph",
-          text: "Pick at least one industry, area, size or company type for scores to show. \"Set it from my website\" reads your own website and fills in who you seem to sell to. Nothing is saved until you press \"Save\".",
+          text: "Pick at least one industry, area, size or company type for scores to show. \"Set it from my website\" reads your own website and fills in who you seem to sell to. Nothing is saved until you press \"Save and score my companies\". Distance, company type and charities are under \"More ways to narrow it\".",
         },
       ],
     },
@@ -125,7 +125,7 @@ export const leadsBusinessDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "At the bottom of the page is a card called \"LIA: why you may email these companies\". A legitimate interests assessment is a short record of why contacting a business is fair. It has four parts: \"Purpose: what you want and why\", \"Necessity: why contacting them is needed\", \"Balance: how it affects the people you write to\" and \"Safeguards: what protects them\".",
+          text: "The \"Why you may email\" tab holds your reason for emailing companies. A legitimate interests assessment is a short record of why contacting a business is fair. It has four parts: \"Purpose: what you want and why\", \"Necessity: why contacting them is needed\", \"Balance: how it affects the people you write to\" and \"Safeguards: what protects them\".",
         },
         {
           type: "paragraph",

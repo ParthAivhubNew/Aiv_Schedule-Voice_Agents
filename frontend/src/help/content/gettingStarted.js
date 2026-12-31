@@ -32,7 +32,7 @@ export const gettingStartedDoc = {
           type: "steps",
           items: [
             "Sign in. To create a new company account, choose “Create account” on the sign-in page. Confirm the email we send you, then sign in. The Account and billing guide (/help/account) has the details.",
-            "On the home screen, look at the “Get started” list if you are an admin. It has six steps: “Describe your company”, “Set your working hours”, “Add a phone number”, “Invite your team”, “Connect a mailbox” and “Make your first call”. Each step is a button that takes you to the right place. The list goes away when you finish it or hide it.",
+            "If you are an admin, the home screen shows your first steps, such as “Describe your business”, “Find and save your first companies” and “Connect a mailbox”. Do the one with the green button next. The steps go away when you finish them or press “Skip to Today”.",
             "Describe your company. Everything the apps write for you, such as calls, emails and posts, is based on it. In Leads, “About your business” also sets your ideal customer, which scores companies for fit. See the About your business guide (/help/leads/business).",
             "Choose a plan for the app you want. Open the app, then “Plan & credits”. New companies start with zero credits.",
             "Invite your team from the profile menu, under “Users & roles”.",
@@ -108,7 +108,7 @@ export const gettingStartedDoc = {
       id: "where-to-get-help",
       heading: "Getting help",
       blocks: [
-        p("Press “Support” on the home screen, or choose “Support” in the profile menu. The panel has “Report issue” and “My tickets”. The Troubleshooting guide (/help/troubleshooting) lists common problems and fixes first. This documentation opens from “Documentation” in the same menu."),
+        p("Choose “Support” in the profile menu. The panel has “Report issue” and “My tickets”. The Troubleshooting guide (/help/troubleshooting) lists common problems and fixes first. This documentation opens from “Documentation” in the same menu."),
       ],
     },
     {

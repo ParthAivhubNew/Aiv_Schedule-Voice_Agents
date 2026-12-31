@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { C, FONT_BODY } from "../../tokens";
+import { openJourney } from "../../utils/openJourney";
 import { ageOf, CompanyAvatar, Drawer, Fact, HowComplete, PROFILE, SIZE_LABEL, plainSector, profileOf } from "./FindLeadsParts";
 import { BottomBar, Collapsible, JourneyControl, ProfileTabs, TabPanel, openNextOn, useProfileTab } from "./ProfileLayout";
 import { LatestNote, NotesTab, useNotes } from "./Notes";
@@ -8,7 +9,7 @@ import { filledSummary } from "./profileState";
 import { legalTag, niceName, shortDate } from "./companyLogic";
 import { GoogleView } from "./GoogleView";
 import { SearchedMark } from "./SearchedMark";
-import { SummaryTab, useCompanyProfile } from "./SummaryParts";
+import { Row, SummaryTab, useCompanyProfile } from "./SummaryParts";
 import { FitBadge } from "./FitParts";
 
 // The Find Leads profile drawer: the same tabs, folding sections and bottom bar as the saved company panel.
@@ -39,16 +40,15 @@ function HeaderChips({ co, size, fit }) {
 function KeyFacts({ co }) {
   const facts = [["Registered no.", co.registration_number], ["Started", co.incorporation_date ? shortDate(co.incorporation_date) : ""], ["Address", co.address]].filter(([, v]) => v);
   if (!facts.length) return null;
-  return (
-    <dl aria-label="Company facts" style={{ margin: "18px 2px 0", display: "grid", gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "8px 20px", fontFamily: FONT_BODY, fontSize: 13 }}>
-      {facts.map(([k, v]) => <React.Fragment key={k}><dt style={{ color: C.slate }}>{k}</dt><dd style={{ margin: 0, color: C.textInk, overflowWrap: "anywhere" }}>{v}</dd></React.Fragment>)}
-    </dl>
-  );
+  return <div role="group" aria-label="Company facts">{facts.map(([k, v]) => <Row key={k} label={k}><span style={{ overflowWrap: "anywhere" }}>{v}</span></Row>)}</div>;
 }
 
 // openCo: the result row. saved: the saved company linked to it, if any. contacts: the contact details panel for it.
-export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveAction, contacts, onOpenPage = null, onReveal, onSave = null, person = null, personPanel = null, personTitle = "", personSub = "" }) {
+export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveAction, corner = null, contacts, onOpenPage = null, onReveal, onSave = null, person = null, personPanel = null, personTitle = "", personSub = "" }) {
   const [tab, setTab] = useProfileTab("drawer.v2", TABS.map((t) => t.id), "summary");
+  const [campaign, setCampaign] = useState(null); // the email campaign it is in, as the bottom bar read it
+  const [addAsk, setAddAsk] = useState(0); // bumped to open the bottom bar's menu of campaigns
+  useEffect(() => { setAddAsk(0); }, [openCo?.id]); // the drawer stays mounted, so the next company must not open with that menu showing
   const goTab = (t) => { if (t !== "research") { setTab(t); return; } openNextOn("company", "research"); onOpenPage?.(); }; // Research is only on the full page
   const summary = useCompanyProfile(openCo?.id || "", tab === "summary");
   const notesApi = useNotes({ companyId: openCo?.id || "", accountId: saved?.id || "" });
@@ -59,9 +59,9 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
   const sub = openCo ? [plainSector(openCo.industry), openCo.region].filter(Boolean).join(" · ") : "";
   return (
     <Drawer open={Boolean(openCo)} onClose={onClose} avatar={openCo ? <CompanyAvatar c={openCo} size={48} /> : null} title={person ? personTitle : niceName(openCo?.name || "")}
-      sub={openCo ? <>{person ? <div>{personSub}</div> : null}{sub ? <div>{person ? `At ${niceName(openCo.name)} · ${sub}` : sub}</div> : null}<HeaderChips co={openCo} size={size} fit={fit} /><div style={{ marginTop: 3 }}><SearchedMark company={openCo} account={saved} /></div><LatestNote note={notesApi.notes[0]} onOpen={() => setTab("notes")} style={{ marginTop: 6, maxWidth: "100%" }} /></> : ""}
-      actions={actions}
-      footer={openCo ? <BottomBar journey={<JourneyControl compact companyId={openCo.id} accountId={saved?.id || ""} companyName={openCo.name} />} actions={saveAction} /> : null}>
+      sub={openCo ? <>{person ? <div>{personSub}</div> : null}{sub ? <div>{person ? `At ${niceName(openCo.name)} · ${sub}` : sub}</div> : null}<HeaderChips co={openCo} size={size} fit={fit} /><div style={{ marginTop: 3 }}><SearchedMark company={openCo} account={saved} /></div>{notesApi.notes[0] ? <LatestNote note={notesApi.notes[0]} onOpen={() => setTab("notes")} style={{ marginTop: 6, maxWidth: "100%" }} /> : null}</> : ""}
+      actions={actions} corner={corner}
+      footer={openCo ? <BottomBar journey={<JourneyControl compact openKey={addAsk} onState={setCampaign} companyId={openCo.id} accountId={saved?.id || ""} companyName={openCo.name} />} actions={saveAction} /> : null}>
       {openCo ? (
         <>
           {personPanel}
@@ -69,6 +69,7 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
             tabs={TABS.map((t) => (t.id === "notes" ? { ...t, count: notesApi.notes.length || 0 } : t))} />
           <TabPanel idBase={base} id="summary" value={tab}>
             <SummaryTab profile={summary.profile} account={saved || null} loading={summary.loading} error={summary.error} denied={summary.denied} onGoTab={goTab} companyId={openCo.id} onPicked={summary.reload}
+              quietNext={Boolean(person)} onSave={onSave} campaign={campaign} onCampaign={(open) => (open ? openJourney(campaign.id) : setAddAsk((n) => n + 1))}
               closed={openCo.closed} onReveal={onReveal ? async (kind) => { await onReveal(openCo, kind); summary.reload?.(); } : null} />
             <KeyFacts co={openCo} />
           </TabPanel>
@@ -93,10 +94,10 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
             <NotesTab notesApi={notesApi} />
           </TabPanel>
           <TabPanel idBase={base} id="activity" value={tab}>
-            <Collapsible id="drawer:activity" defaultOpen title="Activity" summary={saved ? "" : "Not saved yet"}>
+            <div style={{ paddingTop: 14 }}>
               {saved ? <LeadActivity account={saved} store={store} onGoTab={setTab} find={{ text: "Find one on the Overview tab.", tab: "overview" }} />
                 : <div style={muted}>Save this company first. Then you can call, email and book meetings from here, and everything that happens shows on its timeline.</div>}
-            </Collapsible>
+            </div>
           </TabPanel>
         </>
       ) : null}

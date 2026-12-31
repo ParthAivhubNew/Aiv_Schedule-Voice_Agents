@@ -84,7 +84,7 @@ export function ContactsPanel({ company }) {
             </div>
             {data.officers.length > 1 && !data.officers.every((x) => personEmail(emails, x).email) ? (
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "8px 0 4px" }}>
-                <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={anyBusy} onClick={findAll}
+                <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={anyBusy} onClick={findAll}
                   title="Look for every person's work email in one go. The price covers the whole company">
                   {anyBusy ? <Spinner size={13} /> : null} Find all emails · {anyFound ? "free, paid for this company" : <>{lookupPrice || "5 credits"} for all if found</>}
                 </button>
@@ -168,7 +168,7 @@ export function ContactsPanel({ company }) {
                 </div>
               )
             ) : data.stored.website && data.stored.phone ? null : (
-              <button type="button" title={`Search the web for this company's website and phone. ${lookupPrice || "Charged"} only if something is found`} className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy} onClick={() => load(true)} style={{ marginTop: 8 }}>
+              <button type="button" title={`Search the web for this company's website and phone. ${lookupPrice || "Charged"} only if something is found`} className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={() => load(true)} style={{ marginTop: 8 }}>
                 {busy ? <Spinner size={13} /> : <Globe size={13} />} Look for website &amp; phone on the web · <LookupCost />
               </button>
             )}

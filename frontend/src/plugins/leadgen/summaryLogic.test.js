@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextTarget, summaryRows } from "./summaryLogic";
+import { nextMove, nextTarget, summaryRows } from "./summaryLogic";
 
 describe("the Summary tab rows", () => {
   it("prefers the saved email over the register's and carries the checked date", () => {
@@ -45,5 +45,24 @@ describe("the Summary names a saved value's source the way the Overview and the 
     const rows = summaryRows({ profile: null, account: { phone: "0118 958 1956", email: "info@berkstaxonline.com", field_sources: { phone: "web", email: "scrape" } } });
     expect(rows.phone.source).toBe("Web search");
     expect(rows.email.source).toBe("Directory data");
+  });
+});
+
+describe("what the green box at the top of the drawer offers", () => {
+  const email = { key: "email", label: "Add to a campaign", why: "There is an email we can write to." };
+  const find = { key: "find", label: "Find a contact", why: "None yet." };
+  it("saves a new company first, when it can be saved", () => {
+    expect(nextMove({ next: email, saved: false, canSave: true })).toMatchObject({ act: "save", button: "Save" });
+    expect(nextMove({ next: email, saved: false })).toMatchObject({ act: "", button: "" });
+  });
+  it("adds a saved one to a campaign, but never a second time", () => {
+    expect(nextMove({ next: email, saved: true })).toMatchObject({ act: "add", button: "Add" });
+    expect(nextMove({ next: email, saved: true, campaign: { id: "j", name: "Leeds" } })).toMatchObject({ act: "campaign", why: "It is in Leeds." });
+  });
+  it("opens the tab where the rest is done, and has no button when there is nothing to do", () => {
+    expect(nextMove({ next: find, saved: true })).toMatchObject({ act: "tab", tab: "research", button: "Open" });
+    expect(nextMove({ next: { key: "wait", label: "Wait for a reply", why: "x" }, saved: true })).toMatchObject({ act: "", button: "" });
+    expect(nextMove({ next: { key: "none", label: "", why: "This one is finished." }, saved: false, canSave: true })).toMatchObject({ title: "This one is finished.", button: "" });
+    expect(nextMove({ next: null, saved: true, loading: true }).title).toBe("Reading…");
   });
 });

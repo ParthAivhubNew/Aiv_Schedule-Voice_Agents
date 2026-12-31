@@ -5,29 +5,29 @@ import { roleTone, toggleLabel } from "./adminLogic";
 
 export const text = { fontFamily: FONT_BODY };
 export const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
-export const field = { minHeight: 44, padding: "0 10px", border: `1px solid ${C.border}`, borderRadius: 8, fontFamily: FONT_BODY, fontSize: 14, background: C.surface, maxWidth: "100%", boxSizing: "border-box", color: C.textInk };
+export const field = { minHeight: 36, padding: "0 10px", border: `1px solid ${C.border}`, borderRadius: 8, fontFamily: FONT_BODY, fontSize: 14, background: C.surface, maxWidth: "100%", boxSizing: "border-box", color: C.textInk };
 export const card = { border: `1px solid ${C.border}`, borderRadius: 12, background: C.surface, minWidth: 0 };
 
 // Table-to-cards switch, drawer and shared bits. One style block for the whole screen.
 export const ADMIN_CSS = `
 .adm-table { width: 100%; border-collapse: collapse; }
-.adm-table th { text-align: left; font: 600 11px/1 'Inter', sans-serif; letter-spacing: 0.05em; text-transform: uppercase; color: ${C.slate}; padding: 0; background: ${C.paper}; border-bottom: 1px solid ${C.border}; }
-.adm-table th > button, .adm-table th > span { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 12px; background: none; border: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
+.adm-table th { text-align: left; font: 600 12px/1 'Inter', sans-serif; color: ${C.slate}; padding: 0; background: ${C.paper}; border-bottom: 1px solid ${C.border}; }
+.adm-table th > button, .adm-table th > span { display: inline-flex; align-items: center; gap: 4px; min-height: 38px; padding: 0 12px; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; }
 .adm-table td { padding: 8px 12px; border-bottom: 1px solid ${C.borderLight}; font: 400 13px/1.4 'Inter', sans-serif; color: ${C.textInk}; vertical-align: middle; }
 .adm-table tr:last-child td { border-bottom: 0; }
 .adm-actions { display: inline-flex; gap: 6px; align-items: center; }
-.adm-icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 1px solid ${C.border}; border-radius: 7px; background: ${C.surface}; cursor: pointer; color: ${C.textInk}; transition: filter 0.12s; }
+.adm-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 7px; background: transparent; cursor: pointer; color: ${C.slate}; transition: filter 0.12s; }
 .adm-icon:hover:not(:disabled) { filter: brightness(0.95); }
 .adm-icon:disabled { opacity: 0.45; cursor: not-allowed; }
-.adm-icon--view, .adm-icon--view:hover:not(:disabled) { background: ${C.cobaltSoft}; border-color: color-mix(in srgb, ${C.cobalt} 20%, transparent); color: ${C.cobaltDeep}; }
-.adm-icon--off, .adm-icon--off:hover:not(:disabled) { background: ${C.amberSoft}; border-color: color-mix(in srgb, ${C.amber} 33%, transparent); color: ${C.amber}; }
-.adm-icon--on, .adm-icon--on:hover:not(:disabled) { background: ${C.greenSoft}; border-color: color-mix(in srgb, ${C.green} 33%, transparent); color: ${C.green}; }
-.adm-icon--edit, .adm-icon--edit:hover:not(:disabled) { background: ${C.paperSoft}; border-color: ${C.border}; color: ${C.textInk}; }
-.adm-icon--del, .adm-icon--del:hover:not(:disabled) { background: ${C.redSoft}; border-color: color-mix(in srgb, ${C.red} 27%, transparent); color: ${C.red}; }
-@media (pointer: coarse) { .adm-icon { width: 36px; height: 36px; } }
+.adm-icon--view:hover:not(:disabled) { background: ${C.cobaltSoft}; border-color: color-mix(in srgb, ${C.cobalt} 20%, transparent); color: ${C.cobaltDeep}; }
+.adm-icon--off:hover:not(:disabled) { background: ${C.amberSoft}; border-color: color-mix(in srgb, ${C.amber} 33%, transparent); color: ${C.amber}; }
+.adm-icon--on:hover:not(:disabled) { background: ${C.greenSoft}; border-color: color-mix(in srgb, ${C.green} 33%, transparent); color: ${C.green}; }
+.adm-icon--edit:hover:not(:disabled) { background: ${C.paperSoft}; border-color: ${C.border}; color: ${C.textInk}; }
+.adm-icon--del:hover:not(:disabled) { background: ${C.redSoft}; border-color: color-mix(in srgb, ${C.red} 27%, transparent); color: ${C.red}; }
+@media (pointer: coarse) { .adm-icon { width: 40px; height: 40px; } .adm-namebtn, .adm-chip, .adm-seg button, .adm-tab { min-height: 40px; } }
 .adm-row-off td:not([data-label="Actions"]) { opacity: 0.65; }
 .adm-roleitem-off .adm-roleitem-main { opacity: 0.65; }
-.adm-namebtn { background: none; border: 0; padding: 0; min-height: 44px; font: 600 13px 'Inter', sans-serif; color: ${C.textInk}; text-align: left; cursor: pointer; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: transparent; }
+.adm-namebtn { background: none; border: 0; padding: 0; min-height: 0; font: 600 13px 'Inter', sans-serif; color: ${C.textInk}; text-align: left; cursor: pointer; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: transparent; }
 .adm-namebtn:hover { text-decoration-color: currentColor; }
 .adm-namebtn:focus-visible { outline: 2px solid ${C.cobalt}; outline-offset: 2px; border-radius: 4px; }
 .adm-rolecard { border-bottom: 1px solid ${C.borderLight}; }
@@ -37,17 +37,17 @@ export const ADMIN_CSS = `
 .adm-rolecard { background: ${C.surface}; }
 .adm-rolecard[data-selected="true"] { background: ${C.cobaltSoft}; box-shadow: inset 3px 0 0 ${C.cobalt}; }
 .adm-icon:focus-visible, .adm-tab:focus-visible, .adm-chip:focus-visible, .adm-roleitem:focus-visible { outline: 2px solid ${C.cobalt}; outline-offset: 2px; }
-.adm-tabs { display: inline-flex; align-self: flex-start; width: fit-content; max-width: 100%; height: 36px; box-sizing: border-box; gap: 3px; padding: 3px; overflow-x: auto; background: var(--ui-sunken); border: 1px solid var(--ui-line); border-radius: 10px; }
+.adm-tabs { display: inline-flex; align-self: flex-start; width: fit-content; max-width: 100%; min-height: 36px; box-sizing: border-box; gap: 3px; padding: 3px; overflow-x: auto; background: var(--ui-sunken); border: 1px solid var(--ui-line); border-radius: 10px; }
 .adm-tab { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; background: transparent; border: 0; border-radius: 7px; font: 600 13px 'Inter', sans-serif; color: var(--ui-muted); cursor: pointer; white-space: nowrap; }
 .adm-tab:hover:not([aria-selected="true"]) { color: var(--ui-ink); }
 .adm-tab[aria-selected="true"] { background: ${C.surface}; color: var(--ui-ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .adm-chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.adm-chip { min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid ${C.border}; background: ${C.surface}; font: 500 12.5px 'Inter', sans-serif; color: ${C.textInk}; cursor: pointer; }
+.adm-chip { min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid ${C.border}; background: ${C.surface}; font: 500 12.5px 'Inter', sans-serif; color: ${C.textInk}; cursor: pointer; }
 .adm-chip[aria-pressed="true"] { background: ${C.cobaltSoft}; border-color: ${C.cobalt}; color: ${C.cobaltDeep}; font-weight: 600; }
 .adm-split { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
-.adm-roleitem { display: block; width: 100%; text-align: left; padding: 10px 14px 46px; min-height: 44px; border: 0; border-bottom: 0; background: transparent; cursor: pointer; font-family: 'Inter', sans-serif; }
+.adm-roleitem { display: block; width: 100%; text-align: left; padding: 10px 14px 46px; border: 0; border-bottom: 0; background: transparent; cursor: pointer; font-family: 'Inter', sans-serif; }
 .adm-seg { display: inline-flex; border: 1px solid ${C.border}; border-radius: 8px; overflow: hidden; }
-.adm-seg button { min-height: 44px; min-width: 52px; padding: 0 10px; border: 0; background: ${C.surface}; font: 500 12.5px 'Inter', sans-serif; color: ${C.slate}; cursor: pointer; }
+.adm-seg button { min-height: 36px; min-width: 52px; padding: 0 10px; border: 0; background: ${C.surface}; font: 500 12.5px 'Inter', sans-serif; color: ${C.slate}; cursor: pointer; }
 .adm-seg button + button { border-left: 1px solid ${C.border}; }
 .adm-seg button[aria-checked="true"] { background: ${C.cobaltSoft}; color: ${C.cobaltDeep}; font-weight: 700; }
 .adm-seg button:disabled { cursor: not-allowed; opacity: 0.6; }
@@ -133,7 +133,7 @@ export function PageHead({ title, sub, action }) {
   return (
     <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
       <div style={{ minWidth: 0 }}>
-        <h2 style={{ ...text, margin: 0, fontSize: 20, color: C.textInk }}>{title}</h2>
+        <h2 style={{ ...text, margin: 0, fontSize: 15, fontWeight: 600, color: C.textInk }}>{title}</h2>
         <p style={{ ...muted, margin: "2px 0 0" }}>{sub}</p>
       </div>
       {action}
