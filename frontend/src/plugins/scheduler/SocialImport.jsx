@@ -80,7 +80,7 @@ export function ImportPage({ showToast, onOpenApprovals, onOpenCalendar }) {
   const commit = async () => {
     const ready = checked.rows.filter((r) => !r.issues.length);
     const n = checked.summary.posts;
-    if (approve && !(await askYes(`Import and approve ${n} post${n === 1 ? "" : "s"}? Posts with text go out at their set time without another check. Posts the AI writes still wait for approval.`))) return;
+    if (approve && !(await askYes(`Import and approve ${n} post${n === 1 ? "" : "s"}? Posts with text go out at their set time without another check. Posts the AI writes, and posts for a network that is not connected, still wait for approval.`))) return;
     setBusy("import");
     try {
       const res = await api.commitImport(ready, approve);
@@ -106,6 +106,7 @@ export function ImportPage({ showToast, onOpenApprovals, onOpenCalendar }) {
             <div style={{ ...muted, marginTop: 6 }}>
               {done.aiWriting ? `The AI is writing ${done.aiWriting} of them; they wait for approval when ready. ` : ""}
               {approve ? "Posts with text are approved and go out at their time." : "They are waiting for approval."}
+              {done.drafts ? ` ${done.drafts} ${done.drafts === 1 ? "is a draft" : "are drafts"} because no account is connected for ${done.drafts === 1 ? "its" : "their"} network, so ${done.drafts === 1 ? "it does" : "they do"} not go out until you connect one under Accounts and approve ${done.drafts === 1 ? "it" : "them"}.` : ""}
             </div>
             {done.failed && done.failed.length ? (
               <div style={{ marginTop: 10 }}>

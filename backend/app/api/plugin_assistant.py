@@ -28,7 +28,7 @@ from app.database import get_db
 from app.models.models import (CallList, CallLog, CallSchedule, CompanyProfile, ConversationTemplate, LeadAccount, OrgPhoneNumber, SocialAccount, SocialPost,
                                SocialPostMetric, VoiceAssistant)
 from app.core.auth_middleware import current
-from app.services import agent_runs, brand_voice, credits, llm_gateway
+from app.services import agent_runs, brand_voice, credits, llm_gateway, picture_chat
 from app.services import workflows as WF
 from app.services.social_publisher import TITLES, normalize_platform
 from app.services import assistant_limits
@@ -381,7 +381,17 @@ async def _post_overview(t: Turn, _args: Dict[str, Any]) -> None:
                               .order_by(SocialPost.due_at_ms).limit(6))).scalars().all()
     t.notes.append(("Posts by status: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in by.items())) if by else "The person has no posts yet.")
     if nxt:
-        t.notes.append("Next to go out: " + "; ".join(f"“{p.title[:60]}” on {', '.join(p.channels or [])} at {datetime.utcfromtimestamp(p.due_at_ms / 1000).strftime('%d %b %H:%M')} UTC ({p.status.replace('_', ' ')})" for p in nxt))
+        from app.api.scheduler import _missing_networks, _publishable_networks
+
+        can = await _publishable_networks(t.db)
+
+        def state(p: SocialPost) -> str:
+            if _missing_networks(p.channels or [], can):
+                return "draft, will NOT go out: no account is connected for it"
+            return p.status.replace("_", " ") + ("" if p.status in ("approved", "scheduled") else ", will not go out until it is approved")
+
+        t.notes.append("Next on the calendar (only approved or scheduled posts go out): " + "; ".join(
+            f"“{p.title[:60]}” on {', '.join(p.channels or [])} at {datetime.utcfromtimestamp(p.due_at_ms / 1000).strftime('%d %b %H:%M')} UTC ({state(p)})" for p in nxt))
     t.step("Read your posts", f"{sum(by.values())} posts", t0)
     if by and not _wants_posts(t.message):
         t.view = make_view("posts", "Posts view", "All posts, by status: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in by.items()), total=sum(by.values()), screen="#/scheduler/plan")
@@ -517,10 +527,10 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
         return
     if plan and (plan.get("posts") or plan.get("deleteIds")):
         plan["ask"] = "\n".join(dict.fromkeys(x for x in (t.message.strip(), ask) if x))[:4000]  # the picture is planned from their own words
-        line = _outline_line(plan)
-        left_out = str(res.get("leftOut") or "")
-        if left_out:
-            line += f". {left_out}"
+        line = did = _outline_line(plan)
+        needs_account = str(res.get("needsAccount") or "")
+        if needs_account:
+            line += f". {needs_account}"
         mail_note = await _approver_note(t.db, t.message)
         if mail_note:
             line = f"{line.rstrip('.')}. {mail_note}."
@@ -531,9 +541,10 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
         if used:
             line = f"{line.rstrip('.')}. Uses your pinned day{'s' if len(used) > 1 else ''}: {', '.join(_day_name(d) for d in used)}."
         t.propose("plan_outline", "Write this post" if len(plan.get("posts") or []) == 1 else "Write these posts", line, {"plan": plan, "text": ask, "reply": reply})
-        t.step("Planned the posts", line[:80], t0)
+        t.step("Planned the posts", did[:120], t0)
         t.notes.append(f"An outline is on screen as a card: {line}. Nothing is on the calendar until the person presses its button. Say so in one or two sentences, with the real numbers, and offer one change they could ask for. Do not list the posts."
-                       + (" Say which networks were left out because they are not connected; never say posts were made for them." if left_out else "")
+                       + (" Say what the card says about accounts that are not connected: pressing the button saves those posts as drafts, and an account is only needed to approve and publish them. "
+                          "Never say they are scheduled or will go out, and never say no posts can be made." if needs_account else "")
                        + (" They gave no number, so only one post was planned. End by asking whether they want more and how many, instead of offering a change." if ask_more else "")
                        + (f" Say the posts use their pinned day{'s' if len(used) > 1 else ''}: {', '.join(_day_name(d) for d in used)}." if used else "")
                        + (f" They also pinned {_day_name(spare[0])}: ask whether they want a post there too." if spare else "")
@@ -541,7 +552,8 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
         return
     t.verbatim.append(reply)
     t.step("Answered from the planning AI", "advice", t0)
-    t.notes.append("The planning AI's answer is shown under yours word for word. Introduce it in one sentence and do not repeat it.")
+    t.notes.append("The planning AI's answer is shown under yours word for word. Introduce it in one sentence and do not repeat it. "
+                   "It is only an answer: no outline or card is on screen, no posts were planned and there is nothing to confirm, so never say there is.")
 
 
 async def _post_details(t: Turn, args: Dict[str, Any]) -> None:
@@ -593,10 +605,10 @@ SOCIAL = Spec(
             "You can read the person's own posts, results, connected accounts and credits through your tools. Never state a post, figure or account a tool did not return, "
             "and say plainly when something is not known or a network did not report it. You never publish; say so only if they ask you to publish. When the person wants posts planned, written, reworded, moved or removed, "
             "use plan_posts straight away with their request in their own words: it returns an outline card they confirm before anything is added or written. "
-            "Do not read their posts or accounts first and do not ask whether to go ahead: the planner knows the calendar, picks a sensible date and leaves out networks that are not connected. "
+            "Do not read their posts or accounts first and do not ask whether to go ahead: the planner knows the calendar, picks a sensible date and works with or without a connected account. Posts for a network that is not connected are saved as drafts; an account is only needed to approve and publish them. "
             "Questions about what to post, which channel or how to word something also go through plan_posts. For anything else use open_screen. Keep answers short, plain and friendly. "
             "Pick ONE tool per need and do not repeat a call that already ran. If a request is missing something you need, ask ONE short question. "
-            "If the message is general advice about social media, answer it directly without a tool."),
+            "If the message is general advice about social media, answer it directly without a tool." + picture_chat.PROMPT),
     tools=[
         tool("post_overview", "USE for how many posts are drafts, awaiting approval, scheduled or published, and which go out next. Free."),
         tool("post_results", "USE for how published posts performed: best posts by reach, likes, comments and clicks. Free.", {"days": {"type": "integer", "description": "1 to 180, default 30"}}),
@@ -604,15 +616,16 @@ SOCIAL = Spec(
         tool("show_credits", "USE when the person asks how many credits they have. Free."),
         tool("plan_posts", "USE to plan new posts, rewrite, move or remove existing ones, or get posting ideas: pass the person's request in their own words, including topic, channels, dates and any link or pasted text they gave. Never add a number of posts, a network or an email time they did not give.",
              {"request": {"type": "string"}}, ["request"]),
+        picture_chat.TOOL,
         tool("open_screen", "USE to take the person to a Social screen.", {"screen": {"type": "string", "enum": list(SOCIAL_SCREENS)}}, ["screen"]),
         tool("post_details", "USE to read one post: its text, status, channels, date and results. Free.", {"query": {"type": "string", "description": "a few words from the post"}}, ["query"]),
         tool("write_caption", "USE to write a draft post in the company's own voice when the person wants to see wording before planning. Nothing is saved or scheduled.",
              {"brief": {"type": "string"}, "channel": {"type": "string", "enum": ["linkedin", "x", "facebook", "instagram", "threads", "telegram"]}}, ["brief"]),
     ],
     handlers={"post_details": _post_details, "write_caption": _write_caption, "post_overview": _post_overview, "post_results": _post_results, "my_accounts": _my_accounts, "show_credits": lambda t, a: _show_credits("scheduler", "Social", t, a),
-              "plan_posts": _plan_posts, "open_screen": _open_screen(SOCIAL_SCREENS, "scheduler")},
+              "plan_posts": _plan_posts, "make_picture": picture_chat.make_picture, "open_screen": _open_screen(SOCIAL_SCREENS, "scheduler")},
     doing={"post_details": "Reading the post", "write_caption": "Writing a draft", "post_overview": "Reading your posts", "post_results": "Reading your results", "my_accounts": "Checking your accounts", "show_credits": "Checking your credits",
-           "plan_posts": "Preparing the plan", "open_screen": "Finding the screen"},
+           "plan_posts": "Preparing the plan", "make_picture": "Preparing the picture", "open_screen": "Finding the screen"},
     suggest=lambda t: ["What is scheduled to go out?", "How did my posts do this month?", "Are my accounts connected?", "Plan 3 posts for next week",
                        "How many credits do I have left?", "What should I post about?"],
     fallback="I'm not sure what to do with that. Ask about your posts, results or accounts, or tell me what to plan.",
@@ -652,6 +665,8 @@ def _spec(plugin: str) -> Spec:
 async def _stream(plugin: str, body: PluginAskIn, db: AsyncSession, actor: Dict[str, Any]):
     spec = _spec(plugin)
     context = await _company_line(db) + screen_line(body.workspace)
+    if plugin == "social":
+        context += picture_chat.focus_line(body.workspace)
     if plugin == "social" and _attached(body.workspace):
         context += (f"\nThe person attached {len(_attached(body.workspace))} picture(s) of their own to this message. "
                     "To make posts with them, use plan_posts: the posts use these pictures instead of AI pictures.")

@@ -4,6 +4,7 @@ import { CalendarDays, Check, ChevronLeft, ChevronRight, LayoutGrid, Move, Palet
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { AccountPick } from "./AccountPick";
+import { connectedNetworks } from "./socialRulesUi";
 import { LogoMover } from "./LogoMover";
 import { PinStrip } from "./PinnedDays";
 import { FilterBar, PostFilter } from "./PostFilter";
@@ -132,7 +133,7 @@ export function deckSuggestions(ctx, posts, kit) {
       title: "Your posts",
       tip: "Click a post, its caption, its picture, its time or a network on the left to get suggestions for it here.",
       actions: [
-        { label: "Plan a week of posts", ask: "Plan a week of posts for my connected networks" },
+        { label: "Plan a week of posts", ask: "Plan a week of posts" },
         { label: "What goes out next?", ask: "What is scheduled to go out next?" },
         { label: "Suggest post ideas", ask: "Suggest post ideas for my audience" },
       ],
@@ -293,12 +294,16 @@ export function postChecks(p) {
   return out;
 }
 
-function statusLine(p) {
+const noAccountFor = (p, connectedTo) => !!connectedTo && !connectedTo.includes(String(p.channel || "linkedin").toLowerCase());
+
+export function statusLine(p, connectedTo = null) {
   const when = `${dayLabel(p.date)} at ${p.time || "09:00"}`;
+  if (p.status === "missed" && noAccountFor(p, connectedTo)) return { tone: "bad", text: `Its time (${when}) passed with no ${net(p.channel).label} account connected, so it did not go out. Connect one under Accounts, then pick a new time.` };
   if (p.status === "missed") return { tone: "bad", text: `Nobody approved it before ${when}, so it did not go out. Pick a new time at the top, then approve it.` };
   if (p.status === "failed") return { tone: "bad", text: `${net(p.channel).label} did not accept it${p.lastError ? `: ${p.lastError}` : "."} Fix it, then send it again.`, fix: true };
   if (p.status === "rejected") return { tone: "bad", text: "It was rejected, so it will not go out. Change it, then send it for approval again.", fix: true };
   if (isDone(p)) return { tone: "done", text: p.status === "publishing" ? "It is going out now." : `It went out on ${dayLabel(p.date)}. It can no longer be changed, but you can reuse the idea.` };
+  if (isWaiting(p) && noAccountFor(p, connectedTo)) return { tone: "wait", text: `Saved as a draft. No ${net(p.channel).label} account is connected, so it will not go out until you connect one under Accounts and approve it.` };
   if (isWaiting(p)) return { tone: "wait", text: isPastSlot(p.date, p.time) ? `Its time (${when}) has passed. Pick a new time at the top, then approve it.` : `Waiting for your approval. Once approved it goes out ${when}.` };
   return { tone: "ok", text: `Scheduled to go out ${when}.` };
 }
@@ -310,10 +315,10 @@ const TONES = {
   done: { bg: "#F1F5F9", line: "#E2E8F0", fg: "#334155" },
 };
 
-export function DeckChatIntro({ post, brandKit, busy, onAsk, onFix }) {
+export function DeckChatIntro({ post, brandKit, busy, onAsk, onFix, connectedTo = null }) {
   const n = net(String(post.channel || "").toLowerCase());
   const head = String(post.headline || "this post");
-  const st = statusLine(post);
+  const st = statusLine(post, connectedTo);
   const tone = TONES[st.tone];
   const done = isDone(post);
   const checks = done ? [] : postChecks(post);
@@ -721,11 +726,12 @@ function ChannelCarousel({ made, onRetry, group, all, review, filter, onFilter, 
 }
 
 // What stopped this post, with the way to put it right in the same line.
-function ProblemBar({ p, busy, blocked, onApproveList, onFix }) {
+function ProblemBar({ p, busy, blocked, noAccount, onApproveList, onFix }) {
   const [when, setWhen] = useState(() => ({ date: nextDay(todayIso()), time: p.time || "09:00" }));
   const missed = p.status === "missed";
   const past = missed && (!when.date || !when.time || isPastSlot(when.date, when.time));
-  const why = missed ? `Nobody approved it before ${dayLabel(p.date)} at ${p.time || "09:00"}, so it did not go out. Pick a new time.`
+  const why = missed && noAccount ? `Its time passed with no ${net(p.channel).label} account connected, so it did not go out. Connect one under Accounts, then pick a new time.`
+    : missed ? `Nobody approved it before ${dayLabel(p.date)} at ${p.time || "09:00"}, so it did not go out. Pick a new time.`
     : p.status === "failed" ? `${net(p.channel).label} did not accept it${p.lastError ? `: ${p.lastError}` : "."}`
     : p.reviewNote ? `Approver's note: ${p.reviewNote}` : "The approver said no, so it will not go out. Change it, then send it for approval again.";
   return (
@@ -744,7 +750,7 @@ function ProblemBar({ p, busy, blocked, onApproveList, onFix }) {
   );
 }
 
-function OpenPost({ p, brandName, handle, accounts, brandKit, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onApproveList, isBlocked = () => false, onPostNow, onFix, onRedraw, onDelete, onBrandToggle, onBrandLook, onLogoPlace }) {
+function OpenPost({ p, brandName, handle, accounts, testMode, brandKit, genProgress, busyId, imageBusy, onBack, onPart, onEdit, onReschedule, onApprove, onApproveList, isBlocked = () => false, onPostNow, onFix, onRedraw, onDelete, onBrandToggle, onBrandLook, onLogoPlace }) {
   const stopped = needsFix(p);
   const [moving, setMoving] = useState(false);
   useEffect(() => { setMoving(false); }, [p.id]);
@@ -798,11 +804,11 @@ function OpenPost({ p, brandName, handle, accounts, brandKit, genProgress, busyI
             : <button type="button" className="sd-btn sd-btn--primary" disabled={frozen || busyId === p.id} onClick={(e) => { e.stopPropagation(); onPostNow(p); }}><Send size={13} /> {busyId === p.id ? "Posting…" : "Post now"}</button>}
         </div>}
       </div>
-      {stopped ? <ProblemBar key={p.id} p={p} busy={!!prog || !!p.syncError || busyId === p.id} blocked={isBlocked(p)} onApproveList={onApproveList} onFix={onFix} /> : null}
+      {stopped ? <ProblemBar key={p.id} p={p} busy={!!prog || !!p.syncError || busyId === p.id} blocked={isBlocked(p)} noAccount={noAccountFor(p, connectedNetworks(accounts, testMode))} onApproveList={onApproveList} onFix={onFix} /> : null}
       <div className="sd-open-body">
         {whenErr ? <div role="alert" style={{ fontSize: 12.5, color: C.red, fontWeight: 600 }}>{whenErr}</div> : null}
         {prog ? <GenProgressBar pct={prog.pct} label={prog.label} /> : null}
-        <AccountPick post={p} accounts={accounts} canEdit={!frozen} onSave={(v) => onEdit(p.id, v)} />
+        <AccountPick post={p} accounts={accounts} testMode={testMode} canEdit={!frozen} onSave={(v) => onEdit(p.id, v)} />
         {done ? <div style={{ fontSize: 12.5, color: C.slate }}>This post has gone out, so it can no longer be changed.</div> : null}
         <div className="sd-legend">
           <span style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -894,7 +900,7 @@ function startIndex(list) {
   return i < 0 ? Math.max(0, list.length - 1) : i;
 }
 
-export function SocialCarousel({ pins, onUnpin, onUnpinAll, made = NO_MADE, onSeen, onRetry, posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, accounts, handleFor = () => "", genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveList, isBlocked, onLogoPlace, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
+export function SocialCarousel({ frontRef, pins, onUnpin, onUnpinAll, made = NO_MADE, onSeen, onRetry, posts, hidden, viewSwitch, brandName, brandKit, onBrandToggle, onBrandLook, accounts, testMode = false, handleFor = () => "", genProgress, busyId, imageBusy, selection, onSelect, openId, onOpenChange, onCalendar, onAskAi, onApproveList, isBlocked, onLogoPlace, onApprove, onPostNow, onFix, onHide, onShowHidden, onEdit, onReschedule, onRedraw, onDelete }) {
   const groups = madeFirst(deckGroups(posts, hidden), made);
   const ready = madeReady(posts || [], made);
   const scrollRef = useRef(null);
@@ -941,6 +947,17 @@ export function SocialCarousel({ pins, onUnpin, onUnpinAll, made = NO_MADE, onSe
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [made.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const frontOf = (g) => {
+    const at = g.posts.findIndex((p) => p.id === ixBy[g.channel]); // kept by post, so a refresh that reorders the row does not swap the front one
+    return at >= 0 ? at : startIndex(g.posts);
+  };
+  const frontIds = open ? "" : rows.map((g) => g.posts[frontOf(g)]?.id).filter(Boolean).join(" ");
+  useEffect(() => {
+    if (!frontRef) return undefined;
+    frontRef.current = frontIds ? frontIds.split(" ") : [];
+    return () => { frontRef.current = []; };
+  }, [frontRef, frontIds]);
+
   const openPost = (p, element) => {
     if (onSeen) onSeen(p.id);
     onSelect({ type: "post", element, channel: p.channel, postId: p.id });
@@ -951,7 +968,7 @@ export function SocialCarousel({ pins, onUnpin, onUnpinAll, made = NO_MADE, onSe
     <div className="sd-root">
       <style>{DECK_CSS + BRAND_CSS}</style>
       {open ? (
-        <OpenPost p={open} brandName={brandName} handle={handleFor(open)} accounts={accounts} brandKit={brandKit} onBrandToggle={onBrandToggle} onBrandLook={onBrandLook} onLogoPlace={onLogoPlace} genProgress={genProgress} busyId={busyId} imageBusy={imageBusy}
+        <OpenPost p={open} brandName={brandName} handle={handleFor(open)} accounts={accounts} testMode={testMode} brandKit={brandKit} onBrandToggle={onBrandToggle} onBrandLook={onBrandLook} onLogoPlace={onLogoPlace} genProgress={genProgress} busyId={busyId} imageBusy={imageBusy}
           onBack={() => { onOpenChange(""); onSelect({ type: "channel", channel: open.channel }); }}
           onPart={(element) => onSelect({ type: "post", element, channel: open.channel, postId: open.id })}
           onEdit={onEdit} onReschedule={onReschedule} onApprove={onApprove} onApproveList={onApproveList} isBlocked={isBlocked} onPostNow={onPostNow} onFix={onFix} onRedraw={onRedraw}
@@ -976,8 +993,7 @@ export function SocialCarousel({ pins, onUnpin, onUnpinAll, made = NO_MADE, onSe
           {ready ? <div role="status" className="sd-made"><Sparkles size={14} aria-hidden="true" /> {ready}</div> : null}
           <div className="sd-scroll" ref={scrollRef}>
             {rows.length ? rows.map((g) => {
-              const at = g.posts.findIndex((p) => p.id === ixBy[g.channel]); // kept by post, so a refresh that reorders the row does not swap the front one
-              const ix = at >= 0 ? at : startIndex(g.posts);
+              const ix = frontOf(g);
               return (
                 <ChannelCarousel key={g.channel} made={made} onRetry={onRetry} group={g} all={g.all} review={g.review} filter={g.filter} onFilter={(v) => setFilters((m) => ({ ...m, [g.channel]: v }))} onFix={onFix} ix={ix} setIx={(i) => setIxBy((m) => ({ ...m, [g.channel]: g.posts[i].id }))}
                   brandName={brandName} handleFor={handleFor} brandKit={brandKit} genProgress={genProgress} selection={selection} busyId={busyId}
@@ -989,7 +1005,7 @@ export function SocialCarousel({ pins, onUnpin, onUnpinAll, made = NO_MADE, onSe
                 <strong style={{ fontSize: 14, color: C.ink }}>{tab ? `No ${net(tab).label} posts here` : hiddenCount ? "All your posts are removed from here" : "No posts yet"}</strong>
                 <span style={{ fontSize: 12.5, color: C.slate, maxWidth: 360 }}>Ask the AI on the right to plan some. They appear here, one row per network, ready to edit and approve.</span>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-                  <button type="button" className="sd-btn sd-btn--primary" onClick={() => onAskAi(tab ? `Plan a week of posts for ${net(tab).label}` : "Plan a week of posts for my connected networks")}><Sparkles size={13} /> Plan a week of posts</button>
+                  <button type="button" className="sd-btn sd-btn--primary" onClick={() => onAskAi(tab ? `Plan a week of posts for ${net(tab).label}` : "Plan a week of posts")}><Sparkles size={13} /> Plan a week of posts</button>
                   <button type="button" className="sd-btn" onClick={onCalendar}><CalendarDays size={13} /> Calendar</button>
                 </div>
               </div>

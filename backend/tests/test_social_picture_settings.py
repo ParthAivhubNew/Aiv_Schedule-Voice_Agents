@@ -8,7 +8,7 @@ pytestmark = pytest.mark.db
 
 async def test_company_picture_settings_reach_the_image_ai(client, db, monkeypatch):
     s = (await client.get("/api/scheduler/image-settings")).json()
-    assert s["style"] == "editorial" and s["quality"] == "standard" and "custom" in s["styles"]
+    assert s["style"] == "post_graphic" and s["quality"] == "standard" and "custom" in s["styles"]
     assert (await client.put("/api/scheduler/image-settings", json={"style": "custom", "styleCustom": ""})).status_code == 400
     assert (await client.put("/api/scheduler/image-settings", json={"style": "x"})).status_code == 400
     res = await client.put("/api/scheduler/image-settings", json={"style": "custom", "styleCustom": "watercolour, pastel",

@@ -39,7 +39,7 @@ export const socialDoc = {
           items: [
             "Open Social from the home screen. If your company has no Social plan yet, pages show “Choose a plan or buy a top-up to unlock Social.” Pick a plan under “Plan & credits”.",
             "Open “Social accounts”, then “Your company”, and fill in what your business does. Posts are written from this, so a blank profile gives generic posts.",
-            "Open “Social accounts” and connect at least one network.",
+            "Open “Social accounts” and connect a network. You can plan and save posts before this; an account is needed only to approve and publish them.",
             "Open “Post approve” and, under the heading, press “Add approvers” if you want approval emails sent to someone.",
           ],
         },
@@ -165,7 +165,7 @@ export const socialDoc = {
       blocks: [
         p("“Library” has two pages."),
         p("“Pictures & videos” holds your saved pictures and videos, ready to use in posts. You can also make a short video with AI there (“Make a video with AI”). It uses Social credits."),
-        p("“Import posts” adds many posts at once from a .csv or .xlsx file, up to 500 rows and 5 MB. Press “Download the template” to get the right columns. Only “channels” and either “text” or “topic” are needed, and every network in a row must be connected under “Accounts”."),
+        p("“Import posts” adds many posts at once from a .csv or .xlsx file, up to 500 rows and 5 MB. Press “Download the template” to get the right columns. Only “channels” and either “text” or “topic” are needed. Posts for a network that is not connected under “Accounts” are saved as drafts until you connect it."),
         {
           type: "table",
           headers: ["Column", "What goes in it"],

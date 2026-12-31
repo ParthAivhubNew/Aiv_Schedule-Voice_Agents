@@ -72,6 +72,7 @@ import { ReportsPage } from "./SocialReports";
 import { ListeningPage } from "./SocialListening";
 import { rememberReady } from "./mentionWords";
 import { ThemePage } from "./SocialTheme";
+import { withPicture } from "./pictureSwap";
 import { PinNote } from "./PinnedDays";
 import { comingPins, listDays, usedPins } from "./pinDays";
 import { NO_MADE, nextMade } from "./madePosts";
@@ -1039,6 +1040,7 @@ function ApprovalsBoard({
   trackDefault,
   onRefresh,
   connectedTo = null,
+  testMode = false,
   accounts = null,
   asPage = false,
 }) {
@@ -1688,7 +1690,9 @@ function ApprovalsBoard({
                   ) : null}
                   {expandedPost.status === "missed" ? (
                     <div style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 10, background: C.amberSoft || C.amberSoft, border: `1px solid ${C.amber}`, fontSize: 12.5, color: C.ink, lineHeight: 1.45 }}>
-                      <strong>Not posted: nobody approved it before {expandedPost.time || "its time"}.</strong>
+                      <strong>{connectedTo && !connectedTo.includes(String(expandedPost.channel || "linkedin").toLowerCase())
+                        ? `Not posted: no ${chMeta.label} account was connected at its time. Connect one under Accounts first.`
+                        : `Not posted: nobody approved it before ${expandedPost.time || "its time"}.`}</strong>
                       <div style={{ color: C.slate, marginTop: 4 }}>Pick a new time under Schedule (it goes back for approval), or approve and post it now.</div>
                     </div>
                   ) : null}
@@ -1732,7 +1736,7 @@ function ApprovalsBoard({
                           <div style={{ fontWeight: 700, fontSize: 13, color: C.ink }}>{chMeta.label}</div>
                         )}
                         <div style={{ fontSize: 11, color: C.slate }}>{dayLabel(expandedPost.date)} · {expandedPost.time || "09:00"}</div>
-                        <AccountPick post={expandedPost} accounts={accounts} canEdit={canEdit && canType} onSave={saveField} />
+                        <AccountPick post={expandedPost} accounts={accounts} testMode={testMode} canEdit={canEdit && canType} onSave={saveField} />
                       </div>
                     </div>
 
@@ -2821,7 +2825,7 @@ export function SocialWorkspace({
       if (row.id === exceptId) return row;
       if (row.batchId !== batchId || row.uniqueForChannel || row.status === "posted") return row;
       if (row.imageUrl === imageUrl) return row;
-      const shared = { ...row, imageUrl, imagePrompt: imagePrompt || row.imagePrompt, altText: altText ?? row.altText };
+      const shared = { ...withPicture(row, imageUrl), imagePrompt: imagePrompt || row.imagePrompt, altText: altText ?? row.altText };
       persistPost(shared, "ai");
       return shared;
     }));
@@ -3125,8 +3129,11 @@ export function SocialWorkspace({
     openDayList(key);
   };
 
-  const regenImage = async (p, note, look) => {
-    if (!p || imageBusy) return;
+  // opts.mode: "new" thinks a different picture out from the post; a note on a post that has a picture changes that picture. Returns what happened.
+  const regenImage = async (p, note, look, opts = {}) => {
+    if (!p) return { ok: false, text: "That post is no longer here." };
+    if (imageBusy) return { ok: false, text: "Another picture is being drawn. Try again when it is ready." };
+    let done = { ok: false, text: "Image generation failed." };
     setImageBusy(p.id);
     startGenProgress([p.id], { kind: "image" });
     const change = String(note || "").trim();
@@ -3134,11 +3141,13 @@ export function SocialWorkspace({
       (p.imagePrompt || p.caption || p.headline || "").trim(),
       change ? ("Change requested: " + change + ". Keep the same people and place. No fake UI text, no invented logos.") : "",
     ].filter(Boolean).join(" ");
+    const mode = opts.mode || (change && p.imageUrl ? "edit" : "");
     try {
       const res = await api.generateImage({
         prompt,
         title: p.headline,
         theme: p.headline,
+        ...(mode ? { postId: p.id, mode, change } : {}),
         ...(!p.imagePrompt || p.imagePrompt === p.headline ? { fromPost: true, caption: p.caption || "", channel: p.channel, change } : {}),
         ...(look && look.style ? { style: look.style } : {}),
         ...(look && look.quality ? { quality: look.quality } : {}),
@@ -3151,8 +3160,7 @@ export function SocialWorkspace({
           ? { id: "ima_" + Date.now(), who: "ai", text: "Done — new image is in the preview." }
           : null;
         const next = {
-          ...p,
-          imageUrl: res.imageUrl,
+          ...withPicture(postsRef.current.find((row) => row.id === p.id) || p, res.imageUrl), // edits made while it was being drawn are kept
           imagePrompt: res.imagePrompt || res.prompt || prompt,
           altText: res.altText ?? p.altText,
           imageChat: aiTurn ? [...(p.imageChat || []), aiTurn] : (p.imageChat || []),
@@ -3161,7 +3169,7 @@ export function SocialWorkspace({
         setPosts((ps) => ps.map((row) => {
           if (row.id === p.id) return next;
           if (!p.uniqueForChannel && !wantsPerChannelDiff(change) && p.batchId && row.batchId === p.batchId && !row.uniqueForChannel && row.status !== "posted") {
-            const shared = { ...row, imageUrl: next.imageUrl, imagePrompt: next.imagePrompt, altText: next.altText, status: keepEditableStatus(row.status) };
+            const shared = { ...withPicture(row, next.imageUrl), imagePrompt: next.imagePrompt, altText: next.altText, status: keepEditableStatus(row.status) };
             persistPost(shared, "ai");
             return shared;
           }
@@ -3169,20 +3177,34 @@ export function SocialWorkspace({
         }));
         persistPost(next, "ai");
         finishGenProgress([p.id]);
-        if (!res.warning) showToast("New picture ready.");
+        const text = res.edited ? "Picture changed." : mode === "edit" ? "The picture AI in use can't change a picture, so a new one was drawn from your request." : "New picture ready.";
+        if (!res.warning) showToast(text);
+        done = { ok: true, text };
         if (p.batchId && !p.uniqueForChannel && !wantsPerChannelDiff(change)) {
           syncBatchImage(p.batchId, next.imageUrl, next.imagePrompt, p.id, next.altText);
         }
       } else {
         failGenProgress([p.id]);
-        showToast((res && res.warning) || "Image generation failed.");
+        done = { ok: false, text: (res && res.warning) || "Image generation failed." };
+        showToast(done.text);
       }
     } catch (e) {
       failGenProgress([p.id]);
-      showToast(e.message || "Image generation failed.");
+      done = { ok: false, text: e.message || "Image generation failed." };
+      showToast(done.text);
     } finally {
       setImageBusy("");
     }
+    return done;
+  };
+
+  // The assistant's picture card: changes the post's picture, or draws a new one, and says how it went.
+  const pictureFromChat = async ({ post_id: id, request, mode }) => {
+    const p = postsRef.current.find((x) => x.id === id);
+    if (p && isLocked(p.status)) throw new Error("That post has gone out, so its picture can't change.");
+    const res = await regenImage(p, request, null, { mode: mode === "edit" && p?.imageUrl ? "edit" : "new" });
+    if (!res.ok) throw new Error(res.text);
+    return res.text;
   };
 
   const sendImageChat = async (p) => {
@@ -3317,10 +3339,10 @@ export function SocialWorkspace({
     if (!p || isLocked(p.status)) return { ok: false, reason: "posted" };
     if (!opts.batch && publishing) return { ok: false, reason: "busy" };
     const ch = String(p.channel || "linkedin").toLowerCase();
-    if (!connected.some((a) => String(a.platform || "").toLowerCase() === ch)) {
+    if (connectedTo && !connectedTo.includes(ch)) {
       if (!opts.quiet) {
         setPage("accounts");
-        showToast("Connect " + ch + " first.");
+        showToast("The post is saved as a draft. Connect " + channelTitle(ch) + " to approve and publish it.");
       }
       return { ok: false, reason: "connect", channel: ch };
     }
@@ -3479,7 +3501,7 @@ export function SocialWorkspace({
     setPublishing("");
     if (missing.length) {
       setPage("accounts");
-      showToast("Approved " + okCount + ". Connect " + missing.join(", ") + " for the rest.");
+      showToast("Approved " + okCount + ". The rest stay drafts until you connect " + missing.map(channelTitle).join(", ") + ".");
     } else if (failCount) {
       showToast("Approved " + okCount + ". " + failCount + " failed — check Accounts or try again.");
     } else {
@@ -3494,10 +3516,12 @@ export function SocialWorkspace({
     const live = (accounts || []).filter((a) => a && a.status === "connected").map((a) => String(a.platform || "").toLowerCase()).filter((c) => CHANNELS.some((x) => x.id === c));
     return {
       screen: workflowsOpenNow() ? WORKFLOWS_HEADER[0] : (topTitle?.[0] || ""),
-      posts: posts.map((p) => ({ id: p.id, date: p.date, time: p.time, channel: p.channel, headline: p.headline, caption: p.id === focusPostId ? p.caption : "", status: p.status, editedByUser: !!p.editedByUser })),
+      posts: posts.map((p) => ({ id: p.id, date: p.date, time: p.time, channel: p.channel, headline: p.headline, caption: p.id === focusPostId ? p.caption : "", status: p.status, editedByUser: !!p.editedByUser, hasPicture: !!p.imageUrl })),
       pinnedDates: skipPins ? [] : pins,
       channels: [...new Set(live)].length === 1 ? [...new Set(live)] : [], // with several networks connected the AI picks, and the card shows which
       focusPostId: focusPostId || "",
+      frontPostIds: focusPostId ? [] : deckFrontRef.current,
+      focusPart: focusPostId && deckCtx ? deckCtx.element || "" : "",
     };
   };
 
@@ -3510,6 +3534,8 @@ export function SocialWorkspace({
     const nets = [...new Set(result.created.map((p) => p.channel))];
     const each = nets.length > 1 ? " (" + nets.map((c) => result.created.filter((p) => p.channel === c).length + " on " + channelTitle(c)).join(", ") + ")" : "";
     if (result.created.length) bits.push("Added " + result.created.length + " post" + (result.created.length === 1 ? "" : "s") + each + (incoming.cappedAt ? " (the first " + incoming.cappedAt + "; ask again for the rest)" : "") + ". The captions and images are being written a few at a time, and each post waits for your approval.");
+    const off = connectedTo ? nets.filter((c) => !connectedTo.includes(c)) : [];
+    if (off.length) bits.push("No " + off.map(channelTitle).join(" or ") + " account is connected, so " + (off.length === nets.length ? "they stay" : "those posts stay") + " drafts until you connect one under Accounts.");
     if (result.updated.length) bits.push("Updated " + result.updated.length + " post" + (result.updated.length === 1 ? "" : "s") + ".");
     if (result.deleted.length) bits.push("Removed " + result.deleted.length + " post" + (result.deleted.length === 1 ? "" : "s") + ".");
     return bits.join(" ") || "Nothing needed changing.";
@@ -3689,6 +3715,7 @@ export function SocialWorkspace({
   const [deckCtx, setDeckCtx] = useState(null);
   const brandKit = useBrandKit();
   const [deckOpenId, setDeckOpenId] = useState("");
+  const deckFrontRef = useRef([]);
   useEffect(() => {
     if (assistantOpen) setPlanView("carousel");
   }, [assistantOpen]);
@@ -3804,7 +3831,7 @@ export function SocialWorkspace({
     if (a.ask) { send(a.ask); return; }
     const p = deckCtx && deckCtx.postId ? posts.find((x) => x.id === deckCtx.postId) : null;
     if (a.run === "approve" && p) approveOne(p);
-    else if (a.run === "redraw" && p) regenImage(p);
+    else if (a.run === "redraw" && p) regenImage(p, "", null, { mode: "new" });
     else if (a.run === "approveChannel" && deckCtx) approveAllDrafts(deckCtx.channel);
   };
   // Leaving the full-screen assistant for another page docks it in the right corner, so the chat carries on beside the page.
@@ -3922,6 +3949,7 @@ export function SocialWorkspace({
               <ApprovalsBoard
                 asPage
                 connectedTo={connectedTo}
+                testMode={testOn}
                 accounts={accountsLoaded ? accounts : null}
                 waitingList={waitingList}
                 doneList={doneList}
@@ -3989,7 +4017,7 @@ export function SocialWorkspace({
           </div>
         ) : page === "assistant" && !pluginLocked ? (
           <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-            <AssistantPanel page plugin="social" boxNote={pinNote} workspace={workspaceNow} onPlanOutline={applyOutline} open onClose={() => goPage("plan")} />
+            <AssistantPanel page plugin="social" boxNote={pinNote} workspace={workspaceNow} onPlanOutline={applyOutline} onPicture={pictureFromChat} open onClose={() => goPage("plan")} />
           </div>
         ) : page === "accounts" ? (
           <>
@@ -4051,12 +4079,12 @@ export function SocialWorkspace({
                 {serverDown ? "Can't reach the server. Changes stay in this browser and are saved once it is back." : "Some changes are not saved to the server yet. Retrying automatically."}
               </div>
             ) : null}
-            <SocialCarousel pins={pins} onUnpin={unpinDate} onUnpinAll={unpinAll} made={made} onSeen={markSeen} onRetry={retryGeneration} posts={posts} hidden={deckHidden} viewSwitch={viewSwitch} onHide={hideFromDeck} onShowHidden={() => saveHidden([])}
-              onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} brandKit={brandKit} onBrandToggle={toggleBrand} onBrandLook={() => goPage("theme")} accounts={accountsLoaded ? accounts : null} handleFor={deckHandleFor} genProgress={genProgress}
+            <SocialCarousel frontRef={deckFrontRef} pins={pins} onUnpin={unpinDate} onUnpinAll={unpinAll} made={made} onSeen={markSeen} onRetry={retryGeneration} posts={posts} hidden={deckHidden} viewSwitch={viewSwitch} onHide={hideFromDeck} onShowHidden={() => saveHidden([])}
+              onFix={(p) => openApprovals(p.id)} brandName={companyName(profile)} brandKit={brandKit} onBrandToggle={toggleBrand} onBrandLook={() => goPage("theme")} accounts={accountsLoaded ? accounts : null} testMode={testOn} handleFor={deckHandleFor} genProgress={genProgress}
               busyId={publishing} imageBusy={imageBusy} selection={deckCtx} onSelect={pickDeck}
               openId={deckOpenId} onOpenChange={setDeckOpenId} onCalendar={() => setPlanView("calendar")} onAskAi={openAiWithPrompt}
               onApproveList={approvePicked} isBlocked={blocked} onLogoPlace={placeLogo} onApprove={(p) => approveOne(p)}
-              onPostNow={postNowFromDeck} onEdit={editPostFields} onReschedule={updateSchedule} onRedraw={(p) => regenImage(p)} onDelete={deleteFromDeck} />
+              onPostNow={postNowFromDeck} onEdit={editPostFields} onReschedule={updateSchedule} onRedraw={(p) => regenImage(p, "", null, { mode: "new" })} onDelete={deleteFromDeck} />
           </>
         ) : (
         <>
@@ -4375,8 +4403,8 @@ export function SocialWorkspace({
           </div>
         </div>
       ) : null}
-      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" boxNote={pinNote} workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} open={assistantOpen}
-        wide={showDeck && !!deckOpenPost} intro={showDeck && deckOpenPost ? ({ busy, send }) => <DeckChatIntro post={deckOpenPost} brandKit={brandKit} busy={busy} onAsk={send} onFix={() => openApprovals(deckOpenPost.id)} /> : null}
+      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" boxNote={pinNote} workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} onPicture={pictureFromChat} open={assistantOpen}
+        wide={showDeck && !!deckOpenPost} intro={showDeck && deckOpenPost ? ({ busy, send }) => <DeckChatIntro connectedTo={connectedTo} post={deckOpenPost} brandKit={brandKit} busy={busy} onAsk={send} onFix={() => openApprovals(deckOpenPost.id)} /> : null}
         footerTop={showDeck ? ({ busy, send }) => <DeckSuggestions rec={deckSuggestions(deckCtx, posts, brandKit)} busy={busy} onPick={(a) => runDeckAction(a, send)} onReset={deckCtx ? () => pickDeck(null) : null} /> : null} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
       {!pluginLocked && page !== "assistant" && !assistantOpen ? (
         <aside

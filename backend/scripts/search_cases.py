@@ -33,7 +33,8 @@ def _same(want: Any, got: Any) -> bool:
     return want == got
 
 
-def check_filters(case: Dict[str, Any], filters: Dict[str, Any], *, changes: Optional[List[str]] = None, clarify: bool = False, refuse: bool = False) -> List[str]:
+def check_filters(case: Dict[str, Any], filters: Dict[str, Any], *, changes: Optional[List[str]] = None, clarify: bool = False, refuse: bool = False,
+                  unused: Optional[List[str]] = None) -> List[str]:
     """What is wrong with the search this case produced (empty = it passes)."""
     expect = case.get("expect") or {}
     problems: List[str] = []
@@ -47,6 +48,8 @@ def check_filters(case: Dict[str, Any], filters: Dict[str, Any], *, changes: Opt
     for key in expect.get("absent") or []:
         if (filters or {}).get(key):
             problems.append(f"{key}: expected none, got {filters.get(key)}")
+    if unused is not None and not clarify and not refuse and sorted(unused) != sorted(expect.get("unused") or []):
+        problems.append(f"could not use: expected {expect.get('unused') or 'nothing'}, got {unused or 'nothing'}")
     need = expect.get("changes_contain")
     if need and changes is not None and not any(need in c for c in changes):
         problems.append(f"expected a note containing “{need}”")
@@ -55,7 +58,7 @@ def check_filters(case: Dict[str, Any], filters: Dict[str, Any], *, changes: Opt
 
 def run_offline() -> List[Dict[str, Any]]:
     sys.path.insert(0, str(ROOT))
-    from app.services import business_records, search_guard
+    from app.services import business_records, search_check, search_guard
 
     results = []
     for case in load_cases():
@@ -63,9 +66,37 @@ def run_offline() -> List[Dict[str, Any]]:
         filters = {} if (checked.refuse or checked.clarify) else business_records.normalize_filters(checked.filters)
         if checked.clarify:
             filters = business_records.normalize_filters(checked.filters)
-        problems = check_filters(case, filters, changes=checked.changes, clarify=bool(checked.clarify), refuse=bool(checked.refuse))
+        unused = search_check.unused(case["q"], filters, case.get("not_used") or [])
+        problems = check_filters(case, filters, changes=checked.changes, clarify=bool(checked.clarify), refuse=bool(checked.refuse), unused=unused)
         results.append({"id": case["id"], "q": case["q"], "ok": not problems, "problems": problems, "filters": filters, "count": None})
     return results
+
+
+def _both_ways(client: Any, base: str, head: Dict[str, str], case: Dict[str, Any], filters: Dict[str, Any], count: Optional[int]) -> List[str]:
+    """The same sentence in "Describe who you're after" must give the same filters and count, and the list must hold the companies the case names."""
+    def ask(path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        r = client.post(f"{base}/api/leads{path}", headers=head, json=body)
+        return r.json() if r.status_code == 200 else {"failed": r.status_code}
+
+    said = ask("/understand", {"text": case["q"]})
+    if not said.get("understood"):
+        return [f"the search box did not search: {said.get('message') or said.get('failed')}"]
+    problems = [f"search box: {p}" for p in check_filters(case, said["filters"])]
+    for key in (case["expect"].get("filters") or {}):
+        if not _same(said["filters"].get(key), filters.get(key)):
+            problems.append(f"{key}: the assistant used {filters.get(key)}, the search box {said['filters'].get(key)}")
+    listed = ask("/search", {"filters": said["filters"]})
+    if listed.get("total") != count:
+        problems.append(f"the assistant found {count}, the search box {listed.get('total', listed)}")
+    named = case.get("companies") or {}
+    for wanted, names in ((True, named.get("in") or []), (False, named.get("not_in") or [])):
+        for name in names:
+            got = ask("/search", {"filters": {**said["filters"], "name_contains": name}})
+            if "failed" in got:
+                problems.append(f"{name} could not be looked for: the server answered {got['failed']}")
+            elif bool(got.get("total")) != wanted:
+                problems.append(f"{name} is {'missing' if wanted else 'in the list'}")
+    return problems
 
 
 def run_live(base: str) -> List[Dict[str, Any]]:
@@ -96,6 +127,8 @@ def run_live(base: str) -> List[Dict[str, Any]]:
             window = case.get("count")
             if window and (count is None or not window[0] <= count <= window[1]):
                 problems.append(f"count {count} outside {window[0]} to {window[1]}")
+            if found and case["id"].startswith("d23-"):
+                problems += _both_ways(client, base, head, case, filters, count)
             results.append({"id": case["id"], "q": case["q"], "ok": not problems, "problems": problems, "filters": filters, "count": count})
     return results
 

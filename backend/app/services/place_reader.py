@@ -22,6 +22,7 @@ _STOP = frozenset("with that who which where under over less fewer more than at 
                   "is are employing employs please show find give list my our their near around within based businesses business companies company firms".split())
 _ALSO = re.compile(r"\b(?:also|add|as well|too|plus)\b", re.I)
 _ANYWHERE = re.compile(r"\b(?:anywhere|nationwide|whole (?:uk|country)|all of the uk|across the uk|my territory)\b", re.I)
+_COUNTRIES = frozenset({"england", "scotland", "wales", "northern ireland"})
 SETTLE_M = 8000  # "Langley and Colnbrook": the Langley this close to Colnbrook is the one meant
 MOST_CHOICES = 6
 
@@ -128,6 +129,13 @@ def _ask_unknown(message: str, n: _Named, town: _Named) -> Dict[str, Any]:
             "options": options, "prompts": prompts}
 
 
+def _too_wide(name: str) -> bool:
+    """A county or country that shares its name with a hamlet: "in Kent" is never the Kent in the New Forest."""
+    from app.services.search_guard import COUNTIES
+
+    return P.key(name) in _COUNTRIES or (P.key(name) in COUNTIES and not any(p.is_town for p in P.choices(name)))
+
+
 def _one_town(name: str) -> bool:
     """A name that means one town, searched as the town it is: "Slough", "Leeds", "Brighton"."""
     options = P.choices(name)
@@ -138,7 +146,8 @@ def _one_town(name: str) -> bool:
 def read(message: str, filters: Dict[str, Any], current: Dict[str, Any]) -> Read:
     """Sets `areas` and tidies `towns` in the filters."""
     filters.pop("areas", None)
-    towns = [str(t) for t in filters.get("towns") or []]
+    towns = [str(t) for t in filters.get("towns") or [] if P.key(t) not in _COUNTRIES]  # no record is filed under a country as its town
+    _keep(filters, "towns", towns)
     councils = [str(t) for t in filters.get("local_authorities") or []]
     every = _find(message, towns + councils)
     if not every:
@@ -155,6 +164,8 @@ def read(message: str, filters: Dict[str, Any], current: Dict[str, Any]) -> Read
             continue
         where = _where(n, every)
         if n.used and not (where and where.start > n.start):
+            continue
+        if where is None and _too_wide(n.text):
             continue
         if where is None and not P.is_town(n.text):
             i = every.index(n)

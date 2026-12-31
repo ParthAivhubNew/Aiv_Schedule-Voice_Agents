@@ -9,8 +9,11 @@ const NETS = ["LinkedIn", "X", "Facebook", "Instagram", "Threads", "Telegram", "
 const page = (connected) => renderToStaticMarkup(<ScheduleWindow open onClose={() => {}} connected={connected} />);
 const shown = (html) => NETS.filter((n) => html.includes(`>${n}</button>`));
 
-it("the Schedule window offers connected networks only", () => {
+it("the Schedule window offers every network and says which have no account", () => {
   expect(shown(page(["linkedin", "facebook"]))).toEqual(["LinkedIn", "Facebook"]);
+  expect(page(["linkedin", "facebook"])).toContain("X (not connected)");
+  expect(page(["linkedin", "facebook"])).not.toContain("saved as drafts");
   expect(shown(page(null))).toEqual(NETS);
   expect(page([])).toContain("LinkedIn (not connected)");
+  expect(page([])).toContain("saved as drafts");
 });

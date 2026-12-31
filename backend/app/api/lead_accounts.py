@@ -735,7 +735,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     Free: it reads our own data and calls no paid service -- credits are only used when contacts
     are looked up. Every row is a stored record with its trust tier; nothing here is generated."""
     from app.services import icp as ICP
-    from app.services import lead_filters, phrase_understanding, search_resolve
+    from app.services import lead_filters, phrase_understanding, search_check, search_resolve
 
     _refuse_bad_filters(body.filters)
     fit_ctx = await ICP.context(db)  # this organisation's ICP and the weights, or None: no score is shown without one
@@ -773,7 +773,9 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
                     from app.services import lead_filters as LF
 
                     ids = [c["id"] for c in cached["companies"]]
-                    now = {r.id: r for r in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(ids)))).scalars().all()}
+                    fresh = (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(ids)))).scalars().all()
+                    asked = await business_records.with_town_districts(db, business_records.normalize_filters(cached.get("query_filters") or shown_filters))
+                    now = {r.id: r for r in await search_check.right_rows(db, asked, fresh)}
                     cached = {**cached, "companies": [LF.card(now[i]) for i in ids if i in now]}
                 mine = await business_records.saved_ids(db, [c["id"] for c in cached["companies"]])
                 shown = _fit_in_order(await _overlay_held(db, await ICP.attach_to_cards(db, await RV.mask(db, cached["companies"]), fit_ctx)), cached.get("sort_used", body.sort))
@@ -1079,7 +1081,7 @@ async def understand_filters(body: UnderstandIn, db: AsyncSession = Depends(get_
     except ValueError as err:
         return {"understood": False, "filters": body.filters or {}, "chips": [], "message": str(err)}
     return {"understood": True, "filters": plan["filters"], "chips": [c for c in lead_filters.describe(plan["filters"]) if c != "Status: Active"],
-            "changes": plan.get("changes") or []}
+            "changes": plan.get("changes") or [], "unused": plan.get("unused") or []}
 
 
 @router.get("/companies/{company_id}/logo")

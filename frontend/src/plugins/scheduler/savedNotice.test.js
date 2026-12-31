@@ -15,7 +15,7 @@ describe("the message after a post is changed by hand", () => {
 
   it("warns when no account is connected for that network", () => {
     expect(savedNotice({ channel: "x" }, { accounts: [page], post }))
-      .toBe("Moved to X, but no X account is connected, so it won't post. Connect one under Accounts.");
+      .toBe("Moved to X, but no X account is connected, so it stays a draft. Connect one under Accounts to publish it.");
     expect(accountFor([{ ...page, status: "disconnected", hasToken: false }], "linkedin")).toBeNull();
   });
 

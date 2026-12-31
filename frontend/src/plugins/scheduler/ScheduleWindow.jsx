@@ -162,16 +162,16 @@ export function ScheduleWindow({ open, onClose, onChanged, connected = null }) {
 
   useEscapeLayer(open, 1, onClose);
 
-  // A new schedule only keeps networks it can post to; a saved one keeps its own, marked, until the person takes them out.
+  // A new schedule starts on a connected network when there is one; a saved one, or one whose networks the person picked, keeps its own.
   useEffect(() => {
     setForm((f) => {
-      if (f.id) return f;
+      if (f.id || f.channelsPicked) return f;
       const next = usableChannels(f.channels, networkOptions(CHANNELS, social, connected));
       return next.join() === (f.channels || []).join() ? f : { ...f, channels: next };
     });
   }, [connected, social, form.id]);
   const channelOptions = networkOptions(CHANNELS, social, connected, form.channels || []);
-  const notConnected = channelOptions.some((o) => o.off);
+  const notConnected = channelOptions.some((o) => o.off && (form.channels || []).includes(o.id));
 
   const loadList = useCallback(async () => {
     try {
@@ -508,12 +508,10 @@ export function ScheduleWindow({ open, onClose, onChanged, connected = null }) {
                     )
                   ) : null}
                   <Field label="Channels" hint="With more than one, each date gets the same post on every channel.">
-                    <Chips options={channelOptions} value={form.channels} onChange={(v) => set({ channels: v })} />
-                    {connected ? (
-                      <div style={{ fontSize: 12, color: notConnected ? C.red : C.slate, marginTop: 4 }}>
-                        {notConnected ? "Posts to a network that is not connected will fail. Connect it under Accounts, or take it out."
-                          : connected.length ? "Only networks you have connected are shown. Add more under Accounts."
-                            : "No social account is connected yet. Connect one under Accounts first."}
+                    <Chips options={channelOptions} value={form.channels} onChange={(v) => set({ channels: v, channelsPicked: true })} />
+                    {notConnected ? (
+                      <div style={{ fontSize: 12, color: C.slate, marginTop: 4 }}>
+                        Posts for a network that is not connected are saved as drafts. Connect it under Accounts to approve and publish them.
                       </div>
                     ) : null}
                     {networksLimited(social) ? <div style={{ fontSize: 12, color: C.slate, marginTop: 4 }}>{RULE_NOTES.networks}</div> : null}

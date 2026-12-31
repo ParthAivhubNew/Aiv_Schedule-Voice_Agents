@@ -132,3 +132,37 @@ def test_a_new_site_address_in_front_of_our_own_picture_is_not_an_edit():
     assert _same(was, {**was, "image_url": "https://x.test/api/scheduler/media/aa.jpg"})
     assert not _same(was, {**was, "image_url": "https://x.test/api/scheduler/media/bb.jpg"})
     assert not _same({**was, "image_url": "https://a.test/p.jpg"}, {**was, "image_url": "https://b.test/p.jpg"})
+
+
+def _assistant(monkeypatch, answer):
+    async def fake_plan(_payload, _db):
+        return answer
+
+    async def org(_db):
+        return {"approverEmails": []}
+
+    monkeypatch.setattr(S, "chat_plan", fake_plan)
+    monkeypatch.setattr(org_settings, "load_org", org)
+    t = _turn("three posts, one a day")
+    asyncio.run(PA._plan_posts(t, {"request": "three posts, one a day"}))
+    return t
+
+
+def test_with_no_account_the_card_is_there_and_says_drafts(monkeypatch):
+    plan = _plan(True, "linkedin", "linkedin", "linkedin")
+    note = S._needs_account_text(plan, set())
+    t = _assistant(monkeypatch, {"status": "ok", "reply": "ok", "plan": plan, "needsAccount": note})
+    assert len(t.cards) == 1 and "3 new posts for LinkedIn" in t.cards[0][1] and "saved as drafts and nothing goes out" in t.cards[0][1]
+    assert "never say no posts can be made" in t.notes[-1] and not t.verbatim
+
+
+def test_with_an_account_nothing_is_said_about_connecting(monkeypatch):
+    plan = _plan(True, "linkedin")
+    assert S._needs_account_text(plan, {"linkedin"}) == S._needs_account_text(plan, None) == ""
+    t = _assistant(monkeypatch, {"status": "ok", "reply": "ok", "plan": plan, "needsAccount": ""})
+    assert "connect" not in t.cards[0][1].lower() and "drafts" not in t.notes[-1]
+
+
+def test_an_answer_without_a_plan_never_claims_an_outline(monkeypatch):
+    t = _assistant(monkeypatch, {"status": "ok", "reply": "Try a tip a day.", "plan": None})
+    assert not t.cards and t.verbatim == ["Try a tip a day."] and "no outline or card is on screen" in t.notes[-1]

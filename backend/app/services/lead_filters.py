@@ -75,6 +75,9 @@ _SCHEMA = {
                        "description": "'sole' if they ask for sole traders / businesses with no company number, 'company' for registered companies only."},
         "has_website": {"type": "boolean"}, "has_email": {"type": "boolean"}, "has_phone": {"type": "boolean"},
         "has_email_or_phone": {"type": "boolean", "description": "Only companies with an email or a phone number (either one is enough)."},
+        "not_used": {"type": "array", "items": {"type": "string"},
+                     "description": "Conditions the person asked for that none of these fields can hold ('family-run', 'with parking'), each copied word for word "
+                                    "from the message. Leave out polite words and anything you did put in a field."},
         "remove_names": {"type": "array", "items": {"type": "string"},
                          "description": "For action 'remove': the company names the user wants gone."},
     },
@@ -97,6 +100,33 @@ _SEARCH_HINT = re.compile(
 # Filters the model's schema has no field for: the person's own picks are kept when it returns the full set without them.
 _CARRY = ("industry_types", "near", "signals", "new_company_days", "new_director_days", "saved", "notes", "enriched", "record_sources", "site",
           "tps_checked", "tps_status", "has_google_data", "data_from")
+
+
+def _elsewhere(message: str, filters: Dict[str, Any], current: Dict[str, Any]) -> bool:
+    """The sentence names a new place, so the distance on screen ("within 10 miles of Banbury") is over."""
+    from app.services import place_reader
+
+    return bool(place_reader._ANYWHERE.search(message)) or any(
+        str(x).lower() not in {str(c).lower() for c in current.get(k) or []} for k in ("towns", "postcode_prefixes", "local_authorities") for x in filters.get(k) or [])
+
+
+async def apply_near(filters: Dict[str, Any], near_place: Any) -> str:
+    """Puts "within 10 miles of Banbury" on the filters as districts, in place of the town itself. Returns the note for it, "" when no distance was
+    asked for. Raises icp.IcpError, in words for the person, when the place cannot be looked up."""
+    if not isinstance(near_place, dict) or not str(near_place.get("place") or "").strip():
+        return ""
+    from app.services import icp as ICP
+    from app.services import places
+
+    got = await ICP.districts_near(str(near_place["place"]), near_place.get("miles") or 10)
+    around = places.key(near_place["place"])
+    filters["areas"] = [a for a in filters.get("areas") or [] if places.key(a.split(",")[0]) not in around]  # the distance says it already
+    spelled = {str(near_place["place"]).strip().lower(), got["label"].lower()}
+    for key in ("towns", "postcode_prefixes"):
+        if filters.get(key):
+            filters[key] = [x for x in filters[key] if str(x).strip().lower() not in spelled]
+    filters["near"] = {"postcode": got["label"], "miles": got["miles"], "districts": got["districts"]}
+    return f"Within {got['miles']:g} miles of {got['label']}"
 
 
 async def interpret(db: AsyncSession, message: str, current: Optional[Dict[str, Any]] = None, *, scope: str = "leadgen", force: bool = False) -> Dict[str, Any]:
@@ -125,19 +155,25 @@ async def interpret(db: AsyncSession, message: str, current: Optional[Dict[str, 
         return {"action": "remove", "filters": current, "remove_names": remove_names}
     filters = business_records.normalize_filters({k: v for k, v in data.items() if k in business_records.FILTER_KEYS})
     for key in _CARRY:
-        if current.get(key) and not filters.get(key):
+        if current.get(key) and not filters.get(key) and not (key == "near" and _elsewhere(message, filters, current)):
             filters[key] = current[key]
     # A status the person set (any, or closed companies) stays unless the model returned one itself.
     if not data.get("status") and current.get("status") not in (None, "", "Active"):
         filters["status"] = current["status"]
     # "any status" is a deliberate ask; a blank status from the model must never widen the search.
-    from app.services import search_guard
+    from app.services import icp, search_check, search_guard
 
     listed = await business_records.bcorp_listed(db) if search_guard.asks_bcorp(message) else False
     checked = search_guard.guard(message, filters, current, bcorp_listed=listed)  # the same code check the chat assistant uses: one set of rules for every way of searching
     if checked.refuse or checked.clarify:
         return {"action": "chat", "filters": current, "remove_names": [], "refuse": checked.refuse, "clarify": checked.clarify}
-    return {"action": "search", "filters": business_records.normalize_filters(checked.filters), "remove_names": [], "changes": checked.changes}
+    try:
+        near = await apply_near(checked.filters, data.get("near_place"))
+    except icp.IcpError as err:
+        return {"action": "chat", "filters": current, "remove_names": [], "refuse": str(err)}
+    final = business_records.normalize_filters(checked.filters)
+    return {"action": "search", "filters": final, "remove_names": [], "changes": checked.changes + ([near] if near else []),
+            "unused": search_check.unused(message, final, data.get("not_used") or [])}
 
 
 def _own_site(biz) -> str:

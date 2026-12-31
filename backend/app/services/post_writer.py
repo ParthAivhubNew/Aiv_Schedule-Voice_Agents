@@ -67,6 +67,7 @@ IMAGE_STYLES = {
     "b2b_ad": "Style: award-quality graphic poster, one bold simple image, strong geometry, two or three high-contrast colours and lots of empty space.",
     "cinematic": "Style: cinematic film still, dramatic motivated light, layered depth, rich but natural colour grading, fine film grain. A real moment, not a posed one.",
 }
+IMAGE_STYLES["post_graphic"] = IMAGE_STYLES["editorial"]  # the design itself is written by picture_studio; this is the photo in it, and what is drawn when no design could be written
 DEFAULT_STYLE = "editorial"
 NO_TEXT = "No text, letters, numbers, captions, logos or watermarks anywhere in the image."
 _WANTS_TEXT = re.compile(r"(?i)(\btext\b|\bwords?\b|\bsays\b|\bwritten\b|\blettering\b|\btypograph|\bheadline\b|\bcaption\b|\boverlay\b|\bfont\b|[\"“].{2,40}[\"”])")
@@ -333,7 +334,14 @@ _LOOK_NOUN = re.compile(r"(?i)^(an?\s+)?(photo(graph)?|shot|image|picture|illust
 
 def alt_from_prompt(prompt: str) -> str:
     """A plain picture description from the prompt the picture was drawn from, so the two always agree."""
+    from app.services.picture_studio import MARK
+
     text = str(prompt or "")
+    title = ""
+    if MARK in text:
+        said = re.search(r'Headline: "([^"]+)"', text)
+        title = f"Graphic with the headline: {said.group(1)}. " if said else ""
+        text = text.split(MARK)[0] + "".join(" Change requested: " + a for a in _CHANGE.split(text)[1:])
     for fixed in (COMPOSITION, NO_TEXT, REDRAW_GUARD):
         text = text.replace(fixed, " ")
     text, *asks = _CHANGE.split(text)
@@ -352,7 +360,7 @@ def alt_from_prompt(prompt: str) -> str:
         scene = f"{scene}. Changed on request: {change}" if scene else change
     if not scene:
         return ""
-    scene = scene[0].upper() + scene[1:]
+    scene = title + scene[0].upper() + scene[1:]
     if len(scene) > ALT_MAX:
         scene = scene[:ALT_MAX - 1].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
     return scene
@@ -787,6 +795,10 @@ async def _generate_image_with_provider(
     base_url = creds.get("base_url") or ""
     paid = prov in ("openai", "stability", "fal", "custom") and bool((api_key or "").strip() or (base_url or "").strip())
 
+    from app.services.picture_studio import GPT_PROMPT_MAX, exact_size, gpt_version, is_graphic, photo_from
+
+    if is_graphic(prompt) and not gpt_version(model):  # other engines cannot spell: they draw the scene without the words
+        prompt = photo_from(prompt)
     clean_prompt = (prompt or "").strip() or create_topic_image_prompt("A calm, well-run small business")
     full_prompt = finish_prompt(clean_prompt, style)
 
@@ -816,9 +828,9 @@ async def _generate_image_with_provider(
         }
         models_to_try = [model or "dall-e-3"]
         try:
-            async with httpx.AsyncClient(timeout=150.0) as client:
+            async with httpx.AsyncClient(timeout=170.0) as client:
                 for target_model in models_to_try:
-                    body = {"model": target_model, "prompt": full_prompt[:3900], "n": 1}
+                    body = {"model": target_model, "prompt": full_prompt[:3900 if target_model.startswith("dall-e") else GPT_PROMPT_MAX], "n": 1}
                     # The two OpenAI image families name sizes and quality differently.
                     if target_model.startswith("dall-e"):
                         body.update({"size": "1024x1792" if tall else ("1792x1024" if wide else "1024x1024"),
@@ -826,7 +838,7 @@ async def _generate_image_with_provider(
                         if quality == "high":
                             body["quality"] = "hd"
                     else:
-                        body["size"] = "1024x1536" if tall else ("1536x1024" if wide else "1024x1024")
+                        body["size"] = exact_size(target_model, aspect_ratio) or ("1024x1536" if tall else ("1536x1024" if wide else "1024x1024"))
                         if quality == "high":
                             body["quality"] = "high"
                     res = await client.post(target_url, headers=headers, json=body)
@@ -947,7 +959,7 @@ async def _generate_image_with_provider(
             looks_openai = any(x in raw_url.lower() for x in ("openai", "/v1/image", "images/generations"))
             is_gpt = (model or "gpt-image").startswith("gpt-image")
             tall_size, wide_size = ("1024x1536", "1536x1024") if is_gpt else ("1024x1792", "1792x1024")
-            custom_size = wide_size if aspect_ratio == "16:9" else tall_size if aspect_ratio in ("4:5", "9:16") else "1024x1024"
+            custom_size = exact_size(model, aspect_ratio) or (wide_size if aspect_ratio == "16:9" else tall_size if aspect_ratio in ("4:5", "9:16") else "1024x1024")
             urls = [raw_url]
             if looks_openai or (model or "").startswith("gpt-image") or (model or "").startswith("dall-e"):
                 if raw_url.endswith("/v1"):
@@ -961,7 +973,7 @@ async def _generate_image_with_provider(
             urls = [u for u in urls if u and not (u in seen or seen.add(u))]
             openai_body = {
                 "model": model or "gpt-image-2.5-flare",
-                "prompt": full_prompt[:3900],
+                "prompt": full_prompt[:GPT_PROMPT_MAX if is_gpt else 3900],
                 "n": 1,
                 "size": custom_size,
             }
@@ -976,7 +988,7 @@ async def _generate_image_with_provider(
             }
             last_err = ""
             bodies = (openai_body,) if (looks_openai or (model or "").startswith("gpt-image") or (model or "").startswith("dall-e") or not model) else (generic_body, openai_body)
-            async with httpx.AsyncClient(timeout=90.0) as client:
+            async with httpx.AsyncClient(timeout=170.0) as client:
                 for url in urls:
                     for body in bodies:
                         res = await client.post(url, headers=headers, json=body)

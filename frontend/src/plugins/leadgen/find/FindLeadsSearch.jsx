@@ -40,6 +40,7 @@ import { FilterPanel } from "./FilterPanel";
 import { ResultsCard } from "./ResultsCard";
 import { GoogleGroup } from "./GoogleGroup";
 import { staffLookupLine } from "./staffLookup";
+import NotUsed from "./NotUsed";
 import { useSelectionActions } from "./useSelectionActions";
 import { useFavourites } from "./useFavourites";
 import { campaignQuestion, freeListName, trimPeople } from "../listPickerLogic";
@@ -258,6 +259,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const setField = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const [words, setWords] = useState("");
   const [wordsBusy, setWordsBusy] = useState(false);
+  const [notUsed, setNotUsed] = useState([]); // parts of the sentence the search on screen could not use
   const [wordsAsk, setWordsAsk] = useState(null); // { question, options: [{ label, text }] }: what the sentence left unclear
   // A sentence fills the filter boxes below (including the leave-out ones) and runs the search; the filters stay editable.
   const fillFromWords = async (e, answer = "") => {
@@ -276,6 +278,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       setWords("");
       notice(`Searching: ${(r.chips || []).join(" · ") || "your filters"}. ${(r.changes || []).join(". ")}${(r.changes || []).length ? ". " : ""}Change any filter and search again.`);
       if (tab === "people") searchPeople(null, next, 0); else search(null, next, 0, null, undefined, undefined, true); // Enter runs the search, like the AI Assistant
+      setNotUsed(r.unused || []); // after the search call, which clears the last sentence's
     } catch (err) {
       notice(err.message || "Couldn't read that. Try again.");
     } finally {
@@ -453,6 +456,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     // A different search pressed while one is running replaces it (the old answer is dropped); only an exact repeat is ignored.
     const sig = searchKey(formToFilters(f), offset, shape, { tab: "companies", sort: sortOverride || sort, drop: dropOverride });
     if (skipRepeat(busy, force, sig, runSig.current)) return;
+    if (!offset) setNotUsed([]);
     runSig.current = sig;
     if (!shape) ranFor.current = formToFilters(f);
     // New words start with a fresh reading; removing a word from the reading keeps the others as they are.
@@ -682,6 +686,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const searchPeople = async (e, overrideForm, offset = 0, sortOverride) => {
     if (e) e.preventDefault();
     const f = overrideForm || form;
+    if (!offset) setNotUsed([]);
     ranFor.current = { ...formToFilters(f), ...(String(f.title || "").trim() ? { title: String(f.title).trim() } : {}) };
     runSig.current = searchKey(formToFilters(f), offset, null, { tab: "people", sort: sortOverride || sort, title: f.title || "" });
     setBusy(true);  // a new search replaces one still running (the older answer is dropped by the run id)
@@ -1032,6 +1037,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
           <TableSkeleton rows={12} cols={tab === "people" ? 6 : 7} label={tab === "people" ? "Finding the people at matching companies" : "Searching the company register"} />
         </div>
       ) : null}
+      <NotUsed parts={busy ? [] : notUsed} />
       {!busy && contactGap && !companies.length ? (
         <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {contactGap.text}

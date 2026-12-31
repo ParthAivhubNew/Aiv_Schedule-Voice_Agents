@@ -2005,6 +2005,8 @@ async def opening_page(db: AsyncSession, filters: Dict[str, Any], *, limit: int 
                        exclude_ids: Optional[List[str]] = None, fit: Optional[Tuple[Dict[str, Any], Dict[str, int]]] = None) -> Dict[str, Any]:
     """The whole register as one list: first the trading companies with full records, then every other company, best first.
     A page that runs past the end of the first group carries on into the second, so no company is shown twice or left out."""
+    from app.services import search_check
+
     base = {k: v for k, v in (filters or {}).items() if k != "complete_first"}
     offset = max(0, int(offset or 0))
     skip = set(exclude_ids or [])
@@ -2044,8 +2046,8 @@ async def opening_page(db: AsyncSession, filters: Dict[str, Any], *, limit: int 
     rows: List[Any] = []
     if page:
         got = {r.id: r for r in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(page)))).scalars().all()}
-        rows = [got[i] for i in page if i in got]
-    need = limit - len(rows)
+        rows = await search_check.right_rows(db, await with_town_districts(db, normalize_filters(base)), [got[i] for i in page if i in got])
+    need = limit - len(page)
     rest = await search_filtered(db, base, limit=max(need, 1), offset=max(0, offset - len(ids)), sort=sort, stats=False,
                                  exclude_ids=list(skip | set(ids)), broaden=False)
     if need > 0:
@@ -2302,6 +2304,8 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
     name the person typed, to read that one company's record (public_api company lookup, the assistant's number lookup, FSB import
     matching, the monthly change report). A search by trade, town, postcode or any list of companies is never a specific lookup, and
     must keep the default True, or the policy is bypassed."""
+    from app.services import search_check
+
     check_filters(filters)
     f = normalize_filters(filters)
     extra = [BusinessRecord.id.notin_(list(exclude_ids))] if exclude_ids else []
@@ -2331,7 +2335,8 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
     async def count(db_, w):  # a later page of the same search reuses page 1's count; page 1 always counts afresh
         return await (_search_count(db_, w) if offset else _remember_count(db_, w))
 
-    where, total, broadened = await matching(db, f, extra, count=count, broaden=broaden, apply_policy=apply_policy)
+    placed = await with_town_districts(db, f)
+    where, total, broadened = await matching(db, placed, extra, count=count, broaden=broaden, apply_policy=apply_policy)
     t2 = time.monotonic()
     if used == "distance":
         await geocode_matches(db, where)
@@ -2343,6 +2348,10 @@ async def search_filtered(db: AsyncSession, filters: Dict[str, Any], *, limit: i
     rows, register_order = await _page(db, where, f, used, broadened, fit, limit, max(0, int(offset or 0)), slow_key)
     if isinstance(total, _Uncounted) and not offset and len(rows) < limit:
         total = len(rows)  # the first page held every match: that is the exact count, not "more than 10,000"
+    found = len(rows)
+    rows = await search_check.right_rows(db, placed, rows)
+    if len(rows) < found and not isinstance(total, _Uncounted) and total <= COUNT_CAP:
+        total = max(0, total - (found - len(rows)))
     t3 = time.monotonic()
     timing = {"ready": int((t1 - t0) * 1000), "count": int((t2 - t1) * 1000), "page": int((t3 - t2) * 1000)}
     if t3 - t0 > 3:
@@ -2416,6 +2425,7 @@ async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str
     facts; emails and phones are never here, they are found (and charged) per person. The brand policy applies to the companies behind
     the people exactly as in search_filtered (same apply_policy rule)."""
     from app.services import company_contacts as CC
+    from app.services import search_check
 
     check_filters(filters)
     f = normalize_filters(filters)
@@ -2423,7 +2433,8 @@ async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str
     limit = max(1, min(int(limit or 25), 100))
     if db.get_bind().dialect.name == "postgresql":
         await _search_limits(db)
-    base, _, broadened = await matching(db, f, apply_policy=apply_policy)  # the same companies as the Companies tab
+    placed = await with_town_districts(db, f)
+    base, _, broadened = await matching(db, placed, apply_policy=apply_policy)  # the same companies as the Companies tab
     # A company read and found to have no officers is not a result. Written without "officers IS NOT NULL": that is the condition of the
     # New director index, and with it Postgres fetched every company with officers (~1 million) through that index and sorted them, where
     # walking the register in order stops after 25 (30 s and a timeout against 1 s, measured on live).
@@ -2446,6 +2457,7 @@ async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str
     if apply_policy:
         slow_key += "|" + (await TP.effective(db)).cache_key()
     rows, register_order = await _page(db, with_people, f, used, broadened, None, limit, offset, slow_key)
+    rows = await search_check.right_rows(db, placed, rows)
     people = []
     for biz in rows:
         for o in CC.active_officers(biz.officers):
@@ -2612,7 +2624,7 @@ async def search_in_area(db: AsyncSession, filters: Dict[str, Any], area: Any, *
     geocoding.py) and keeps the ones inside the shape. `next_scan` is where the next step starts,
     or None when every company has been read -- the caller keeps asking until it has as many as the
     user wanted."""
-    from app.services import geocoding
+    from app.services import geocoding, search_check
 
     poly = geocoding.clean_polygon(area)
     f, where, broadened = await _area_conditions(db, filters, poly, exclude_ids)
@@ -2634,6 +2646,8 @@ async def search_in_area(db: AsyncSession, filters: Dict[str, Any], area: Any, *
         if pt and geocoding.point_in_polygon(pt[0], pt[1], poly):
             inside.append(r)
             points[r.id] = [pt[0], pt[1]]
+    inside = await search_check.right_rows(db, await with_town_districts(db, f), inside)
+    points = {r.id: points[r.id] for r in inside}
     return {"rows": inside, "points": points, "total": len(inside), "next_scan": scan + chunk if more else None, "filters": f,
             "broadened": broadened}
 

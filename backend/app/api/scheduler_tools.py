@@ -275,15 +275,16 @@ async def import_template() -> Dict[str, Any]:
 
 
 async def _checked_rows(db: AsyncSession, raw_rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The file checks, plus: every channel of a row needs a connected account."""
-    from app.api.scheduler import _connected_networks, _missing_networks
+    """The file checks, plus a note on rows for a network no account can post to yet: those are saved as drafts."""
+    from app.api.scheduler import _missing_networks, _publishable_networks
 
     rows = SI.check_rows(raw_rows, await _now_local(db))
-    connected = await _connected_networks(db)
+    can = await _publishable_networks(db)
     for r in rows:
-        missing = _missing_networks(r["channels"], connected)
-        if missing:
-            r["issues"].append(missing)
+        r["draftOnly"] = [c for c in r["channels"] if _missing_networks([c], can)]
+        if r["draftOnly"] and not r["issues"]:
+            names = " and ".join(SI.TITLES.get(c, c) for c in r["draftOnly"])
+            r["notes"].append(f"No {names} account is connected, so this is saved as a draft. Connect one under Accounts to approve and publish it.")
     return rows
 
 
@@ -338,6 +339,7 @@ async def import_commit(payload: Dict[str, Any], request: Request, db: AsyncSess
     approve = bool(payload.get("approve"))
     tz = await org_timezone(db)
     created, failed, groups = [], [], []
+    drafts = 0
     for r in ok:
         try:
             media = []
@@ -351,7 +353,7 @@ async def import_commit(payload: Dict[str, Any], request: Request, db: AsyncSess
         for ch in r["channels"]:
             pid = f"v2_{uuid.uuid4().hex[:8]}_{uuid.uuid4().hex[:6]}"
             post = SocialPost(id=pid, title=(r["title"] or SI.default_title(r))[:300], copy=r["text"], channels=[ch],
-                              status="approved" if approve and r["text"] else "awaiting_approval", time=r["time"],
+                              status="approved" if approve and r["text"] and ch not in r["draftOnly"] else "awaiting_approval", time=r["time"],
                               theme="Imported", source="import", media=media,
                               first_comment=r["firstComment"] or None, alt_text=r["altText"] or None,
                               channel_options={"reddit": {"subreddit": r["subreddit"], "flair": ""}} if ch == "reddit" else {})
@@ -361,6 +363,7 @@ async def import_commit(payload: Dict[str, Any], request: Request, db: AsyncSess
             db.add(post)
             ids.append(pid)
             created.append(pid)
+            drafts += ch in r["draftOnly"]
         if not r["text"] and ids:
             groups.extend({"post_ids": [pid], "plan": r["topic"], "headline": r["title"] or r["topic"], "channel": ch,
                            "date": r["date"], "skip_image": bool(media)} for pid, ch in zip(ids, r["channels"]))
@@ -370,7 +373,7 @@ async def import_commit(payload: Dict[str, Any], request: Request, db: AsyncSess
                                                      "started": datetime.utcnow().isoformat()})
     await db.commit()
     skipped = [{"row": r["row"], "error": "; ".join(r["issues"])} for r in rows if r["issues"]]
-    return {"status": "ok", "created": len(created), "postIds": created, "aiWriting": len(groups),
+    return {"status": "ok", "created": len(created), "postIds": created, "aiWriting": len(groups), "drafts": drafts,
             "failed": failed + skipped}
 
 

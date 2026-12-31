@@ -585,6 +585,8 @@ async def copilot_chat(req: CopilotChatRequest, db: AsyncSession = Depends(get_d
         registry: Optional[Dict[str, Any]] = None
         removed_names: List[str] = []
         if plugin_type == "leadgen" and not fills:
+            from app.services import search_check
+
             plan = await lead_filters.interpret(db, user_text, req.filters)
             if plan["action"] == "remove":
                 removed_names = plan["remove_names"]
@@ -784,6 +786,8 @@ async def copilot_chat(req: CopilotChatRequest, db: AsyncSession = Depends(get_d
             else:
                 reply_text = "I received your message. How can I further assist your outreach or strategy?"
 
+        if registry is not None and not registry.get("needs") and plan.get("unused"):
+            reply_text = f"{search_check.unused_line(plan['unused'])} {reply_text}"
         if plugin_type == "leadgen" and discovered_leads:
             new_count = sum(1 for l in discovered_leads if l.get("tier") != "stored")
             await _charge_leads(db, new_count, f"Found {new_count} leads")

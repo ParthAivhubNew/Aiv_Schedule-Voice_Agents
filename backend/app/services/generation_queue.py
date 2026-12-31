@@ -40,7 +40,7 @@ MAX_POSTS_PER_CALL = 5
 MAX_ATTEMPTS = 2
 PRIORITY_INTERACTIVE = 10
 TEXT_TIMEOUT_SECS = 300  # one writing call (up to MAX_POSTS_PER_CALL posts)
-IMAGE_TIMEOUT_SECS = 120  # one image
+IMAGE_TIMEOUT_SECS = 240  # one image; a detailed graphic can take a few minutes
 LOCKED_POST_STATUSES = ("published", "publishing")
 ACTIVE_STATES = ("queued", "writing", "image_queued", "imaging", "paused", "image_paused")
 EMAIL_AFTER = timedelta(minutes=5)  # a batch that took longer emails its user if they left
@@ -58,6 +58,7 @@ _served: Dict[str, float] = {}
 _avg = {"text": 45.0, "image": 25.0}
 _polled: Dict[str, float] = {}  # batch -> last time its progress was asked for
 _announced: set = set()
+_planning: Dict[str, asyncio.Lock] = {}
 
 
 def _note_duration(kind: str, secs: float) -> None:
@@ -482,6 +483,7 @@ async def _picture_prompt(job: Dict[str, Any]) -> tuple:
     """(prompt, freshly thought out or not). Written once per job from the user's words, the finished post and the business;
     a retry reuses it unless the user has since written their own prompt on the post."""
     from app.services.picture_brief import write_picture_prompt
+    from app.services.picture_studio import recent_pictures
 
     opts = job["options"] or {}
     async with AsyncSessionLocal() as db:
@@ -489,17 +491,21 @@ async def _picture_prompt(job: Dict[str, Any]) -> tuple:
     current = ((post.image_prompt if post else "") or "").strip()
     if "picture_prompt" in opts:
         return (opts["picture_prompt"], True) if current == opts.get("picture_before") else (current, False)
-    written = await write_picture_prompt(
-        request=opts.get("ask") or job["revision_note"], picture_ask=opts.get("picture_ask") or "", plan=job["plan"],
-        headline=(post.title if post else "") or job["headline"], caption=(post.copy if post else "") or "",
-        channel=job["channel"], priority=job["priority"])
-    if not written:
-        return (opts.get("picture_ask") or current or job["plan"] or job["headline"]).strip(), False
-    async with AsyncSessionLocal() as db:
-        await db.execute(update(SocialGenJob).where(SocialGenJob.id == job["id"])
-                         .values(options={**opts, "picture_prompt": written, "picture_before": current})
-                         .execution_options(synchronize_session=False))
-        await db.commit()
+    # One at a time per company, so each picture is planned knowing what the one before it shows.
+    async with _planning.setdefault(job["org_id"], asyncio.Lock()):
+        async with AsyncSessionLocal() as db:
+            recent = await recent_pictures(db, job["post_ids"])
+        written = await write_picture_prompt(
+            request=opts.get("ask") or job["revision_note"], picture_ask=opts.get("picture_ask") or "", plan=job["plan"],
+            headline=(post.title if post else "") or job["headline"], caption=(post.copy if post else "") or "",
+            channel=job["channel"], priority=job["priority"], recent=recent)
+        if not written:
+            return (opts.get("picture_ask") or current or job["plan"] or job["headline"]).strip(), False
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(SocialGenJob).where(SocialGenJob.id == job["id"])
+                             .values(options={**opts, "picture_prompt": written, "picture_before": current})
+                             .execution_options(synchronize_session=False))
+            await db.commit()
     return written, True
 
 
@@ -507,6 +513,7 @@ async def _run_image(job: Dict[str, Any]) -> None:
     from app.api.scheduler import _host_image, _image_with_backup, _resolve_image_prefs, _with_prompt_look
     from app.services import ai_errors
     from app.services.picture_brief import about_picture
+    from app.services.picture_studio import wants_logo
     from app.services.post_writer import ASPECT_RATIOS, alt_from_prompt
 
     # Normally held with the writing; a retried image (or a hold that expired) is held again here.
@@ -523,6 +530,9 @@ async def _run_image(job: Dict[str, Any]) -> None:
             async with AsyncSessionLocal() as db:
                 asked = _with_prompt_look({}, said if fresh else f"{said} {prompt}")  # what the post request itself says about the picture
                 prefs = await _resolve_image_prefs(db, asked)
+                logo = wants_logo(about_picture(opts.get("ask") or "") + " " + (opts.get("picture_ask") or ""))
+                if logo is not None:
+                    asked["logo"] = logo
                 if fresh:  # the AI's own wording never changes the look or shape
                     asked = {**asked, "style": prefs["style"], "aspect_ratio": prefs["aspect_ratio"], "quality": prefs["quality"]}
                 width, height = ASPECT_RATIOS.get(prefs["aspect_ratio"], (1080, 1350))
