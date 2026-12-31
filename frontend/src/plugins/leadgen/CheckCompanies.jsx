@@ -262,6 +262,38 @@ export function useLocked() {
   }, []);
   return lockedNow;
 }
+// What the running check is doing with one company: "now" while it is being worked on (with the step it is at), "waiting" while it is
+// in the run but not reached yet, "" once it is done or when it is not in the run. `working` is a single lookup started from the row itself.
+export function rowRunState(id, job, locked, working = false) {
+  if (working) return { state: "now", step: "" };
+  if (!job || job.status !== "running" || !locked?.has?.(id)) return null;
+  const at = (job.now || []).find((n) => n.id === id);
+  if (at) return { state: "now", step: String(at.step || "") };
+  if ((job.results || []).some((r) => r.id === id) || (job.recent || []).some((r) => r.id === id)) return null;
+  return { state: job.pause ? "paused" : "waiting", step: "" };
+}
+
+const RUN_WORDS = {
+  now: ["Enriching now", "Work in progress. This company is being checked and enriched right now. Its details fill in on this row as soon as it finishes; you can keep working."],
+  waiting: ["Waiting to enrich", "Work in progress. This company is in the running check and has not been reached yet. It is enriched in turn; you can keep working."],
+  paused: ["Enrich paused", "The check this company is in is paused. Nothing more is spent until it is resumed."],
+};
+
+// The mark on a grid row while its company is being enriched, also when the run was sent to the background.
+export function EnrichingMark({ run }) {
+  if (!run) return null;
+  const [label, tip] = RUN_WORDS[run.state] || RUN_WORDS.waiting;
+  const live = run.state === "now";
+  const chip = (
+    <span role="status" style={{ ...text, display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 600, whiteSpace: "nowrap", borderRadius: 999, padding: "2px 8px",
+      color: live ? "var(--ui-accent-ink)" : C.slate, background: live ? "var(--ui-accent-soft)" : C.paperSoft }}>
+      {live ? <Spinner size={11} /> : <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 3, background: "currentColor", opacity: 0.6 }} />}
+      {label}
+    </span>
+  );
+  return <Tooltip trigger={chip} width={300} label={`${tip}${run.step ? ` Step: ${run.step}.` : ""}`}><div>{tip}</div>{run.step ? <div style={{ marginTop: 6, color: C.slate }}>Step: {run.step}</div> : null}</Tooltip>;
+}
+
 export const LOCK_TIP = "A check is running on this company. You can edit it, but not delete it until the check has finished.";
 
 // ---------------------------------------------------------------- following a run

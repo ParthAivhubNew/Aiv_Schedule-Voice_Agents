@@ -10,6 +10,7 @@ anything that spends credits or changes a list is returned as a proposal the per
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -384,6 +385,40 @@ def suggestions(*, found: bool, proposals: bool, lists: List[Dict[str, Any]], ha
     return seen[:6]
 
 
+AI_SEARCH = "ai_search"  # the rate-card item one assistant search is charged as (services/credits.py)
+
+
+def search_ref(filters: Dict[str, Any]) -> str:
+    """One search, whoever words it: the same filters the same day are the same charge."""
+    try:
+        said = json.dumps(business_records.normalize_filters(filters or {}), sort_keys=True, default=str)
+    except Exception:
+        said = json.dumps(filters or {}, sort_keys=True, default=str)
+    return "aisearch:" + hashlib.sha256(said.encode()).hexdigest()[:24]
+
+
+def search_is_charged(found: Optional[Dict[str, Any]], before: Dict[str, Any]) -> bool:
+    """A search is paid for when it lists companies and is not the one already on screen ("why only 8?" asks about it, it does not run a new one)."""
+    return bool(found and (found.get("total") or found.get("top")) and not found.get("sized") and not _same_search(found.get("filters") or {}, before or {}))
+
+
+async def charge_search(db: AsyncSession, found: Optional[Dict[str, Any]], before: Dict[str, Any]) -> float:
+    """Credits taken for this message's search: 0 when it is free. A failure to charge never loses the answer."""
+    if not search_is_charged(found, before):
+        return 0
+    ref = search_ref(found["filters"])
+    try:
+        if await credits.charged_recently(db, ref, AI_SEARCH, days=1):
+            return 0
+        took = await credits.charge(db, AI_SEARCH, 1, ref, "AI assistant search")
+        await db.commit()
+        return took
+    except Exception as err:
+        await db.rollback()
+        logger.warning("assistant search not charged: %s", type(err).__name__)
+        return 0
+
+
 def _same_search(now: Dict[str, Any], before: Dict[str, Any]) -> bool:
     """The search a message ran is the one already on screen: nothing was added, changed or taken off."""
     try:
@@ -556,6 +591,14 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {said}")
         t.steps.append({"label": "Checked the search", "detail": said, "ms": _ms(t0)})
         return
+    if not count_only and not _same_search(checked.filters, t.body.filters):
+        # A new search costs credits (AI_SEARCH): with none left it is not run, and nothing is taken.
+        ok, why = await credits.can_start(db, AI_SEARCH)
+        if not ok:
+            t.said = why
+            t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {why}")
+            t.steps.append({"label": "Checked your credits", "detail": why, "ms": _ms(t0)})
+            return
     args = {**checked.filters, **kept}
     if started:
         args.update(started[0])
@@ -1082,6 +1125,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         extras = [f"{str(found['closest_match']).rstrip('.')}."] if found.get("closest_match") else []
         if found.get("broadened"):
             extras.append(f"{lead_filters.broadened_note(found['filters'])}.")
+        if search_guard.speciality_note(found["filters"]):
+            extras.insert(0, search_guard.speciality_note(found["filters"]))
         if not found.get("pending"):  # a share of a count still running would be made up
             extras.append(search_guard.thin_contacts(found["total"], found.get("with_phone")))
         if turn.gap and not found["total"]:
@@ -1105,6 +1150,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
             await db.commit()
         except Exception as err:
             logger.warning(f"[assistant] search not logged: {err}")
+    charged = await charge_search(db, found, body.filters)
     has_profile = not context.startswith("The business profile is not filled in")
     thin = bool(found is not None and found["total"] <= THIN)
     # one line per message, so the average time and the slow part can be read from the server log (grep "leads assistant took")
@@ -1118,6 +1164,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         "found": ({"total": found["total"], "capped": found.get("capped", False), "pending": bool(found.get("pending")), "filters": found["filters"], "top": found["top"], "asked": found.get("asked", 0),
                    "broadened": bool(found.get("broadened")), "summary": found.get("summary", "")} if found else None),
         **({"access_notice": turn.access_notice} if turn.access_notice else {}),
+        "credits_charged": charged,
         "view": found_view(found), "choices": turn.choices or ([*gap_choices(turn.gap), *widen_choices(turn.widen_offers)] if found and not found["total"] and turn.gap else None)
                                                or [c for c in found_choices(found, thin=thin, web=body.web_search, widen=turn.widen_offers)
                                                    if not (c.get("id") == "save" and any(p.get("kind") == "add_to_list" for p in turn.proposals))], "filters": turn.filters or {},

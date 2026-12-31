@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Spinner } from "../../app/Loader";
 import { Sparkles } from "lucide-react";
+import { AiModelPicker } from "../../components/AiModelPicker";
 import { api } from "../../api/apiClient";
 import { announceCreditsChanged } from "./CreditsChip";
 import { C, FONT_BODY } from "../../tokens";
@@ -179,6 +180,7 @@ export function SequenceWriter({ accountIds, personalise, setPersonalise, ready,
           title={ready ? "Write the whole sequence from your business details and what this list has in common" : "Fill in About your business first"}>
           {busy ? <Spinner size={14} /> : <Sparkles size={14} />} Write the emails with AI
         </button>
+        <AiModelPicker />
         <label style={{ ...muted, display: "inline-flex", gap: 6, alignItems: "center" }} title="Adds an opening line about each company, built from facts we hold about it. You review every line before sending">
           <input type="checkbox" checked={personalise} onChange={(e) => setPersonalise(e.target.checked)} /> Open each email with a line about that company{linePrice ? ` (${linePrice})` : ""}
         </label>

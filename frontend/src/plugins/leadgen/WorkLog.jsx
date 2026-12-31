@@ -186,6 +186,12 @@ export function StatusLine({ label, elapsed, log, open, onToggle, onStop, spinne
   );
 }
 
+// What a search took from the balance, said beside the time it took. Nothing is said for a free answer.
+export function usedLine(charged) {
+  const n = Number(charged) || 0;
+  return n > 0 ? `${n} ${n === 1 ? "credit" : "credits"} used` : "";
+}
+
 // Under a finished answer: one quiet line, like a plain chat; opened, the full log with the checklist, details, Show me and times.
 export function WorkLog({ message, onShow, onRetry, busy }) {
   const log = logOf(message);
@@ -200,6 +206,7 @@ export function WorkLog({ message, onShow, onRetry, busy }) {
         <span>
           {sum.time ? `Worked for ${sum.time}` : "What I did"} · {sum.steps} {sum.steps === 1 ? "step" : "steps"}
           {sum.failed ? <span style={{ color: C.red }}> · {sum.note}</span> : sum.note !== "all done" ? ` · ${sum.note}` : null}
+          {usedLine(message?.charged) ? ` · ${usedLine(message.charged)}` : null}
         </span>
         <ChevronRight size={13} className="wl-chev" data-open={open} aria-hidden="true" />
       </button>

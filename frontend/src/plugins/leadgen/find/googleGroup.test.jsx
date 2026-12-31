@@ -23,6 +23,13 @@ describe("the Google group under the results", () => {
     expect(renderToStaticMarkup(<GoogleGroupBody phase="done" result={{ ...result, credits_charged: 0 }} />)).toContain("No credits used this time.");
     expect(creditsUsedLine(2)).toBe("2 credits used for this list.");
   });
+  it("asks for the kind the register does not record, and marks a place already in the results", () => {
+    const idle = renderToStaticMarkup(<GoogleGroupBody place="Reading" special="Indian vegetarian" price="1 credit" phase="idle" />);
+    expect(idle).toContain("Looking for Indian vegetarian ones in Reading?");
+    expect(idle).toContain("No register records");
+    const open = renderToStaticMarkup(<GoogleGroupBody phase="done" result={{ ...result, rows: [{ ...result.rows[0], on_register: true }] }} />);
+    expect(open).toContain("also in the results above");
+  });
   it("is view only: nothing to tick, save, call or download", () => {
     const html = renderToStaticMarkup(<GoogleGroupBody phase="done" result={result} />);
     expect(html).toContain("Unlisted Motors");

@@ -1,5 +1,6 @@
 from app.services import lead_filters
 from app.services.search_guard import guard, summary_line
+from app.services import search_guard
 
 
 def test_certification_is_refused_not_excluded():
@@ -510,3 +511,32 @@ def test_a_question_about_the_search_on_screen_is_not_a_new_search():
     assert _same_search({"towns": ["Leeds"], "sic_codes": ["86230"], "industry_types": ["Dentist"]}, on_screen)  # "show more", "why only 8?"
     assert not _same_search({**on_screen, "has_phone": True}, on_screen)  # a real change still answers with the search line
     assert not _same_search(on_screen, {})  # the first search of a chat
+
+
+# A kind of the trade no register records ("Indian vegetarian" restaurants): kept beside the filters, said plainly, and put to Google.
+def test_a_kind_the_register_does_not_record_is_kept_but_never_narrows_the_search():
+    said = "find me indian vegeterian restaurant in reading uk"
+    out = search_guard.guard(said, {"sector": ["restaurant", "indian"], "name_contains": "indian", "speciality": "Indian vegetarian restaurant", "towns": ["Reading"]}, {})
+    assert out.filters["speciality"] == "Indian vegetarian"  # the trade word is not part of the kind
+    assert "sector" not in out.filters and "name_contains" not in out.filters  # "Royal Tandoori" is not hidden for lacking the word
+    assert out.filters["sic_codes"] == ["56101"]
+    note = search_guard.speciality_note(out.filters)
+    assert '"Indian vegetarian"' in note and "See what Google lists" in note
+    assert "Google" not in search_guard.speciality_note({"speciality": "vegan", "towns": ["Leeds", "York"]})  # Google is asked about one place only
+    assert search_guard.speciality_note({"towns": ["Reading"]}) == ""
+
+
+def test_a_kind_the_person_did_not_type_is_dropped_and_a_typed_one_follows_the_search():
+    assert "speciality" not in search_guard.guard("restaurants in reading", {"sector": ["restaurant"], "speciality": "fine dining", "towns": ["Reading"]}, {}).filters
+    on_screen = {"sic_codes": ["56101"], "industry_types": ["Restaurant/Cafe/Canteen"], "towns": ["Reading"], "speciality": "Indian vegetarian"}
+    assert search_guard.guard("only ones with a phone", {"has_phone": True}, on_screen).filters["speciality"] == "Indian vegetarian"
+
+
+def test_google_is_asked_for_the_kind_and_the_trades_everyday_name():
+    from app.services import business_records, google_group
+
+    f = business_records.normalize_filters({"sic_codes": ["56101"], "industry_types": ["Restaurant/Cafe/Canteen"], "towns": ["Reading"], "speciality": "Indian  vegetarian!"})
+    assert f["speciality"] == "Indian vegetarian"
+    assert google_group.looked_for(f) == "Indian vegetarian restaurants"
+    assert google_group.looked_for({"sic_codes": ["56101"], "industry_types": ["Restaurant/Cafe/Canteen"]}) == "restaurants"
+    assert google_group.looked_for({"industry_types": ["Dentist"]}) == "Dentist"

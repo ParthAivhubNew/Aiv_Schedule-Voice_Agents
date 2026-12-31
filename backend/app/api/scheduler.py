@@ -514,7 +514,7 @@ async def _resolve_text_ai(db: AsyncSession, payload: Optional[Dict[str, Any]] =
     is_local = is_self_hosted(creds.get("base_url"))
     if not creds.get("api_key") and not is_local:
         error = NO_TEXT_AI
-    elif provider and not _same_provider(provider, creds.get("provider")):
+    elif provider and not creds.get("own") and not _same_provider(provider, creds.get("provider")):  # the company's own model is never "the wrong provider"
         error = NO_TEXT_AI
     return {
         "api_key": creds.get("api_key") or None,

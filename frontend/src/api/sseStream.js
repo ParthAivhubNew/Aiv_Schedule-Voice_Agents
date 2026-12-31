@@ -1,4 +1,5 @@
 import { announceAuthLost, getAccessToken, refreshSession } from "./authStore";
+import { aiModelHeader } from "./aiModelPick";
 
 // Reads a server-sent-events body: calls onEvent(object) for each "data:" message, however the network cut the text into pieces.
 export function createSseParser(onEvent) {
@@ -26,7 +27,7 @@ export async function postEventStream(path, body, onEvent, { signal } = {}) {
     const token = getAccessToken();
     return fetch(`/api${path}`, {
       method: "POST", signal, body: JSON.stringify(body),
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...aiModelHeader(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
   };
   let res = await send();

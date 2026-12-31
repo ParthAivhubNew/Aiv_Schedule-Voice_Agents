@@ -11,7 +11,7 @@ export const leadsFindDoc = {
       heading: "What Find Leads shows",
       blocks: [
         p("Find Leads searches our company register. The register holds registered companies, plus sole traders and premises we could match from other registers. When you open the screen with no filters, you see the whole register, best profiles first. Filters narrow it down."),
-        p("Searching the register costs no credits. Credits are only used when you ask us to look for a contact detail we do not already hold. The sections below say exactly when."),
+        p("Searching the register with the filters on this page costs no credits. A search you ask the AI Assistant for does use credits, at the price shown under its message box. Otherwise credits are only used when you ask us to look for a contact detail we do not already hold. The sections below say exactly when."),
         p("The screen has three parts. The filter panel is on the left. The results are on the right. Along the top are the “Company or trade” box, “Saved searches”, the “Companies” and “People” switch, and the “List” and “Map” switch. On a phone, the panel and the results are two panes, called “Search” and “Results”."),
         {
           type: "table",

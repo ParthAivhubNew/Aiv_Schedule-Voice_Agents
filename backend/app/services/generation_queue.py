@@ -32,6 +32,7 @@ from sqlalchemy.future import select
 
 from app.database import AsyncSessionLocal
 from app.models.models import CompanyProfile, SocialGenJob, SocialPost
+from app.services import own_ai as _own_ai
 from app.services.post_versions import content_of, record_version
 
 logger = logging.getLogger("generation_queue")
@@ -171,6 +172,8 @@ async def enqueue(db, groups: List[Dict[str, Any]], *, priority: int = 0, option
             existing_copy=str(g.get("existing_copy") or "")[:6000],
             skip_image=bool(g.get("skip_image")),
             options={**(options or {}), "billing": 2,  # 2: charged through holds
+                     # the model the person picked writes these posts later too (their own personal model included)
+                     **({"ai_model": _own_ai.chosen(), "ai_model_by": _own_ai.chooser()} if _own_ai.chosen() else {}),
                      **{k: str(g[k])[:4000] for k in ("ask", "picture_ask") if g.get(k)}},
             priority=priority,
             state="queued",
@@ -403,6 +406,7 @@ async def _run_text(jobs: List[Dict[str, Any]]) -> None:
                     company["context"] = (company["context"] + "\n\n" + kb).strip()
             opts = jobs[0]["options"] or {}
             j0 = jobs[0]
+            _own_ai.choose(opts.get("ai_model"), by=opts.get("ai_model_by") or "")  # this task's own context: nothing else sees it
 
             async def attempt(slot: str) -> Dict[str, Any]:
                 async with AsyncSessionLocal() as db:

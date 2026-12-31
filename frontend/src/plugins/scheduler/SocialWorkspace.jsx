@@ -2,6 +2,8 @@ import React, { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, 
 import { Loader } from "../../app/Loader";
 import { useBrand } from "../../brand/BrandContext";
 import { aiImagesOff, allowedChannels, connectedNetworks, networkOptions, RULE_NOTES } from "./socialRulesUi";
+import { OwnAiModels } from "../../components/AiModels";
+import { AiModelPicker } from "../../components/AiModelPicker";
 import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "../leadgen/AssistantPanel";
 import { WORKFLOWS_HEADER, openWorkflows, workflowsOpenNow } from "../../workflows/openWorkflows";
 import { createPortal } from "react-dom";
@@ -22,6 +24,7 @@ import {
   Maximize2,
   Plus,
   Plug,
+  Cpu,
   Send,
   Settings2,
   Sparkles,
@@ -2524,7 +2527,7 @@ export function SocialWorkspace({
   // Stripe returns here with ?billing=... after a payment started on the Subscription page, and
   // Home links straight to /scheduler/subscription.
   // Settings → Social settings opens /scheduler/accounts, so the setup pages can be named in the address too.
-  const routePage = () => { const m = routeHash().match(/^#\/scheduler\/(subscription|accounts|theme|plan|insights|audience|listening|library|media)\b/); return m ? m[1] : ""; };
+  const routePage = () => { const m = routeHash().match(/^#\/scheduler\/(subscription|accounts|theme|my_models|plan|insights|audience|listening|library|media)\b/); return m ? m[1] : ""; };
   const [page, showPage] = useState(() => (new URLSearchParams(window.location.search).has("billing") ? "subscription" : routePage() || "plan"));
   const [accountsTab, setAccountsTab] = useState({ id: "accounts" });
   const pageRef = useRef(page);
@@ -3888,6 +3891,7 @@ export function SocialWorkspace({
   const settingsItems = [
     { id: "accounts", label: "Social accounts", icon: Plug, title: "The social accounts your posts go out on", active: page === "accounts" && !approvalOpen, locked: pluginLocked, onClick: () => goPage("accounts") },
     { id: "theme", label: "Brand look", icon: Palette, title: "Your logo, colours and what your business does, used in every post", active: page === "theme" && !approvalOpen, locked: pluginLocked, onClick: () => goPage("theme") },
+    { id: "my_models", label: "My AI models", icon: Cpu, title: "AI models you add with your own key. Only you can see and use them", active: page === "my_models" && !approvalOpen, locked: pluginLocked, onClick: () => goPage("my_models") },
     { id: "workflows", label: "Workflows", icon: Workflow, title: "When a post goes live or something else happens, do something automatically", locked: pluginLocked,
       onClick: () => { if (pluginLocked) { showToast("Choose a plan or buy a top-up to unlock Social."); return; } openWorkflows({ from: "social", event: "post.published" }); } },
     { id: "subscription", label: "Plan & credits", icon: Wallet, title: "Your Social plan and credits", active: page === "subscription" && !approvalOpen, onClick: () => { setApprovalOpen(false); setPage("subscription"); } },
@@ -3903,6 +3907,7 @@ export function SocialWorkspace({
     plan: ["Post calendar", "Plan posts with the AI, see what needs you and what goes out next, and publish."],
     approvals: ["Posts to approve", "Posts waiting for your yes before they go out."],
     accounts: ["Social accounts", "Where your posts go, and how the AI makes them."],
+    my_models: ["My AI models", "AI models you add with your own key. Only you can see and use them."],
     theme: ["Brand look", "Your logo, colours and what your business does, used in every post."],
     audience: ["Comments & ideas", "See who commented on your posts, and get ideas for new ones."],
     subscription: ["Plan & credits", "Your Social plan, credits and top-ups."],
@@ -4044,6 +4049,10 @@ export function SocialWorkspace({
             onOpenTheme={() => goPage("theme")}
           />
           </>
+        ) : page === "my_models" ? (
+          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: HUB_PAPER, padding: 20 }}>
+            <div style={{ maxWidth: 820 }}><OwnAiModels personal /></div>
+          </div>
         ) : page === "theme" ? (
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: HUB_PAPER }}>
             <ThemePage showToast={showToast} onOpenVoice={() => setVoiceOpen(true)} />
@@ -4426,7 +4435,8 @@ export function SocialWorkspace({
               <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 13.5, color: C.ink }}>
                 <Sparkles size={15} color={C.teal} aria-hidden="true" /> AI Assistant
               </span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                <AiModelPicker style={{ minWidth: 0 }} />
                 <button
                   type="button"
                   className="social-rail-btn"

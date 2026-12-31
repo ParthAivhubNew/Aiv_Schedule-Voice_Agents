@@ -10,6 +10,7 @@ import {
   clearSession,
 } from "./authStore";
 import { postEventStream } from "./sseStream";
+import { aiModelHeader } from "./aiModelPick";
 import { announceDuplicates } from "../utils/duplicateNotice";
 import { announceCompanyChanged } from "./companySync";
 import { isNetworkError, networkErrorText, statusErrorText } from "./errorText";
@@ -66,7 +67,7 @@ export async function apiRequest(endpoint, options = {}) {
     try {
       const send = () => {
         const token = getAccessToken();
-        const h = { ...headers };
+        const h = { ...headers, ...aiModelHeader() };
         if (token && !isAuthCall) h.Authorization = `Bearer ${token}`;
         return fetch(url, { ...fetchOptions, headers: h, signal: controller.signal });
       };
@@ -551,6 +552,10 @@ export const api = {
   removeOwnKey: (provider) => apiRequest(`/own-keys/key/${encodeURIComponent(provider)}`, { method: 'DELETE' }),
   saveOwnAi: (payload) => apiRequest('/own-keys/ai', { method: 'POST', body: payload, timeoutMs: 40000 }),
   removeOwnAi: () => apiRequest('/own-keys/ai', { method: 'DELETE' }),
+  getAiModels: () => apiRequest('/own-keys/models', { timeoutMs: 20000 }),
+  addAiModel: (payload) => apiRequest('/own-keys/models', { method: 'POST', body: payload, timeoutMs: 40000 }),
+  setDefaultAiModel: (id) => apiRequest('/own-keys/models/default', { method: 'POST', body: { id } }),
+  removeAiModel: (id) => apiRequest(`/own-keys/models/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   saveOwnByo: (id, payload) => apiRequest(`/own-keys/byo/${encodeURIComponent(id)}`, { method: 'POST', body: payload, timeoutMs: 25000 }),
   removeOwnByo: (id) => apiRequest(`/own-keys/byo/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   saveDataProvider: (id, payload) => apiRequest(`/own-keys/data/${encodeURIComponent(id)}`, { method: 'POST', body: payload, timeoutMs: 25000 }),

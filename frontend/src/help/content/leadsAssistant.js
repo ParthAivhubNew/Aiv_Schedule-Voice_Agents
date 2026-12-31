@@ -56,7 +56,7 @@ export const leadsAssistantDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "The assistant never spends credits, sends email or starts an email campaign on its own. When an action needs your say-so, it shows a card with the facts and a button. Nothing happens until you press the button. The panel says it at the bottom: saving, checking and sending only happen when you press the button on a card.",
+          text: "A search you ask the assistant for uses credits: the price is shown under the message box before you send, and the answer says what was used. It is charged only when the search lists companies, and the same search asked again that day is free. Questions about your account, or about the search already on screen, are free. Beyond that, the assistant never spends credits, sends email or starts an email campaign on its own. When an action needs your say-so, it shows a card with the facts and a button. Nothing happens until you press the button. The panel says it at the bottom: saving, checking and sending only happen when you press the button on a card.",
         },
         {
           type: "table",

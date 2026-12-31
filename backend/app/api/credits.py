@@ -73,7 +73,8 @@ async def _glance(db: AsyncSession, key: str):
         CreditEntry.kind == "usage", CreditEntry.wallet == key, CreditEntry.created_at >= datetime.utcnow() - timedelta(days=30)))).scalar() or 0
     # What each Leads action costs, as this organisation is charged (the rate card can be edited), so the app can
     # show people the price before they press the button.
-    prices = {k: {"label": v["label"], "unit": v["unit"], "credits": v["credits"]}
+    # own_model: this price is the small fee for the organisation's own AI model, so the screen can say why it is lower.
+    prices = {k: {"label": v["label"], "unit": v["unit"], "credits": v["credits"], **({"own_model": True} if v.get("own_model") else {})}
               for k, v in (await K.rates(db)).items() if v.get("wallet") == key and v.get("charged")}
     return {"balance": wallet["balance"], "held": wallet["held"], "low": wallet["low"], "empty": wallet["empty"],
             "used_today": -K.C(today), "used_30d": -K.C(month), "rates": prices,

@@ -56,6 +56,21 @@ class OwnAiRequest(BaseModel):
     keep_key: bool = False  # the key box was left empty because one is already saved
 
 
+class ModelRequest(BaseModel):
+    label: str = ""  # the name people see in the picker
+    provider: str = "openai"  # one of own_ai.PROVIDERS
+    model: str = ""
+    api_key: str = ""
+    base_url: str = ""  # "custom" only
+    context_tokens: int = 0  # "custom" only
+    make_default: bool = False  # company models only
+    personal: bool = False  # the person's own model, which only they see and use (any signed-in person may add one)
+
+
+class DefaultModelRequest(BaseModel):
+    id: str = ""  # a model id, or own_ai.BUILT_IN
+
+
 class DataProviderRequest(BaseModel):
     fields: Dict[str, str] = {}
 
@@ -170,6 +185,131 @@ async def save_own_ai(req: OwnAiRequest, db: AsyncSession = Depends(get_db)):
 async def remove_own_ai(db: AsyncSession = Depends(get_db)):
     await _remove(db, OA.NAME)
     OA.forget()
+    return {"success": True}
+
+
+# ── AI models: the company's (an administrator's) and each person's own ─────
+def _who(request: Request) -> Dict[str, Any]:
+    return getattr(request.state, "auth", None) or {}
+
+
+def _cfg_of(row: Connection) -> Dict[str, Any]:
+    return open_config(row.config if isinstance(row.config, dict) else {})
+
+
+async def _model_rows(db: AsyncSession) -> list:
+    rows = (await db.execute(select(Connection).where(Connection.group_name.in_([GROUP, OA.MODELS_GROUP])))).scalars().all()
+    return [r for r in rows if r.group_name == OA.MODELS_GROUP or (r.name or "").lower() == OA.NAME.lower()]
+
+
+async def _set_default(db: AsyncSession, model_id: str) -> None:
+    """Marks one company model as the default and every other as not (so the built-in one is the default when model_id is BUILT_IN)."""
+    for r in await _model_rows(db):
+        cfg = _cfg_of(r)
+        if not cfg.get("owner"):
+            r.config = seal_config({**cfg, "is_default": r.id == model_id})
+    await db.commit()
+    OA.forget()
+
+
+@router.get("/models")
+async def list_models(request: Request):
+    """The AI models this person can use: the built-in one, the company's, and their own. A key is never returned."""
+    auth = _who(request)
+    me = str(auth.get("operator_id") or "")
+    rows = OA.visible(await OA.models(), me)
+    default = next((m["id"] for m in rows if m["is_default"] and m["usable"]), OA.BUILT_IN)
+    return {
+        "built_in": OA.BUILT_IN, "default": default, "can_edit": bool(auth.get("is_admin")), "max": OA.MAX_MODELS, "max_personal": OA.MAX_PERSONAL,
+        "providers": [{"id": k, "label": v} for k, v in OA.PROVIDERS.items()],
+        "models": [{"id": m["id"], "label": m["label"], "provider": m["provider"], "provider_label": OA.PROVIDERS[m["provider"]], "model": m["model"],
+                    "base_url": m["base_url"], "context_tokens": m["context_tokens"], "has_key": bool(m["api_key"]), "usable": m["usable"],
+                    "personal": bool(m["owner"]), "is_default": m["id"] == default} for m in rows],
+    }
+
+
+@router.post("/models")
+async def add_model(req: ModelRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Adds one AI model: a company model (administrators only, everyone can use it) or the person's own (anyone; only they see and use it).
+    A known provider needs its key and the model's name; another provider needs its address and context size. One small real request is sent
+    first, and only a model that answers is saved (the key sealed, never returned)."""
+    auth = _who(request)
+    me = str(auth.get("operator_id") or "")
+    if req.personal and not me:
+        raise HTTPException(status_code=403, detail="Sign in to add your own model.")
+    if not req.personal:
+        _admin_only(request)
+    owner = me if req.personal else ""
+    provider = (req.provider or "").strip().lower()
+    if provider not in OA.PROVIDERS:
+        raise HTTPException(status_code=400, detail="Choose a provider from the list.")
+    key, model = (req.api_key or "").strip(), (req.model or "").strip()[:200]
+    label = (req.label or "").strip()[:60] or model[:60]
+    if not label:
+        raise HTTPException(status_code=400, detail="Give the model a name.")
+    cfgs = [_cfg_of(r) for r in await _model_rows(db)]
+    mine = [c for c in cfgs if str(c.get("owner") or "") == owner]
+    limit = OA.MAX_PERSONAL if owner else OA.MAX_MODELS
+    if len(mine) >= limit:
+        raise HTTPException(status_code=400, detail=f"You can keep up to {limit} models. Remove one first.")
+    # A name must be clear in the one list a person picks from: the company's models and their own.
+    if label.lower() in {(c.get("label") or "").strip().lower() for c in cfgs if not c.get("owner") or c.get("owner") == owner}:
+        raise HTTPException(status_code=400, detail="There is already a model with that name. Use a different name.")
+    cfg: Dict[str, Any] = {"kind": provider, "provider": OA.PROVIDERS[provider], "label": label, "model": model, "api_key": key, "owner": owner,
+                           "is_default": False}
+    if provider == OA.CUSTOM:
+        base = OA.base_of(req.base_url)
+        why = await OA.address_problem(base) or OA.context_problem(req.context_tokens)
+        if why:
+            raise HTTPException(status_code=400, detail=why)
+        cfg.update(base_url=base, context_tokens=int(req.context_tokens))
+        res = await OA.probe(base, key, model)
+    else:
+        if not key:
+            raise HTTPException(status_code=400, detail="Paste your API key first.")
+        if not model:
+            raise HTTPException(status_code=400, detail="Type the model name, exactly as the provider names it.")
+        res = await OA.probe_provider(provider, key, model)
+    if not res["ok"]:
+        raise HTTPException(status_code=400, detail=res["detail"])
+    row = Connection(id="aim_" + uuid.uuid4().hex[:12], group_name=OA.MODELS_GROUP, name=f"{label} · {owner}" if owner else label, status="connected",
+                     api_key_masked="••••" + key[-4:] if key else None, config=seal_config(cfg))
+    db.add(row)
+    await db.commit()
+    OA.forget()
+    if req.make_default and not owner:
+        await _set_default(db, row.id)
+    return {"success": True, "id": row.id,
+            "details": "Checked and saved. Only you can see and use this model." if owner
+            else "Checked and saved. It is your company's default model from now on." if req.make_default
+            else "Checked and saved. Everyone in your company can pick it on an AI screen."}
+
+
+@router.post("/models/default", dependencies=[Depends(_admin_only)])
+async def set_default_model(req: DefaultModelRequest, db: AsyncSession = Depends(get_db)):
+    """Which model answers when a person has not picked one: one of the company's models, or the built-in one. Never a personal model."""
+    model_id = (req.id or "").strip()
+    if model_id != OA.BUILT_IN and model_id not in {r.id for r in await _model_rows(db) if not _cfg_of(r).get("owner")}:
+        raise HTTPException(status_code=404, detail="That model is no longer there.")
+    await _set_default(db, model_id)
+    return {"success": True, "default": model_id}
+
+
+@router.delete("/models/{model_id}")
+async def remove_model(model_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Removes one model and its key: a person removes their own, an administrator the company's. If it was the default, the built-in model
+    answers again."""
+    auth = _who(request)
+    row = next((r for r in await _model_rows(db) if r.id == model_id), None)
+    if row:
+        owner = str(_cfg_of(row).get("owner") or "")
+        if owner and owner != str(auth.get("operator_id") or ""):
+            raise HTTPException(status_code=404, detail="That model is no longer there.")
+        if not owner:
+            _admin_only(request)
+        await db.delete(row)
+        await db.commit()
+        OA.forget()
     return {"success": True}
 
 
