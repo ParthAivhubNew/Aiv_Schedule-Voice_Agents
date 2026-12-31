@@ -19,6 +19,12 @@ export function googleGroupPlace(filters) {
   return named.length === 1 && f.legal_form !== "company" ? named[0] : "";
 }
 
+// What opening the list cost, said once it is on screen. Nothing is charged for a search already opened today.
+export function creditsUsedLine(charged) {
+  const n = Number(charged) || 0;
+  return n > 0 ? `${n} ${n === 1 ? "credit" : "credits"} used for this list.` : "No credits used this time.";
+}
+
 export function GoogleGroupBody({ place, price, phase, result, error, onShow, onClose }) {
   const rows = (result && result.rows) || [];
   return (
@@ -28,7 +34,7 @@ export function GoogleGroupBody({ place, price, phase, result, error, onShow, on
         <strong style={{ ...text, fontSize: 13.5, color: C.ink, flex: 1, minWidth: 180 }}>{phase === "done" ? `From Google: ${result.looked_for} in ${result.place}` : `Looking for smaller businesses in ${place}?`}</strong>
         {phase === "done"
           ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onClose} aria-label="Close the Google list"><X size={15} aria-hidden="true" /></button>
-          : <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={phase === "loading"} onClick={onShow}>{phase === "loading" ? "Asking Google…" : "See what Google lists"}</button>}
+          : <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={phase === "loading"} onClick={onShow}>{phase === "loading" ? "Asking Google…" : <>See what Google lists{price ? <span style={{ fontWeight: 400, color: C.slate }}> · {price}</span> : null}</>}</button>}
       </div>
       {phase !== "done" ? <div style={muted}>Some sole traders are on no register. Google may list them, to view only. Uses {price || "a credit"} the first time you open this search each day, only if there is something to show.</div> : null}
       <div role="status" aria-live="polite">{error ? <span style={{ ...text, color: C.red }}>{error}</span> : null}</div>
@@ -50,6 +56,7 @@ export function GoogleGroupBody({ place, price, phase, result, error, onShow, on
             </ul>
           ) : <div style={text}>Google has nothing more to show for this search.</div>}
           {rows.length && result.no_staff_figures ? <div style={muted}>Google gives no staff numbers, so these are not filtered by size.</div> : null}
+          <div role="status" style={{ ...muted, color: C.ink }}>{creditsUsedLine(result.credits_charged)}</div>
           <div style={muted}>{result.note}</div>
           <div style={{ ...muted, fontSize: 12 }}>{result.attribution || "Google"}</div>
         </>
