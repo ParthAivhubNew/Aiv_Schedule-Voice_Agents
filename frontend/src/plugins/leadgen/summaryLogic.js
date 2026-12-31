@@ -39,6 +39,9 @@ export function summaryRows({ profile, account } = {}) {
   else if (best?.email) email = { value: best.email, source: "Register", checked: "" };
   else if (profile?.contact?.email?.value) email = { value: profile.contact.email.value, source: contactSourceWord(profile.contact.email.source), checked: "" };
 
+  const companyOwn = String(profile?.contact?.email?.value || "").trim().toLowerCase();
+  if (email && who && companyOwn && email.value.trim().toLowerCase() === companyOwn) email.company = true;
+
   const phoneOk = verification.phone?.verified === true || checks.phone_ok === true;
   const phoneChecked = phoneOk ? verification.checked_at || checks.checked_at : "";
   let phone = null;
@@ -65,7 +68,7 @@ export function summaryRows({ profile, account } = {}) {
 // Which tab or action the next-step button leads to. The Summary only points; the work happens where it already lives.
 export function nextTarget(next) {
   switch (next?.key) {
-    case "choose": return { tab: "research", note: "Open the choices" };
+    case "choose": return null; // the choices are listed in the contact card itself
     case "email": return { tab: "activity", note: "Add to an email campaign" };
     case "call": return { tab: "activity", note: "Call" };
     case "find": return { tab: "research", note: "Find a contact" };

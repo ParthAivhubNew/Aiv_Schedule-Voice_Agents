@@ -279,7 +279,7 @@ export const voiceDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "This screen has a calendar and a list. “Calendar” shows free slots, bookings and, as dashed chips, the times your scheduled lists will be called. The list view shows every booking and its status. On the left, “Add booking” (or “Park a call or meeting”) lets you add one by hand. Click a free slot on the calendar to fill in the day and time.",
+          text: "This screen has a calendar and a list. Above the calendar, pick “Day”, “Work week”, “Week” or “Month”, and press “Today” to come back. “Calendar” shows free slots, bookings and, as dashed chips, the times your scheduled lists will be called. The list view shows every booking and its status. On the left, “Add booking” (or “Park a call or meeting”) lets you add one by hand. Click a free slot on the calendar to fill in the day and time.",
         },
         {
           type: "table",

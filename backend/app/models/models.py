@@ -1673,11 +1673,12 @@ class SiteTracker(Base):
 
     id = Column(String, primary_key=True)  # the public key the snippet carries
     domains = Column(JSON, default=list)
+    capture_forms = Column(Boolean, default=False, server_default="false")  # also collect answers from the forms already on those sites
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class SiteVisit(Base):
-    """One page view on an organisation's own website. Known when the visitor came from one of its campaign emails; otherwise anonymous."""
+    """One page view on an organisation's own website. Known when the visitor came from one of its campaign emails or filled in a form on the site; otherwise anonymous."""
     __tablename__ = "site_visits"
     org_id = Column(String, index=True, server_default=FetchedValue())
 
@@ -2488,6 +2489,25 @@ class CompanyContactPoint(Base):
     last_seen_at = Column(DateTime, default=datetime.utcnow)
 
 
+class CompanyTradingName(Base):
+    """A name a business trades under, as a public register lists it beside the registered name. Shared like BusinessRecord (no org_id)."""
+    __tablename__ = "company_trading_names"
+
+    business_record_id = Column(String, ForeignKey("business_records.id", ondelete="CASCADE"), primary_key=True)
+    norm = Column(String, primary_key=True)  # letters and digits only
+    name = Column(String, nullable=False)
+    source = Column(String, default="")  # the register's source id, e.g. ds_ico
+
+
+class EmployeeLookup(Base):
+    """When Companies House was last asked for one company's staff figure (services/employee_lookup.py). Shared like BusinessRecord (no org_id)."""
+    __tablename__ = "employee_lookups"
+
+    registration_number = Column(String, primary_key=True)
+    checked_at = Column(DateTime, nullable=False)
+    outcome = Column(String, nullable=False, default="asked")  # asked, found, none (no readable figure) or failed
+
+
 class PlatformOptOut(Base):
     """A person who asked, on our public opt-out page or through staff, to be left out of the shared business data. Kept
     on purpose after their details are removed: it is how a later import is stopped from putting them back. Not
@@ -2917,7 +2937,10 @@ class InboundForm(Base):
     id = Column(String, primary_key=True)
     org_id = Column(String, index=True, server_default=FetchedValue())
     name = Column(String, nullable=False)
-    status = Column(String, default="draft", index=True)  # draft, published
+    kind = Column(String, default="hosted", server_default="hosted")  # hosted (built here), site (found on the organisation's own website)
+    external_key = Column(String, default="", server_default="", index=True)  # site forms: which form on the website this is
+    page_url = Column(String, default="", server_default="")  # site forms: the page it was last sent from
+    status = Column(String, default="draft", index=True)  # hosted: draft, published; site: collecting, paused
     fields = Column(JSON, default=list)  # the working copy: [{id, type, label, placeholder, required, maps_to, options}]
     published_fields = Column(JSON, nullable=True)  # what visitors see: a copy taken at Publish, so edits never break a live form
     settings = Column(JSON, default=dict)  # list_id, list_name, allowed_origins, allowed_email_domains, block_free_email, daily_limit, thanks

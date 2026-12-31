@@ -14,6 +14,8 @@ import { Chips, Field, Note as InfoNote, Row as FieldRow, input as timeInput, pr
 import { parseLeads } from "./OutreachViews";
 import { ConsentDeclaration } from "./ConsentDeclaration";
 import { niceName } from "./companyLogic";
+import { ListPicker } from "./ListPicker";
+import { LIST_ALL } from "./listPickerLogic";
 import { openPhone } from "../../utils/humanCall";
 import { CampaignsPage, useBox } from "./CampaignsPage";
 import { NextLine, StatStrip } from "./StatStrip";
@@ -895,7 +897,7 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
   const people = j.people || [];
   const shown = showAll ? people : people.slice(0, 5);
   const mailList = parseLeads(paste);
-  const preview = async (lid) => { setListId(lid); setCount(null); if (lid) { try { setCount(await api.journeyPeople(j.id, { list_id: lid, how_many: 200, dry_run: true })); } catch (e) { setCount({ error: e.message }); } } };
+  const preview = async (lid) => { setListId(lid); setCount(null); if (lid) { try { setCount(await api.journeyPeople(j.id, { list_id: lid, how_many: LIST_ALL, dry_run: true })); } catch (e) { setCount({ error: e.message }); } } };
   const task = async (fn, ok) => {
     setBusy(true);
     try { await fn(); notice(ok); await load(true); onChanged?.(); } catch (e) { notice(e.message || "That didn't work. Try again."); } finally { setBusy(false); }
@@ -917,15 +919,10 @@ function JourneyPage({ id, outreach, lists, onGo, onAskAssistant, onChanged, onG
   const noOne = !people.length && j.status !== "completed"; // nobody yet: the way to add people is open straight away, with no button to press first
   const addPeopleForm = adding || noOne ? (
     <div style={{ display: "grid", gap: 8 }}>
-      <label style={label}>From one of your lists
-        <select style={input} value={listId} onChange={(e) => preview(e.target.value)}>
-          <option value="">Choose a list</option>
-          {lists.map((l) => <option key={l.id} value={l.id}>{l.name} ({(l.ids || []).length})</option>)}
-        </select>
-      </label>
+      <div style={label}>From one of your lists<ListPicker lists={lists} value={listId} onChange={preview} /></div>
       {count ? <div style={{ fontSize: 12.5 }}>{count.error ? count.error : addedText(count)}</div> : null}
       {listId && count && !count.error && count.added ? (
-        <button type="button" style={{ ...btn(true), justifySelf: "start" }} onClick={() => run(async () => { const out = await api.journeyPeople(j.id, { list_id: listId, how_many: 200 }); setListId(""); setCount(null); setAdding(false); return out; }, `Added ${count.added}. ${live ? "They start in the next sending window." : "Nothing is sent until the email campaign is running."}`)}>Add {count.added}</button>
+        <button type="button" style={{ ...btn(true), justifySelf: "start" }} onClick={() => run(async () => { const out = await api.journeyPeople(j.id, { list_id: listId, how_many: LIST_ALL }); setListId(""); setCount(null); setAdding(false); return out; }, `Added ${count.added}. ${live ? "They start in the next sending window." : "Nothing is sent until the email campaign is running."}`)}>Add {count.added}</button>
       ) : null}
       <label style={label}>Or paste people (email, first name, last name, company; one per line)
         <textarea style={{ ...input, minHeight: 70, fontFamily: "monospace" }} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="ann@client.com, Ann, Lee, Client Ltd" />
@@ -1318,7 +1315,7 @@ function MarkedText({ text }) {
   return <>{parts}</>;
 }
 
-function NewJourney({ lists, outreach, onGo, onCreated, onCancel, onGuided, initialListId }) {
+function NewJourney({ lists, outreach, onGo, onCreated, onCancel, onGuided, initialListId, listFrom }) {
   const [at, setAt] = useState(initialListId ? 2 : 1); // 1 who, 2 what, 3 check. A list chosen on another page answers the first
   const [name, setName] = useState("");
   const [goal, setGoal] = useState("");
@@ -1350,7 +1347,7 @@ function NewJourney({ lists, outreach, onGo, onCreated, onCancel, onGuided, init
   const finish = async (made) => {
     let note = "Email campaign made as a draft. Nothing is sent until you start it.";
     if (listId) {
-      try { await api.journeyPeople(made.id, { list_id: listId, how_many: 200 }); } catch (e) { note = `Email campaign made, but the people weren't added: ${e.message || "try Add people on its page."}`; }
+      try { note = `Email campaign made as a draft. ${addedText(await api.journeyPeople(made.id, { list_id: listId, how_many: LIST_ALL }))}`; } catch (e) { note = `Email campaign made, but the people weren't added: ${e.message || "try Add people on its page."}`; }
     }
     if (branded && canBrand) {
       try { await api.setEmailCampaignDesign(made.id, true); } catch (e) { note = `${note} The brand design wasn't switched on: ${e.message || "turn it on under Design."}`; }
@@ -1396,18 +1393,9 @@ function NewJourney({ lists, outreach, onGo, onCreated, onCancel, onGuided, init
         <section style={{ ...card, display: "grid", gap: 10, padding: 14, alignContent: "start" }} aria-label="Who is it for">
           <div style={{ ...row, justifyContent: "space-between" }}>
             <strong style={{ fontSize: 14 }}>Choose a list</strong>
-            <span style={small}>{list ? `${(list.ids || []).length} in ${list.name}` : "Optional: add people later"}</span>
+            {listId ? null : <span style={small}>Optional</span>}
           </div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button type="button" className="nb-chip" aria-pressed={!listId} onClick={() => setListId("")}>Add people later</button>
-            {lists.slice(0, 5).map((l) => <button key={l.id} type="button" className="nb-chip" aria-pressed={listId === l.id} title={l.name} onClick={() => setListId(l.id)}>{l.name} ({(l.ids || []).length})</button>)}
-          </div>
-          {lists.length > 5 ? (
-            <select aria-label="Another list" style={{ ...input, maxWidth: 280 }} value={lists.slice(0, 5).some((l) => l.id === listId) ? "" : listId} onChange={(e) => setListId(e.target.value)}>
-              <option value="">Another list…</option>
-              {lists.slice(5).map((l) => <option key={l.id} value={l.id}>{l.name} ({(l.ids || []).length})</option>)}
-            </select>
-          ) : null}
+          <ListPicker lists={lists} value={listId} onChange={setListId} from={listId && listId === initialListId ? listFrom : ""} emptyNote="or add people later, after saving" removeLabel="Remove, I'll add people later" />
           <div style={small}>They are added to the draft. Nothing is sent until you press Start.</div>
         </section>
       ) : null}
@@ -1601,7 +1589,7 @@ function useNarrow() {
 }
 
 // ── The page ────────────────────────────────────────────────────────────────
-export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGuided, onConsumed, initialId = "", initialListId = "" }) {
+export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGuided, onConsumed, initialId = "", initialListId = "", listFrom = "" }) {
   const [prefill, setPrefill] = useState(initialListId); // a list chosen on another page: used once, here
   const [journeys, setJourneys] = useState(null);
   const [error, setError] = useState("");
@@ -1618,11 +1606,11 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
   useEffect(() => { if (initialId) { setSelected(initialId); setCreating(false); } }, [initialId]);
   useEffect(() => { if (initialListId) { setPrefill(initialListId); setCreating(true); onConsumed?.(); } }, [initialListId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (journeys === null) return <Loader fill label="Loading your email campaigns" />;
-  const open = (id) => { setCreating(false); setSelected(id); load(); };
+  const open = (id) => { setPrefill(""); setCreating(false); setSelected(id); load(); };
   const empty = !journeys.length;
 
   const page = creating || empty ? (
-    <NewJourney lists={lists} outreach={outreach} onGo={onGo} initialListId={prefill} onGuided={onGuided} onCancel={empty ? null : () => { setCreating(false); }} onCreated={(id) => { open(id); }} />
+    <NewJourney key={prefill || "blank"} lists={lists} outreach={outreach} onGo={onGo} initialListId={prefill} listFrom={listFrom} onGuided={onGuided} onCancel={empty ? null : () => { setPrefill(""); setCreating(false); }} onCreated={(id) => { open(id); }} />
   ) : selected ? (
     <JourneyPage key={selected} id={selected} outreach={outreach} lists={lists} onGo={onGo} onAskAssistant={onAskAssistant}
       onChanged={(newId) => { load(); if (typeof newId === "string") open(newId); }} onGone={() => { setSelected(""); load(); }} />
@@ -1637,7 +1625,7 @@ export function JourneysView({ outreach, listsStore, onGo, onAskAssistant, onGui
           {!empty ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ justifySelf: "start", alignSelf: "flex-start" }} onClick={() => { setCreating(false); setSelected(""); load(); }}><ChevronLeft size={14} /> Email campaigns</button> : null}
           {page}
         </>
-      ) : <CampaignsPage journeys={journeys} filter={filter} setFilter={setFilter} onOpen={open} onNew={() => setCreating(true)} onChanged={load} tasksPanel={<TasksPanel onOpen={open} onChanged={load} />} />}
+      ) : <CampaignsPage journeys={journeys} filter={filter} setFilter={setFilter} onOpen={open} onNew={() => { setPrefill(""); setCreating(true); }} onChanged={load} tasksPanel={<TasksPanel onOpen={open} onChanged={load} />} />}
     </div>
   );
 }

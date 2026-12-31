@@ -16,7 +16,7 @@ describe("employee numbers (AI-6)", () => {
     const form = filtersToForm({ employees_min: 11, employees_max: 50 });
     expect(form.minEmployees).toBe("11");
     expect(form.maxEmployees).toBe("50");
-    expect(summaryChips("size", form).map((c) => c.text)).toContain("Employees 11 to 50 (filed accounts)");
+    expect(summaryChips("size", form).map((c) => c.text)).toContain("Employees: 11 to 50 (filed accounts)");
   });
 });
 

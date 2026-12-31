@@ -75,7 +75,7 @@ export const leadsDoc = {
             ["Keep, check and improve companies", "Lists"],
             ["Contact a list by email, calls and tasks", "Email campaigns"],
             ["Read replies and manage senders", "Email Center"],
-            ["Let visitors to your website become leads", "Forms"],
+            ["Let visitors to your website become leads", "Forms & visitors"],
             ["Follow a sale until it is won or lost", "Deals"],
             ["See what each advisor did", "Team activity"],
             ["Tell us who you sell to", "Company profile"],

@@ -50,11 +50,11 @@ def _client(token):
 
 async def _seed(db):
     await BR.bulk_upsert(db, source_id="ds_ch", rows=[
-        _row("001", "Tiny Cafe Ltd", "06/06/2024"),
-        _row("002", "Big Cafe Group PLC", "01/01/1990", category="Public Limited Company", accounts="FULL",
+        _row("00000001", "Tiny Cafe Ltd", "06/06/2024"),
+        _row("00000002", "Big Cafe Group PLC", "01/01/1990", category="Public Limited Company", accounts="FULL",
              website="bigcafe.com", phone="0113 111", email="hi@bigcafe.com", description="Coffee chain"),
-        _row("003", "Mid Cafe Ltd", "02/02/2015", accounts="SMALL", website="midcafe.co.uk", phone="0113 222", email="a@midcafe.co.uk", description="One cafe"),
-        _row("004", "Half Cafe Ltd", "03/03/2020", website="halfcafe.co.uk", phone="0113 333"),
+        _row("00000003", "Mid Cafe Ltd", "02/02/2015", accounts="SMALL", website="midcafe.co.uk", phone="0113 222", email="a@midcafe.co.uk", description="One cafe"),
+        _row("00000004", "Half Cafe Ltd", "03/03/2020", website="halfcafe.co.uk", phone="0113 333"),
     ])
     await db.commit()
 
@@ -145,7 +145,7 @@ async def test_a_lookup_that_adds_contact_details_lifts_the_company(db):
     before = (await BR.search_filtered(db, {"towns": ["Leeds"], "name_contains": "Tiny"}))["rows"][0]
     assert BR.profile_of(before.rank_score) == "basic"
     row = await BR.upsert(db, source_id="web", source_type="scrape", confidence_tier="scraped",
-                          data={"name": "Tiny Cafe Ltd", "registration_number": "001", "website": "tiny.cafe", "phone": "0113 9", "email": "x@tiny.cafe", "description": "A cafe"})
+                          data={"name": "Tiny Cafe Ltd", "registration_number": "00000001", "website": "tiny.cafe", "phone": "0113 9", "email": "x@tiny.cafe", "description": "A cafe"})
     assert BR.profile_of(row.rank_score) == "full"
 
 

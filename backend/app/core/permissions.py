@@ -139,6 +139,8 @@ _PATH_RULES: List[Tuple[re.Pattern, Optional[str]]] = [
     (re.compile(r"^/org/auto-tps$"), None),  # phone screening switch: admins only, checked in the handlers
     (re.compile(r"^/org/activity$"), "team"),  # admin activity history: Users & roles (the handler also requires an admin)
     (re.compile(r"^/inbound(/|$)"), "leadgen"),
+    (re.compile(r"^/site/call-questions$"), "analytics"),  # shown on Call stats
+    (re.compile(r"^/site(/|$)"), "leadgen"),  # website visitors: the names of people who were emailed
     (re.compile(r"^/territory(/|$)"), None),  # My territory: any signed-in person, whatever their role; the handlers keep each to their own territory
     (re.compile(r"^/team/activity(\.csv|/items)?$"), None),  # My activity / Team activity: reading only; the handler gives an advisor their own row only
     (re.compile(r"^/human-calls(/|$)"), "calling"),
@@ -160,7 +162,7 @@ _PATH_RULES: List[Tuple[re.Pattern, Optional[str]]] = [
     (re.compile(r"^/profile"), "company"),
     # Working together (Lead Gen + Voice + Social). Reading what is available is open to every signed-in user;
     # the screens and handlers ask for the section of whatever they show.
-    (re.compile(r"^/together/(availability|leads|pipeline|next-actions|agenda|agenda-month|search|inbox|checklist|weekly-summary)$"), None),
+    (re.compile(r"^/together/(availability|leads|pipeline|next-actions|agenda|agenda-month|calendar|search|inbox|checklist|weekly-summary)$"), None),
     (re.compile(r"^/together/my-workflows(/|$)"), "leadgen"),  # an advisor's own workflows: the handler needs a territory and keeps them to its own steps
     (re.compile(r"^/together/(rules|workflows|workflow-runs|backfill|weekly-summary/send|failed-events|advisor-workflows)"), "company"),
     (re.compile(r"^/compliance/"), "company"),

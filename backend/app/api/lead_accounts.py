@@ -27,7 +27,7 @@ from app.services import company_check, lead_cleaner, next_action, normalise, se
 from app.services import business_lookup, business_records, site_check, source_catalog
 from app.services import audit
 from app.services import data_access as DA
-from app.services import search_guard
+from app.services import check_picks, page_identity, search_guard
 from app.services import tenant_policy as TP
 from app.services import contact_points as CP
 from app.services import reveals as RV
@@ -142,8 +142,8 @@ def _found(a: LeadAccount) -> Dict[str, Any]:
     """What we added to this company beyond what was saved, and how complete it is now and was before:
     fields a web search or a check filled in, plus the extra people, emails and phones that research
     turned up. A field the user had is never listed as found."""
-    r = a.research or {}
-    filled: Dict[str, Dict[str, Any]] = {f["field"]: {**f, "how": "web"} for f in (r.get("filled") or []) if f.get("field")}
+    r = page_identity.usable(a.research) or {}
+    filled: Dict[str, Dict[str, Any]] = {f["field"]: {**f, "how": "web"} for f in ((a.research or {}).get("filled") or []) if f.get("field")}
     for fx in (a.verification or {}).get("fixes") or []:
         if fx.get("kind") == "fill" and fx.get("applied") and fx.get("field") and fx["field"] not in filled:
             filled[fx["field"]] = {"field": fx["field"], "value": fx.get("to", ""), "how": "check"}
@@ -232,7 +232,7 @@ def completeness(values: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _completeness_of(a: LeadAccount, shown: Dict[str, str], biz: Optional[BusinessRecord]) -> Dict[str, Any]:
-    r = a.research or {}
+    r = page_identity.usable(a.research) or {}
     people = bool((a.contact_name or "").strip() or (biz is not None and biz.officers) or r.get("team") or r.get("people"))
     size = bool(biz is not None and biz.size_band and biz.size_band != "unknown")
     return completeness({**shown, "phone": shown.get("phone") or r.get("phones"), "email": shown.get("email") or r.get("emails"),
@@ -288,7 +288,7 @@ def _out(a: LeadAccount, biz: Optional[BusinessRecord] = None, seen: Optional[se
     reg = _registry_contact(biz)
     step = next_action.decide({
         "status": (biz.status if biz else "") or "", "verdict": (a.verification or {}).get("verdict", ""), "stage": conn["stage"],
-        "open_picks": sum(1 for fx in (a.verification or {}).get("fixes") or [] if fx.get("kind") == "pick" and not fx.get("applied")),
+        "open_picks": len(check_picks.open_picks(a)),
         "last_contact_at": conn["last_contact_at"] or conn["last_called_at"], "email_ok": bool(elig["ok"] and elig["email"] and shown["email"]),
         "has_email": bool(shown["email"]), "has_phone": bool(shown["phone"]), "director": (a.contact_name or (reg or {}).get("name") or "")})
     return {"next_step": step, "found": _found(a), "connection": conn,
@@ -296,10 +296,10 @@ def _out(a: LeadAccount, biz: Optional[BusinessRecord] = None, seen: Optional[se
         "id": a.id, "name": a.name, "domain": a.domain or _domain(shown["website"]), "website": shown["website"], "phone": shown["phone"],
         "email": shown["email"], "contact_name": a.contact_name or "", "contact_title": a.contact_title or "",
         "industry": shown["industry"], "region": shown["region"], "notes": a.notes or "", "source": a.source or "manual",
-        "source_url": a.source_url or "", "business_record_id": a.business_record_id or "", "research": drop_named_emails(a.research) or None,
+        "source_url": a.source_url or "", "business_record_id": a.business_record_id or "", "research": drop_named_emails(page_identity.usable(a.research)) or None,
         "researched_at": a.researched_at.isoformat() + "Z" if a.researched_at else None, "researched_by": a.researched_by or "",
-        "research_history": [{**h, "research": drop_named_emails(h.get("research"))} if isinstance(h, dict) else h for h in (a.research_history or [])],
-        "verification": a.verification or None, "custom": a.custom or {},
+        "research_history": [{**h, "research": drop_named_emails(h.get("research"))} for h in (a.research_history or []) if isinstance(h, dict) and page_identity.proven(h.get("research"))],
+        "verification": check_picks.shown_check(a), "custom": a.custom or {},
         "registration_number": shown["registration_number"], "postcode": shown["postcode"], "address": shown["address"],
         "country": a.country or "", "linkedin_url": a.linkedin_url or "", "import_flags": a.import_flags or [],
         "consent_basis": a.consent_basis or "",
@@ -331,6 +331,7 @@ def _research_phones(card: Dict[str, Any]) -> List[str]:
 
 def card_numbers(card: Dict[str, Any]) -> List[str]:
     """Every phone number held on one card: its own, each extra number research found, each person's and each other office's."""
+    card = {**card, "research": page_identity.usable(card.get("research")) or {}}
     nums = [card.get("phone") or ""] + _research_phones(card) + [t.get("phone") or "" for t in _research_people(card)] + [o.get("phone") or "" for o in _research_offices(card)]
     return [str(n) for n in nums if n]
 
@@ -755,7 +756,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     Free: it reads our own data and calls no paid service -- credits are only used when contacts
     are looked up. Every row is a stored record with its trust tier; nothing here is generated."""
     from app.services import icp as ICP
-    from app.services import lead_filters, phrase_understanding, search_resolve
+    from app.services import lead_filters, phrase_understanding, search_check, search_resolve
 
     _refuse_bad_filters(body.filters)
     fit_ctx = await ICP.context(db)  # this organisation's ICP and the weights, or None: no score is shown without one
@@ -793,7 +794,9 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
                     from app.services import lead_filters as LF
 
                     ids = [c["id"] for c in cached["companies"]]
-                    now = {r.id: r for r in (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(ids)))).scalars().all()}
+                    fresh = (await db.execute(select(BusinessRecord).where(BusinessRecord.id.in_(ids)))).scalars().all()
+                    asked = await business_records.with_town_districts(db, business_records.normalize_filters(cached.get("query_filters") or shown_filters))
+                    now = {r.id: r for r in await search_check.right_rows(db, asked, fresh)}
                     cached = {**cached, "companies": [LF.card(now[i]) for i in ids if i in now]}
                 mine = await business_records.saved_ids(db, [c["id"] for c in cached["companies"]])
                 shown = _fit_in_order(await _overlay_held(db, await ICP.attach_to_cards(db, await RV.mask(db, cached["companies"]), fit_ctx)), cached.get("sort_used", body.sort))
@@ -844,9 +847,10 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
     if body.area:
         await db.commit()  # keeps the postcode points just looked up, so the next search is instant
         chips.append("Inside the area drawn on the map")
-    from app.services import town_fill
+    from app.services import town_fill, trading_names, trading_places
 
-    cards = await town_fill.fill(db, [lead_filters.card(r) for r in out["rows"]])
+    cards = await trading_places.mark_shared(db, await town_fill.fill(db, [lead_filters.card(r) for r in out["rows"]]))
+    cards = await trading_names.attach(db, cards)
     cards = await with_distance(db, cards, out["filters"])
     mine = await business_records.saved_ids(db, [c["id"] for c in cards])
     shown = await RV.mask(db, cards)  # the page cache below keeps the unmasked cards: it is shared, each organisation is masked on the way out
@@ -868,11 +872,12 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
         if gap and gap["text"]:
             answer["contact_gap"] = gap
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees"):
-        from app.services import accounts_employees
+        from app.services import accounts_employees, employee_lookup
 
         nf = await accounts_employees.no_figure(db, shown_f)
         answer.update(no_employee_figure=nf["count"], no_employee_figure_more=nf["more"], no_employee_figure_known=nf["known"],
-                      employee_coverage=await accounts_employees.coverage_line())
+                      employee_coverage=await accounts_employees.coverage_line(),
+                      staff_lookup=await employee_lookup.queue_missing(db, shown_f) if nf["count"] or not nf["known"] else {})
     from app.services import search_towns
 
     guess = search_towns.suggest((body.filters or {}).get("towns") or [])
@@ -880,7 +885,7 @@ async def _search_companies(body: SearchIn, db: AsyncSession, refresh: bool = Fa
         answer["did_you_mean"] = guess  # {"Leds": "Leeds"}: the screen offers the right town
     # An empty answer is never remembered, nor one in register order (a later page may be read in the order asked, and the pages would not agree).
     if not body.area and not body.exclude_ids and not shown_filters.get("saved") and not shown_filters.get("notes") and not understood and cards and not out.get("slow_note") \
-            and not out.get("total_pending"):  # nor one whose count ran out: its "10,000+" is a stand-in, not a figure to keep
+            and not out.get("total_pending") and not answer.get("staff_lookup"):  # nor one whose count ran out: its "10,000+" is a stand-in, not a figure to keep
         await _keep(key, {**answer, "companies": cards}, _BROWSE_TTL if default_on else _PAGE_TTL)
     return await DA.with_notice(db, answer, shown_filters, answer.get("total"))  # access_notice only when a personal area limit hid what was asked for
 
@@ -1085,16 +1090,19 @@ async def understand_filters(body: UnderstandIn, db: AsyncSession = Depends(get_
     text = (body.text or "").strip()[:500]
     if not text:
         raise HTTPException(status_code=422, detail="Type what you are looking for.")
+    from app.services import search_guard
     plan = await lead_filters.interpret(db, text, body.filters or None, force=True)
     if plan["action"] != "search":
-        said = plan.get("refuse") or ((plan.get("clarify") or {}).get("question") or "")
-        return {"understood": False, "filters": body.filters or {}, "chips": [], **({"message": said} if said else {})}
+        ask = plan.get("clarify") or {}
+        said = plan.get("refuse") or ask.get("question") or ""
+        options = [{"label": o, "text": t} for o, t in search_guard.answers(ask, text)]
+        return {"understood": False, "filters": body.filters or {}, "chips": [], **({"message": said} if said else {}), **({"options": options} if options else {})}
     try:  # the same checks /search makes, so the panel is never filled with a state that then fails to run
         business_records.check_filters(plan["filters"])
     except ValueError as err:
         return {"understood": False, "filters": body.filters or {}, "chips": [], "message": str(err)}
     return {"understood": True, "filters": plan["filters"], "chips": [c for c in lead_filters.describe(plan["filters"]) if c != "Status: Active"],
-            "changes": plan.get("changes") or []}
+            "changes": plan.get("changes") or [], "unused": plan.get("unused") or []}
 
 
 @router.get("/companies/{company_id}/logo")
@@ -1157,9 +1165,14 @@ async def search_people(body: SearchIn, db: AsyncSession = Depends(get_db)):
         raise
     mine = await business_records.saved_ids(db, [p["company"].id for p in out["people"]])
     masked = {c["id"]: c for c in await RV.mask(db, [lead_filters.card(co) for co in {p["company"].id: p["company"] for p in out["people"]}.values()])}
+    from app.services import person_emails as PE
+
+    kept = await PE.kept_many(db, list(masked))  # emails this organisation already paid for: shown, not offered for sale again
     people = [{"id": f'{p["company"].id}:{p["name"]}', "name": p["name"], "first_name": p.get("first_name", ""), "last_name": p.get("last_name", ""),
                "role": p["role"], "appointed_on": p["appointed_on"], "company": {**masked[p["company"].id], "saved": p["company"].id in mine}}
               for p in out["people"]]
+    for person in people:
+        PE.attach([person], kept.get(person["company"]["id"], {}))
     broadened = bool(out.get("broadened"))
     chips = lead_filters.describe(out["filters"]) + ([lead_filters.broadened_note(out["filters"])] if broadened else [])
     if relaxed:
@@ -1570,6 +1583,62 @@ async def company_google_view(company_id: str, response: Response, db: AsyncSess
     return {"found": True, "details": details, "attribution": "Google", "note": note, "credits_charged": charged}
 
 
+class GoogleGroupIn(BaseModel):
+    filters: Dict[str, Any] = {}
+
+
+@router.post("/search/google-group")
+async def search_google_group(body: GoogleGroupIn, response: Response, db: AsyncSession = Depends(get_db)):
+    """D-22: what Google lists for this search that no register here does. View only: no ids, nothing saved, counted or exported.
+    Charged like a Google details view, once a day for the same search, and only when there is something to show."""
+    from app.api.enrichment import _once_db_lock, _once_lock
+    from app.core.tenancy import current_org
+    from app.services import credits as K
+    from app.services import google_group as GG
+    from app.services import source_access as SA
+
+    response.headers["Cache-Control"] = "no-store"
+    _refuse_bad_filters(body.filters)
+    f = business_records.normalize_filters(body.filters)
+    org = current_org()
+    await DA.require_google(db)
+    google = await SA.access("google", org_id=org)
+    if not google.allowed:
+        raise HTTPException(status_code=403, detail="Google details are not available for your organisation.")
+    policy = await TP.effective(db)
+    try:
+        GG.check_rules(f, policy)
+        place, words = GG.place_of(f), GG.looked_for(f)
+    except GG.Refused as err:
+        raise HTTPException(status_code=422, detail=str(err))
+    ok, why = (True, "") if not google.charge else await K.can_start(db, "google_view")
+    if not ok:
+        raise HTTPException(status_code=402, detail=why)
+    if not _google_view_slot(org):
+        raise HTTPException(status_code=429, detail="You have opened a lot of Google details this hour. Try again later.")
+    where = GG.places.label(place)
+    found, outcome = await GG.ask_google(f"{words} in {where}", place)
+    if found is None:
+        logger.info("google group: no answer (%s)", outcome)
+        raise HTTPException(status_code=503, detail="Google did not answer. You have not been charged. Try again later.")
+    shown = await GG.rows(db, f, place, policy, found)
+    charged = 0
+    if shown and google.charge:
+        ref = "ggroup:" + hashlib.sha256(f"{words.lower()}|{where}".encode()).hexdigest()[:24]
+        try:
+            async with _once_lock(ref):
+                await _once_db_lock(db, ref)
+                if not await K.charged_recently(db, ref, "google_view", days=1):
+                    charged = await K.charge(db, "google_view", 1, ref, "Google list for a search")
+                await db.commit()
+        except Exception as err:
+            await db.rollback()
+            logger.warning("google group: charge failed: %s", type(err).__name__)
+            raise HTTPException(status_code=402, detail="Your credits have run out. Top up to see Google's list.")
+    return {"rows": shown, "looked_for": words, "place": where, "attribution": "Google", "note": GG.NOTE, "credits_charged": charged,
+            "no_staff_figures": bool({"employees_min", "employees_max", "size_bands"} & set(f))}
+
+
 class PersonEmailIn(BaseModel):
     name: str  # the officer's name as the register gives it: the key the found email is kept under
     first_name: str
@@ -1921,6 +1990,18 @@ def lead_filters_card(biz: BusinessRecord) -> Dict[str, Any]:
     from app.services import lead_filters
 
     return lead_filters.card(biz)
+
+
+async def saved_card(db: AsyncSession, record_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The Find Leads row for one company with your saved copy on top, so a screen can redraw it after a pick."""
+    from app.services import contact_view as CV
+
+    biz = await db.get(BusinessRecord, record_id) if record_id else None
+    if biz is None:
+        return None
+    accounts = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id))).scalars().all()
+    card = CV.overlay_all([await RV.mask_one(db, lead_filters_card(biz))], accounts)[0]
+    return {**card, "picks": card.get("picks") or {}, "pick_options": card.get("pick_options") or {}}
 
 
 async def _stored(db: AsyncSession, biz: BusinessRecord) -> Dict[str, Any]:
@@ -2384,16 +2465,32 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             by_biz.setdefault(b, []).append(i)
         by_name.setdefault(k, []).append(i)
 
-    def find(ids: Optional[List[str]], person: str) -> Optional[str]:
-        """The saved record for this company and this person: one with no named contact yet, or the same contact."""
+    email_of: Dict[str, str] = {row[0]: (row[6] or "").strip().lower() for row in existing}
+
+    phone_of: Dict[str, str] = {row[0]: phone_key(row[7]) for row in existing}
+
+    def namesake(i: str, label: str, person: str, mail: str, phone: str) -> bool:
+        """Two people saved by name alone are different people when their emails differ, or their phones when an email is missing."""
+        if not person or label != person or name_of.get(i) != contact_of.get(i):
+            return False
+        if mail and email_of.get(i):
+            return mail != email_of[i]
+        return bool(phone and phone_of.get(i) and phone != phone_of[i])
+
+    def find(ids: Optional[List[str]], person: str, own: str = "") -> Optional[str]:
+        """The saved record for this company and this person: one with no named contact yet, or the same contact. A person who comes with their
+        own email (`own`) is not folded into a company saved with a different one, or that email would be lost."""
         for i in ids or []:
-            if not person or not contact_of.get(i) or contact_of[i] == person:
+            if contact_of.get(i) and contact_of[i] == person:
+                return i
+            if not person or (not contact_of.get(i) and not (own and email_of.get(i) and email_of[i] != own)):
                 return i
         return None
 
     added: List[LeadAccount] = []
     matched: List[str] = []  # companies that were already saved: not copied, but still go in the list
     from_file: List[tuple] = []  # (saved company id, the imported row) to fill from the file
+    from_people: List[tuple] = []  # (saved id, the person from Find Leads, their own email, the company's email)
     skipped = 0
     unnamed = 0  # rows with no name or website: nothing to save
     repeats = 0  # the same company twice in what was sent (e.g. a file listing it on two rows)
@@ -2471,25 +2568,29 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             seen_regno.setdefault(regno, name)
         key = (name.lower(), _place(item.region))
         person = _clean(item.contact_name, 120).lower()
-        hit = (find(by_biz.get(item.business_record_id), person) if item.business_record_id else None)
+        sent = _clean(item.email, 200).lower()
+        company_own = str((held_by_biz.get(item.business_record_id) or {}).get("email") or "").strip().lower()
+        own = sent if person and item.source == "scout" and sent and sent != company_own and not is_role_inbox(sent) else ""
+        hit = (find(by_biz.get(item.business_record_id), person, own) if item.business_record_id else None)
         how = "Same company on the register" if hit else ""
         if not hit:
-            hit = find(by_domain.get(domain) if domain else by_name.get(key), person)
+            named = [i for i in by_name.get(key, []) if not namesake(i, name.lower(), person, sent, phone_key(item.phone))] if not domain else []
+            hit = find(by_domain.get(domain) if domain else named, person, own)
             how = "Same website" if hit and domain else "Same name and place" if hit else ""
         if not hit and domain:
-            hit = find(no_site.get(key), person)  # the same firm saved earlier without a website, now arriving with one
+            hit = find(no_site.get(key), person, own)  # the same firm saved earlier without a website, now arriving with one
             how = "Same company, saved earlier without a website" if hit else ""
         email = _clean(item.email, 200).lower()
         if not hit and email:
             # An address that belongs to one person is the same contact wherever it turns up. A shared inbox (info@, sales@) only counts
             # for the same company, because two different firms can both have one.
             for cand in by_email.get(email, []):
-                if find([cand], person) and (not is_role_inbox(email) or name_of.get(cand) == name.lower() or (domain and domain_of.get(cand) == domain)):
+                if find([cand], person, own) and (not is_role_inbox(email) or name_of.get(cand) == name.lower() or (domain and domain_of.get(cand) == domain)):
                     hit, how = cand, "Same email address"
                     break
         if not hit and phone_key(item.phone):
             for cand in by_phone.get(phone_key(item.phone), []):
-                if find([cand], person) and name_of.get(cand) == name.lower():
+                if find([cand], person, own) and name_of.get(cand) == name.lower():
                     hit, how = cand, "Same phone number and company name"
                     break
         if hit:
@@ -2501,6 +2602,8 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
                 matched.append(hit)
                 if item.source == "import" and body.on_existing != "skip":
                     from_file.append((hit, item))
+                elif item.source == "scout" and person:
+                    from_people.append((hit, item, own, company_own))
             continue
         row = LeadAccount(
             id=f"acc_{uuid.uuid4().hex[:16]}", name=name, domain=domain,
@@ -2528,7 +2631,9 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
         added.append(row)
         fresh.add(row.id)
         contact_of[row.id] = person
+        email_of[row.id] = row.email or ""
         name_of[row.id] = name.lower()
+        phone_of[row.id] = phone_key(row.phone)
         domain_of[row.id] = domain
         if row.email:
             by_email.setdefault(row.email, []).append(row.id)
@@ -2564,6 +2669,22 @@ async def save_accounts(db: AsyncSession, body: AccountsIn, owner: str) -> Dict[
             row.source = "import"
         row.updated_at = datetime.utcnow()
         updated.append(row)
+    for hit_id, item, own, company_own in from_people:
+        row = await db.get(LeadAccount, hit_id)
+        if not row:
+            continue
+        changed = False
+        if not (row.contact_name or "").strip():
+            row.contact_name, row.contact_title = normalise.person_name(_clean(item.contact_name, 120)), _clean(item.contact_title, 120)
+            changed = True
+        had = (row.email or "").strip().lower()
+        if own and had != own and (not had or had == company_own or is_role_inbox(had)):  # their own address replaces the shared inbox, never another personal one
+            row.email = own
+            _set_source(row, "email", "user")
+            changed = True
+        if changed:
+            row.updated_at = datetime.utcnow()
+            updated.append(row)
     if body.dry_run:
         await db.rollback()
         return {"dry_run": True, "added": len(added), "matched": len(matched), "skipped": skipped, "excluded_total": len(excluded), "quarantined": len(quarantined)}
@@ -2827,7 +2948,7 @@ async def _apply_shared_record(db: AsyncSession, row: LeadAccount) -> Optional[B
             if not _DP.is_google(src):
                 row.email = _clean(shared.email, 200).lower()
                 _CF.set_source(row, "email", src)
-        if shared.shared_research and not row.research:
+        if shared.shared_research and not row.research and page_identity.proven(shared.shared_research):
             row.research = drop_named_emails(shared.shared_research)
             row.researched_at = row.updated_at = shared.updated_at or datetime.utcnow()
             team = [t for t in shared.shared_research.get("team") or [] if isinstance(t, dict) and looks_like_person_name(t.get("name"))]
@@ -2989,7 +3110,8 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
     try:
         data = await enrich_prospect_intelligence(name=row.contact_name or row.name, company=row.name,
                                                   domain=row.domain or row.website or None, person=row.contact_name or None,
-                                                  place=row.region or None, page_url=row.source_url or None, db=db)
+                                                  place=row.region or None, page_url=row.source_url or None, db=db,
+                                                  postcode=row.postcode or "", company_number=row.registration_number or "")
     except Exception:
         raise HTTPException(status_code=502, detail=f"Couldn't research {row.name} right now. Nothing was charged; try again in a minute.")
     if _wrong_business(row, data):
@@ -3026,7 +3148,10 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
         "socials": data.get("socials") or {},
         "sources": [c for c in (data.get("citations") or [])][:8],
         "site": {k: v for k, v in (data.get("siteSignals") or {}).items() if v},
+        "proven": True,  # every page behind it was checked to be about this company (page_identity)
     })
+    kept = {*row.research["phones"], *row.research["emails"]}
+    row.research = {**row.research, "found_on": {v: urls for v, urls in (data.get("foundOn") or {}).items() if v in kept}}
     email_contacts = row.research["email_contacts"]
     if not row.domain and data.get("domain") and site_check.plausible_site(row.name, data["domain"], strict=True):  # never a register or directory page
         row.domain = _domain(data["domain"])
@@ -3065,6 +3190,10 @@ async def research_into(db: AsyncSession, row: LeadAccount, by: Optional[str] = 
         if extra:
             row.research = {**row.research, "talk": extra}
     found = research_level(row.research) if found else ""
+    if not found and row.business_record_id:
+        linked = await db.get(BusinessRecord, row.business_record_id)
+        if linked is not None and linked.shared_research and not page_identity.proven(linked.shared_research):
+            linked.shared_research = None  # an older run that was never checked: this one could not confirm any of it
     if found and not row.business_record_id and row.name and row.postcode:
         # A saved company not yet linked to the register: the record we already hold for the same name at the same postcode (a CQC or
         # food-hygiene premises, say) is the one to link, not a new web-search record keyed by the website, which would have no postcode

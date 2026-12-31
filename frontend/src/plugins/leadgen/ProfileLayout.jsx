@@ -29,7 +29,7 @@ export function useProfileTab(screen, ids, fallback) {
 }
 
 // tabs: [{ id, label, count? }]. Sticky under the header of whatever scrolls; arrow keys move between tabs.
-export function ProfileTabs({ tabs, value, onChange, label = "Profile sections", idBase, top = 0, style }) {
+export function ProfileTabs({ tabs, value, onChange, label = "Profile sections", idBase, top = 0, fill = false, style }) {
   const refs = useRef({});
   const onKey = (e, i) => {
     const next = nextTabIndex(i, e.key, tabs.length);
@@ -43,13 +43,13 @@ export function ProfileTabs({ tabs, value, onChange, label = "Profile sections",
     <div className="ui-scroll"
       style={{ position: "sticky", top, zIndex: 2, background: C.surface, overflowX: "auto", borderBottom: `1px solid ${C.border}`, scrollbarWidth: "none", padding: "8px 0", ...style }}>
       <div role="tablist" aria-label={label}
-        style={{ display: "inline-flex", gap: 3, padding: 3, boxSizing: "border-box", background: "var(--ui-sunken)", border: "1px solid var(--ui-line)", borderRadius: 10 }}>
+        style={{ display: fill ? "flex" : "inline-flex", minWidth: fill ? "max-content" : undefined, gap: 3, padding: 3, boxSizing: "border-box", background: "var(--ui-sunken)", border: "1px solid var(--ui-line)", borderRadius: 10 }}>
         {tabs.map((t, i) => {
           const on = t.id === value;
           return (
             <button key={t.id} ref={(el) => { refs.current[t.id] = el; }} type="button" role="tab" id={`${idBase}-tab-${t.id}`} aria-controls={`${idBase}-panel-${t.id}`}
               aria-selected={on} tabIndex={on ? 0 : -1} title={t.tip || `Show ${t.label}`} onClick={() => onChange(t.id)} onKeyDown={(e) => onKey(e, i)}
-              style={{ all: "unset", cursor: "pointer", flex: "none", display: "inline-flex", alignItems: "center", height: 30, padding: "0 12px", ...text, fontSize: 13, fontWeight: 600,
+              style={{ all: "unset", cursor: "pointer", flex: fill ? "1 0 auto" : "none", justifyContent: "center", display: "inline-flex", alignItems: "center", height: 30, padding: "0 12px", ...text, fontSize: 13, fontWeight: 600,
                 whiteSpace: "nowrap", color: on ? "var(--ui-ink)" : "var(--ui-muted)", borderRadius: 7, background: on ? C.surface : "transparent",
                 boxShadow: on ? "0 1px 3px rgba(0,0,0,.12)" : "none", outlineOffset: 1 }}>
               {t.label}{t.count ? <span style={{ marginLeft: 5, fontSize: 11.5, color: "var(--ui-muted)", fontWeight: 500 }}>{t.count}</span> : null}

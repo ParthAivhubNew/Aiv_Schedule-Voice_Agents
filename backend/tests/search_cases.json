@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "Test searches. q is what the person types; model is the filters the AI is expected to read from it (used offline, so no model or database is needed); expect is what the checked search must be; count is the range the live register should return (null = not checked live).",
+  "about": "Test searches. q is what the person types; model is the filters the AI is expected to read from it (used offline, so no model or database is needed); expect is what the checked search must be; unused is what the reply must say it could not use (nothing, unless given); companies are looked for in the live list, by number or name; count is the range the live register should return (null = not checked live).",
   "cases": [
     {
       "id": "plumbers-oxfordshire",
@@ -58,6 +58,87 @@
       "q": "companies with under £1 Million in Revenue",
       "model": {},
       "expect": {"clarify": true, "changes_contain": "micro-entity"},
+      "count": null
+    },
+    {
+      "id": "d23-1-under-20-staff-langley",
+      "q": "businesses with less than 20 employees in Langley, Slough",
+      "model": {"towns": ["Slough"], "employees_min": 20},
+      "expect": {"filters": {"areas": ["Langley, Slough"], "employees_max": 19}, "absent": ["towns", "employees_min"]},
+      "companies": {"in": ["05087115", "10630602", "08485690", "03538382", "04781010"], "not_in": ["Hi-Spec Facilities Services", "Around Noon (London)", "QH IP", "Eureka Enterprise", "Windsar Care Heathlands", "Eaton's Patisserie", "QH High Broom", "Goldcrest Care Services", "Lychgate House Care"]},
+      "count": null
+    },
+    {
+      "id": "d23-2-20-or-more-langley",
+      "q": "companies with 20 or more employees in Langley, Slough",
+      "model": {"towns": ["Langley", "Slough"], "employees_max": 19},
+      "expect": {"filters": {"areas": ["Langley, Slough"], "employees_min": 20}, "absent": ["towns", "employees_max"]},
+      "companies": {"in": [], "not_in": ["05087115", "10630602", "08485690", "03538382", "04781010"]},
+      "count": null
+    },
+    {
+      "id": "d23-3-up-to-20-slough",
+      "q": "companies with up to 20 employees in Slough",
+      "model": {"towns": ["Slough"], "employees_max": 19},
+      "expect": {"filters": {"towns": ["slough"], "employees_max": 20}, "absent": ["areas", "employees_min"]},
+      "count": null
+    },
+    {
+      "id": "d23-4-more-than-20-slough",
+      "q": "companies with more than 20 employees in Slough",
+      "model": {"towns": ["Slough"], "employees_min": 20},
+      "expect": {"filters": {"towns": ["slough"], "employees_min": 21}, "absent": ["areas", "employees_max"]},
+      "count": null
+    },
+    {
+      "id": "d23-5-10-to-20-slough",
+      "q": "companies with 10 to 20 employees in Slough",
+      "model": {"towns": ["Slough"], "employees_min": 10},
+      "expect": {"filters": {"towns": ["slough"], "employees_min": 10, "employees_max": 20}, "absent": ["areas"]},
+      "count": null
+    },
+    {
+      "id": "d23-6-small-langley-asks-which",
+      "q": "small businesses in Langley",
+      "model": {"towns": ["Langley"], "size_bands": ["micro", "small"]},
+      "expect": {"clarify": true},
+      "count": null
+    },
+    {
+      "id": "d23-6-small-langley-answered",
+      "q": "small businesses in Langley, Slough",
+      "model": {"towns": ["Slough"], "size_bands": ["micro", "small"]},
+      "expect": {"filters": {"areas": ["Langley, Slough"], "size_bands": ["micro", "small"]}, "absent": ["towns"]},
+      "count": null
+    },
+    {
+      "id": "d23-7-langley-and-colnbrook",
+      "q": "businesses in Langley and Colnbrook under 20 staff",
+      "model": {"towns": ["Langley", "Colnbrook"], "employees_max": 20},
+      "expect": {"filters": {"areas": ["Langley, Slough", "Colnbrook, Slough"], "employees_max": 19}, "absent": ["towns", "employees_min"]},
+      "count": null
+    },
+    {
+      "id": "d23-8-garages-langley",
+      "q": "garages in Langley, Slough",
+      "model": {"sector": ["garage"], "towns": ["Slough"]},
+      "expect": {"filters": {"areas": ["Langley, Slough"], "sic_codes": ["45200"]}, "absent": ["towns"]},
+      "companies": {"in": ["10630602"], "not_in": []},
+      "count": null
+    },
+    {
+      "id": "d23-9-postcode-sector",
+      "q": "businesses with less than 20 employees in SL3 8",
+      "model": {"postcode_prefixes": ["SL3 8"], "employees_max": 20},
+      "expect": {"filters": {"postcode_prefixes": ["SL3 8"], "employees_max": 19}, "absent": ["towns", "areas", "employees_min"]},
+      "count": null
+    },
+    {
+      "id": "d23-says-what-it-could-not-use",
+      "q": "family-run garages in Langley, Slough with parking",
+      "model": {"sector": ["garage"], "towns": ["Slough"]},
+      "not_used": ["with parking", "garages"],
+      "expect": {"filters": {"areas": ["Langley, Slough"], "sic_codes": ["45200"]}, "unused": ["family-run", "with parking"]},
       "count": null
     }
   ]

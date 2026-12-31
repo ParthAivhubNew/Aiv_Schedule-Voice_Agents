@@ -35,7 +35,7 @@ from app.services import workflows as WF
 from app.services import journey_assistant as JA
 from app.services import agent_runs, business_records, credits, lead_filters, llm_gateway, phrase_understanding
 from app.services import data_access as DA
-from app.services import audit, search_guard
+from app.services import audit, search_check, search_guard, trading_names, trading_places
 from app.services.safe_fetch import FetchRefused, fetch_text
 
 logger = logging.getLogger("lead_assistant")
@@ -234,7 +234,7 @@ async def _run_search(db: AsyncSession, args: Dict[str, Any], left: Callable[[],
         if found["total_capped"] and time.monotonic() - t_start < 6.0 and left() > SPARE_S:
             found["total"], found["total_capped"], pending = await _exact_total(db, filters, found["total"], bool(found["total_capped"]), pending)
         out = {"filters": business_records.normalize_filters(filters), "total": found["total"], "capped": found["total_capped"], "pending": pending, "asked": asked,
-               "broadened": bool(found.get("broadened")), "top": await RV.mask(db, [lead_filters.card(r) for r in found["rows"]])}
+               "broadened": bool(found.get("broadened")), "top": await RV.mask(db, await trading_names.attach(db, await trading_places.mark_shared(db, [lead_filters.card(r) for r in found["rows"]])))}
         for c in out["top"]:
             c["why"] = search_guard.why_matched(c, out["filters"])
         with_phone = None
@@ -475,7 +475,9 @@ class _Turn:
         self.actor: Dict[str, Any] = {}
         self.said = ""  # a refusal or question written by code: it is the whole reply
         self.changes: List[str] = []
+        self.unused: List[str] = []  # conditions of the search shown that no filter was made from
         self.choices: List[Dict[str, Any]] = []  # buttons for a question written by code
+        self.asked = False  # the person was asked what they meant: no search runs until they answer
         self.access_notice = ""  # set when the place asked for is outside the person's own areas (services/data_access.py)
         self.widen_offers: List[Dict[str, Any]] = []
         self.gap: Optional[Dict[str, Any]] = None  # a search for a phone/email that found nobody: what is held, and the one free change (contact_gap)
@@ -536,16 +538,21 @@ def _started_window(args: Dict[str, Any]) -> Optional[tuple]:
 
 async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None:
     t0 = time.time()
+    if t.asked:
+        t.notes.append("No search was run: the person has to answer the question first. Do not search again.")
+        return
     count_only = bool(args.pop("count_only", False))
     kept = {k: args.pop(k) for k in ("limit",) if k in args}
     near_place = args.pop("near_place", None)
     started = _started_window(args)
+    not_used = args.pop("not_used", None) or []
     listed = await business_records.bcorp_listed(db) if search_guard.asks_bcorp(t.body.message) else False
     checked = search_guard.guard(t.body.message, args, t.body.filters, bcorp_listed=listed)  # ordinary code checks what the model made of the sentence, before anything runs
     if checked.refuse or checked.clarify:
         said = checked.refuse or (checked.clarify or {}).get("question", "")
         t.said = said
-        t.choices = [make_choice(f"ask{i}", o, prompt=(f"{t.body.message}, {o}" if checked.clarify.get("append") else o)) for i, o in enumerate((checked.clarify or {}).get("options") or [])]
+        t.asked = bool(checked.clarify)
+        t.choices = [make_choice(f"ask{i}", o, prompt=p) for i, (o, p) in enumerate(search_guard.answers(checked.clarify or {}, t.body.message))]
         t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {said}")
         t.steps.append({"label": "Checked the search", "detail": said, "ms": _ms(t0)})
         return
@@ -558,29 +565,27 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     councils = [str(x).strip() for x in args.pop("local_authorities", None) or [] if str(x).strip()]
     if councils:
         named = ", ".join(councils)
-        if not (args.get("towns") or args.get("postcode_prefixes") or near_place):
+        if not (args.get("towns") or args.get("areas") or args.get("postcode_prefixes") or near_place):
             t.notes.append(f"No search was run: companies are filed by town, not by council. Search again now with the main towns of {named} "
                            "council in towns (keep the same trade), without asking the person.")
             t.steps.append({"label": "Checked the search", "detail": f"Asked for the towns in {named}", "ms": _ms(t0)})
             return
         where = ", ".join(str(x).title() for x in (args.get("towns") or []) + (args.get("postcode_prefixes") or []))
         checked.changes.append(f"Searched the towns in {named} council{(': ' + where) if where else ''}, as companies are filed by town, not by council")
-    if isinstance(near_place, dict) and str(near_place.get("place") or "").strip():
-        from app.services import icp as ICP
+    from app.services import icp as ICP
 
-        try:
-            got = await ICP.districts_near(str(near_place["place"]), near_place.get("miles") or 10)
-        except ICP.IcpError as err:
-            t.said = str(err)
-            t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {err}")
-            t.steps.append({"label": "Checked the search", "detail": str(err), "ms": _ms(t0)})
-            return
-        spelled = {str(near_place["place"]).strip().lower(), got["label"].lower()}
-        for key in ("towns", "postcode_prefixes"):
-            if args.get(key):
-                args[key] = [x for x in args[key] if str(x).strip().lower() not in spelled]
-        args["near"] = {"postcode": got["label"], "miles": got["miles"], "districts": got["districts"]}
-        checked.changes.append(f"Within {got['miles']:g} miles of {got['label']}")
+    try:
+        within = await lead_filters.apply_near(args, near_place)
+    except ICP.IcpError as err:
+        t.said = str(err)
+        t.notes.append(f"No search was run. Tell the person, in your own words and without adding anything: {err}")
+        t.steps.append({"label": "Checked the search", "detail": str(err), "ms": _ms(t0)})
+        return
+    if within:
+        checked.changes.append(within)
+    left_out = search_check.unused(t.body.message, business_records.normalize_filters(args), not_used)
+    if left_out:
+        t.notes.append(f"The system tells the person itself: {search_check.unused_line(left_out)} Do not claim the results meet that.")
     t.changes += checked.changes
     if checked.changes:
         t.steps.append({"label": "Adjusted the search", "detail": "; ".join(checked.changes), "ms": _ms(t0)})
@@ -612,6 +617,8 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         before = (t.found or {}).get("filters") or {}
         if (before.get("keyword") or before.get("sector") or before.get("sic_codes")) and not (m["filters"].get("keyword") or m["filters"].get("sector") or m["filters"].get("sic_codes")):
             return
+        # "How many in Leeds and how many in York?" is two counts: only what neither used was left out
+        t.unused = [x for x in left_out if x in t.unused] if (t.found or {}).get("sized") else left_out
         t.found = {"filters": m["filters"], "total": m["total"], "capped": m["capped"], "pending": bool(m.get("pending")), "asked": 0,
                    "broadened": bool(m.get("broadened")), "top": [], "sized": True,
                    "summary": search_guard.summary_line(m["filters"], m["total"], bool(m["capped"]), m["has_phone"], pending=bool(m.get("pending")))}
@@ -628,7 +635,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         t.steps.append({"label": "Skipped a search that lost the trade", "detail": "It would have listed every company in the area", "ms": _ms(t0)})
         t.notes.append("That search left out the trade the person asked for, so it was not used. Say plainly that nothing matched their trade, and offer to try other words. Never drop the trade to get results.")
         return
-    t.found = res
+    t.found, t.unused = res, left_out
     t.filters = res["filters"]  # kept before the extra counts below, so a turn that runs out of time during them still answers
     words = " · ".join(lead_filters.describe(res["filters"])) or "your filters"
     t.steps.append({"label": "Searched the company register", "detail": f"{words}: {search_guard.count_words(res['total'], res.get('capped'), res.get('pending'))} found", "ms": _ms(t0), "open": {"kind": "results"}})
@@ -654,7 +661,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
             t.notes.append("Nobody matched with a website on file. The answer already says how many match without that filter and offers to show them: "
                            "don't repeat any number and don't say you cannot filter by website.")
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees") and time.monotonic() - t0 < 6.0 and t.left() > SPARE_S:
-        from app.services import accounts_employees
+        from app.services import accounts_employees, employee_lookup
 
         t.doing = "Counting companies with no staff figure"
         try:
@@ -673,6 +680,8 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
                 else:
                     t.notes.append(f"{many} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
                                    + (f"{cover} " if cover else "") + "Tell the person that and ask: include them?")
+                if t.left() > SPARE_S + 3 and await employee_lookup.queue_missing(db, shown_f):
+                    t.notes.append("Their latest accounts are now being read for a staff figure, free, in the background. Say that searching again in a few minutes may show more.")
         except Exception:
             pass
     if checked.widen_offers and time.monotonic() - t0 < 6.0 and t.left() > SPARE_S:
@@ -940,7 +949,7 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     pre = search_guard.turnover_precheck(body.message, body.filters)
     if pre:  # a turnover request is answered by the checks, not by the model's own words
         said = pre.refuse or (pre.clarify or {}).get("question", "")
-        asks = [make_choice(f"ask{i}", o, prompt=(f"{body.message}, {o}" if pre.clarify.get("append") else o)) for i, o in enumerate((pre.clarify or {}).get("options") or [])]
+        asks = [make_choice(f"ask{i}", o, prompt=p) for i, (o, p) in enumerate(search_guard.answers(pre.clarify or {}, body.message))]
         yield {"type": "final", "result": {"reply": said, "sig": AE.sign_reply(said), "steps": [{"label": "Checked the search", "detail": said, "ms": 0}], "proposals": [],
                                            "took_ms": int((time.time() - started) * 1000), "suggestions": [], "found": None, "view": None, "choices": asks,
                                            "filters": body.filters or {}, "state": {"last_total": last.get("last_total"), "last_names": last.get("last_names", [])}}}
@@ -1084,13 +1093,15 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     ready = next((p for p in turn.proposals if p.get("kind") in ("add_to_list", "check_list", "campaign")), None)
     if ready and found and str(ready.get("title") or "") not in reply and "confirm" not in reply.lower():
         reply = f"{reply.rstrip()} Ready below for you to confirm: {ready['title']}."  # a search line alone never said the save was waiting
+    if found and turn.unused and reply:
+        reply = f"{search_check.unused_line(turn.unused)} {reply}"
     if found or turn.said:
         try:
             if timed_out:
                 await db.rollback()  # a query cut off by the time limit can leave the transaction unusable
             await audit.record(db, "search.ai", target=body.message[:200], actor_id=str(ctx_auth.get("operator_id") or ""),
                                detail={"filters": json.loads(json.dumps((found or {}).get("filters") or turn.filters or {}, default=str)), "total": (found or {}).get("total"),
-                                       "refused": bool(turn.said), "changes": turn.changes[:6]})
+                                       "refused": bool(turn.said), "changes": turn.changes[:6], "unused": turn.unused})
             await db.commit()
         except Exception as err:
             logger.warning(f"[assistant] search not logged: {err}")

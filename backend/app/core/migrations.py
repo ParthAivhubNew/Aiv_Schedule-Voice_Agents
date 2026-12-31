@@ -2077,3 +2077,59 @@ async def _logo_takedowns(conn: AsyncConnection) -> None:
 
 
 STEPS += [("2027_01_13_logo_takedowns", _logo_takedowns)]
+
+
+async def _site_forms(conn: AsyncConnection) -> None:
+    """Forms already on an organisation's own website. Collecting starts switched off for every site that has the snippet."""
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text("ALTER TABLE site_trackers ADD COLUMN IF NOT EXISTS capture_forms BOOLEAN DEFAULT false"))
+    await conn.execute(text("ALTER TABLE inbound_forms ADD COLUMN IF NOT EXISTS kind VARCHAR DEFAULT 'hosted'"))
+    await conn.execute(text("ALTER TABLE inbound_forms ADD COLUMN IF NOT EXISTS external_key VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE inbound_forms ADD COLUMN IF NOT EXISTS page_url VARCHAR DEFAULT ''"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_inbound_forms_external_key ON inbound_forms (external_key)"))
+
+
+STEPS += [("2027_01_14_site_forms", _site_forms)]
+
+
+async def _full_registered_address(conn: AsyncConnection) -> None:
+    """D-19: the second address line (the locality, "Langley") was never imported, so nothing said which part of a town a company is in.
+    New imports keep every line; scripts/backfill_registered_address.py fills the rows already here."""
+    row = (await conn.execute(text("SELECT config FROM data_sources WHERE id = 'ds_companies_house'"))).first()
+    if not row:
+        return
+    config = row[0] if isinstance(row[0], dict) else json.loads(row[0] or "{}")
+    if config.get("bulk_field_map"):
+        config["bulk_field_map"]["address"] = ["RegAddress.CareOf", "RegAddress.AddressLine1", "RegAddress.AddressLine2", "RegAddress.PostTown", "RegAddress.County", "RegAddress.PostCode"]
+    if config.get("field_map"):
+        config["field_map"]["address"] = [f"registered_office_address.{k}" for k in ("care_of", "address_line_1", "address_line_2", "locality", "region", "postal_code")]
+    await conn.execute(text("UPDATE data_sources SET config = CAST(:c AS JSON) WHERE id = 'ds_companies_house'"), {"c": json.dumps(config)})
+
+
+STEPS += [("2027_01_15_full_registered_address", _full_registered_address)]
+
+
+async def _company_trading_names(conn: AsyncConnection) -> None:
+    """D-22: the trading names a register lists beside the registered one. New imports fill it; scripts/sync_trading_names.py adds those already loaded."""
+    await conn.execute(text("CREATE TABLE IF NOT EXISTS company_trading_names (business_record_id VARCHAR NOT NULL REFERENCES business_records(id) ON DELETE CASCADE, "
+                            "norm VARCHAR NOT NULL, name VARCHAR NOT NULL, source VARCHAR DEFAULT '', PRIMARY KEY (business_record_id, norm))"))
+    if conn.dialect.name != "postgresql":
+        return
+    try:
+        async with conn.begin_nested():
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_company_trading_names_trgm ON company_trading_names USING GIN (name gin_trgm_ops)"))
+    except Exception as err:
+        logger.warning(f"Trading names are searched without an index (pg_trgm is not available): {err}")
+
+
+STEPS += [("2027_01_16_company_trading_names", _company_trading_names)]
+
+
+async def _employee_lookups(conn: AsyncConnection) -> None:
+    """D-22: which companies Companies House was already asked about for a staff figure, so none is asked twice."""
+    await conn.execute(text("CREATE TABLE IF NOT EXISTS employee_lookups (registration_number VARCHAR PRIMARY KEY, checked_at TIMESTAMP NOT NULL, "
+                            "outcome VARCHAR NOT NULL DEFAULT 'asked')"))
+
+
+STEPS += [("2027_01_17_employee_lookups", _employee_lookups)]

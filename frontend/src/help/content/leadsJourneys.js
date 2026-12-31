@@ -48,7 +48,7 @@ export const leadsJourneysDoc = {
         },
         {
           type: "paragraph",
-          text: "Choosing a list under \"Who is it for?\" is optional. It adds the people from one of your lists as a draft. You can also leave it empty and add people later.",
+          text: "Choosing a list under \"Who is it for?\" is optional. It adds the people from one of your lists as a draft. The chosen list is shown on its own; press \"Change\" to search the others. You can also leave it empty and add people later.",
         },
         {
           type: "paragraph",

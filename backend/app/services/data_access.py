@@ -315,7 +315,7 @@ def search_notice(scope: Scope, filters: Dict[str, Any], total: Optional[int]) -
     prefixes += [str(p).upper().replace(" ", "") for p in (near.get("districts") or []) if str(p).strip()]
     if any(not any(_overlaps(p, d) for d in scope.districts) for p in prefixes):
         return OUTSIDE_NOTICE
-    if (f.get("towns") or prefixes) and not total:
+    if (f.get("towns") or f.get("areas") or prefixes) and not total:
         return OUTSIDE_NOTICE  # a place was asked for and the person's areas hold nothing of it
     return ""
 

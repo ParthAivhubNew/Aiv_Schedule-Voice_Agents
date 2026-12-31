@@ -9,6 +9,12 @@ Chats/
 Prototypes/
 preview/
 scratch/
+/demo screens/
+
+# Notes and plans stay on this computer. The partner guides are kept: the app builds its public help pages from them.
+*.md
+!/README.md
+!backend/docs/partners/*.md
 
 # Node & Dependencies
 node_modules/
@@ -58,6 +64,13 @@ postgres_data/
 /sample_*.json
 /industry_out/
 /phone
+/extra codes for fsb demo and data injection/*.csv
+/extra codes for fsb demo and data injection/*.xlsx
+/extra codes for fsb demo and data injection/bn_*.txt
+/extra codes for fsb demo and data injection/bn_*.md
+/extra codes for fsb demo and data injection/sample_*.txt
+/extra codes for fsb demo and data injection/sample_*.json
+/extra codes for fsb demo and data injection/industry_out/
 
 # Logs
 logs

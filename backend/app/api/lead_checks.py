@@ -122,6 +122,7 @@ class PickIn(BaseModel):
     field: str
     value: str = ""
     skip: bool = False
+    none: bool = False  # none of the options is theirs: the question is closed and nothing is saved
 
 
 @router.get("/picks")
@@ -166,12 +167,18 @@ async def answer_pick(account_id: str, body: PickIn, db: AsyncSession = Depends(
         if body.skip:
             check_picks.skip(acc, body.field)
             chosen = ""
+        elif body.none:
+            check_picks.none_of_these(acc, body.field)
+            chosen = ""
         else:
             chosen = check_picks.choose(acc, body.field, body.value)
     except check_picks.PickError as err:
         raise HTTPException(status_code=409, detail=str(err))
     await db.commit()
-    return {"ok": True, "chosen": chosen}
+    from app.api.lead_accounts import forget_pages, saved_card
+
+    forget_pages()
+    return {"ok": True, "chosen": chosen, "company_id": acc.business_record_id or "", "company": await saved_card(db, acc.business_record_id)}
 
 
 @router.get("/latest")

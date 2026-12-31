@@ -3150,6 +3150,8 @@ class StartRunBody(BaseModel):
     owners: bool = False  # people job: also read each company's owners (doubles the calls)
     extras: bool = False  # people job: also read profile, filing history, charges and insolvency, and keep every full reply
     priority: str = ""  # people job: postcode districts to read first, e.g. "BN1, BN3"; the job then carries on with everyone else
+    shard_index: Optional[int] = None  # optional 0-based slice when splitting across multiple machines (e.g. 0 for server)
+    shard_total: Optional[int] = None  # optional total slices (e.g. 4 for server + 3 PCs)
 
 
 @router.post("/data-sources/{source_id}/start")
@@ -3168,7 +3170,8 @@ async def start_data_source_run(source_id: str, body: StartRunBody, request: Req
         bulk = is_bulk(source)
         try:
             if body.job == "people":
-                run = await DS.start_people_run(db, source, limit=body.limit, share=body.share, owners=body.owners, priority=body.priority, extras=body.extras)
+                run = await DS.start_people_run(db, source, limit=body.limit, share=body.share, owners=body.owners, priority=body.priority, extras=body.extras,
+                                                shard_index=body.shard_index, shard_total=body.shard_total)
             else:
                 run = await DS.start_run(db, source, body.queries)
         except ValueError as err:

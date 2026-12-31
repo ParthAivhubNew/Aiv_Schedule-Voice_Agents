@@ -197,7 +197,7 @@ class TelnyxClient:
         return (await self._req("PATCH", f"/call_control_applications/{app_id}", json=fields)).get("data", {})
 
     # ── Browser phone (WebRTC): credential connection, one login per call ──
-    # Bodies follow Telnyx's credential-connection docs; the first real call to Telnyx (gate G2 in human_calls_plan.md) confirms them.
+    # Bodies follow Telnyx's credential-connection docs; the first real call to Telnyx (gate G2 in 'extra codes for fsb demo and data injection/human_calls_plan.md') confirms them.
     async def create_credential_connection(self, name: str, outbound_voice_profile_id: str, webhook_url: str = "") -> Dict[str, Any]:
         payload: Dict[str, Any] = {"connection_name": name[:100], "user_name": f"co{uuid4().hex[:14]}", "password": uuid4().hex,
                                    "webrtc_enabled": True, "active": True,

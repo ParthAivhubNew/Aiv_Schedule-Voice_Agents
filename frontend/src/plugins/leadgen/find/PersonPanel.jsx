@@ -8,7 +8,10 @@ import { muted, text } from "./findParts";
 // The top of the side drawer when it was opened from a person: who they are, their email (found here, right now), the company's contact
 // details, and the same Enrich contact and TPS/CTPS steps the company has. The company's full profile stays below it.
 const row = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "6px 0", borderBottom: `1px solid ${C.borderLight}` };
-const label = { ...text, fontSize: 12, fontWeight: 600, color: C.slate, minWidth: 74 };
+const label = { ...text, fontSize: 12, fontWeight: 600, color: C.slate, width: 104, flex: "none" };
+
+// The company's shared inbox, named as such so nobody takes it for the person's own address.
+export const companyEmail = (c) => c?.email || c?.web_email || "";
 
 export function PersonEmail({ state, onFind }) {
   const price = useLookupPrice();
@@ -19,7 +22,7 @@ export function PersonEmail({ state, onFind }) {
       {state?.error ? <span style={{ ...muted, fontSize: 12.5, color: C.red }}>{state.error}</span> : null}
       <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={state?.busy} onClick={(e) => { e.stopPropagation(); onFind(); }}
         title={`Look for this person's work email. ${price || "Charged"} only if one is found`}>
-        {state?.busy ? <Spinner size={13} /> : null} Find email · <LookupCost />
+        {state?.busy ? <Spinner size={13} /> : null} Find personal email · <LookupCost />
       </button>
     </>
   );
@@ -27,13 +30,15 @@ export function PersonEmail({ state, onFind }) {
 
 export function PersonPanel({ person, name, found, onFindEmail, onEnrich, onTps, saved, onSave, preparing }) {
   const c = person.company;
+  const shared = companyEmail(c);
   return (
     <section aria-label={`Enrich ${name}`} style={{ margin: "0 0 14px", padding: 12, background: C.paper, borderRadius: 8, display: "grid", gap: 2 }}>
       <div style={{ ...text, fontSize: 12.5, fontWeight: 600, color: C.ink, marginBottom: 4 }}>Enrich this contact</div>
       <div style={row}><span style={label}>Role</span><span style={{ ...text, fontSize: 13 }}>{person.role || "Officer"}{person.appointed_on ? ` · on the register since ${person.appointed_on}` : ""}</span></div>
-      <div style={row}><span style={label}>Email</span><PersonEmail state={found} onFind={onFindEmail} /></div>
+      <div style={row}><span style={label}>Personal email</span><PersonEmail state={found} onFind={onFindEmail} /></div>
+      <div style={row}><span style={label}>Company email</span>{shared ? <span style={{ ...text, fontSize: 13, color: C.ink, overflowWrap: "anywhere" }}>{shared}{found?.email ? null : <span style={{ ...muted, display: "block", fontSize: 12 }}>This is the company's address, not {name}'s own. Find their personal email to write to them directly.</span>}</span> : <span style={{ ...text, fontSize: 13, color: C.slate }}>Not held yet</span>}</div>
       <div style={row}><span style={label}>Company</span><span style={{ ...text, fontSize: 13 }}>{c.name}</span></div>
-      <div style={row}><span style={label}>Phone</span><span style={{ ...text, fontSize: 13, color: c.phone ? C.ink : C.slate }}>{c.phone || "Not held yet"}</span></div>
+      <div style={row}><span style={label}>Company phone</span><span style={{ ...text, fontSize: 13, color: c.phone ? C.ink : C.slate }}>{c.phone || "Not held yet"}</span></div>
       <div style={row}><span style={label}>Website</span><span style={{ ...text, fontSize: 13, color: c.website ? C.ink : C.slate }}>{c.website || "Not held yet"}</span></div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingTop: 8 }}>
         <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={preparing} onClick={onEnrich}

@@ -28,7 +28,7 @@ export const workflowsTriggersDoc = {
             ["Leads", "New Lead Saved", "Fires when a company or officer is saved from Find Leads into a list."],
             ["Leads", "Email Opened / Clicked", "Fires when a prospect opens an outreach sequence email or clicks an embedded tracked short link."],
             ["Leads", "Email Reply Received", "Fires when a prospect replies to an email campaign. Includes parsed reply sentiment (Interested, Question, or Opt-Out)."],
-            ["Leads", "Inbound Form Submitted", "Fires when a visitor completes a public web form created in Forms."],
+            ["Leads", "Inbound Form Submitted", "Fires when a visitor completes a public web form created in Forms & visitors."],
             ["Social", "Post Published", "Fires when a scheduled social post is broadcast to live feeds."],
             ["Social", "Approval Requested", "Fires when new drafts are queued and require team review."],
           ],

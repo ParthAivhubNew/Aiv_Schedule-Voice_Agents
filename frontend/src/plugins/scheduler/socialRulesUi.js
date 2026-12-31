@@ -21,19 +21,20 @@ export function connectedNetworks(accounts, testMode = false) {
   return [...new Set(accounts.filter((a) => a && a.status === "connected").map((a) => String(a.platform || "").toLowerCase()))];
 }
 
-// What a network menu offers. `chosen` networks that can no longer be picked stay in the list, marked `off`, so they can be seen and taken out.
+// What a network menu offers: every network the rules allow, since a post can be saved before its account is connected. Ones with no
+// account are marked `off`. `chosen` networks the rules no longer allow stay in the list, so they can be seen and taken out.
 export function networkOptions(channels, social, connected, chosen = []) {
   const allowed = allowedChannels(channels, social);
   return channels.flatMap((c) => {
-    if (allowed.includes(c) && (!connected || connected.includes(c.id))) return [c];
-    if (!chosen.includes(c.id)) return [];
+    if (!allowed.includes(c) && !chosen.includes(c.id)) return [];
     return [connected && !connected.includes(c.id) ? { ...c, off: true, label: `${c.label} (not connected)` } : c];
   });
 }
 
-// A new schedule's channels once the logins are known: the ones that cannot be posted to go, and it starts on one that can.
+// Where a new schedule starts once the logins are known: on a connected network when there is one.
 export function usableChannels(chosen, options) {
-  const ids = options.filter((o) => !o.off).map((o) => o.id);
+  const on = options.filter((o) => !o.off);
+  const ids = (on.length ? on : options).map((o) => o.id);
   const kept = (chosen || []).filter((c) => ids.includes(c));
   return kept.length || !(chosen || []).length ? kept : ids.slice(0, 1);
 }

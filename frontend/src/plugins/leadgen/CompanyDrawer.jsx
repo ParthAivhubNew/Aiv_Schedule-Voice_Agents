@@ -1,3 +1,4 @@
+import { addressRows } from "./addressLogic";
 import React, { useEffect, useState } from "react";
 import { C, FONT_BODY } from "../../tokens";
 import { openJourney } from "../../utils/openJourney";
@@ -38,7 +39,7 @@ function HeaderChips({ co, size, fit }) {
 }
 
 function KeyFacts({ co }) {
-  const facts = [["Registered no.", co.registration_number], ["Started", co.incorporation_date ? shortDate(co.incorporation_date) : ""], ["Address", co.address]].filter(([, v]) => v);
+  const facts = [["Registered no.", co.registration_number], ["Started", co.incorporation_date ? shortDate(co.incorporation_date) : ""], ...addressRows(co)].filter(([, v]) => v);
   if (!facts.length) return null;
   return <div role="group" aria-label="Company facts">{facts.map(([k, v]) => <Row key={k} label={k}><span style={{ overflowWrap: "anywhere" }}>{v}</span></Row>)}</div>;
 }
@@ -65,7 +66,7 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
       {openCo ? (
         <>
           {personPanel}
-          <ProfileTabs idBase={base} label={`${openCo.name} sections`} value={tab} onChange={setTab} style={{ margin: "0 -16px", padding: "10px 16px" }}
+          <ProfileTabs fill idBase={base} label={`${openCo.name} sections`} value={tab} onChange={setTab} style={{ margin: "0 -16px", padding: "10px 16px" }}
             tabs={TABS.map((t) => (t.id === "notes" ? { ...t, count: notesApi.notes.length || 0 } : t))} />
           <TabPanel idBase={base} id="summary" value={tab}>
             <SummaryTab profile={summary.profile} account={saved || null} loading={summary.loading} error={summary.error} denied={summary.denied} onGoTab={goTab} companyId={openCo.id} onPicked={summary.reload}
@@ -84,7 +85,7 @@ export function CompanyDrawer({ openCo, saved, store, onClose, actions, saveActi
               <Fact label="Type">{legalTag(openCo.company_category, openCo.registration_number)}</Fact>
               <Fact label="Incorporated">{openCo.incorporation_date}</Fact>
               <Fact label="Size (accounts)">{size}</Fact>
-              <Fact label="Address">{openCo.address}</Fact>
+              {addressRows(openCo).map(([k, v]) => <Fact key={k} label={k}>{v}</Fact>)}
             </Collapsible>
             <Collapsible id="drawer:profile" title="How complete" summary={PROFILE[profileOf(openCo)]?.short || ""}>
               <HowComplete co={openCo} />

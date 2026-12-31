@@ -79,7 +79,7 @@ function AreaFields({ form, setField, field, label }) {
   );
 }
 
-export function FilterPanel({ open = false, docked = false, onClose, onNewestFirst, isAdmin = false, onSeeRules, activeIn, busy, check, chipsFor, clearGroup, field, fillFromWords, filterCount, form, groups, label, lookRadius, resetSearch, search, searchPeople, setExcluded, setField, setForm, setGroup, setSicLabels, setWords, sicLabels, tab, toggleSize, words, wordsBusy }) {
+export function FilterPanel({ open = false, docked = false, onClose, onNewestFirst, isAdmin = false, onSeeRules, activeIn, busy, check, chipsFor, clearGroup, field, fillFromWords, filterCount, form, groups, label, lookRadius, resetSearch, search, searchPeople, setExcluded, setField, setForm, setGroup, setSicLabels, setWords, sicLabels, tab, toggleSize, words, wordsAsk = null, setWordsAsk, wordsBusy }) {
   return (
     <aside data-pane="chat" aria-label="Filters" className="ui-card fl-filters" data-open={open} style={{ padding: "4px 14px 0", display: "flex", flexDirection: "column" }}>
       <form onSubmit={(e) => { setExcluded([]); if (tab === "people") searchPeople(e); else search(e); if (!docked) onClose?.(); }}>
@@ -94,7 +94,7 @@ export function FilterPanel({ open = false, docked = false, onClose, onNewestFir
             <Sparkles size={14} aria-hidden="true" color={C.cobalt} style={{ position: "absolute", left: 10, pointerEvents: "none" }} />
             <input className="ui-input" aria-label="Describe what you want in words" style={{ flex: 1, minWidth: 0, paddingLeft: 30, paddingRight: words.trim() ? 64 : undefined }} value={words} disabled={wordsBusy}
               title="Type it as a sentence and press Enter. The filters below are filled in for you, including what to leave out, and the search runs"
-              onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") fillFromWords(e); }}
+              onChange={(e) => { setWords(e.target.value); setWordsAsk?.(null); }} onKeyDown={(e) => { if (e.key === "Enter") fillFromWords(e); }}
               placeholder="Describe who you're after" />
             {words.trim() || wordsBusy ? (
               <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" style={{ position: "absolute", right: 4, height: 28 }} disabled={wordsBusy} aria-busy={wordsBusy} title="Fill the filters from your sentence and run the search" onClick={fillFromWords}>
@@ -102,6 +102,12 @@ export function FilterPanel({ open = false, docked = false, onClose, onNewestFir
               </button>
             ) : null}
           </div>
+          {wordsAsk ? (
+            <div role="status" style={{ ...text, fontSize: 13, display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+              <span style={{ flexBasis: "100%" }}>{wordsAsk.question}</span>
+              {wordsAsk.options.map((o) => <button key={o.label} type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={wordsBusy} onClick={(e) => fillFromWords(e, o.text)}>{o.label}</button>)}
+            </div>
+          ) : null}
         </div>
         {tab === "people" ? (
           <FilterGroup title="Job title" active={activeIn("person")} open={groups.person} onToggle={() => setGroup("person")} onClear={() => clearGroup("person")} chips={chipsFor("person")}>

@@ -49,16 +49,16 @@ describe("shared building blocks", () => {
     expect(borrowing).toEqual([]);
   });
 
-  it("a stat tile has its name, number, unit and a line under it, and an alert one says so in red", () => {
+  it("a stat tile has its name, number, unit and a line under it, and an alert one carries a red mark", () => {
     const html = renderToStaticMarkup(<StatTile label="Connect rate" value={42} unit="%" delta="+3 pts" />);
-    expect(html).toMatch(/Connect rate.*42.*%.*\+3 pts/);
+    expect(html).toMatch(/42%.*Connect rate.*\+3 pts/);
     expect(renderToStaticMarkup(<StatTile label="Failed" value={2} tone="alert" />)).toContain("--c-red");
   });
 
-  it("a compact stat tile has no card frame, for a row of figures inside a card, and an accent one uses the product accent", () => {
-    const compact = renderToStaticMarkup(<StatTile compact label="Leads from posts" value="3" tone="accent" />);
+  it("a compact stat tile has no card frame, for a row of figures inside a card, and every figure looks the same", () => {
+    const compact = renderToStaticMarkup(<StatTile compact label="Leads from posts" value="3" />);
     expect(compact).not.toContain("border");
-    expect(compact).toContain("--ui-accent");
+    expect(renderToStaticMarkup(<StatTile compact label="Leads from posts" value="3" tone="accent" />)).toBe(compact);
     expect(renderToStaticMarkup(<StatTile label="Reach" value="1,200" />)).toContain("border");
   });
 

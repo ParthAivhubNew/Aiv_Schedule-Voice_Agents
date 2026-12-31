@@ -131,7 +131,7 @@ export function ImportMapper({ fileName, sheets, sheetNames, initialSheet, onCan
               Remember these matches for files with the same columns
             </label>
             <div style={{ flex: 1 }} />
-            <button type="button" className="ui-btn ui-btn--ghost" title="Go back to the starting matches for every column on this sheet" onClick={() => setMappings((m) => { const next = { ...m }; delete next[sheet]; return next; })}>Reset matches</button>
+            <button type="button" className="ui-btn ui-btn--ghost" title="Go back to the starting matches for every column on this sheet" onClick={() => setMappings((m) => ({ ...m, [sheet]: guessMapping(headers, records) }))}>Reset matches</button>
             <button title="Close without saving" type="button" className="ui-btn ui-btn--ghost" onClick={onCancel}>Cancel</button>
             <button type="button" className="ui-btn ui-btn--primary" title="Import the file with these matches" onClick={confirm}>Use these matches</button>
           </div>

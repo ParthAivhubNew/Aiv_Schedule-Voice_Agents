@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowUp, BarChart3, Route, BookOpen, Brain, Building2, CalendarClock, Check, ChevronRight, Clock, FileSpreadsheet, Globe, ListPlus, Mail, ArrowRight, Maximize2, Mic, PenLine, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Trash2, Users, X } from "lucide-react";
+import { ArrowUp, BarChart3, Route, BookOpen, Brain, Building2, CalendarClock, Check, ChevronRight, Clock, FileSpreadsheet, Globe, Image as ImageIcon, ListPlus, Mail, ArrowRight, Maximize2, Mic, PenLine, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Trash2, Users, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { AUTH_LOST_EVENT, SESSION_SET_EVENT, signedInId } from "../../api/authStore";
 import { Spinner } from "../../app/Loader";
@@ -448,7 +448,7 @@ export function panelWidth(win, { wide = false, slim = false } = {}) {
   return wide ? Math.round(Math.min(720, Math.max(least, win * 0.41))) : least;
 }
 
-export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, footerTop, boxNote = null, wide = false, intro = null }) {
+export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, onPicture, footerTop, boxNote = null, wide = false, intro = null }) {
   const cfg = PLUGINS[plugin] || PLUGINS.leads;
   const sh = storeFor(cfg.id);
   const [render, setRender] = useState(open);
@@ -574,11 +574,11 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     return () => watch.disconnect();
   }, [input, view, render]);
 
-  // A page can hand the assistant a message ("Ask AI" on a company): it is sent once, when the panel is open.
+  // A page can hand the assistant a message ("Ask AI" on a company): it is sent once, when the panel is open and drawn (send does not exist before that).
   // Kept above the early return so the hook count never changes between renders.
   const lastSeed = useRef(0);
   useEffect(() => {
-    if (seed && seed.id !== lastSeed.current && open && !busy) { lastSeed.current = seed.id; send(seed.text); }
+    if (seed && seed.id !== lastSeed.current && open && (render || page) && !busy) { lastSeed.current = seed.id; send(seed.text); }
   });
   // An offer that finishes ("Saved 20 to Leeds dentists") is saved with the chat, so reopening it does not offer it again.
   const saveRef = useRef(null);
@@ -661,6 +661,9 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     setLive({ status: "", steps: [], draft: "", log: emptyLog() });
     if (searching.current) { searching.current = false; if (!res?.found?.filters) onSearch?.(null, { thinking: false }); } // no new list after all: the one on screen comes back
     let next;
+    const answerId = `a${Date.now()}`;
+    // The server numbers cards from p0 in every answer: the answer's id keeps a new card from showing an older card's "Done".
+    const cards = (res?.proposals || []).map((p) => ({ ...p, id: `${answerId}_${p.id}` }));
     if (failure) {
       next = [...asked, { id: `a${Date.now()}`, role: "assistant", error: true, retry: text, text: failure.message || "I couldn't reach the AI. Try again in a moment.", ...(logNow.items.length ? { log: logNow.items, plan: logNow.plan } : {}) }];
     } else {
@@ -672,10 +675,12 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
       if (res.found?.filters) onSearch?.(res.found.filters, { asked: res.found.asked || 0, total: res.found.total });
       if (res.state) turn.current = res.state;
       setSuggest(res.suggestions || []);
-      next = [...asked, { id: `a${Date.now()}`, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, log: res.log, plan: res.plan, tookMs: res.took_ms, found: res.found, proposals: res.proposals, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
+      next = [...asked, { id: answerId, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, log: res.log, plan: res.plan, tookMs: res.took_ms, found: res.found, proposals: cards, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
     }
     setMessages(next);
     if (!failure) remember(next);
+    const p = cards.find((x) => x.kind === "picture" && x.params?.auto);
+    if (p) confirm(p);
   };
 
   const say = (list) => setMessages((m) => [...m, ...list.map((t, i) => ({ id: `a${Date.now()}${i}`, role: "assistant", text: t }))]);
@@ -765,6 +770,17 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
         setActs((a) => ({ ...a, [p.id]: { state: "done", text: said || "Added to the calendar. The captions and images are being written." } }));
       } catch (err) {
         setActs((a) => ({ ...a, [p.id]: { state: "error", text: err.message || "Couldn't add them." } }));
+      }
+      return;
+    }
+    if (p.kind === "picture") {
+      setActs((a) => ({ ...a, [p.id]: { state: "running", text: "Drawing it now. This can take a minute or two." } }));
+      try {
+        if (!onPicture) throw new Error("Open Social to change this picture.");
+        const said = await onPicture(p.params);
+        setActs((a) => ({ ...a, [p.id]: { state: "done", text: said } }));
+      } catch (err) {
+        setActs((a) => ({ ...a, [p.id]: { state: "error", text: `${err.message || "The picture could not be made."} Your post is unchanged.` } }));
       }
       return;
     }
@@ -1056,13 +1072,13 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                     return (
                       <div key={p.id} className="as-card">
                         <div style={{ ...text, fontWeight: 600, display: "flex", gap: 6, alignItems: "center" }}>
-                          {p.kind === "go" || p.kind === "switch" ? <ArrowRight size={15} aria-hidden="true" /> : p.kind === "plan" || p.kind === "plan_outline" ? <CalendarClock size={15} aria-hidden="true" /> : p.kind === "web_search" ? <Globe size={15} aria-hidden="true" /> : p.kind === "check_list" ? <ShieldCheck size={15} aria-hidden="true" /> : p.kind === "campaign" ? <Send size={15} aria-hidden="true" /> : p.kind.startsWith("journey_") ? <Route size={15} aria-hidden="true" /> : <ListPlus size={15} aria-hidden="true" />} {p.title}
+                          {p.kind === "go" || p.kind === "switch" ? <ArrowRight size={15} aria-hidden="true" /> : p.kind === "picture" ? <ImageIcon size={15} aria-hidden="true" /> : p.kind === "plan" || p.kind === "plan_outline" ? <CalendarClock size={15} aria-hidden="true" /> : p.kind === "web_search" ? <Globe size={15} aria-hidden="true" /> : p.kind === "check_list" ? <ShieldCheck size={15} aria-hidden="true" /> : p.kind === "campaign" ? <Send size={15} aria-hidden="true" /> : p.kind.startsWith("journey_") ? <Route size={15} aria-hidden="true" /> : <ListPlus size={15} aria-hidden="true" />} {p.title}
                         </div>
                         <div style={{ ...muted, margin: "2px 0 8px" }}>{a.text || (p.kind === "web_search" ? `${p.detail} ${webRate == null ? "" : `${creditWord(webRate)} per company found${p.params?.count ? `, at most ${creditWord(webRate * p.params.count)} for up to ${p.params.count}` : ""}.`}` : p.detail)}</div>
                         {p.kind === "plan_outline" && a.state !== "done" ? <OutlineRows plan={p.params.plan} /> : null}
                         {a.state === "done" ? <span style={{ ...muted, color: C.green, display: "inline-flex", gap: 4, alignItems: "center" }}><Check size={14} aria-hidden="true" /> Done</span> : (
                           <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={a.state === "running"} onClick={() => confirm(p)}>
-                            {a.state === "running" ? <><Spinner size={13} /> {p.kind === "web_search" ? "Searching the web" : p.kind === "plan_outline" ? "Adding them" : p.kind === "switch" ? "Asking" : p.kind === "call_list" ? "Making the list" : p.kind.startsWith("journey_") ? "Working" : "Saving"}</> : p.kind === "switch" ? (a.state === "error" ? "Try again" : "Switch and ask") : p.kind === "call_list" ? (a.state === "error" ? "Try again" : "Make the list") : p.kind === "go" ? "Open it" : p.kind === "plan" ? "Open the planner" : p.kind === "plan_outline" ? (a.state === "error" ? "Try again" : p.params.plan?.posts?.length === 1 ? "Write this post" : "Write these posts") : p.kind === "web_search" ? (a.state === "error" ? "Try again" : "Search the web") : p.kind === "add_to_list" ? (a.state === "error" ? "Try again" : "Save them") : p.kind === "check_list" ? "Open the check" : p.kind === "journey_open" || p.kind === "company_open" ? "Open it" : p.kind === "journey_edit" ? (a.state === "error" ? "Try again" : "Make the change") : p.kind === "journey_people" ? (a.state === "error" ? "Try again" : "Add them") : p.kind === "journey_control" ? (a.state === "error" ? "Try again" : { start: "Start it", pause: "Pause it", stop: "Stop it" }[p.params.action]) : p.kind === "journey_tasks" ? (a.state === "error" ? "Try again" : "Mark them") : "Set up the campaign"}
+                            {a.state === "running" ? <><Spinner size={13} /> {p.kind === "picture" ? "Drawing" : p.kind === "web_search" ? "Searching the web" : p.kind === "plan_outline" ? "Adding them" : p.kind === "switch" ? "Asking" : p.kind === "call_list" ? "Making the list" : p.kind.startsWith("journey_") ? "Working" : "Saving"}</> : p.kind === "picture" ? (a.state === "error" ? "Try again" : p.title) : p.kind === "switch" ? (a.state === "error" ? "Try again" : "Switch and ask") : p.kind === "call_list" ? (a.state === "error" ? "Try again" : "Make the list") : p.kind === "go" ? "Open it" : p.kind === "plan" ? "Open the planner" : p.kind === "plan_outline" ? (a.state === "error" ? "Try again" : p.params.plan?.posts?.length === 1 ? "Write this post" : "Write these posts") : p.kind === "web_search" ? (a.state === "error" ? "Try again" : "Search the web") : p.kind === "add_to_list" ? (a.state === "error" ? "Try again" : "Save them") : p.kind === "check_list" ? "Open the check" : p.kind === "journey_open" || p.kind === "company_open" ? "Open it" : p.kind === "journey_edit" ? (a.state === "error" ? "Try again" : "Make the change") : p.kind === "journey_people" ? (a.state === "error" ? "Try again" : "Add them") : p.kind === "journey_control" ? (a.state === "error" ? "Try again" : { start: "Start it", pause: "Pause it", stop: "Stop it" }[p.params.action]) : p.kind === "journey_tasks" ? (a.state === "error" ? "Try again" : "Mark them") : "Set up the campaign"}
                           </button>
                         )}
                         {(a.results || []).map((r, i) => {

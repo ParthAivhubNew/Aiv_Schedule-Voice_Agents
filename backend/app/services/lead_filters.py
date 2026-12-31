@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import business_records, llm_gateway
+from app.services import business_records, llm_gateway, number_limits
 
 logger = logging.getLogger("lead_filters")
 
@@ -35,7 +35,8 @@ _SCHEMA = {
                                                       "activity (a second SIC code), not just as their main business."},
         "sic_codes": {"type": "array", "items": {"type": "string"}, "description": "Only if the user gave SIC codes."},
         "towns": {"type": "array", "items": {"type": "string"},
-                  "description": "UK towns/cities exactly as the registry spells them (London, Manchester). "
+                  "description": "Every UK place the person named, each on its own: towns, cities, and areas or villages too ('Langley, Slough' -> "
+                                 "['Langley', 'Slough']). Never leave a smaller place out. "
                                  "Expand a region only if the user named one (e.g. 'Greater Manchester')."},
         "postcode_prefixes": {"type": "array", "items": {"type": "string"}, "description": "e.g. EC1, M1, SW"},
         "local_authorities": {"type": "array", "items": {"type": "string"}, "description": "a council or local authority the person named, exactly as the council is called, e.g. Cherwell, Oxford, Westminster. Not a county. "
@@ -74,6 +75,9 @@ _SCHEMA = {
                        "description": "'sole' if they ask for sole traders / businesses with no company number, 'company' for registered companies only."},
         "has_website": {"type": "boolean"}, "has_email": {"type": "boolean"}, "has_phone": {"type": "boolean"},
         "has_email_or_phone": {"type": "boolean", "description": "Only companies with an email or a phone number (either one is enough)."},
+        "not_used": {"type": "array", "items": {"type": "string"},
+                     "description": "Conditions the person asked for that none of these fields can hold ('family-run', 'with parking'), each copied word for word "
+                                    "from the message. Leave out polite words and anything you did put in a field."},
         "remove_names": {"type": "array", "items": {"type": "string"},
                          "description": "For action 'remove': the company names the user wants gone."},
     },
@@ -96,6 +100,33 @@ _SEARCH_HINT = re.compile(
 # Filters the model's schema has no field for: the person's own picks are kept when it returns the full set without them.
 _CARRY = ("industry_types", "near", "signals", "new_company_days", "new_director_days", "saved", "notes", "enriched", "record_sources", "site",
           "tps_checked", "tps_status", "has_google_data", "data_from")
+
+
+def _elsewhere(message: str, filters: Dict[str, Any], current: Dict[str, Any]) -> bool:
+    """The sentence names a new place, so the distance on screen ("within 10 miles of Banbury") is over."""
+    from app.services import place_reader
+
+    return bool(place_reader._ANYWHERE.search(message)) or any(
+        str(x).lower() not in {str(c).lower() for c in current.get(k) or []} for k in ("towns", "postcode_prefixes", "local_authorities") for x in filters.get(k) or [])
+
+
+async def apply_near(filters: Dict[str, Any], near_place: Any) -> str:
+    """Puts "within 10 miles of Banbury" on the filters as districts, in place of the town itself. Returns the note for it, "" when no distance was
+    asked for. Raises icp.IcpError, in words for the person, when the place cannot be looked up."""
+    if not isinstance(near_place, dict) or not str(near_place.get("place") or "").strip():
+        return ""
+    from app.services import icp as ICP
+    from app.services import places
+
+    got = await ICP.districts_near(str(near_place["place"]), near_place.get("miles") or 10)
+    around = places.key(near_place["place"])
+    filters["areas"] = [a for a in filters.get("areas") or [] if places.key(a.split(",")[0]) not in around]  # the distance says it already
+    spelled = {str(near_place["place"]).strip().lower(), got["label"].lower()}
+    for key in ("towns", "postcode_prefixes"):
+        if filters.get(key):
+            filters[key] = [x for x in filters[key] if str(x).strip().lower() not in spelled]
+    filters["near"] = {"postcode": got["label"], "miles": got["miles"], "districts": got["districts"]}
+    return f"Within {got['miles']:g} miles of {got['label']}"
 
 
 async def interpret(db: AsyncSession, message: str, current: Optional[Dict[str, Any]] = None, *, scope: str = "leadgen", force: bool = False) -> Dict[str, Any]:
@@ -124,19 +155,25 @@ async def interpret(db: AsyncSession, message: str, current: Optional[Dict[str, 
         return {"action": "remove", "filters": current, "remove_names": remove_names}
     filters = business_records.normalize_filters({k: v for k, v in data.items() if k in business_records.FILTER_KEYS})
     for key in _CARRY:
-        if current.get(key) and not filters.get(key):
+        if current.get(key) and not filters.get(key) and not (key == "near" and _elsewhere(message, filters, current)):
             filters[key] = current[key]
     # A status the person set (any, or closed companies) stays unless the model returned one itself.
     if not data.get("status") and current.get("status") not in (None, "", "Active"):
         filters["status"] = current["status"]
     # "any status" is a deliberate ask; a blank status from the model must never widen the search.
-    from app.services import search_guard
+    from app.services import icp, search_check, search_guard
 
     listed = await business_records.bcorp_listed(db) if search_guard.asks_bcorp(message) else False
     checked = search_guard.guard(message, filters, current, bcorp_listed=listed)  # the same code check the chat assistant uses: one set of rules for every way of searching
     if checked.refuse or checked.clarify:
         return {"action": "chat", "filters": current, "remove_names": [], "refuse": checked.refuse, "clarify": checked.clarify}
-    return {"action": "search", "filters": business_records.normalize_filters(checked.filters), "remove_names": [], "changes": checked.changes}
+    try:
+        near = await apply_near(checked.filters, data.get("near_place"))
+    except icp.IcpError as err:
+        return {"action": "chat", "filters": current, "remove_names": [], "refuse": str(err)}
+    final = business_records.normalize_filters(checked.filters)
+    return {"action": "search", "filters": final, "remove_names": [], "changes": checked.changes + ([near] if near else []),
+            "unused": search_check.unused(message, final, data.get("not_used") or [])}
 
 
 def _own_site(biz) -> str:
@@ -211,22 +248,21 @@ def register_of(biz) -> str:
 def card(biz) -> Dict[str, Any]:
     """One company as the Find Leads table shows it. Every field is copied from the stored record
     (nothing computed by a model), and `tier` says how far to trust it."""
+    from app.services import trading_places
     from app.services.social_lookup import links_of
 
     sic_first = (biz.sic_text or biz.industry or "").split(" | ")[0].replace("|", ", ")  # one format: "Homecare agencies, Supported living"
     tier = biz.confidence_tier or "scraped"
     if tier == "verified_registry" and not (biz.registration_number or "").strip():
         tier = "premises_listing"  # listed as a premises (a food register, say), not matched to a company number: never shown as "verified"
-    region = biz.region or ""
+    where = trading_places.view(biz)
+    region = where["region"]
     if region.isupper() and len(region) > 3:
         region = region.title()
-    trading = (biz.raw_data or {}).get("trading_address")
-    trading = trading if isinstance(trading, dict) and (trading.get("postcode") or trading.get("address")) else {}  # a trading address we hold (licensed data), used in place of the registered office
     return {
         "id": biz.id, "name": biz.name, "registration_number": biz.registration_number or "", "register": register_of(biz),
         "status": biz.status or "", "industry": sic_first, "sic_text": biz.sic_text or "",
-        "region": region, "postcode": trading.get("postcode") or biz.trading_postcode or biz.postcode or "", "address": trading.get("address") or biz.address or "",
-        "address_kind": "Trading address" if (trading or biz.trading_postcode) else ("Registered office" if (biz.registration_number or "").strip() else ""),
+        **where, "region": region,
         "company_category": biz.company_category or "", "incorporation_date": biz.incorporation_date or "",
         "employees": biz.employees, "employees_on": biz.employees_on.isoformat() if biz.employees_on else "", "employees_source": biz.employees_source or "",
         "size_band": biz.size_band or "", "website": _own_site(biz), "phone": biz.phone or "",
@@ -274,6 +310,8 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips.append("Also including: " + ", ".join(w.get("term", "") for w in filters["widened_from"]))
     if filters.get("industry_types"):
         chips.append("Industry type: " + ", ".join(filters["industry_types"]))
+    if filters.get("areas"):
+        chips.append("Area: " + "; ".join(filters["areas"]))
     if filters.get("towns"):
         chips.append("Town: " + ", ".join(t.title() for t in filters["towns"]))
     if filters.get("local_authorities"):
@@ -314,8 +352,7 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips.append("Excluding head offices, holding & dormant")
     lo_e, hi_e = filters.get("employees_min"), filters.get("employees_max")
     if lo_e is not None or hi_e is not None:
-        span = f"{lo_e:,} to {hi_e:,}" if lo_e is not None and hi_e is not None else (f"≥ {lo_e:,}" if lo_e is not None else f"≤ {hi_e:,}")
-        chips.append(f"Employees {span} (filed accounts)" + (", and companies with no figure" if filters.get("include_no_employees") else ""))
+        chips.append(f"Employees: {number_limits.words(lo_e, hi_e)} (filed accounts)" + (", and companies with no figure" if filters.get("include_no_employees") else ""))
     if filters.get("name_contains"):
         chips.append("Name has: " + filters["name_contains"])
     if filters.get("notes") == "only":

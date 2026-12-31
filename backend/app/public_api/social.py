@@ -443,6 +443,10 @@ async def decide(db: AsyncSession, post: SocialPost, decision: str, by: str, not
         elif post.status == approval_mail.MISSED or (not post.asap and (post.due_at_ms or 0) < _now_ms()):
             fail(409, "approval_closed", "The publish time has passed, so this post can no longer be approved. "
                  "Send a new publish_at to approve it for a later time.")
+        from app.api.scheduler import _missing_networks, _publishable_networks
+
+        if _missing_networks(post.channels or [], await _publishable_networks(db)):
+            await _connected(db, post.channels or [])
         post.status = "approved"
         post.approved_by = by
         post.approved_at = datetime.utcnow()
@@ -985,7 +989,7 @@ async def plan_create(body: PlanIn, request: Request, db: AsyncSession = Depends
                 "simulated": True}
     from app.api.scheduler import chat_plan
 
-    res = await chat_plan({"text": body.prompt, "selectedChannels": channels, "pinnedDates": body.pinned_dates, "currentPlan": {"posts": []}}, db)
+    res = await chat_plan({"connectedOnly": True, "text": body.prompt, "selectedChannels": channels, "pinnedDates": body.pinned_dates, "currentPlan": {"posts": []}}, db)
     if res.get("status") == "error" or not res.get("plan"):
         fail(502 if res.get("error") in ("ai_unavailable", "plan_cut_off") else 422, res.get("error") or "no_plan",
              res.get("reply") or "Plan AI did not come back with a plan. Try again, or say more about what you want.")

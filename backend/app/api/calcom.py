@@ -31,7 +31,7 @@ class BookMeetingPayload(BaseModel):
     eventTypeSlug: Optional[str] = "15-min-discovery"
     durationMinutes: Optional[int] = None
     notes: Optional[str] = ""
-    missionName: Optional[str] = "Meeting Scheduler"
+    missionName: Optional[str] = "Meeting"
     platform: Optional[str] = "Google Meet"
     format: Optional[str] = "video"
 
@@ -45,6 +45,7 @@ class SettingsPayload(BaseModel):
     base_url: Optional[str] = None
     default_event_type_slug: Optional[str] = None
     default_duration: Optional[int] = None
+    meeting_length: Optional[int] = None
     default_platform: Optional[str] = None
     timezone: Optional[str] = None
     working_hours_start: Optional[str] = None
@@ -204,7 +205,7 @@ async def book_meeting(payload: BookMeetingPayload, db: AsyncSession = Depends(g
         event_type_slug=payload.eventTypeSlug or "15-min-discovery",
         duration_minutes=payload.durationMinutes,
         notes=payload.notes or "",
-        mission_name=payload.missionName or "Meeting Scheduler",
+        mission_name=payload.missionName or "Meeting",
         format_type=payload.format or "video",
         platform=payload.platform or "Google Meet"
     )
@@ -221,11 +222,13 @@ async def cancel_booking(booking_id: str, payload: CancelBookingPayload, request
 @router.get("/settings")
 async def get_settings(db: AsyncSession = Depends(get_db)):
     st = await calendar_service.get_or_create_settings(db)
-    return {**_settings_public(st), "timezone": await org_timezone(db)}
+    return {**_settings_public(st), "timezone": await org_timezone(db), "meeting_length": await calendar_service.meeting_length(db, st)}
 
 @router.post("/settings")
 async def update_settings(payload: SettingsPayload, db: AsyncSession = Depends(get_db)):
     data = payload.dict(exclude_unset=True)
+    if data.get("meeting_length") is not None and data["meeting_length"] not in (15, 30, 45, 60):
+        raise HTTPException(status_code=400, detail="A meeting can be 15, 30, 45 or 60 minutes long.")
     # The calendar shows the organisation timezone; editing it here edits it everywhere.
     if data.get("timezone"):
         try:

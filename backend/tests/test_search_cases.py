@@ -27,6 +27,12 @@ def test_the_checker_catches_a_wrong_search():
     assert SC.check_filters({"expect": {"refuse": True}}, {}, refuse=False)
 
 
+def test_the_checker_catches_a_condition_nobody_was_told_about():
+    case = {"expect": {"filters": {}, "unused": ["family-run"]}}
+    assert SC.check_filters(case, {}, unused=["family-run"]) == []
+    assert SC.check_filters(case, {}, unused=[]) and SC.check_filters({"expect": {}}, {}, unused=["Langley"])
+
+
 def test_a_count_window_is_part_of_the_case_file():
     cases = json.loads((BACKEND / "tests" / "search_cases.json").read_text(encoding="utf-8"))["cases"]
     assert next(c for c in cases if c["id"] == "plumbers-oxfordshire")["count"] == [380, 600]

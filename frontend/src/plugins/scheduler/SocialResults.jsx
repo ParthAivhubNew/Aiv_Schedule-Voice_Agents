@@ -7,6 +7,7 @@ import { api } from "../../api/apiClient";
 import { C, FONT_BODY, FONT_DISPLAY, HUB_PAPER, HEX } from "../../tokens";
 import { formatOrgTime, orgDateTime, useOrg } from "../../org/orgSettings";
 import { StatTile } from "../../app/ui";
+import { Figure, UpdatedAt } from "../../components/Figures";
 import { PostResultsDialog, TopPosts } from "./TopPosts";
 
 // Overview (what needs the user today) and Insights (how published posts did). Every number shown
@@ -111,10 +112,7 @@ export function OverviewPage({ onOpenPost, onRetry, onReconnect, onOpenApprovals
     const next = data.upcoming[0];
     const stat = (value, title, hint, tone) => (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4, padding: "2px 16px", flex: "1 1 130px", minWidth: 0, borderLeft: `1px solid ${C.border}` }} className="ov-stat">
-        <b style={{ fontSize: 26, lineHeight: 1, color: tone === "alert" ? C.red : C.ink, fontVariantNumeric: "tabular-nums" }}>{value}</b>
-        <span style={{ fontSize: 12, lineHeight: 1.35, color: C.slate }}>
-          {title} · {hint}
-        </span>
+        <Figure value={value} label={title} hint={hint} alert={tone === "alert"} />
       </div>
     );
     return (
@@ -123,10 +121,10 @@ export function OverviewPage({ onOpenPost, onRetry, onReconnect, onOpenApprovals
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", padding: "12px 0", gap: "10px 0" }}>
           <div style={{ display: "flex", flexWrap: "wrap", flex: "1 1 440px", gap: "10px 0", minWidth: 0 }}>
             {stat(c.today, "Posts today", "going out today")}
-            {stat(c.nextSevenDays, "Scheduled", "in the next 7 days")}
+            {stat(c.nextSevenDays, "Next 7 days", "Scheduled in the next 7 days")}
             {stat(c.failed, "Failed", c.failed ? "didn't publish, needs a fix" : "all posts published fine", c.failed ? "alert" : "")}
-            {stat(c.publishedThisMonth, "Published", "so far this month")}
-            {hasResults ? stat(fmt(week.totals.reach ?? week.totals.impressions), "People reached", "in the last 7 days") : null}
+            {stat(c.publishedThisMonth, "Published this month", "So far this month")}
+            {hasResults ? stat(week.totals.reach ?? week.totals.impressions, "Reached, last 7 days", "People reached in the last 7 days") : null}
           </div>
           <div style={{ padding: "0 18px 0 8px", flexShrink: 0 }}>
             <button type="button" style={{ ...btn, height: 32, fontSize: 12.5, padding: "0 14px" }} onClick={onOpenInsights}>See all results</button>
@@ -303,7 +301,7 @@ export function InsightsPage({ onOpenPost, showToast, side }) {
             <Picker label="Accounts" allLabel="All accounts" noun="accounts" options={accountOptions} value={accountIds} onChange={setAccountIds} />
           ) : null}
           <div style={{ flex: 1 }} />
-          {data && data.lastSyncedAt ? <span style={{ fontSize: 11.5, color: C.slate }}>Updated {new Date(data.lastSyncedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span> : null}
+          {data ? <UpdatedAt at={data.lastSyncedAt} busy={syncing} /> : null}
           <button type="button" style={btn} onClick={sync} disabled={syncing}><RefreshCw size={13} /> {syncing ? "Reading…" : "Refresh results"}</button>
         </div>
 

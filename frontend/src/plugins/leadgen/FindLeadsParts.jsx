@@ -1,5 +1,6 @@
+import { addressTip } from "./addressLogic";
 import { NewTag } from "./accounts/accountParts";
-import { PersonEmail } from "./find/PersonPanel";
+import { PersonEmail, companyEmail } from "./find/PersonPanel";
 import { personKey } from "./find/findLogic";
 import React, { useEffect, useRef, useState } from "react";
 import { GridTools } from "../../components/GridTools";
@@ -364,6 +365,10 @@ function HeaderFilter({ label, on, onClick, tip }) {
       onClick={(e) => { e.stopPropagation(); onClick(); }} style={{ fontSize: 10.5, padding: "1px 6px", ...(on ? { background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)" } : null) }}>Has {label.toLowerCase()}</button></span>;
 }
 
+export function AddressNote({ c }) {
+  return c?.address_note ? <div title={c.address_why || undefined} style={{ ...text, fontSize: 10.5, color: C.warningInk, whiteSpace: "normal", maxWidth: 190, lineHeight: 1.35 }}>{c.address_note}</div> : null;
+}
+
 function Cell({ children, style, title, onClick }) {
   return <td style={{ ...td, ...style }} title={title || undefined} onClick={onClick}>{children}</td>;
 }
@@ -377,10 +382,10 @@ function link(url) {
 // Where the contact is on file: shown as-is when we hold it, otherwise a button that opens the profile to look for it.
 export function Reach({ value, kind, onFind, web, state, missed, closed, onOpen, confirmed, who, listing, quiet, first, onGet, note, source, picks = 0, onChoose = null, enriched = "" }) {
   const price = useLookupPrice();
-  // Enrich found several and couldn't tell which is this company's, so none was saved: say so and open the company to choose. No new search.
+  // Enrich found several and couldn't tell which is this company's, so none was saved: say so and list them right here. No new search.
   if (!value && picks && onChoose) {
     return <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={(e) => { e.stopPropagation(); onChoose(); }}
-      title={`Enrich found ${picks} different ${kind === "phone" ? "numbers" : "addresses"} and couldn't tell which is this company's, so none was saved. Open the company to choose. Free.`}>
+      title={`Enrich found ${picks} different ${kind === "phone" ? "numbers" : "addresses"} and couldn't tell which is this company's, so none was saved. Click to choose. Free.`}>
       {picks} found · choose</button>;
   }
   if (value && kind === "phone" && note && note.startsWith("On the TPS")) return <span title={`${note}. ${source ? `From ${source}.` : ""}`} style={{ whiteSpace: "nowrap" }}><span style={{ color: C.slateLight, fontVariantNumeric: "tabular-nums", textDecoration: "line-through" }}>{value}</span> <span style={{ ...text, fontSize: 10.5, color: C.red }}>TPS</span></span>;
@@ -489,7 +494,7 @@ function Divider({ profile, count, cols }) {
   );
 }
 
-function CompanyCards({ rows, picked, onPick, onOpen, isSaved, onSave, tiers, grouped, activeId, showFit, onFindSite, onReveal, onGetContacts, lookups, busy }) {
+function CompanyCards({ rows, picked, onPick, onOpen, onChoose = null, isSaved, onSave, tiers, grouped, activeId, showFit, onFindSite, onReveal, onGetContacts, lookups, busy }) {
   let last = null;
   const seen = new Set();
   return (
@@ -522,12 +527,12 @@ function CompanyCards({ rows, picked, onPick, onOpen, isSaved, onSave, tiers, gr
                   </div>
                   <SaveCell saved={isSaved(c)} onSave={() => onSave(c)} />
                 </div>
-                {meta ? <div className="fl-co-meta">{meta}</div> : null}
+                {meta ? <div className="fl-co-meta">{meta}</div> : null}<AddressNote c={c} />
                 {showFit ? <FitBadge fit={c.fit} /> : null}
                 {c.signals?.length ? <SignalTags signals={c.signals} /> : null}
                 <div className="fl-co-reach" onClick={(e) => e.stopPropagation()}>
-                  <span data-reach={`${c.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" picks={(c.picks || {}).phone} onChoose={() => onOpen(c)} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" /></span>
-                  <span data-reach={`${c.id}:email`}><Reach source={(c.field_sources || {}).email} note={(c.contact_notes || {}).email} value={c.email} kind="email" picks={(c.picks || {}).email} onChoose={() => onOpen(c)} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>
+                  <span data-reach={`${c.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" picks={(c.picks || {}).phone} onChoose={() => (onChoose ? onChoose(c, "phone") : onOpen(c))} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" /></span>
+                  <span data-reach={`${c.id}:email`}><Reach source={(c.field_sources || {}).email} note={(c.contact_notes || {}).email} value={c.email} kind="email" picks={(c.picks || {}).email} onChoose={() => (onChoose ? onChoose(c, "email") : onOpen(c))} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>
                   {c.website ? <span>{link(c.website)}<FieldMark flags={c.restricted} field="website" /></span> : null}
                 </div>
                 <div className="fl-co-links" onClick={(e) => e.stopPropagation()} style={{ marginTop: 6 }}><LinksCell c={c} onFind={onFindSite} onReveal={onReveal} lookups={lookups} /></div>
@@ -557,11 +562,11 @@ const ROW_CSS = `
 @media (prefers-reduced-motion:reduce){.fl-name-live,.fl-row--enriching .fl-state{animation:none}.fl-name-live{-webkit-text-fill-color:currentColor}}
 `;
 
-export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}, newOn = {}, onGetContacts, rows, picked, onPick, onPickAll, onOpen, isSaved, onSave, tiers, capped, grouped, activeId, onFindSite, onReveal, onRevealRow, lookups, busy, showFit = false, fitSorted = false, onSortFit, sortKey = "", onSortBy }) {
+export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}, newOn = {}, onGetContacts, rows, picked, onPick, onPickAll, onChoose = null, onOpen, isSaved, onSave, tiers, capped, grouped, activeId, onFindSite, onReveal, onRevealRow, lookups, busy, showFit = false, fitSorted = false, onSortFit, sortKey = "", onSortBy }) {
   const narrow = useNarrow();
   const hasDistance = rows.some((c) => c.distance_miles != null);
   const [order, setOrder] = useColumnOrder(hasDistance);
-  if (narrow) return <CompanyCards rows={rows} picked={picked} onPick={onPick} onOpen={onOpen} isSaved={isSaved} onSave={onSave} tiers={tiers} grouped={grouped} activeId={activeId} showFit={showFit} onFindSite={onFindSite} onReveal={onReveal} onGetContacts={onGetContacts} lookups={lookups} busy={busy} />;
+  if (narrow) return <CompanyCards rows={rows} picked={picked} onPick={onPick} onOpen={onOpen} onChoose={onChoose} isSaved={isSaved} onSave={onSave} tiers={tiers} grouped={grouped} activeId={activeId} showFit={showFit} onFindSite={onFindSite} onReveal={onReveal} onGetContacts={onGetContacts} lookups={lookups} busy={busy} />;
   const allOn = rows.length > 0 && rows.every((c) => picked.has(c.id));
   const cols = (showFit ? 3 : 2) + order.length + 1;
   const sortHead = (label, key, tip) => (
@@ -618,10 +623,10 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
             const bg = state ? ROW_TONE[state].bg : activeId === c.id ? C.cobaltSoft : on ? C.cobaltSoft : C.surface;
             const cells = {
               industry: <Cell style={{ maxWidth: 210, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={c.why ? `Why it matched: ${c.why}` : plainSector(c.industry)}>{plainSector(c.industry) || "–"}</Cell>,
-              location: <Cell style={{ whiteSpace: "nowrap" }} title={[c.address_kind, c.region_derived ? "Town worked out from the postcode" : ""].filter(Boolean).join(" · ") || undefined}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}{c.address_kind ? <span style={{ ...text, fontSize: 10.5, color: C.slate, marginLeft: 6 }}>{c.address_kind === "Trading address" ? "Trading" : "Reg. office"}</span> : null}</Cell>,
+              location: <Cell style={{ whiteSpace: "nowrap" }} title={addressTip(c) || undefined}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}{c.address_kind && !c.address_note ? <span style={{ ...text, fontSize: 10.5, color: C.slate, marginLeft: 6 }}>{c.address_kind === "Trading address" ? "Trading" : "Reg. office"}</span> : null}<AddressNote c={c} /></Cell>,
               website: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:website`}>{link(c.website) || <Reach value="" kind="website" quiet enriched={enrichedWord(c)} first={firstMissing(c) === "website"} onGet={() => onGetContacts?.([c])} listing={c.listing_page} web={c.confirmed_website || c.web_website} confirmed={Boolean(c.confirmed_website)} closed={(c.closed || {}).website} onOpen={() => onReveal(c, "website")} state={(lookups || {})[`${c.id}:website`]} missed={(c.missed || {}).website} onFind={() => onFindSite(c, "website")} />}<FieldMark flags={c.restricted} field="website" /></span>{(newOn[c.id] || []).includes("website") ? <NewTag /> : null}</Cell>,
-              phone: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" picks={(c.picks || {}).phone} onChoose={() => onOpen(c)} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" />{c.restricted?.phone ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm fl-row-extra" title="Google numbers are not stored: opens the company and shows it live from Google" onClick={(e) => { e.stopPropagation(); onOpen(c); }} style={{ marginLeft: 4 }}>Google · view</button> : null}</span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}<MoreContacts kind="phone" values={otherValues(c.more_phones, c.phone || c.confirmed_phone || c.web_phone, "phone")} /></Cell>,
-              email: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:email`}><Reach source={(c.field_sources || {}).email} note={(c.contact_notes || {}).email} value={c.email} kind="email" picks={(c.picks || {}).email} onChoose={() => onOpen(c)} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>{(newOn[c.id] || []).includes("email") ? <NewTag /> : null}<MoreContacts kind="email" values={otherValues(c.more_emails, c.email || c.web_email, "email")} /></Cell>,
+              phone: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" picks={(c.picks || {}).phone} onChoose={() => (onChoose ? onChoose(c, "phone") : onOpen(c))} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "phone"} onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite(c, "phone")} /><FieldMark flags={c.restricted} field="phone" />{c.restricted?.phone ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm fl-row-extra" title="Google numbers are not stored: opens the company and shows it live from Google" onClick={(e) => { e.stopPropagation(); onOpen(c); }} style={{ marginLeft: 4 }}>Google · view</button> : null}</span>{(newOn[c.id] || []).includes("phone") ? <NewTag /> : null}<MoreContacts kind="phone" values={otherValues(c.more_phones, c.phone || c.confirmed_phone || c.web_phone, "phone")} /></Cell>,
+              email: <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${c.id}:email`}><Reach source={(c.field_sources || {}).email} note={(c.contact_notes || {}).email} value={c.email} kind="email" picks={(c.picks || {}).email} onChoose={() => (onChoose ? onChoose(c, "email") : onOpen(c))} quiet enriched={enrichedWord(c)} first={firstMissing(c) === "email"} onGet={() => onGetContacts?.([c])} web={c.web_email} closed={(c.closed || {}).email} onOpen={() => onReveal(c, "email")} state={(lookups || {})[`${c.id}:email`]} missed={(c.missed || {}).email} onFind={() => onFindSite(c, "email")} /><FieldMark flags={c.restricted} field="email" /></span>{(newOn[c.id] || []).includes("email") ? <NewTag /> : null}<MoreContacts kind="email" values={otherValues(c.more_emails, c.email || c.web_email, "email")} /></Cell>,
               links: <Cell style={{ whiteSpace: "nowrap" }}><LinksCell c={c} onFind={onFindSite} onReveal={onReveal} lookups={lookups} /></Cell>,
               size: <Cell>{c.size_band && c.size_band !== "unknown" ? SIZE_LABEL[c.size_band] || c.size_band : "–"}</Cell>,
               employees: <Cell style={{ whiteSpace: "nowrap" }} title={c.employees_source === "estimate" ? "An estimate" : c.employees_on ? `From accounts to ${c.employees_on}` : undefined}>{c.employees != null ? Number(c.employees).toLocaleString() : "–"}</Cell>,
@@ -678,16 +683,34 @@ export function CompaniesTable({ contactOn = {}, onToggleContact, rowStates = {}
   );
 }
 
-function PersonCards({ rows, onOpen, isSaved, onSave, picked, onPick, found = {}, onFindEmail }) {
+// A person's own email (or the button to find it), with the company's shared address under it, labelled.
+function EmailCell({ p, state, onFind }) {
+  const own = state || (p.work_email ? { email: p.work_email, status: p.work_email_status || "" } : null);
+  const shared = companyEmail(p.company);
+  return (
+    <div style={{ display: "grid", gap: 3, justifyItems: "start" }}>
+      <PersonEmail state={own} onFind={() => onFind?.(p)} />
+      {shared && !own?.email ? <span title="The company's shared address, not this person's own" style={{ ...muted, fontSize: 11.5 }}>Company email: {shared}</span> : null}
+    </div>
+  );
+}
+
+function MorePeople({ company, count, onMore }) {
+  return <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={(e) => { e.stopPropagation(); onMore(company.id); }}>Show {count.toLocaleString()} more at {company.name}</button>;
+}
+
+function PersonCards({ more = {}, onMore, rows, onOpen, isSaved, onSave, picked, onPick, found = {}, onFindEmail }) {
   return (
     <div className="fl-cards">
       <style>{CARDS_CSS}</style>
-      {rows.map((p) => {
+      {rows.map((p, i) => {
         const c = p.company;
+        const extra = rows[i + 1]?.company.id !== c.id ? more[c.id] : 0;
         const name = p.first_name || p.last_name ? `${p.first_name} ${p.last_name}`.trim() : p.name;
         const where = [c.region, c.postcode].filter(Boolean).join(" ");
         return (
-          <article key={p.id} className="fl-co fl-co--person" onClick={() => onOpen(c, p)} data-person-row={p.id}>
+          <React.Fragment key={p.id}>
+          <article className="fl-co fl-co--person" onClick={() => onOpen(c, p)} data-person-row={p.id}>
             <div className="fl-co-body" style={{ gridColumn: "1 / -1", padding: "10px 12px 12px" }}>
               <div className="fl-co-top">
                 {onPick ? <label className="row-tick" title="Select this person" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${name}`} checked={picked.has(p.id)} onChange={() => onPick(p.id)} /></label> : null}
@@ -698,22 +721,24 @@ function PersonCards({ rows, onOpen, isSaved, onSave, picked, onPick, found = {}
                 </div>
                 <SaveCell saved={isSaved(p)} onSave={() => onSave(p)} />
               </div>
-              <div className="fl-co-meta" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{c.name} <ProfileBadge profile={c.profile} /></div>
-              {where ? <div className="fl-co-sub">{where}</div> : null}
+              <div className="fl-co-meta" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{c.name}</div>
+              {where ? <div className="fl-co-sub">{where}</div> : null}<AddressNote c={c} />
               <div className="fl-co-reach" onClick={(e) => e.stopPropagation()}>
-                <PersonEmail state={found[personKey(p)]} onFind={() => onFindEmail?.(p)} />
+                <EmailCell p={p} state={found[personKey(p)]} onFind={onFindEmail} />
                 {c.phone ? <Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" onFind={() => onOpen(c, p)} /> : null}
               </div>
             </div>
           </article>
+          {extra ? <MorePeople company={c} count={extra} onMore={onMore} /> : null}
+          </React.Fragment>
         );
       })}
     </div>
   );
 }
 
-export function PeopleTable({ rows, onOpen, isSaved, onSave, picked = new Set(), onPick, onPickAll, found = {}, onFindEmail, onGetContacts, onReveal, onFindSite, lookups = {}, rowStates = {} }) {
-  if (useNarrow()) return <PersonCards rows={rows} onOpen={onOpen} isSaved={isSaved} onSave={onSave} picked={picked} onPick={onPick} found={found} onFindEmail={onFindEmail} />;
+export function PeopleTable({ more = {}, onMore, rows, onOpen, onChoose = null, isSaved, onSave, picked = new Set(), onPick, onPickAll, found = {}, onFindEmail, onGetContacts, onReveal, onFindSite, lookups = {}, rowStates = {} }) {
+  if (useNarrow()) return <PersonCards more={more} onMore={onMore} rows={rows} onOpen={onOpen} isSaved={isSaved} onSave={onSave} picked={picked} onPick={onPick} found={found} onFindEmail={onFindEmail} />;
   const allOn = rows.length > 0 && rows.every((p) => picked.has(p.id));
   return (
     <>
@@ -735,14 +760,16 @@ export function PeopleTable({ rows, onOpen, isSaved, onSave, picked = new Set(),
           </tr>
         </thead>
         <tbody>
-          {rows.map((p) => {
+          {rows.map((p, i) => {
             const c = p.company;
+            const extra = rows[i + 1]?.company.id !== c.id ? more[c.id] : 0;
             const name = p.first_name || p.last_name ? `${p.first_name} ${p.last_name}`.trim() : p.name;
             const on = picked.has(p.id);
             const state = rowStates[c.id]; // enriching | done | problem: the same colours as the company row
             const bg = state ? ROW_TONE[state].bg : on ? C.cobaltSoft : C.surface;
             return (
-              <tr key={p.id} className={`fl-row${state ? ` fl-row--${state}` : ""}`} data-state={state || undefined} onClick={() => onOpen(c, p)} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-person-row={p.id}>
+              <React.Fragment key={p.id}>
+              <tr className={`fl-row${state ? ` fl-row--${state}` : ""}`} data-state={state || undefined} onClick={() => onOpen(c, p)} style={{ cursor: "pointer", background: bg, "--gt-bg": bg }} data-person-row={p.id}>
                 {onPick ? (
                   <Cell style={{ ...pinned(0), width: 48, padding: 0, background: bg }} onClick={(e) => e.stopPropagation()}>
                     <label className="row-tick" title="Select this person"><input type="checkbox" aria-label={`Select ${name}`} checked={on} onChange={() => onPick(p.id)} /></label>
@@ -756,13 +783,15 @@ export function PeopleTable({ rows, onOpen, isSaved, onSave, picked = new Set(),
                   </div>
                 </Cell>
                 <Cell style={{ whiteSpace: "nowrap" }}>{p.role || "Officer"}</Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{c.name} <ProfileBadge profile={c.profile} />{state ? <span className="fl-state" style={{ ...text, fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 7px", background: ROW_TONE[state].chipBg, color: ROW_TONE[state].ink, whiteSpace: "nowrap" }}>{ROW_TONE[state].label}</span> : null}</span></Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}</Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}><PersonEmail state={found[personKey(p)] || (p.work_email ? { email: p.work_email, status: p.work_email_status || "" } : null)} onFind={() => onFindEmail?.(p)} /></Cell>
-                <Cell style={{ whiteSpace: "nowrap" }}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" picks={(c.picks || {}).phone} onChoose={() => onOpen(c)} quiet onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal?.(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite?.(c, "phone")} /></Cell>
+                <Cell style={{ whiteSpace: "nowrap" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{c.name}{state ? <span className="fl-state" style={{ ...text, fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 7px", background: ROW_TONE[state].chipBg, color: ROW_TONE[state].ink, whiteSpace: "nowrap" }}>{ROW_TONE[state].label}</span> : null}</span></Cell>
+                <Cell style={{ whiteSpace: "nowrap" }} title={addressTip(c) || undefined}>{[c.region, c.postcode].filter(Boolean).join(" ") || "–"}<AddressNote c={c} /></Cell>
+                <Cell style={{ whiteSpace: "nowrap" }}><EmailCell p={p} state={found[personKey(p)]} onFind={onFindEmail} /></Cell>
+                <Cell style={{ whiteSpace: "nowrap" }}><span data-reach={`${p.id}:phone`}><Reach source={(c.field_sources || {}).phone} note={(c.contact_notes || {}).phone} value={c.phone} who={c.name} kind="phone" picks={(c.picks || {}).phone} onChoose={() => (onChoose ? onChoose(c, "phone", `${p.id}:phone`) : onOpen(c))} quiet onGet={() => onGetContacts?.([c])} web={c.confirmed_phone || c.web_phone} confirmed={Boolean(c.confirmed_phone)} closed={(c.closed || {}).phone} onOpen={() => onReveal?.(c, "phone")} state={(lookups || {})[`${c.id}:phone`]} missed={(c.missed || {}).phone} onFind={() => onFindSite?.(c, "phone")} /></span></Cell>
                 <Cell>{p.appointed_on || "–"}</Cell>
                 <Cell style={{ textAlign: "right" }}><SaveCell saved={isSaved(p)} onSave={() => onSave(p)} /></Cell>
               </tr>
+              {extra ? <tr><td colSpan={onPick ? 9 : 8} style={{ padding: "4px 12px 4px 56px", borderBottom: `1px solid ${C.borderLight}` }}><MorePeople company={c} count={extra} onMore={onMore} /></td></tr> : null}
+              </React.Fragment>
             );
           })}
         </tbody>

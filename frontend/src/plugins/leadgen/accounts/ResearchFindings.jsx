@@ -179,9 +179,10 @@ export function ResearchTab({ flat = false, store, account, companyId = "", onSa
   }, [queued, id, store]);
   const run = () => (id ? store.improve(id, { again: researched || Boolean(state?.done) }) : (setQueued(true), onSave?.()));
   const action = !id ? "Save and research" : researched || state?.done ? "Research again" : "Research this company";
-  const line = researched ? openingLine(account.name, account.research?.overview) : "";
-  const filled = (account?.research?.filled || []).filter((f) => FIELD_WORD[f.field] && f.value);
-  const talk = researched ? account.research?.talk || {} : {};
+  const proven = Boolean(account?.research?.proven);
+  const line = researched && proven ? openingLine(account.name, account.research?.overview) : "";
+  const filled = (proven ? account.research.filled || [] : []).filter((f) => FIELD_WORD[f.field] && f.value);
+  const talk = researched && proven ? account.research?.talk || {} : {};
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }} data-research-tab>
       <section className="rs-card" style={{ ...(flat ? {} : { border: `1px solid ${C.border}`, borderRadius: 12, padding: "14px 16px" }), display: "flex", flexDirection: "column", gap: 10 }}>
@@ -234,7 +235,12 @@ export function ResearchTab({ flat = false, store, account, companyId = "", onSa
           {events.length && !researched ? <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>From the company register. Research adds talking points and a suggested first line.</div> : null}
         </section>
       ) : null}
-      {researched ? (
+      {researched && !proven ? (
+        <div role="status" style={{ ...body, background: C.warningBg, color: C.warningInk, borderRadius: 10, padding: "12px 14px" }}>
+          This research is from before we checked that every page is about the right company, so it is not shown or used in calls and emails. Research again to replace it.
+        </div>
+      ) : null}
+      {researched && proven ? (
         <>
           {filled.length || line ? (
             <section>

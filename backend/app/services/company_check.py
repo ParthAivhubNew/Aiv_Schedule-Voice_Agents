@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from app.services import page_identity
+
 logger = logging.getLogger("company_check")
 
 FRESH_DAYS = 35  # the monthly register download is this recent: its answer is good enough to skip a live call
@@ -1049,7 +1051,7 @@ class Context(SimpleNamespace):
 def _account_row(a) -> Dict[str, Any]:
     return {"id": a.id, "name": a.name or "", "website": a.website or "", "domain": a.domain or "", "phone": a.phone or "",
             "email": a.email or "", "contact_name": a.contact_name or "", "region": a.region or "",
-            "business_record_id": a.business_record_id or "", "researched": bool(a.researched_at),
+            "business_record_id": a.business_record_id or "", "researched": page_identity.researched(a),
             "registration_number": getattr(a, "registration_number", "") or "", "postcode": getattr(a, "postcode", "") or "",
             "linkedin_url": getattr(a, "linkedin_url", "") or ""}
 

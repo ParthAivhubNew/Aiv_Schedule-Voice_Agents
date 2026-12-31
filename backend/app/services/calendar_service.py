@@ -621,9 +621,29 @@ class CalendarService:
                     val = seal_secret(raw) if not is_sealed(raw) else raw
                 setattr(setting, field, val)
 
+        if data.get("meeting_length"):
+            await self._set_meeting_length(db, setting, int(data["meeting_length"]))
+
         await db.commit()
         await db.refresh(setting)
         return setting
+
+    async def _usual_type(self, db: AsyncSession) -> Optional[MeetingEventType]:
+        # Every booking route uses this type unless told otherwise, whatever default_event_type_slug says
+        return (await db.execute(select(MeetingEventType).where(MeetingEventType.slug == "15-min-discovery"))).scalars().first()
+
+    async def meeting_length(self, db: AsyncSession, setting) -> int:
+        """The minutes a booking really takes: the usual meeting type's length, which wins over the default."""
+        usual = await self._usual_type(db)
+        return int((usual.length if usual else setting.default_duration) or 15)
+
+    async def _set_meeting_length(self, db: AsyncSession, setting, minutes: int) -> None:
+        await self.get_event_types(db)
+        setting.default_duration = minutes
+        usual = await self._usual_type(db)
+        if usual:
+            usual.length = minutes
+            usual.title = re.sub(r"^\d+(?= Min\b)", str(minutes), usual.title or "")
 
     def _calcom_api_key(self, setting) -> str:
         from app.services.secret_box import open_secret

@@ -230,7 +230,9 @@ def _origin_detail(source_url: Any) -> Dict[str, str]:
 async def _saved(db: AsyncSession, biz: BusinessRecord) -> Dict[str, Any]:
     from app.services.reveals import searched_of
 
-    lead = (await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id).limit(1))).scalars().first()
+    from app.services import check_picks, contact_view
+
+    lead = contact_view.best_copy((await db.execute(select(LeadAccount).where(LeadAccount.business_record_id == biz.id))).scalars().all())
     searched = searched_of({"missed": dict((biz.raw_data or {}).get("lookups_missed") or {})}, lead)
     if not lead:
         return {"saved": False, "lead_id": "", "stage": "", "lists": [], "journeys": [], "activity": [], "mine": None, "searched": searched}
@@ -247,6 +249,7 @@ async def _saved(db: AsyncSession, biz: BusinessRecord) -> Dict[str, Any]:
     events = (await db.execute(select(ContactEvent).where(ContactEvent.lead_id == lead.id).order_by(ContactEvent.at.desc()).limit(25))).scalars().all()
     activity = [{"kind": ev.kind, "summary": ev.summary, "at": ev.at.isoformat() + "Z" if ev.at else None} for ev in events]
     verdict = lead.verification or {}
+    picks = {k: v for k, v in check_picks.options_for(lead).items() if not (getattr(lead, k, "") or "").strip()}
     mine = {
         "name": lead.name or "", "source": lead.source or "", "source_detail": _origin_detail(lead.source_url), "field_sources": lead.field_sources or {},
         "contact_name": lead.contact_name or "", "contact_title": lead.contact_title or "",
@@ -254,12 +257,12 @@ async def _saved(db: AsyncSession, biz: BusinessRecord) -> Dict[str, Any]:
         "registration_number": getattr(lead, "registration_number", "") or "", "postcode": getattr(lead, "postcode", "") or "",
         "checks": {"email": ((verdict.get("email") or {}).get("state") or ""), "phone_ok": (verdict.get("phone") or {}).get("verified"),
                    "checked_at": verdict.get("checked_at", "")},
-        "open_picks": sum(1 for fx in verdict.get("fixes") or [] if fx.get("kind") == "pick" and not fx.get("applied")),
+        "open_picks": len(picks),
         "custom": lead.custom or {}, "import_flags": getattr(lead, "import_flags", None) or [],
         "check": {"verdict": verdict.get("verdict", ""), "reasons": verdict.get("reasons") or [], "checked_at": verdict.get("checked_at", "")} if verdict else None,
         "added": lead.created_at.isoformat() + "Z" if lead.created_at else None,
     }
-    return {"saved": True, "lead_id": lead.id, "stage": lead.stage or "new", "lists": lists, "journeys": journeys, "activity": activity, "mine": mine, "searched": searched}
+    return {"saved": True, "lead_id": lead.id, "stage": lead.stage or "new", "lists": lists, "journeys": journeys, "activity": activity, "mine": mine, "searched": searched, "picks": picks}
 
 
 async def build(db: AsyncSession, biz: BusinessRecord, today: Optional[date] = None) -> Dict[str, Any]:
@@ -293,10 +296,13 @@ async def build(db: AsyncSession, biz: BusinessRecord, today: Optional[date] = N
     accounts = {"category": ACCOUNTS_WORDS.get(cat, cat.title()), "last_made": _human(_date(ch.get("Accounts.LastMadeUpDate"))), "next_due": _human(_date(ch.get("Accounts.NextDueDate"))),
                 "overdue": bool(_date(ch.get("Accounts.NextDueDate")) and (today - _date(ch.get("Accounts.NextDueDate"))).days > FS.OVERDUE_GRACE_DAYS and status_tone(biz.status or "") == "green"
                                 and FS.risk_badges_apply(biz) and (ch.get("Accounts.AccountCategory") or "").upper() not in ("GROUP", "FULL", "DORMANT"))}
+    from app.services import town_fill, trading_places
+
+    where = (await trading_places.mark_shared(db, await town_fill.fill(db, [trading_places.view(biz)])))[0]
     out = {
         "id": biz.id, "name": biz.name, "registration_number": biz.registration_number or "", "status": biz.status or "", "status_tone": status_tone(biz.status or ""),
         "type": biz.company_category or "", "incorporated": _human(born), "age": age_words(born, today), "size": SIZE_WORDS.get(biz.size_band or "", ""),
-        "region": biz.region or "", "postcode": biz.postcode or "", "address": biz.address or "", "sic": sic,
+        **where, "sic": sic,
         "profile": business_records.profile_of(biz.rank_score), "contact": contact, "linkedin": (linked.get("company") or {}).get("url", ""),
         "registers": _registers_of(biz.raw_data),
         "links": links_of(biz.raw_data),
@@ -313,7 +319,9 @@ async def build(db: AsyncSession, biz: BusinessRecord, today: Optional[date] = N
                    "from_registry": is_registry_company(biz)},
         "description": (biz.description or "")[:600],
     }
-    out.update(await _saved(db, biz))
+    held = await _saved(db, biz)
+    out["pending"] = {**out["pending"], **held.pop("picks", {})}  # what Enrich found on your saved copy comes before an older lookup's matches
+    out.update(held)
     from app.services import icp as ICP
 
     ctx = await ICP.context(db)

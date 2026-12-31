@@ -5,8 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../../api/apiClient", () => ({ api: {}, apiRequest: () => new Promise(() => {}) }));
 vi.mock("../../hub/GlobalAssistant", () => ({ GlobalAssistant: () => null })); // it loads the map, which needs a browser
 
-import { FormsOverview } from "./InboundForms";
-import { CallQuestions, ConnectSite, RecentVisits } from "./SiteVisitors";
 import { formsNext, meetingsAhead, meetingsNext, territoryNext, visitorsNext } from "./pageNext";
 import { LoggedFilter } from "./territory/TerritoryView";
 import { workflowNext } from "../../workflows/workflowModel";
@@ -53,18 +51,6 @@ describe("one next step on each page", () => {
 });
 
 describe("the pages keep what they had", () => {
-  it("Forms: numbers, filters, search, columns and row actions", () => {
-    const h = html(<FormsOverview forms={[form("a", { pending: 1 }), form("b", { status: "draft" })]} create={noop} open={noop} reload={noop} />);
-    ["See answers", "Being checked", "1 draft", "Search forms", "Create form", "Copy link", "More for Form a", "Last changed", "Tick every form shown"].forEach((x) => expect(h).toContain(x));
-    expect(html(<FormsOverview forms={[]} create={noop} open={noop} reload={noop} />)).toContain("Turn website enquiries into leads");
-  });
-  it("Website visitors: sites, code, named visitors and questions", () => {
-    const site = html(<ConnectSite tracker={{ domains: ["a.co.uk"], snippet: "code-here" }} domains="a.co.uk" setDomains={noop} onSave={noop} onCopy={noop} />);
-    ["Save sites", "Copy code", "code-here", "No IP address is kept"].forEach((x) => expect(site).toContain(x));
-    const seen = html(<RecentVisits visits={{ page_views: 9, anonymous_visitors: 3, known: [{ lead_id: "l", company: "Kerb", email: "a@kerb.uk", views: 2, pages: ["/prices"], last_at: "2026-12-29T10:00:00Z" }] }} onOpenLead={noop} />);
-    ["Page views", "Visitors without a name", "Kerb", "/prices", "Open lead"].forEach((x) => expect(seen).toContain(x));
-    expect(html(<CallQuestions asked={{ calls: 1, days: 90, topics: [], questions: [{ question: "How much?", topic: "Pricing", calls: 1 }] }} />)).toContain("How much?");
-  });
   it("Meetings: only meetings still to come, soonest first, without cancelled ones", () => {
     const m = (id, date, status = "booked") => ({ id, date, time: "10:00", status });
     expect(meetingsAhead([m("late", "2027-01-05"), m("old", "2026-12-01"), m("off", "2027-01-02", "cancelled"), m("soon", "2027-01-03")], Date.parse("2026-12-30T09:00")).map((x) => x.id)).toEqual(["soon", "late"]);

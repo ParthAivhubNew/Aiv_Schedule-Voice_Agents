@@ -24,6 +24,7 @@ def _client(token):
 def test_a_person_is_a_record_named_for_them_with_no_company_behind_it():
     assert is_person("Mayur Doshi", "mayur  doshi", "", "", "")
     assert not is_person("AIVHUB LTD", "Hemant Mehta", "", "", "")
+    assert is_person("someone@gmail.com") and not is_person("someone@acme.co.uk")  # saved by its email: a personal mailbox is a person
     assert not is_person("Mayur Doshi", "Mayur Doshi", "aivhub.com", "", "")
     assert not is_person("Mayur Doshi", "Mayur Doshi", "", "", "rec_1")
     assert is_role_inbox("support@aivhub.com") and is_role_inbox("careers@aivhub.com") and not is_role_inbox("hemant@aivhub.com")

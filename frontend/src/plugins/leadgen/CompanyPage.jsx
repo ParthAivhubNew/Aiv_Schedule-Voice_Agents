@@ -364,7 +364,7 @@ export function CompanyPage({ id, store, onBack, onGo, onAskAi, onOpenJourney, b
         </main>
 
         <aside aria-label="At a glance" className="cpg-col">
-          <ContactCard c={c} contacts={contacts} points={points} busy={busy} waiting={waiting} onFind={find} onReveal={open} netBusy={li} onFindNetwork={findNetwork} onDropNetwork={dropNetwork} socialPrice={socialPrice} msg={msg} />
+          <ContactCard c={c} contacts={contacts} points={points} busy={busy} waiting={waiting} onPicked={load} onFind={find} onReveal={open} netBusy={li} onFindNetwork={findNetwork} onDropNetwork={dropNetwork} socialPrice={socialPrice} msg={msg} />
           <CompanyDetails c={c} />
           <AccountCard c={c} onOpenJourney={onOpenJourney} />
           <FoldSection title="Where this came from" sub={(c.registers || []).length ? `${c.registers.length} ${c.registers.length === 1 ? "register" : "registers"}` : ""}><WhereFrom c={c} bare /></FoldSection>

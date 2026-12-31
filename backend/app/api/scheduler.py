@@ -419,7 +419,7 @@ DEFAULT_AI_SETTINGS: Dict[str, Any] = {
     "textModel": "",
     "imageProvider": "auto",
     "imageModel": "",
-    "imageStyle": "editorial",
+    "imageStyle": "post_graphic",
     "imageAspectRatio": "4:5",
     "imageQuality": "standard",
     "imageStyleCustom": "",
@@ -546,7 +546,7 @@ def _style_choice(payload: Dict[str, Any], prefs: Dict[str, Any]) -> str:
     """A preset look, or "custom:<the company's own description>" when they wrote one."""
     from app.services.post_writer import CUSTOM_STYLE
 
-    style = payload.get("style") or payload.get("imageStyle") or prefs.get("imageStyle") or "editorial"
+    style = payload.get("style") or payload.get("imageStyle") or prefs.get("imageStyle") or DEFAULT_AI_SETTINGS["imageStyle"]
     if style == "custom":
         text = str(payload.get("styleCustom") or prefs.get("imageStyleCustom") or "").strip()
         return CUSTOM_STYLE + text if text else "editorial"
@@ -622,6 +622,8 @@ async def _with_logo(db: AsyncSession, payload: Dict[str, Any], img: Dict[str, A
         return img  # the brand kit puts the logo on at publish time; doing it here too would show it twice
     s = await _logo_settings(db)
     wanted = payload.get("logo") if isinstance(payload.get("logo"), bool) else s["on"]
+    if not s["url"] and wanted:  # no logo set for pictures: the one on the Brand look page, when they asked for their logo
+        s = {**s, "url": (await brand_kit.load(db)).get("logoUrl") or "", "corner": "top_left"}
     if not wanted or not s["url"] or not img.get("imageUrl"):
         return img
     try:
@@ -734,10 +736,29 @@ async def list_posts(db: AsyncSession = Depends(get_db)):
 
 @router.post("/generate-image")
 async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)):
+    """Draws one picture. With postId and mode "edit" the post's own picture is changed as `change` asks; mode "new" (or fresh) thinks a
+    different picture out from the post and the person's words."""
+    from app.services import picture_studio as studio
+
+    started = time.monotonic()
     prompt = payload.get("prompt", "")
     title = payload.get("title", "")
     theme = payload.get("theme", "Operations")
-    look = await _resolve_image_prefs(db, _with_prompt_look(payload, prompt))  # only the look comes from the request
+    change = str(payload.get("change") or "").strip()[:4000]
+    mode = payload.get("mode") if payload.get("mode") in ("edit", "new") else ""
+    post = await db.get(SocialPost, str(payload["postId"])) if mode and payload.get("postId") else None
+    if mode and not post:
+        raise HTTPException(status_code=404, detail="Post not found. Save it first.")
+    if post and post.status in LOCKED_STATUSES:
+        raise HTTPException(status_code=409, detail="This post is live (or going live) and can no longer be edited.")
+    if mode == "edit" and not (change and post.image_url):
+        raise HTTPException(status_code=400, detail="Say what to change, on a post that has a picture.")
+    if mode:
+        title, prompt = post.title or title, post.image_prompt or ""
+        logo_asked = studio.wants_logo(change)
+        payload = {**payload, "fromPost": mode == "new", "caption": post.copy or "", "channel": (post.channels or [""])[0],
+                   **({"logo": logo_asked} if logo_asked is not None else {})}
+    look = await _resolve_image_prefs(db, _with_prompt_look(payload, change if mode else prompt))  # only the look comes from the request
     style = look["style"]
     w, h = ASPECT_RATIOS.get(look["aspect_ratio"], (1200, 675))
     width = int(payload.get("width", w))
@@ -757,10 +778,37 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
     elif not prompt:
         prompt = create_topic_image_prompt(theme, style=style)
 
-    if payload.get("fromPost"):  # the post has no picture prompt yet: think one out from the post itself
+    img: Dict[str, Any] = {}
+    edited = False
+    failed = "The image AI returned no image."
+    left = lambda: max(min(gen_queue.IMAGE_TIMEOUT_SECS, 170 - (time.monotonic() - started)), 30)  # the web server gives up at 180 seconds  # noqa: E731
+    if mode == "edit":
+        from app.services.social_publisher import fetch_image_bytes
+
+        try:
+            source, _ = await fetch_image_bytes(post.image_url)
+            if not source:
+                raise RuntimeError("The post's picture could not be opened.")
+            room = (await studio.brand_notes(db, payload["channel"], True))["room"] if payload.get("logo") else "Do not draw or add any logo."
+            async with IMAGE_SLOTS.slot(PRIORITY_INTERACTIVE):
+                img = await asyncio.wait_for(studio.edit_picture(db, source, change, quality=look["quality"], room=room), timeout=left())
+            img = {**await _with_logo(db, payload, img), "imagePrompt": studio.prompt_after(prompt or title, change)}
+            edited = True
+        except studio.CannotEdit:
+            payload = {**payload, "fromPost": True}  # this picture AI only draws new ones: a new picture that follows the request
+            change = f"{change}\n(The picture now shows: {prompt[:600]})"
+        except asyncio.TimeoutError:
+            failed = "The picture was not ready in time."
+        except Exception as err:
+            logger.warning(f"[Scheduler] picture change failed: {err}")
+            failed = str(err) or failed
+
+    if payload.get("fromPost"):  # the post has no picture prompt yet, or a new picture was asked for: think one out from the post itself
         from app.services.picture_brief import write_picture_prompt
 
-        written = await write_picture_prompt(picture_ask=str(payload.get("change") or ""), headline=str(title or ""),
+        written = await write_picture_prompt(picture_ask=change, headline=str(title or ""),
+                                             look=(await _resolve_image_prefs(db, payload))["style"],
+                                             recent=await studio.recent_pictures(db, shown=prompt if mode == "new" else ""),
                                              caption=str(payload.get("caption") or ""), channel=str(payload.get("channel") or ""),
                                              priority=PRIORITY_INTERACTIVE)
         if written:
@@ -768,14 +816,13 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
             payload = {**payload, "style": style, "aspect_ratio": look["aspect_ratio"], "quality": look["quality"]}
 
     hosted = None
-    failed = "The image AI returned no image."
     try:
-        async with IMAGE_SLOTS.slot(PRIORITY_INTERACTIVE):
-            img = await asyncio.wait_for(_image_with_backup(db, payload, prompt, width=width, height=height),
-                                         timeout=gen_queue.IMAGE_TIMEOUT_SECS)
+        if mode != "edit" or payload.get("fromPost"):
+            async with IMAGE_SLOTS.slot(PRIORITY_INTERACTIVE):
+                img = await asyncio.wait_for(_image_with_backup(db, payload, prompt, width=width, height=height), timeout=left())
         hosted = _host_image(img.get("imageUrl"), request)
     except asyncio.TimeoutError:
-        failed = f"No image within {gen_queue.IMAGE_TIMEOUT_SECS // 60} minutes."
+        failed = "The picture was not ready in time."
         img = {}
     except Exception as err:
         logger.warning(f"[Scheduler] image failed on every configured engine: {err}")
@@ -794,6 +841,7 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
 
     return {
         "status": "ok",
+        "edited": edited,
         "imageUrl": hosted,
         "imagePrompt": img.get("imagePrompt") or prompt,
         "prompt": img.get("imagePrompt") or prompt,
@@ -966,9 +1014,11 @@ async def create_post_endpoint(payload: Dict[str, Any], request: Request, db: As
     channels = payload.get("channels") or ["linkedin", "x"]
     status = payload.get("status", "awaiting_approval")
     await _social_rules_check(db, request, post_id, channels, status)
-    saved = (await db.execute(select(SocialPost.channels, SocialPost.status).where(SocialPost.id == post_id))).first()
-    if not saved or saved.status not in LOCKED_STATUSES:
-        await _require_connected(db, channels, saved.channels if saved else None)
+    if status in APPROVED:
+        before = (await db.execute(select(SocialPost.status).where(SocialPost.id == post_id))).scalar()
+        known = payload.get("knownStatus")
+        if before not in (*APPROVED, *LOCKED_STATUSES) and (not before or not known or known == before):
+            await _require_publishable(db, channels)
     slot_date_ms = payload.get("slotDateMs") or (time.time() * 1000 + 86400000)
     time_str = payload.get("time", "10:00")
     theme = payload.get("theme", "Operations")
@@ -1119,7 +1169,6 @@ async def edit_post(post_id: str, payload: Dict[str, Any], request: Request, db:
         if channel not in PLATFORM_TITLES:
             raise HTTPException(status_code=400, detail=f"Unknown channel: {payload.get('channel')}")
         await _social_rules_check(db, request, post.id, [channel])
-        await _require_connected(db, [channel], post.channels)
         post.channels = [channel]
     if "date" in payload or "time" in payload:
         time_str = str(payload.get("time") or post.time or "09:00").strip()
@@ -1306,7 +1355,7 @@ async def preview_schedule(payload: Dict[str, Any], db: AsyncSession = Depends(g
 @router.post("/schedules")
 async def create_schedule(payload: Dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)):
     values = await _cleaned_schedule(db, payload)
-    await _require_connected(db, values["channels"])
+    await _require_no_ended_login(db, values["channels"])
     sched = SocialSchedule(id=f"sch_{uuid.uuid4().hex[:12]}", status="active", **values)
     db.add(sched)
     await db.commit()
@@ -1324,7 +1373,7 @@ async def update_schedule(schedule_id: str, payload: Dict[str, Any], request: Re
         raise HTTPException(status_code=404, detail="Schedule not found.")
     values = await _cleaned_schedule(db, payload, existing=sched)
     # A network the schedule already had may stay: its login can have ended since.
-    await _require_connected(db, values["channels"], sched.channels)
+    await _require_no_ended_login(db, values["channels"], sched.channels)
     if values.get("end_date") != sched.end_date:
         sched.reminder_sent_at = None
     for key, val in values.items():
@@ -1776,8 +1825,10 @@ async def _draw_missing_image(db: AsyncSession, post: SocialPost, request: Optio
     prompt = post.image_prompt
     if not prompt:
         from app.services.picture_brief import write_picture_prompt
+        from app.services.picture_studio import recent_pictures
 
-        prompt = (await write_picture_prompt(headline=post.title or "", caption=post.copy or "", channel=(post.channels or [""])[0])
+        prompt = (await write_picture_prompt(headline=post.title or "", caption=post.copy or "", channel=(post.channels or [""])[0],
+                                             recent=await recent_pictures(db, [post.id]))
                   or create_topic_image_prompt(post.title or "operations dashboard", theme=post.theme or "Operations"))
     ref = f"pubimg:{post.id}:{uuid.uuid4().hex[:8]}"
     ok, _ = await credits.hold(db, [{"ref": ref, "item": "ai_image", "quantity": 1, "note": "AI image before publishing"}])
@@ -1896,8 +1947,9 @@ async def publish_post_endpoint(post_id: str, request: Request, db: AsyncSession
     await _social_rules_check(db, request, post_id, [chans] if isinstance(chans, str) else list(chans),
                               None if post and post.status in APPROVED else "approved")
 
+    if not post or post.status not in APPROVED:
+        await _require_publishable(db, chans)
     if not post:
-        await _require_connected(db, chans)
         post = SocialPost(
             id=post_id,
             title=payload.get("title") or payload.get("topicHeadline") or "Untitled Social Post",
@@ -2006,7 +2058,7 @@ async def run_publish_due(db: AsyncSession, request: Optional[Request] = None) -
     # Nobody approved it before its slot: it does not go out late on its own. A "right now"
     # post has no slot; it waits a day for approval.
     waiting = (await db.execute(select(SocialPost).where(SocialPost.status == approval_mail.WAITING))).scalars().all()
-    missed_posts = []
+    missed_posts, no_account = [], []
     for post in waiting:
         due_at = due_of(post)
         grace = ASAP_WAIT_MS if post.asap else approval_mail.MISSED_GRACE_MS
@@ -2016,8 +2068,14 @@ async def run_publish_due(db: AsyncSession, request: Optional[Request] = None) -
     if missed_posts:
         from app.services import feed
 
-        feed.add(db, f"{feed.plural(len(missed_posts), 'post')} missed {'its' if len(missed_posts) == 1 else 'their'} time because nobody approved "
-                     f"{'it' if len(missed_posts) == 1 else 'them'}: " + ", ".join(f"“{(p.title or 'A post')[:50]}”" for p in missed_posts[:3]) + ".", "alert")
+        can = await _publishable_networks(db)
+        no_account = [p for p in missed_posts if _missing_networks(p.channels or [], can)]
+        missed_posts = [p for p in missed_posts if p not in no_account]
+        for group, why in ((missed_posts, "because nobody approved {}"), (no_account, "because no account is connected for {}")):
+            if group:
+                one = len(group) == 1
+                feed.add(db, f"{feed.plural(len(group), 'post')} missed {'its' if one else 'their'} time {why.format('it' if one else 'them')}: "
+                             + ", ".join(f"“{(p.title or 'A post')[:50]}”" for p in group[:3]) + ".", "alert")
         await db.commit()
 
     try:
@@ -2076,7 +2134,7 @@ async def run_publish_due(db: AsyncSession, request: Optional[Request] = None) -
 
     await events.tick(db, now_ms, due_of)  # tell the customer's webhooks; remind approvers (API posts and campaigns only)
     return {"status": "ok", "published": published, "failed": failed, "skipped": skipped,
-            "missed": [p.id for p in missed_posts], "retrying": retrying}
+            "missed": [p.id for p in missed_posts + no_account], "retrying": retrying}
 
 
 ASAP_WAIT_MS = 24 * 3600 * 1000
@@ -2273,6 +2331,10 @@ def _picture_media(cleaned: List[Dict[str, Any]], asked: List[Any], pictures: Li
             c["media"] = [{"id": str(pictures[i]["id"]), "url": str(pictures[i].get("url") or "")} for i in dict.fromkeys(idx)]
 
 
+_CLAIMS_POSTS = re.compile(r"(?i)\bon (?:the|your) calendar now\b|\bI(?:['’]ve| have)? (?:just |now )?(?:planned|scheduled)\b[^.\n]{0,60}\bposts?\b")
+PLAN_MISSING = ("Your last answer said posts were planned, but it had no plan block, so nothing was planned. Send the whole answer again, ending with the fenced plan block for those posts.")
+
+
 def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = None,
                             pictures: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
     """Read the plan outline from the chat reply. New posts carry an outline only (the
@@ -2379,7 +2441,7 @@ def _keep_one_post(plan: Optional[Dict[str, Any]], said: str) -> bool:
 
 
 async def _connected_networks(db: AsyncSession) -> Optional[set]:
-    """The networks a chat plan may use. None = no limit: in test mode nothing is sent, so no login is needed."""
+    """The networks with a working login. None = no limit: in test mode nothing is sent, so no login is needed."""
     from app.services import social_test_mode
 
     if await social_test_mode.active(db):
@@ -2397,12 +2459,37 @@ def _missing_networks(channels: List[str], connected: Optional[set]) -> str:
     return f"{listed} {'is' if len(names) == 1 else 'are'} not connected. Connect {'it' if len(names) == 1 else 'them'} under Accounts first."
 
 
-async def _require_connected(db: AsyncSession, channels: Any, current: Any = None) -> None:
-    """Refuse a post for a network with no connected account. `current`: the networks a saved post already has, which may stay."""
-    asked = [channels] if isinstance(channels, str) else list(channels or [])
-    had = {normalize_platform(c) for c in ([current] if isinstance(current, str) else current or [])}
-    fresh = [c for c in asked if normalize_platform(c) not in had]
-    missing = _missing_networks(fresh, await _connected_networks(db)) if fresh else ""
+async def _publishable_networks(db: AsyncSession) -> Optional[set]:
+    """The networks the publisher would really try: a working login, or one that may only need renewing. None = no limit."""
+    from app.services.social_publisher import _usable
+
+    connected = await _connected_networks(db)
+    if connected is None:
+        return None
+    rows = (await db.execute(select(SocialAccount))).scalars().all()
+    return connected | {normalize_platform(a.platform) for a in rows if _usable(a)}
+
+
+async def _require_publishable(db: AsyncSession, channels: Any) -> None:
+    """Any post can be saved; approving or publishing one needs an account to send it from."""
+    missing = _missing_networks([channels] if isinstance(channels, str) else list(channels or []), await _publishable_networks(db))
+    if missing:
+        raise HTTPException(status_code=400, detail=missing)
+
+
+async def _schedule_networks(db: AsyncSession) -> Optional[set]:
+    """The networks a schedule writes posts for: connected ones, and ones never connected (kept as drafts). One whose login
+    ended is left out, so no credits are spent on it until it is reconnected. None = no limit."""
+    connected = await _connected_networks(db)
+    if connected is None:
+        return None
+    ended = {normalize_platform(p) for p in (await db.execute(select(SocialAccount.platform))).scalars().all()} - connected
+    return set(PLATFORM_TITLES) - ended
+
+
+async def _require_no_ended_login(db: AsyncSession, channels: List[str], current: Any = None) -> None:
+    had = {normalize_platform(c) for c in current or []}
+    missing = _missing_networks([c for c in channels if normalize_platform(c) not in had], await _schedule_networks(db))
     if missing:
         raise HTTPException(status_code=400, detail=missing)
 
@@ -2434,6 +2521,46 @@ def _not_connected_text(names: List[str], connected: set, any_left: bool) -> str
     return (f"{listed} {'is' if one else 'are'} not connected, so I "
             + (f"left {'it' if one else 'them'} out." if any_left else "made no posts.")
             + f" Connect {'it' if one else 'them'} under Accounts, then ask me again.")
+
+
+def _needs_account_text(plan: Optional[Dict[str, Any]], connected: Optional[set]) -> str:
+    """What the person must know about planned posts no account can send yet, or "" when every one can go out."""
+    if not plan or connected is None:
+        return ""
+    nets = dict.fromkeys(normalize_platform(p["channel"]) for p in plan.get("posts") or [] if p.get("channel"))
+    names = [PLATFORM_TITLES.get(n, n.title()) for n in nets if n not in connected]
+    if not names:
+        return ""
+    if not connected:
+        return "No social account is connected yet, so these are saved as drafts and nothing goes out. Connect one under Accounts when you want to approve and publish them"
+    listed = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+    one = len(names) == 1
+    return (f"{listed} {'is' if one else 'are'} not connected, so posts for {'it' if one else 'them'} are saved as drafts and do not go out. "
+            f"Connect {'it' if one else 'them'} under Accounts when you want to approve and publish them")
+
+
+async def _default_network(connected: set) -> str:
+    """The network to plan for when the person named none and nothing is connected: the first one their company's rules allow."""
+    from app.services import social_rules
+
+    if connected:
+        return ""
+    for net in PLATFORM_TITLES:
+        if not await social_rules.network_refusal([net]):
+            return net
+    return ""
+
+
+def _connected_note(connected: Optional[set], only_connected: bool, default: str) -> str:
+    if connected is None:
+        return ""
+    have = "Connected networks: " + (", ".join(sorted(connected)) or "none") + ". "
+    if only_connected:
+        return have + ("When the user names no network, plan only for these. When they name one that is not connected, still list its posts in the block: "
+                       "the app takes them out and tells the user why, so never say those posts were made.")
+    first = "When the user names no network, plan only for these. " if connected else f"When the user names no network, or says \"my connected networks\", plan for {default}. " if default else ""
+    return have + first + ("Posts can be planned and saved for any network: one with no connected account is kept as a draft until the user connects it. "
+                           "So always plan what they ask for, never refuse or tell them to connect first, and never say those posts will go out: the app adds that note itself.")
 
 
 def _last_user_text(chat_msgs: List[Dict[str, Any]]) -> str:
@@ -2585,6 +2712,8 @@ async def chat_plan(payload: Dict[str, Any], db: AsyncSession = Depends(get_db))
     org_tz = await org_timezone(db)
     today = datetime.now(tzinfo(org_tz)).strftime("%Y-%m-%d")
     connected = await _connected_networks(db)
+    only_connected = bool(payload.get("connectedOnly"))  # the public API: its posts can only be made for connected channels
+    connected_note = _connected_note(connected, only_connected, "" if connected is None or only_connected else await _default_network(connected))
     pinned_dates = sorted({d for d in [*pinned_dates, target_date] if d >= today})  # pins stay in the browser after their day has passed
 
     facts = "\n".join(x for x in (
@@ -2594,11 +2723,11 @@ async def chat_plan(payload: Dict[str, Any], db: AsyncSession = Depends(get_db))
     ) if x)
 
     system_prompt = f"""You are Plan AI, the editorial partner{" for " + company_name if company_name else ""} inside Outreach by Aivhub Social, its post-planning app.
-You are a direct chat window with scheduler skills: plan dates, write captions, revise a focused post, describe images, answer strategy. You are connected to this company's profile, knowledge search, the current calendar, pinned dates, and selected channels.
+You are a direct chat window with scheduler skills: plan dates, write captions, revise a focused post, answer strategy. You are connected to this company's profile, knowledge search, the current calendar, pinned dates, and selected channels.
 
 {facts or "Use only company facts supplied. Never invent a brand, URL, offering, or statistic."}
 
-If the user asks to generate or change a visual, describe a concrete photo (people, place, light). No fake UI text.
+PICTURES: the app draws a finished picture for every post by itself, with a headline, the brand colours and the company's real logo, following the user's own words about it. Never say you can't create images, never write an image brief for someone else to make, and never ask them to design it. When they give text or a topic and ask for an image or a post, plan that post: its picture comes with it. A request only about the picture of an existing post is not a text change: never add "revision" for it.
 If they pin a date, do not ask for a file, meeting, or system. Use their post plan and the company profile.
 If they ask a question (strategy, mix, caption feedback, ideas), answer fully and specifically: concrete examples for THIS company, short paragraphs or "- " bullet points, up to about 350 words. Do not invent calendar posts unless they asked to plan, draft, generate, schedule, or change posts.
 If they share a link or paste text, use it as the source (summarise, pull angles, or turn it into a series of posts when asked). Never claim facts that are not in the source or the profile.
@@ -2682,7 +2811,7 @@ Rules:
 - Do not repeat the openings of recent posts (listed below); find a fresh angle.
 {("Pinned dates: " + ", ".join(pinned_dates) + ". New posts MUST go on these days, earliest first, even when an occasion falls on another day, unless the user names a day themselves. Several pinned days are not a number of posts. Never move an existing post to a pinned day unless they ask you to move it.") if pinned_dates else ""}
 {("Selected channels: " + ", ".join(selected_channels) + ". Use these platforms unless the user names others.") if selected_channels else ""}
-{("Connected networks: " + (", ".join(sorted(connected)) or "none") + ". When the user names no network, plan only for these. When they name one that is not connected, still list its posts in the block: the app takes them out and tells the user why, so never say those posts were made.") if connected is not None else ""}
+{connected_note}
 {("Revise post id " + focus_post_id + " in place. Keep its id.") if focus_post_id else ""}
 {kb_note}
 {best_note}
@@ -2727,6 +2856,19 @@ Current calendar (id | date time | channel | status | headline):
     reply_raw = llm_res.get("reply", "")
     known_ids = {str(p.get("id")) for p in (current_plan.get("posts") or []) if isinstance(p, dict) and p.get("id")} if isinstance(current_plan, dict) else set()
     structured_plan = _extract_plan_from_text(reply_raw, today, known_ids, pictures)
+    if not structured_plan and "```plan" not in reply_raw and _CLAIMS_POSTS.search(reply_raw):
+        chat_msgs += [{"role": "assistant", "content": reply_raw[:4000]}, {"role": "user", "content": PLAN_MISSING}]
+        try:
+            again = await platform_ai.run_with_backup(db, "text", attempt)
+        except Exception as again_err:
+            logger.warning(f"[Scheduler Chat] the missing plan was not sent: {again_err}")
+            again = {"reply": ""}
+        del chat_msgs[-2:]
+        reply_raw = again.get("reply") or ""
+        structured_plan = _extract_plan_from_text(reply_raw, today, known_ids, pictures)
+        if not structured_plan:
+            return {"status": "error", "reply": "The planning AI sent no plan this time, so nothing was added. Please ask again.", "plan": None, "posts": [], "error": "plan_missing"}
+        llm_res = again
     if llm_res.get("success", True) and not structured_plan and (llm_res.get("truncated") or "```plan" in reply_raw):
         # The outline was cut off or unreadable: say so instead of silently creating nothing.
         return {
@@ -2736,7 +2878,7 @@ Current calendar (id | date time | channel | status | headline):
             "posts": [],
             "error": "plan_cut_off",
         }
-    not_connected = _drop_unconnected(structured_plan, connected)
+    not_connected = _drop_unconnected(structured_plan, connected) if only_connected else []
     trimmed = not pictures and _keep_one_post(structured_plan, _last_user_text(chat_msgs))
     left_out = ""
     if not_connected:
@@ -2750,8 +2892,9 @@ Current calendar (id | date time | channel | status | headline):
         reply_text = f"Tell me the topic and the date to post for {company_name}."
     if trimmed:
         reply_text = "I planned one post to start with. Tell me how many more you want, and for which networks."
-    if left_out:
-        reply_text += " " + left_out
+    needs_account = _needs_account_text(structured_plan, connected)
+    if left_out or needs_account:
+        reply_text += " " + (left_out or needs_account + ".")
     if kept:
         reply_text += (
             (" I left 1 post you edited by hand as it is. Open it and ask there, or name it, to change it too."
@@ -2764,6 +2907,7 @@ Current calendar (id | date time | channel | status | headline):
         "plan": structured_plan,
         "posts": (structured_plan or {}).get("posts") or [],
         "leftOut": left_out,
+        "needsAccount": needs_account,
         "error": llm_res.get("error"),
     }
 

@@ -8,6 +8,7 @@ import { sayChange, useSaveSection } from "./PageSaver";
 // The picture AI itself is chosen by Outreach; these choices only shape what it is asked to draw.
 
 export const LOOKS = [
+  ["post_graphic", "Designed post", "Headline, short points and a photo in your colours"],
   ["editorial", "Natural photo", "Real moments in daylight, like a magazine"],
   ["modern_saas", "Modern illustration", "Bold shapes, few colours, light grain"],
   ["minimalist_3d", "Soft 3D", "Clay-like 3D with gentle light"],

@@ -39,7 +39,7 @@ export const socialDoc = {
           items: [
             "Open Social from the home screen. If your company has no Social plan yet, pages show “Choose a plan or buy a top-up to unlock Social.” Pick a plan under “Plan & credits”.",
             "Open “Social accounts”, then “Your company”, and fill in what your business does. Posts are written from this, so a blank profile gives generic posts.",
-            "Open “Social accounts” and connect at least one network.",
+            "Open “Social accounts” and connect a network. You can plan and save posts before this; an account is needed only to approve and publish them.",
             "Open “Post approve” and, under the heading, press “Add approvers” if you want approval emails sent to someone.",
           ],
         },
@@ -105,8 +105,8 @@ export const socialDoc = {
       id: "the-post-calendar",
       heading: "The post calendar and statuses",
       blocks: [
-        p("“Post calendar” shows one month at a time. Use the arrows to move between months. Each post shows its network, its time and its status. Times are in your account time zone, shown under the month name. Three buttons sit above the grid: “Brand voice” (how your posts should sound), “Brand look”, and “Schedule” (post right now, once, or on a repeating schedule)."),
-        p("Click a day to pin it, and double-click to see every post on that day. A pinned day is where the assistant puts new posts when you do not give a date. Your pinned days are also shown above the carousel and above the chat box, where you can unpin them or leave them out of one message. A day is unpinned by itself once a new post is put on it. Click a pinned day again to unpin it. On a phone, tap a day to see its posts under the month."),
+        p("“Post calendar” opens on one week. Pick “Day”, “Work week”, “Week” or “Month” above it, use the arrows to move, and press “Today” to come back. It opens on the view you used last. Each post shows its network, its time and its status. Times are in your account time zone, shown under the dates. Three buttons sit above the grid: “Brand voice” (how your posts should sound), “Brand look”, and “Schedule” (post right now, once, or on a repeating schedule)."),
+        p("Click a day to pin it, and double-click to see every post on that day. A pinned day is where the assistant puts new posts when you do not give a date. Your pinned days are also shown above the carousel and above the chat box, where you can unpin them or leave them out of one message. A day is unpinned by itself once a new post is put on it. Click a pinned day again to unpin it. On a phone, tap a day to see its posts."),
         {
           type: "table",
           headers: ["Status on screen", "What it means", "What you do"],
@@ -165,7 +165,7 @@ export const socialDoc = {
       blocks: [
         p("“Library” has two pages."),
         p("“Pictures & videos” holds your saved pictures and videos, ready to use in posts. You can also make a short video with AI there (“Make a video with AI”). It uses Social credits."),
-        p("“Import posts” adds many posts at once from a .csv or .xlsx file, up to 500 rows and 5 MB. Press “Download the template” to get the right columns. Only “channels” and either “text” or “topic” are needed, and every network in a row must be connected under “Accounts”."),
+        p("“Import posts” adds many posts at once from a .csv or .xlsx file, up to 500 rows and 5 MB. Press “Download the template” to get the right columns. Only “channels” and either “text” or “topic” are needed. Posts for a network that is not connected under “Accounts” are saved as drafts until you connect it."),
         {
           type: "table",
           headers: ["Column", "What goes in it"],

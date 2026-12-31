@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, EyeOff, FileText, Link2, MoreHorizontal, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, EyeOff, FileText, GripVertical, Link2, Pause, Play, Plus, Search, Trash2, X } from "lucide-react";
 import { CardsSkeleton } from "../../app/Loader";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 import { askConfirm, askText } from "./Dialogs";
 import { Pill } from "../../app/ui";
+import { Figure } from "../../components/Figures";
+import { Pager } from "../../components/Pager";
 import { CSS as LISTS_CSS, SortHead } from "./ListsAdmin";
 import { BulkFrame, Btn } from "./ListsBulk";
-import { ActionMenu } from "./ActionMenu";
-import { NextLine, StatStrip } from "./StatStrip";
-import { formsNext } from "./pageNext";
-import { fieldTypeLabel, formLinks, moveItem, newField, whenShort } from "./inboundFormLogic";
+import { fieldTypeLabel, formLinks, isSiteForm, moveItem, newField, whenShort } from "./inboundFormLogic";
 
 // Inbound forms: build a web form, share its link or iframe, and review the answers. An answer waits as
 // "pending" until its email domain can receive mail (a quick automatic check) or you approve it; only then
@@ -29,49 +28,55 @@ const MAP_NAME = Object.fromEntries(MAP_CHOICES.map(([k, v]) => [k, v]));
 const savesTo = (f) => (f.maps_to && !f.maps_to.startsWith("custom:") ? MAP_NAME[f.maps_to] || f.maps_to : "the form's own question");
 const STATUS_TEXT = { pending: "Checking", approved: "Saved as a lead", blocked: "Blocked" };
 
-export function InboundFormsView({ toast, onOpenLead }) {
+export function InboundFormsView({ toast, onOpenLead, onEditing }) {
   const [forms, setForms] = useState(null);
   const [openId, setOpenId] = useState("");
-  const [openTab, setOpenTab] = useState("fields");
-  const open = (id, tab = "fields") => { setOpenTab(tab); setOpenId(id); };
   const load = useCallback(async () => {
     try { setForms((await api.listInboundForms()).forms || []); } catch (e) { setForms([]); toast?.(e.message || "Couldn't load your forms."); }
   }, [toast]);
   useEffect(() => { load(); }, [load]);
+  const back = useCallback(() => { setOpenId(""); load(); }, [load]);
+  useEffect(() => { onEditing?.(Boolean(openId)); }, [openId, onEditing]);
 
   if (forms === null) return <CardsSkeleton count={3} label="Loading your forms" />;
-  if (openId) return <FormEditor id={openId} startTab={openTab} toast={toast} onOpenLead={onOpenLead} onBack={() => { setOpenId(""); load(); }} />;
+  if (openId && isSiteForm(forms.find((f) => f.id === openId))) return <SiteForm id={openId} toast={toast} onOpenLead={onOpenLead} onBack={back} />;
+  if (openId) return <FormEditor id={openId} toast={toast} onOpenLead={onOpenLead} onBack={back} />;
 
   const create = async () => {
     const name = await askText({ title: "Name your form", label: "For example Contact us", confirm: "Create form", maxLength: 80 });
     if (!name) return;
-    try { open((await api.createInboundForm(name.trim())).id); toast?.("Form created. Add fields, then publish it."); } catch (e) { toast?.(e.message || "Couldn't create the form."); }
+    try { setOpenId((await api.createInboundForm(name.trim())).id); toast?.("Form created. Add fields, then publish it."); } catch (e) { toast?.(e.message || "Couldn't create the form."); }
   };
-  return <FormsOverview forms={forms} create={create} open={open} reload={load} toast={toast} />;
+  return <FormsOverview forms={forms} create={create} open={setOpenId} reload={load} toast={toast} />;
 }
 
 const FORM_SORTS = {
   name: (f) => (f.name || "").toLowerCase(),
-  status: (f) => (f.status === "published" ? (f.dirty ? 1 : 2) : 0),
+  status: (f) => (isSiteForm(f) ? (f.status === "collecting" ? 4 : 3) : f.status === "published" ? (f.dirty ? 1 : 2) : 0),
   answers: (f) => f.submissions || 0,
   pending: (f) => f.pending || 0,
   changed: (f) => Date.parse(f.updated_at || "") || 0,
 };
 const formDir = (k) => (k === "name" ? "asc" : "desc");
-const FILTERS = [["all", "All"], ["published", "Published"], ["draft", "Draft"]];
-const statusPill = (f) => (f.status === "published" ? (f.dirty ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>);
+const PAGE = 10;
+const SITE_DELETE = "Its answers here are deleted. Leads already saved stay in your lists. The form on your website keeps working, and it comes back here the next time someone sends it. To stop that, pause it instead.";
+const FILTERS = [["all", "All"], ["published", "Published"], ["draft", "Draft"], ["site", "On your website"]];
+const groupOf = (f) => (isSiteForm(f) ? "site" : f.status === "published" ? "published" : "draft");
+const statusPill = (f) => (isSiteForm(f) ? (f.status === "collecting" ? <Pill tone="green" dot>Collecting</Pill> : <Pill tone="slate">Paused</Pill>) : f.status === "published" ? (f.dirty ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>);
 
 // The forms overview, laid out like Lists: a switch and search above, a table with sortable headings, and a few actions on every row.
-export function FormsOverview({ forms, create, open, reload, toast }) {
+function FormsOverview({ forms, create, open, reload, toast }) {
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState({ key: "changed", dir: "desc" });
   const [picked, setPicked] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
-  const counts = { all: forms.length, published: forms.filter((f) => f.status === "published").length, draft: forms.filter((f) => f.status !== "published").length };
+  const [page, setPage] = useState(1);
+  const counts = { all: forms.length, published: 0, draft: 0, site: 0 };
+  forms.forEach((f) => { counts[groupOf(f)] += 1; });
   const totals = { answers: forms.reduce((n, f) => n + (f.submissions || 0), 0), waiting: forms.reduce((n, f) => n + (f.pending || 0), 0) };
   const shown = forms
-    .filter((f) => (filter === "all" ? true : filter === "published" ? f.status === "published" : f.status !== "published"))
+    .filter((f) => (filter === "all" || groupOf(f) === filter))
     .filter((f) => !q.trim() || (f.name || "").toLowerCase().includes(q.trim().toLowerCase()))
     .map((f, i) => [f, i])
     .sort(([a, i], [b, j]) => {
@@ -79,14 +84,15 @@ export function FormsOverview({ forms, create, open, reload, toast }) {
       return (x < y ? -1 : x > y ? 1 : 0) * (sort.dir === "asc" ? 1 : -1) || i - j;
     })
     .map(([f]) => f);
+  const at = Math.min(page, Math.max(1, Math.ceil(shown.length / PAGE)));
+  const rows = shown.slice((at - 1) * PAGE, at * PAGE);
   const copy = async (f) => {
     try { await navigator.clipboard.writeText(formLinks(window.location.origin, f.public_key).page); toast?.(`Copied the link to ${f.name}.`); } catch (_) { toast?.("Couldn't copy the link."); }
   };
   const remove = async (f) => {
-    if (!(await askConfirm({ title: `Delete ${f.name}?`, body: "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true }))) return;
+    if (!(await askConfirm({ title: `Delete ${f.name}?`, body: isSiteForm(f) ? SITE_DELETE : "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true }))) return;
     try { await api.deleteInboundForm(f.id); toast?.(`Deleted ${f.name}.`); await reload(); } catch (e) { toast?.(e.message || "Couldn't delete the form."); }
   };
-  const next = formsNext(forms);
   const pickedForms = forms.filter((f) => picked.has(f.id));
   const live = pickedForms.filter((f) => f.status === "published");
   const tickedHere = shown.filter((f) => picked.has(f.id)).length;
@@ -98,7 +104,7 @@ export function FormsOverview({ forms, create, open, reload, toast }) {
   };
   const bulkDelete = async () => {
     const n = pickedForms.length;
-    if (!(await askConfirm({ title: `Delete ${n} ${n === 1 ? "form" : "forms"}?`, body: "Their links stop working and their answers are deleted. Leads already saved stay in your lists.", confirm: "Delete", danger: true }))) return;
+    if (!(await askConfirm({ title: `Delete ${n} ${n === 1 ? "form" : "forms"}?`, body: `Their links stop working and their answers are deleted. Leads already saved stay in your lists.${pickedForms.some(isSiteForm) ? " Forms on your own website come back the next time someone sends them, unless you pause them." : ""}`, confirm: "Delete", danger: true }))) return;
     bulk(async () => { for (const f of pickedForms) await api.deleteInboundForm(f.id); }, `Deleted ${n} ${n === 1 ? "form" : "forms"}.`);
   };
   const bulkUnpublish = () => bulk(async () => { for (const f of live) await api.unpublishInboundForm(f.id); }, `Took ${live.length} ${live.length === 1 ? "form" : "forms"} offline.`);
@@ -109,8 +115,8 @@ export function FormsOverview({ forms, create, open, reload, toast }) {
     return (
       <div className="ui-card" style={{ padding: "40px 24px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
         <FileText size={28} color={C.cobalt} />
-        <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink }}>Turn website enquiries into leads</div>
-        <div style={{ ...muted, maxWidth: 420 }}>Share a link or put the form on your site. It asks for a name and email, plus anything else you add. Every answer with a working email becomes a lead.</div>
+        <div style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink }}>No forms yet</div>
+        <div style={{ ...muted, maxWidth: 420 }}>A form asks for a name and email, plus anything else you add. Visitors fill it in on a page we host, or in an iframe on your own site. Already have forms on your website? Switch on collecting in Website setup and they appear here.</div>
         <button type="button" className="ui-btn ui-btn--primary" onClick={create}>Create your first form</button>
       </div>
     );
@@ -118,13 +124,12 @@ export function FormsOverview({ forms, create, open, reload, toast }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <style>{LISTS_CSS}</style>
-      {next ? <NextLine what={next.what} why={next.why} button={next.button} onGo={() => (next.go === "copy" ? copy(forms.find((f) => f.id === next.id)) : open(next.id, next.go === "answers" ? "answers" : "fields"))} /> : null}
-      <StatStrip label="Forms summary" min={120} note="Every answer's email is checked before it becomes a lead." items={[
-        { key: "answers", label: "Answers", value: totals.answers.toLocaleString() },
-        { key: "checked", label: "Checked", value: (totals.answers - totals.waiting).toLocaleString() },
-        { key: "waiting", label: "Being checked", value: totals.waiting.toLocaleString() },
-        { key: "live", label: counts.published === 1 ? "Form live" : "Forms live", value: counts.published, note: counts.draft ? `${counts.draft} ${counts.draft === 1 ? "draft" : "drafts"}` : "" },
-      ]} />
+      <section aria-label="Forms summary" style={{ display: "flex", gap: 28, flexWrap: "wrap" }}>
+        <Figure value={totals.answers} label="Answers" />
+        <Figure value={totals.waiting} label="Checking email" />
+        <Figure value={counts.published} label="Published forms" />
+        <Figure value={counts.draft} label="Drafts" />
+      </section>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <div role="group" aria-label="Show forms" className="lad-seg">
           {FILTERS.map(([k, name]) => <button key={k} type="button" aria-pressed={filter === k} data-on={filter === k} onClick={() => setFilter(k)}>{name} {counts[k]}</button>)}
@@ -135,7 +140,7 @@ export function FormsOverview({ forms, create, open, reload, toast }) {
           <input className="ui-input" value={q} placeholder="Search forms" onChange={(e) => setQ(e.target.value)} style={{ height: 36, paddingLeft: 30, width: "100%" }} />
         </label>
         <span style={{ flex: 1 }} />
-        <button type="button" className={next ? "ui-btn ui-btn--secondary" : "ui-btn ui-btn--primary"} onClick={create}><Plus size={14} aria-hidden="true" /> Create form</button>
+        <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={create}><Plus size={14} /> New form</button>
       </div>
       <div className="ui-card" style={{ overflow: "hidden" }}>
         <div className="ui-scroll" style={{ overflowX: "auto" }}>
@@ -155,10 +160,10 @@ export function FormsOverview({ forms, create, open, reload, toast }) {
               </tr>
             </thead>
             <tbody>
-              {shown.map((f) => (
+              {rows.map((f) => (
                 <tr key={f.id} data-picked={picked.has(f.id)} style={{ cursor: "pointer" }} onClick={() => open(f.id)}>
                   <td className="lb-c" style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}><label className="row-tick" title="Tick this form"><input type="checkbox" aria-label={`Tick ${f.name}`} checked={picked.has(f.id)} onChange={() => toggle(f.id)} /></label></td>
-                  <td><span style={{ ...text, fontWeight: 600, color: C.ink }}>{f.name}</span><div style={{ ...muted, fontSize: 12 }}>{(f.fields || []).length} {(f.fields || []).length === 1 ? "field" : "fields"}</div></td>
+                  <td><span style={{ ...text, fontWeight: 600, color: C.ink }}>{f.name}</span><div style={{ ...muted, fontSize: 12 }}>{isSiteForm(f) ? `On your website · ${f.page_url.replace(/^https?:\/\//, "")}` : `${(f.fields || []).length} ${(f.fields || []).length === 1 ? "field" : "fields"}`}</div></td>
                   <td>{statusPill(f)}</td>
                   <td style={{ textAlign: "right" }}>{(f.submissions || 0).toLocaleString()}</td>
                   <td style={{ textAlign: "right", color: f.pending ? C.ink : C.slate }}>{f.pending ? f.pending.toLocaleString() : "–"}</td>
@@ -166,7 +171,7 @@ export function FormsOverview({ forms, create, open, reload, toast }) {
                   <td style={{ whiteSpace: "nowrap", textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
                     {f.status === "published" ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Copy the link to the form page" onClick={() => copy(f)}><Copy size={14} /> Copy link</button> : null}
                     <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => open(f.id)}>Open</button>
-                    <ActionMenu bare icon={MoreHorizontal} ariaLabel={`More for ${f.name}`} items={[{ label: "See answers", icon: FileText, onClick: () => open(f.id, "answers") }, { label: "Delete form", icon: Trash2, danger: true, onClick: () => remove(f) }]} />
+                    <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={`Delete ${f.name}`} title="Delete this form" onClick={() => remove(f)}><Trash2 size={14} /></button>
                   </td>
                 </tr>
               ))}
@@ -174,6 +179,7 @@ export function FormsOverview({ forms, create, open, reload, toast }) {
             </tbody>
           </table>
         </div>
+        <Pager page={at} size={PAGE} total={shown.length} shown={rows.length} onPage={setPage} />
       </div>
       {pickedForms.length ? (
         <BulkFrame label="Actions for the forms you ticked" title={`${pickedForms.length} ${pickedForms.length === 1 ? "form" : "forms"} ticked`}
@@ -187,10 +193,64 @@ export function FormsOverview({ forms, create, open, reload, toast }) {
   );
 }
 
-function FormEditor({ id, startTab = "fields", toast, onBack, onOpenLead }) {
+// A form found on the customer's own website: it is changed there, so here you choose where its leads go, pause it and read its answers.
+function SiteForm({ id, toast, onBack, onOpenLead }) {
+  const [form, setForm] = useState(null);
+  const [lists, setLists] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.getInboundForm(id).then((f) => { if (live) setForm(f); }).catch((e) => { toast?.(e.message || "Couldn't open the form."); onBack(); });
+    api.listLeadLists().then((r) => { if (live) setLists(r.lists || []); }).catch(() => {});
+    return () => { live = false; };
+  }, [id, toast, onBack]);
+  if (!form) return <CardsSkeleton count={2} label="Opening the form" />;
+  const run = async (fn, done) => {
+    setBusy(true);
+    try { setForm(await fn()); toast?.(done); } catch (e) { toast?.(e.message || "That didn't work."); } finally { setBusy(false); }
+  };
+  const on = form.status === "collecting";
+  const remove = async () => {
+    if (!(await askConfirm({ title: `Delete ${form.name}?`, body: SITE_DELETE, confirm: "Delete form", danger: true }))) return;
+    try { await api.deleteInboundForm(id); toast?.(`Deleted ${form.name}.`); onBack(); } catch (e) { toast?.(e.message || "Couldn't delete the form."); }
+  };
+  const pickList = (e) => {
+    const l = lists.find((x) => x.id === e.target.value);
+    run(() => api.saveInboundForm(id, { settings: { list_id: l ? l.id : "", list_name: l ? l.name : "Website form leads" } }), "Saved. New leads go there.");
+  };
+  return (
+    <div className="ifm" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <style>{css}</style>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onBack}>← All forms</button>
+        <span style={{ ...text, fontSize: 16, fontWeight: 600, color: C.ink, overflowWrap: "anywhere" }}>{form.name}</span>
+        {statusPill(form)}
+        <span style={{ flex: 1 }} />
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={remove}><Trash2 size={14} /> Delete</button>
+        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={() => run(() => api.collectInboundForm(id, !on), on ? "Paused. New answers are not collected." : "Collecting again.")}>{on ? <><Pause size={14} /> Pause</> : <><Play size={14} /> Resume</>}</button>
+      </div>
+      <div className="ui-card" style={{ padding: 16, display: "flex", gap: 20, alignItems: "flex-end", flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 260px" }}>
+          <div style={{ ...text, fontSize: 14, color: C.ink }}>This form is on your website. Change its questions there.</div>
+          <a href={form.page_url} target="_blank" rel="noreferrer" style={{ ...muted, overflowWrap: "anywhere" }}>{form.page_url}</a>
+        </div>
+        <div style={{ flex: "0 1 280px" }}>
+          <label style={label} htmlFor="sf_list">Save new leads to</label>
+          <select id="sf_list" className="ui-input" disabled={busy} value={form.settings.list_id || ""} onChange={pickList}>
+            <option value="">Website form leads</option>
+            {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        </div>
+      </div>
+      <Answers formId={id} toast={toast} onOpenLead={onOpenLead} />
+    </div>
+  );
+}
+
+function FormEditor({ id, toast, onBack, onOpenLead }) {
   const [form, setForm] = useState(null);
   const [draft, setDraft] = useState(null); // { name, fields, settings }: what the screen holds before Save
-  const [tab, setTab] = useState(startTab);
+  const [tab, setTab] = useState("fields");
   const [lists, setLists] = useState([]);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState("");
@@ -213,18 +273,12 @@ function FormEditor({ id, startTab = "fields", toast, onBack, onOpenLead }) {
   const save = () => run(() => api.saveInboundForm(id, draft), "Saved.");
   const publish = async () => {
     if (changed && !(await save())) return;
-    const first = form.status !== "published";
-    if (await run(() => api.publishInboundForm(id), "Published. The link is live.") && first) setTab("share"); // the next thing to do with a new form
+    run(() => api.publishInboundForm(id), "Published. The link is live.");
   };
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
   const setSettings = (patch) => setDraft((d) => ({ ...d, settings: { ...d.settings, ...patch } }));
   const setField = (fid, patch) => set({ fields: draft.fields.map((f) => (f.id === fid ? { ...f, ...patch } : f)) });
   const links = formLinks(window.location.origin, form.public_key);
-  const copyLink = async () => { try { await navigator.clipboard.writeText(links.page); toast?.("Form link copied."); } catch (_) { toast?.("Couldn't copy the link."); } };
-  const remove = async () => {
-    if (!(await askConfirm({ title: `Delete ${form.name}?`, body: "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true }))) return;
-    if (await run(() => api.deleteInboundForm(id).then(() => null), `Deleted ${form.name}.`)) onBack();
-  };
 
   return (
     <div className="ifm" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -235,13 +289,10 @@ function FormEditor({ id, startTab = "fields", toast, onBack, onOpenLead }) {
         <input aria-label="Form name" value={draft.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} className="ui-input ifm-auto" style={{ ...text, fontSize: 16, fontWeight: 600, minWidth: 200, flex: "1 1 200px", maxWidth: 360 }} />
         {form.status === "published" ? (form.dirty || changed ? <Pill tone="amber">Published, edits not live</Pill> : <Pill tone="green" dot>Published</Pill>) : <Pill tone="slate">Draft</Pill>}
         <span style={{ flex: 1 }} />
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={async () => { if (await askConfirm({ title: `Delete ${form.name}?`, body: "Its link stops working and its answers are deleted. Leads already saved stay in your lists.", confirm: "Delete form", danger: true })) { if (await run(() => api.deleteInboundForm(id).then(() => null), `Deleted ${form.name}.`)) onBack(); } }}><Trash2 size={14} /> Delete</button>
         <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy || !changed} onClick={save}>Save</button>
         <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy || (form.status === "published" && !changed && !form.dirty)} onClick={publish}>{form.status === "published" ? "Publish changes" : "Publish"}</button>
-        <ActionMenu bare icon={MoreHorizontal} ariaLabel="More for this form" items={[
-          form.status === "published" && { label: "Copy link", icon: Copy, onClick: copyLink },
-          form.status === "published" && { label: "Unpublish", icon: EyeOff, disabled: busy, title: "Take the link offline. You can publish again later.", onClick: () => run(() => api.unpublishInboundForm(id), "Unpublished.") },
-          { label: "Delete form", icon: Trash2, danger: true, disabled: busy, onClick: remove },
-        ]} />
+        {form.status === "published" ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} title="Take the link offline. You can publish again later." onClick={() => run(() => api.unpublishInboundForm(id), "Unpublished.")}>Unpublish</button> : null}
       </div>
 
       <div role="tablist" aria-label="Form editor sections" style={{ display: "inline-flex", alignSelf: "flex-start", gap: 3, padding: 3, borderRadius: 10, background: "var(--ui-sunken)", border: "1px solid var(--ui-line)" }}>
@@ -256,7 +307,7 @@ function FormEditor({ id, startTab = "fields", toast, onBack, onOpenLead }) {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               <div>
                 <div style={{ ...text, fontSize: 15, fontWeight: 600, color: C.ink }}>Form fields</div>
-                <div style={{ ...muted, fontSize: 12 }}>Click a field to change it. Name and email are what a lead needs.</div>
+                <div style={{ ...muted, fontSize: 12 }}>Click any field to edit its label or mapping.</div>
               </div>
               <span style={{ padding: "2px 8px", borderRadius: 99, background: "var(--ui-sunken)", color: C.slate, font: "600 11px Inter, sans-serif", fontVariantNumeric: "tabular-nums" }}>{draft.fields.length} / 20</span>
             </div>
@@ -265,7 +316,8 @@ function FormEditor({ id, startTab = "fields", toast, onBack, onOpenLead }) {
               return (
                 <div key={f.id} style={{ border: open ? `2px solid ${C.cobalt}` : `1px solid ${C.border}`, background: open ? `color-mix(in srgb, ${C.cobalt} 6%, ${C.surface})` : C.surface, borderRadius: 12, padding: open ? 11 : 12, display: "flex", flexDirection: "column", gap: 10 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                        <button type="button" aria-expanded={open} onClick={() => setSelected(open ? "" : f.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}>
+                    <GripVertical size={16} aria-hidden="true" color={C.slate} style={{ flex: "none" }} />
+                    <button type="button" aria-expanded={open} onClick={() => setSelected(open ? "" : f.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}>
                       <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
                         <span style={{ ...text, fontSize: 14, fontWeight: 600, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.label}</span>
                         {f.required ? <span style={{ padding: "1px 8px", borderRadius: 99, background: "var(--ui-sunken)", color: C.slate, font: "600 11px Inter, sans-serif" }}>Required</span> : null}

@@ -56,11 +56,18 @@ const mostlyHonorifics = (header, records) => {
   return vals.length > 0 && vals.filter((v) => HONORIFIC.test(v)).length / vals.length >= 0.8;
 };
 
+// A contact column holding the same one or two names all the way down is the salesperson who owns the leads, not the leads' own names.
+export function repeatedContact(header, records) {
+  const vals = (records || []).map((r) => String(r?.[header] ?? "").trim().toLowerCase()).filter(Boolean);
+  return vals.length >= 5 && new Set(vals).size <= Math.max(1, vals.length * 0.1);
+}
+
 // A row with no company but a person's name is saved as that person, under their own name, so call lists of contacts import too.
+// With no name either, its email address is the name, so an email-only list keeps every row.
 // Not when the file has a company column: there an empty company is a mistake in the row, and it is refused, not renamed.
 export function withPeople(rows, hasCompanyColumn = false) {
   if (hasCompanyColumn) return rows || [];
-  return (rows || []).map((r) => (!r.name && !r.website && r.contact_name ? { ...r, name: r.contact_name } : r));
+  return (rows || []).map((r) => (!r.name && !r.website && (r.contact_name || r.email) ? { ...r, name: r.contact_name || r.email } : r));
 }
 
 export function signature(headers) {
@@ -75,7 +82,7 @@ export function guessMapping(headers, records = []) {
   const list = (headers || []).map((h) => ({ h, name: String(h || "").trim() }));
   GUESSES.forEach(([key, patterns]) => {
     for (const re of patterns) {
-      const hit = list.find(({ h, name }) => !claimed.has(h) && re.test(name) && !(key === "contact_title" && mostlyHonorifics(h, records)));
+      const hit = list.find(({ h, name }) => !claimed.has(h) && re.test(name) && !(key === "contact_title" && mostlyHonorifics(h, records)) && !(key === "contact_name" && repeatedContact(h, records)));
       if (hit) {
         out[hit.h] = key;
         claimed.add(hit.h);
@@ -149,11 +156,17 @@ export function mappingWarnings(mapping, records) {
     warn.push("Contact (full name) is filled first; first and last name are only used for rows where it is empty.");
   }
   const hasPerson = vals.includes("contact_name") || vals.includes("contact_first") || vals.includes("contact_last");
+  const hasEmail = vals.includes("email");
   if (!vals.includes("name") && !vals.includes("website") && !hasPerson) {
-    warn.push("No column is matched to Company name, Website or a contact's name, so these rows have nothing to save them by.");
+    warn.push(hasEmail ? "There is no company or name column, so each row is saved under its email address."
+      : "No column is matched to Company name, Website, Email or a contact's name, so these rows have nothing to save them by.");
   }
   if (!vals.includes("name") && !vals.includes("website") && hasPerson) {
-    warn.push("There is no company column, so each row is saved as a person, under their own name.");
+    warn.push(`There is no company column, so each row is saved as a person, under their own name${hasEmail ? ", or their email address when the name is blank" : ""}.`);
+  }
+  const contactColumn = Object.keys(mapping).find((h) => mapping[h] === "contact_name");
+  if (contactColumn && repeatedContact(contactColumn, records)) {
+    warn.push(`"${contactColumn}" holds the same name on many rows. If that is your own salesperson, choose "Keep as my own column" for it.`);
   }
   const counts = {};
   vals.forEach((v) => { if (v !== SKIP) counts[isCustom(v) ? CUSTOM + customName(v) : v] = (counts[isCustom(v) ? CUSTOM + customName(v) : v] || 0) + 1; });

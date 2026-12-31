@@ -1,6 +1,6 @@
 // What a hand edit to a post just changed, said in words, instead of a bare "Saved.". A network change also says where the post will go,
 // using the same pick as the server's publisher (social_publisher.account_for_post): the account picked on the post, else the default, never another one.
-const TITLES = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit", telegram: "Telegram" };
+export const TITLES = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", reddit: "Reddit", telegram: "Telegram" };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -54,7 +54,7 @@ export function savedNotice(changes, { accounts = [], post = {}, testMode = fals
     const title = TITLES[plat] || c.channel;
     const { account: acc, problem } = accountChoice(accounts, plat, post);
     if (problem) return `Moved to ${title}. ${problem}`;
-    if (!acc) return `Moved to ${title}, but no ${title} account is connected, so it won't post. Connect one under Accounts.`;
+    if (!acc) return `Moved to ${title}, but no ${title} account is connected, so it stays a draft. Connect one under Accounts to publish it.`;
     return `Moved to ${title}. It will post to ${where(acc, plat)}${when ? ` on ${when}` : " at the scheduled time"}${approved ? "" : ", once approved"}.${test}`;
   }
   if ("date" in c || "time" in c) return `Rescheduled to ${when || "the new time"}${approved ? "" : ", once approved"}.${test}`;

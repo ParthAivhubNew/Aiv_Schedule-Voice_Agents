@@ -132,3 +132,28 @@ describe("identity columns", () => {
     expect(rows[0].name).toBe("");
   });
 });
+
+describe("a list of email addresses with the salesperson's name on it", () => {
+  const cols = ["First Name", "Email", "Contact person"];
+  const rows = Array.from({ length: 12 }, (_, i) => ({ "First Name": i ? "" : "Ann", Email: `p${i}@one.co.uk`, "Contact person": i < 8 ? "vinit" : "" }));
+
+  it("does not take the salesperson as the lead, and keeps every row", async () => {
+    const { withPeople } = await import("./importMapping");
+    const map = guessMapping(cols, rows);
+    expect(map["Contact person"]).toBe(`${CUSTOM}Contact person`);
+    const out = withPeople(applyMapping(cols, rows, map), false);
+    expect(out[0].name).toBe("Ann");
+    expect(out[1].name).toBe("p1@one.co.uk");
+    expect(new Set(out.map((r) => r.name)).size).toBe(12);
+    expect(out[1].custom).toEqual({ "Contact person": "vinit" });
+  });
+
+  it("says so when the person picks it as the contact anyway", () => {
+    expect(mappingWarnings({ Email: "email", "Contact person": "contact_name" }, rows).some((w) => /your own salesperson/.test(w))).toBe(true);
+  });
+
+  it("still takes a contact column with real, different names", () => {
+    const real = rows.map((r, i) => ({ ...r, "Contact person": `Person ${i}` }));
+    expect(guessMapping(cols, real)["Contact person"]).toBe("contact_name");
+  });
+});

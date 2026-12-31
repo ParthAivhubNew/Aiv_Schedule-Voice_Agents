@@ -36,13 +36,9 @@ def open_picks(acc: Any) -> Dict[str, int]:
     """{field: how many answers wait to be chosen from} for each phone or email Enrich could not decide on."""
     if acc is None:
         return {}
-    out: Dict[str, int] = {}
-    for fix in ((getattr(acc, "verification", None) or {}).get("fixes") or []):
-        if isinstance(fix, dict) and fix.get("kind") == "pick" and not fix.get("applied") and fix.get("field") in FIELDS:
-            n = len([o for o in fix.get("options") or [] if isinstance(o, dict) and o.get("value")])
-            if n:
-                out[fix["field"]] = n
-    return out
+    from app.services import check_picks
+
+    return {field: len(rows) for field, rows in check_picks.options_for(acc).items()}
 
 
 def check_summary(acc: Any) -> Optional[Dict[str, Any]]:
@@ -71,7 +67,10 @@ def overlay(card: Dict[str, Any], acc: Any) -> Dict[str, Any]:
            "closed": {k: v for k, v in (card.get("closed") or {}).items() if k not in held}}
     picks = {k: n for k, n in open_picks(acc).items() if k not in held}
     if picks:
+        from app.services import check_picks
+
         out["picks"] = picks
+        out["pick_options"] = {k: v for k, v in check_picks.options_for(acc).items() if k in picks}
     check = check_summary(acc)
     if check and not card.get("verification"):
         out["verification"] = check
@@ -91,6 +90,11 @@ def overlay_all(cards: Iterable[Dict[str, Any]], accounts: Iterable[Any]) -> Lis
         if cur is None or _rank(a) > _rank(cur):
             best[rid] = a
     return [overlay(c, best.get(c.get("id"))) if c.get("id") else c for c in cards]
+
+
+def best_copy(accounts: Iterable[Any]) -> Any:
+    """The saved copy every screen reads when one company was saved more than once."""
+    return max(accounts, key=_rank, default=None)
 
 
 def _rank(acc: Any):

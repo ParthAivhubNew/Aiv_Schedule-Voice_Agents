@@ -34,7 +34,7 @@ def test_the_checker_catches_what_the_facts_do_not_back_up():
 
 def test_facts_are_labelled_with_their_source_and_a_web_claim_is_marked_unverified():
     acct = SimpleNamespace(region="Leeds", industry="Dental", contact_name="Sam Lee", contact_title="Director",
-                           research={"overview": "A family dental practice."}, name="Kirkgate Dental")
+                           research={"overview": "A family dental practice.", "proven": True}, name="Kirkgate Dental")
     facts = W.recipient_facts(acct, None)
     by_text = {f["text"]: f for f in facts}
     assert by_text["It is based in Leeds."]["source"] == "your list" and by_text["It is based in Leeds."]["verified"] is False

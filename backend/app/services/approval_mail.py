@@ -331,6 +331,11 @@ async def request_approvals(db: AsyncSession, now_ms: float, due_of: Callable[[S
     # Held until the time the person asked for ("send me the approvals on Monday 9am"); "Send again" sends them anyway.
     if not force:
         rows = [p for p in rows if (mail_at_ms(p, due_of(p), tz) or 0) <= now_ms]
+    from app.api.scheduler import _missing_networks, _publishable_networks
+
+    # A post no account can send is a draft: its approvers are asked once an account is connected.
+    can = await _publishable_networks(db) if rows else None
+    rows = [p for p in rows if not _missing_networks(p.channels or [], can)]
     ready = [p for p in rows if needs_review(p)]
     schedules = await _schedules_for(db, ready)
     recipients = _by_recipient(ready, schedules, org["approverEmails"], "approver_emails")
@@ -602,9 +607,16 @@ async def review_action(db: AsyncSession, token: str, action: str, post_id: str,
         refused = await email_approver_refusal(db, who, getattr(row, "org_id", None))  # the company's rule on who may approve
         if refused:
             return refused
-    done = 0
+    from app.api.scheduler import _missing_networks, _publishable_networks
+
+    can = await _publishable_networks(db) if action == "approve" else None
+    done, no_account = 0, ""
     for p in posts:
         if _post_state(p, requested_at) != "waiting":
+            continue
+        missing = _missing_networks(p.channels or [], can)
+        if missing:
+            no_account = missing
             continue
         if action == "approve":
             p.status = "approved"
@@ -619,12 +631,14 @@ async def review_action(db: AsyncSession, token: str, action: str, post_id: str,
         else:
             continue
         done += 1
+    if not done and no_account:
+        return f"Not approved, because it could not go out: {no_account}"
     if not done:
         return "Nothing changed: those posts were already handled or changed since this email."
     row.status = "acted"
     await db.commit()
     verb = "Approved" if action == "approve" else "Rejected"
-    return f"{verb} {done} post{'s' if done != 1 else ''}."
+    return f"{verb} {done} post{'s' if done != 1 else ''}." + (f" The rest could not be approved: {no_account}" if no_account else "")
 
 
 # ── Results ─────────────────────────────────────────────────────────────────

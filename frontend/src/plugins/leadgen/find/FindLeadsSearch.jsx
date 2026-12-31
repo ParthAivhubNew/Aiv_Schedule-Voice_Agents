@@ -20,6 +20,7 @@ import { PaneSwitch } from "../../../components/PaneSwitch";
 import { useConnection } from "../../../hooks/useConnections";
 import { useIcp } from "../FitParts";
 import { CompanyDrawer } from "../CompanyDrawer";
+import { fromEnrich, noneAreRight, saveContactPick } from "../contactPicks";
 import { notesChanged } from "../Notes";
 import { announceCreditsChanged } from "../CreditsChip";
 import { useBulkSelect } from "../../../components/bulkSelect";
@@ -38,8 +39,12 @@ import { PersonPanel } from "./PersonPanel";
 import { useMapArea } from "./useMapArea";
 import { FilterPanel } from "./FilterPanel";
 import { ResultsCard } from "./ResultsCard";
+import { GoogleGroup } from "./GoogleGroup";
+import { staffLookupLine } from "./staffLookup";
+import NotUsed from "./NotUsed";
 import { useSelectionActions } from "./useSelectionActions";
 import { useFavourites } from "./useFavourites";
+import { campaignQuestion, freeListName, trimPeople } from "../listPickerLogic";
 import { useContactActions } from "./useContactActions";
 import { ExclusionSidePanel } from "../../../brand/ExclusionSidePanel";
 import { DOCK_FROM, readDocked, saveDocked, useWiderThan } from "./useDockedFilters";
@@ -99,7 +104,7 @@ const CHAT_CSS = `
 
 const isLinkedInAddress = (v) => /linkedin\.com\/(in|company)\//i.test(String(v || ""));
 
-function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAskAssistant, onOpenCompany, onSetIcp, onImport, isAdmin = false, shown = true }) {
+function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAskAssistant, onOpenCompany, onSetIcp, onImport, onCampaign, isAdmin = false, shown = true }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [applied, setApplied] = useState({});
   const [chips, setChips] = useState([]);
@@ -173,7 +178,8 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   }, [filtersShown, docked]);
   const [groups, setGroups] = useState({ industry: true });
   const [allPeople, setPeople] = useState([]);
-  const people = useMemo(() => allPeople.filter((p) => !hiddenPeople.has(p.id)), [allPeople, hiddenPeople]);
+  const [openedCos, setOpenedCos] = useState(() => new Set()); // companies whose every person is shown
+  const { shown: people, more: morePeople } = useMemo(() => trimPeople(allPeople.filter((p) => !hiddenPeople.has(p.id)), openedCos), [allPeople, hiddenPeople, openedCos]);
   const peopleSel = useBulkSelect(JSON.stringify(["people", selKey, tab, page])); // ticks on people; a new search or page starts clear
   const [peopleTotal, setPeopleTotal] = useState(0); // companies that have people on file
   const [fillIds, setFillIds] = useState([]);
@@ -275,14 +281,18 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const setField = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const [words, setWords] = useState("");
   const [wordsBusy, setWordsBusy] = useState(false);
+  const [notUsed, setNotUsed] = useState([]); // parts of the sentence the search on screen could not use
+  const [wordsAsk, setWordsAsk] = useState(null); // { question, options: [{ label, text }] }: what the sentence left unclear
   // A sentence fills the filter boxes below (including the leave-out ones) and runs the search; the filters stay editable.
-  const fillFromWords = async (e) => {
+  const fillFromWords = async (e, answer = "") => {
     e.preventDefault();
-    const t = words.trim();
+    const t = (answer || words).trim();
     if (!t || wordsBusy) return;
     setWordsBusy(true);
+    setWordsAsk(null);
     try {
       const r = await api.understandFilters(t, formToFilters(form));
+      if (!r.understood && r.options?.length) { setWordsAsk({ question: r.message, options: r.options }); return; }
       if (!r.understood) { notice(r.message || "I couldn't turn that into filters. Try something like: accountants in Leeds, leave out charities."); return; }
       const next = { ...filtersToForm(r.filters), title: form.title };
       setForm(next);
@@ -290,6 +300,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       setWords("");
       notice(`Searching: ${(r.chips || []).join(" · ") || "your filters"}. ${(r.changes || []).join(". ")}${(r.changes || []).length ? ". " : ""}Change any filter and search again.`);
       if (tab === "people") searchPeople(null, next, 0); else search(null, next, 0, null, undefined, undefined, true); // Enter runs the search, like the AI Assistant
+      setNotUsed(r.unused || []); // after the search call, which clears the last sentence's
     } catch (err) {
       notice(err.message || "Couldn't read that. Try again.");
     } finally {
@@ -467,6 +478,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     // A different search pressed while one is running replaces it (the old answer is dropped); only an exact repeat is ignored.
     const sig = searchKey(formToFilters(f), offset, shape, { tab: "companies", sort: sortOverride || sort, drop: dropOverride });
     if (skipRepeat(busy, force, sig, runSig.current)) return;
+    if (!offset) setNotUsed([]);
     runSig.current = sig;
     if (!shape) ranFor.current = formToFilters(f);
     // New words start with a fresh reading; removing a word from the reading keeps the others as they are.
@@ -510,7 +522,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       setSelKey(JSON.stringify([query.filters, query.sort, query.drop_terms]));
       setAccessNotice(r.access_notice || "");
       setNoFigure(r.no_employee_figure_known === false ? 1 : Number(r.no_employee_figure) || 0);
-      setNoFigureInfo({ more: Boolean(r.no_employee_figure_more), known: r.no_employee_figure_known !== false, coverage: r.employee_coverage || "", counting: false });
+      setNoFigureInfo({ more: Boolean(r.no_employee_figure_more), known: r.no_employee_figure_known !== false, coverage: r.employee_coverage || "", counting: false, lookup: r.staff_lookup?.count ? r.staff_lookup : null });
       noFigureRun.current += 1;
       if (!offset && (r.no_employee_figure_more || r.no_employee_figure_known === false)) countNoFigure(query.filters);
       setContactGap(r.contact_gap || null);
@@ -700,6 +712,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const searchPeople = async (e, overrideForm, offset = 0, sortOverride) => {
     if (e) e.preventDefault();
     const f = overrideForm || form;
+    if (!offset) setNotUsed([]);
     ranFor.current = { ...formToFilters(f), ...(String(f.title || "").trim() ? { title: String(f.title).trim() } : {}) };
     runSig.current = searchKey(formToFilters(f), offset, null, { tab: "people", sort: sortOverride || sort, title: f.title || "" });
     setBusy(true);  // a new search replaces one still running (the older answer is dropped by the run id)
@@ -742,16 +755,24 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       fillTried.current = key;
       fillPeople(r.fill_ids, f);
     }
+    return true;
   };
   const fillPeople = async (ids, f = form) => {
     const mine = ++fillRun.current;
     let done = 0;
     setFilling({ done, of: ids.length });
     const queue = [...ids];
+    const fresh = [];
+    let failed = 0;
+    let why = "";
     const worker = async () => {
       while (queue.length && fillRun.current === mine) {
         const id = queue.shift();
-        try { await api.companyContacts(id, { include_web: false }); } catch { /* one company the registry would not answer for: the others go on */ }
+        try {
+          const r = await api.companyContacts(id, { include_web: false });
+          if (r.officers?.length) fresh.push(...r.officers.map((o) => ({ ...o, id: `${r.company.id}:${o.name}`, company: r.company, isNew: true })));
+          else if (/couldn't reach/i.test(r.officers_note || "")) { failed += 1; why = why || r.officers_note; }
+        } catch (err) { failed += 1; why = why || err.message || ""; }
         done += 1;
         if (fillRun.current === mine) setFilling({ done, of: ids.length });
       }
@@ -759,7 +780,14 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     await Promise.all([worker(), worker(), worker()]);
     if (fillRun.current !== mine) return;
     setFilling(null);
-    searchPeople(null, f, 0);
+    if (!(await searchPeople(null, f, 0)) || fillRun.current !== mine) return;
+    const word = String(f.title || "").trim().toLowerCase();
+    const found = fresh.filter((p) => !word || `${p.role} ${p.name}`.toLowerCase().includes(word));
+    const ids2 = new Set(found.map((p) => p.id));
+    if (found.length) setPeople((prev) => [...found, ...prev.filter((p) => !ids2.has(p.id))]);
+    const at = new Set(found.map((p) => p.company.id)).size;
+    const said = found.length ? `Found ${found.length.toLocaleString()} ${found.length === 1 ? "person" : "people"} at ${at} of ${ids.length} companies. They are at the top of the list.` : failed < ids.length ? "The register lists no matching people at these companies." : "";
+    notice([said, failed ? `${failed} of ${ids.length} companies couldn't be read. ${why}` : ""].filter(Boolean).join(" "));
   };
 
   const dropTerm = (term) => {
@@ -799,7 +827,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       if (gone.length) sel.drop(gone);
     }
   };
-  const { rowStates, newOn, applyCompany, call, callAll, callOne, savedRow, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ companies, setCompanies, setOpenCo, setPeople, store, tab, view });
+  const { chooseHere, rowStates, newOn, applyCompany, call, callAll, callOne, savedRow, canCall, checking, contactCheck, findSite, lastRun, setLastRun, getContacts, openTps, tpsNumbers, setTpsNumbers, lookups, missingDetail, peopleOf, pick, preparing, reveal, revealMany, revealRow, saveOne, setChecking, setLookups, setPeopleOf, setPick, setWaiting } = useContactActions({ companies, setCompanies, setOpenCo, setPeople, store, tab, view });
   const statusOf = (c) => ({ saved: isSaved(c), favourite: isFavourite(c) });
   const mapActions = {
     onSave: saveOne,
@@ -865,6 +893,28 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     if (r) { peopleSel.clear(); offerIfNew(r); }
     return Boolean(r);
   };
+  const [makingList, setMakingList] = useState(false);
+  // Ticked rows straight into a new campaign: the list is made here, without the "go to Lists?" question a normal save asks.
+  const startCampaign = onCampaign ? async () => {
+    const onPeople = tab === "people";
+    const own = pickedPeople.map((p) => personEmails[personKey(p)]?.email || p.work_email || "");
+    const picked = onPeople ? pickedPeople.map((p, i) => ({ row: asPersonAccount(p, own[i]), co: p.company })) : pickedRows.map((c) => ({ row: asAccount(c), co: c }));
+    if (!picked.length) return;
+    const rows = picked.map(({ row, co }) => ({ ...row, email: row.email || co.web_email || "" }));
+    const q = campaignQuestion({ rows, people: onPeople, personal: own });
+    const name = await askText({ title: q.title, body: q.body, label: "List name", initial: freeListName(q.name, listsStore?.lists), confirm: "Make list and open campaign", maxLength: 80 });
+    if (!name || !name.trim()) return;
+    setMakingList(true);
+    try {
+      const r = await store.save(rows, freeListName(name, listsStore?.lists), { quiet: true });
+      if (!r) return;
+      if (!r.list?.id || !((r.added || 0) + (r.matched || 0))) { await offerIfNew(r); return; }
+      if (r.excluded_total || r.outside_access) await offerIfNew({ ...r, list: null });
+      await listsStore?.reload?.();
+      (onPeople ? peopleSel : sel).clear();
+      onCampaign(r.list.id, "just made from Find Leads");
+    } finally { setMakingList(false); }
+  } : null;
   const savePerson = (p) => store.save([asPersonAccount(p, personEmails[personKey(p)]?.email || p.work_email || "")]);
   // Find this person's work email: one credit, only if one is found. The answer is kept here so the table and the drawer both show it.
   const findPersonEmail = async (p) => {
@@ -934,7 +984,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   return (
     <div ref={rootRef} className="pane-root fl-root" data-docked={docked} data-active={pane} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {call.dialog}
-      {pick ? <PickOptions key={`${pick.company.id}:${pick.kind}`} kind={pick.kind} company={pick.company.name} options={pick.options} anchorKey={`${pick.company.id}:${pick.kind}`} onClose={() => setPick(null)}
+      {pick ? <PickOptions key={`${pick.company.id}:${pick.kind}`} kind={pick.kind} company={pick.company.name} options={pick.options} enrich={fromEnrich(pick.options)} anchorKey={pick.anchor || `${pick.company.id}:${pick.kind}`} onClose={() => setPick(null)}
         onRetry={async (hint) => {
           const { company: co, kind } = pick;
           const key = `${co.id}:${kind}`;
@@ -947,9 +997,13 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
           if (r.found) store.toast(`Found the ${kind} for ${co.name}.`);
           return { done: Boolean(r.found), options: matches };
         }}
-        onPick={async (o) => { const r = await api.chooseContact(pick.company.id, { kind: pick.kind, value: o.value }); applyCompany(pick.company.id, r.company);
+        onPick={async (o) => { const r = await saveContactPick(pick.company.id, pick.kind, o); applyCompany(pick.company.id, r.company);
           setLookups((m) => { const n = { ...m }; delete n[`${pick.company.id}:${pick.kind}`]; return n; }); if (r.charged) announceCreditsChanged(); store.toast(r.charged ? "Saved. Credits used for this find. It will show for this company from now on." : "Saved. It will show for this company from now on."); }}
-        onReject={SOCIAL.includes(pick.kind) ? async (values) => {
+        onReject={fromEnrich(pick.options) ? async () => {
+          const r = await noneAreRight(pick.kind, pick.options);
+          applyCompany(pick.company.id, r.company);
+          store.toast("Noted. None of those was saved.");
+        } : SOCIAL.includes(pick.kind) ? async (values) => {
           let r = null;
           for (const v of values) r = await api.chooseContact(pick.company.id, { kind: pick.kind, value: v, action: "reject" });
           if (r?.company) applyCompany(pick.company.id, r.company);
@@ -994,7 +1048,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       <div className="pane-root fl-body" data-active={pane} style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
       <div className="fl-scrim" data-open={filtersShown} aria-hidden="true" onClick={() => setFiltersShown(false)} />
       {(
-      <FilterPanel open={filtersShown} docked={docked} onClose={() => setFiltersShown(false)} onNewestFirst={() => setSort((v) => (v === "name" ? v : "newest"))} isAdmin={isAdmin} onSeeRules={() => setRulesShown((v) => !v)} activeIn={activeIn} busy={busy} check={check} chipsFor={chipsFor} clearGroup={clearGroup} field={field} fillFromWords={fillFromWords} filterCount={filterCount} form={form} groups={groups} label={label} lookRadius={lookRadius} resetSearch={resetSearch} search={search} searchPeople={searchPeople} setExcluded={setExcluded} setField={setField} setForm={setForm} setGroup={setGroup} setSicLabels={setSicLabels} setWords={setWords} sicLabels={sicLabels} tab={tab} toggleSize={toggleSize} words={words} wordsBusy={wordsBusy} />
+      <FilterPanel open={filtersShown} docked={docked} onClose={() => setFiltersShown(false)} onNewestFirst={() => setSort((v) => (v === "name" ? v : "newest"))} isAdmin={isAdmin} onSeeRules={() => setRulesShown((v) => !v)} activeIn={activeIn} busy={busy} check={check} chipsFor={chipsFor} clearGroup={clearGroup} field={field} fillFromWords={fillFromWords} wordsAsk={wordsAsk} setWordsAsk={setWordsAsk} filterCount={filterCount} form={form} groups={groups} label={label} lookRadius={lookRadius} resetSearch={resetSearch} search={search} searchPeople={searchPeople} setExcluded={setExcluded} setField={setField} setForm={setForm} setGroup={setGroup} setSicLabels={setSicLabels} setWords={setWords} sicLabels={sicLabels} tab={tab} toggleSize={toggleSize} words={words} wordsBusy={wordsBusy} />
       )}
       {filtersShown && rulesShown ? <ExclusionSidePanel onClose={() => setRulesShown(false)} /> : null}
       <div data-pane="results" className="fl-main" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -1010,6 +1064,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
           <TableSkeleton rows={12} cols={tab === "people" ? 6 : 7} label={tab === "people" ? "Finding the people at matching companies" : "Searching the company register"} />
         </div>
       ) : null}
+      <NotUsed parts={busy ? [] : notUsed} />
       {!busy && contactGap && !companies.length ? (
         <div role="status" style={{ ...muted, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {contactGap.text}
@@ -1033,6 +1088,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
             noFigureRun.current += 1; setForm(next); setNoFigure(0); search(null, next, 0, null, undefined, undefined, true);
           }}>Include them</button>
           {noFigureInfo.counting ? <span style={{ fontSize: 12 }}>Counting the rest…</span> : null}
+          {noFigureInfo.lookup ? <span style={{ flexBasis: "100%", fontSize: 12 }}>{staffLookupLine(noFigureInfo.lookup)}</span> : null}
           {noFigureInfo.coverage ? <span style={{ flexBasis: "100%", fontSize: 12 }}>{noFigureInfo.coverage}</span> : null}
         </div>
       ) : null}
@@ -1066,8 +1122,9 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, failed: Boolean(error), tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, failed: Boolean(error), tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, morePeople, showMorePeople: (id) => setOpenedCos((s) => new Set([...s, id])), peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, startCampaign, makingList, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, chooseHere, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
+      {showResults && searched && !busy && !error && !inArea && tab === "companies" ? <GoogleGroup filters={applied} /> : null}
       </div>
       </div>
       <CompanyDrawer openCo={openCo} store={store} onClose={() => { setOpenCo(null); setOpenPerson(null); }} onReveal={reveal}
@@ -1104,7 +1161,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
 }
 
 const MAP_ALL_LIMIT = 1000; // the most matches "Map all" reads
-export function FindLeadsView({ access, store, listsStore, onGo, incoming, onFilters, onAskAssistant, importAsk, onOpenCompany, isAdmin = false, shown = true }) {
+export function FindLeadsView({ access, store, listsStore, onGo, incoming, onFilters, onAskAssistant, importAsk, onOpenCompany, onCampaign, isAdmin = false, shown = true }) {
   const [sub, setSub] = useState("search");
   useEffect(() => { if (importAsk) setSub("import"); }, [importAsk]);
   return (
@@ -1114,7 +1171,7 @@ export function FindLeadsView({ access, store, listsStore, onGo, incoming, onFil
           <ArrowLeft size={14} /> Back to Find Leads
         </button>
       ) : null}
-      <div style={sub === "search" ? { display: "contents" } : { display: "none" }}><FindLeadsSearch shown={shown && sub === "search"} access={access} isAdmin={isAdmin} store={store} listsStore={listsStore} incoming={incoming} onFilters={onFilters} onAskAssistant={onAskAssistant} onOpenCompany={onOpenCompany} onSetIcp={onGo ? () => onGo("business") : undefined} onImport={() => setSub("import")} /></div>
+      <div style={sub === "search" ? { display: "contents" } : { display: "none" }}><FindLeadsSearch shown={shown && sub === "search"} access={access} isAdmin={isAdmin} store={store} listsStore={listsStore} incoming={incoming} onFilters={onFilters} onAskAssistant={onAskAssistant} onOpenCompany={onOpenCompany} onCampaign={onCampaign} onSetIcp={onGo ? () => onGo("business") : undefined} onImport={() => setSub("import")} /></div>
       {sub === "import" && <ImportView store={store} onGo={onGo} onAskAi={() => setSub("search")} />}
     </div>
   );

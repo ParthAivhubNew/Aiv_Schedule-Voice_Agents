@@ -1737,10 +1737,17 @@ async def enrich_prospect_intelligence(
     db=None,
     scope: str = "leadgen",
     want_socials: bool = True,
+    postcode: str = "",
+    company_number: str = "",
 ) -> Dict[str, Any]:
     """page_url: the page the company was found on. When it is one office's page on the company's
     own site, that office's details come first and other offices' are kept apart.
-    want_socials=False: no LinkedIn / social-page searches (only contacts were asked for, so none is paid for)."""
+    want_socials=False: no LinkedIn / social-page searches (only contacts were asked for, so none is paid for).
+    A search result or website is used only when it is shown to be about this company (page_identity); the rest is dropped whole."""
+    from app.services import page_identity as PI
+    from app.services.guardrail import company_number_in, registered_domain
+    from app.services.search_recipe import area_of
+
     target_company = company or name
     snippets: List[Dict[str, str]] = []
     scraped_info: Dict[str, Any] = {}
@@ -1812,26 +1819,59 @@ async def enrich_prospect_intelligence(
         for res in search_results:
             snippets.extend(res)
 
+    area = area_of(place or "", postcode)
+
+    def own_domain(url: str) -> bool:
+        return bool(host) and registered_domain(url) == registered_domain(host)
+
+    snippets = [s for s in snippets if own_domain(s.get("url") or "") or PI.is_about(str(target_company or ""), s, postcode=postcode, place=area)]
+
+    # No website on file: the results that name the company lead to its own site, which is believed only when its pages prove it.
+    # A directory page often states the site ("Website: acme.co.uk"); one that also shows the company's number vouches for it.
+    proven_site = ""
+    if not host:
+        named: Dict[str, bool] = {}
+        for s in snippets:
+            text = f"{s.get('title') or ''} {s.get('snippet') or ''}"
+            for site in PI.sites_named(text):
+                named[site] = named.get(site, False) or company_number_in(company_number, text)
+        homes = [_homepage_from_url(u) for u in (*named, *(s.get("url") or "" for s in snippets))]
+        homes = list(dict.fromkeys(h for h in homes if h and not _is_directory_host(h)))
+        homes.sort(key=lambda h: not PI.domain_fits(h, str(target_company or "")))
+        for home in homes[:3]:
+            got = await crawl_homepage_contacts(home, db=db, scope=scope)
+            words = " ".join([got.get("title") or "", got.get("description") or "", *(p.get("text") or "" for p in got.get("pages") or [])])
+            vouched = named.get(registered_domain(home), False)
+            if PI.is_own_site(str(target_company or ""), home, words, postcode=postcode, place=area, number=company_number, vouched=vouched):
+                scraped_info, proven_site = got, home
+                break
+
+    seen_on: Dict[str, List[str]] = {}  # phone digits or email -> the pages it was read on, so the person can check it
+
+    def note_source(value: str, url: str) -> None:
+        key = value.lower() if "@" in value else _normalized_phone_digits(value)
+        if key and url and url not in seen_on.setdefault(key, []):
+            seen_on[key].append(url)
+
+    for found_at, page in ((page_url or "", office), (_usable_website(domain) if host else proven_site, scraped_info)):
+        for value in [*(page.get("phones") or []), *(page.get("emails") or [])]:
+            note_source(value, found_at)
+
     snippet_emails: List[str] = []
     snippet_phones: List[str] = []
     for s in snippets:
         blob = f"{s.get('title') or ''} {s.get('snippet') or ''} {s.get('url') or ''}"
         ems, phs = _harvest_contacts_from_text(blob)
+        page_at = s.get("url") or ""
+        ems = [e for e in ems if PI.usable_email(e, page_at, own=own_domain(page_at) or (bool(proven_site) and registered_domain(page_at) == registered_domain(proven_site)))]
+        for value in [*ems, *phs]:
+            note_source(value, page_at)
         for e in ems:
             if e not in snippet_emails:
                 snippet_emails.append(e)
         for p in phs:
             if p not in snippet_phones:
                 snippet_phones.append(p)
-
-    if not scraped_info and snippets:
-        for s in snippets:
-            url = s.get("url") or ""
-            home = _homepage_from_url(url)
-            if home:
-                scraped_info = await crawl_homepage_contacts(home, db=db, scope=scope)
-                if scraped_info.get("emails") or scraped_info.get("phones") or scraped_info.get("socials"):
-                    break
 
     socials = dict(scraped_info.get("socials") or {})
     reddit_mentions = []
@@ -1864,7 +1904,7 @@ async def enrich_prospect_intelligence(
         host = _host_of(domain if domain.startswith("http") else "https://" + domain)
         if _is_junk_web_host(host):
             host = ""
-    raw_emails = [e for e in (office.get("emails") or []) + (scraped_info.get("emails") or []) if _is_public_email(e)]
+    raw_emails = [e for e in (office.get("emails") or []) + (scraped_info.get("emails") or []) if _is_public_email(e) and PI.usable_email(e, own=True)]
     raw_emails = list(dict.fromkeys(raw_emails))
     for e in snippet_emails:
         if _is_public_email(e) and e not in raw_emails:
@@ -1890,11 +1930,7 @@ async def enrich_prospect_intelligence(
     resolved_domain = ""
     if domain:
         resolved_domain = _usable_website(domain)
-    if not resolved_domain:
-        for s in snippets:
-            resolved_domain = _usable_website(s.get("url") or "")
-            if resolved_domain:
-                break
+    resolved_domain = resolved_domain or proven_site
 
     clean_citations = []
     for s in snippets:
@@ -1946,6 +1982,8 @@ async def enrich_prospect_intelligence(
         "company": target_company,
         "domain": resolved_domain or "",
         "phones": discovered_phones,
+        "foundOn": {v: seen_on[k][:3] for v in [*discovered_phones, *discovered_emails]
+                    if (k := v.lower() if "@" in v else _normalized_phone_digits(v)) in seen_on},
         "primaryPhone": discovered_phones[0] if discovered_phones else "",
         "emails": discovered_emails,
         "emailContacts": email_contacts,
@@ -1993,6 +2031,7 @@ _DIRECTORY_HOSTS = (
     "globaldatabase.", "ukcompanydata.", "companieslist.", "rightmove.", "zoopla.", "onthemarket.", "primelocation.",
     "zonebourse.", "marketscreener.", "northdata.", "creditsafe.", "duedil.", "kompany.", "bizdb.", "ukcompanycheck.", "companiesintheuk.",
     "companyhouse.", "opengovuk.", "vatsense.", "checkcompany.", "wikidata.", "mapquest.", "foursquare.", "bing.com/maps",
+    "tavily.com", "zavia.ai", "preqin.com",
 )
 
 # Page names that are not a company's name ("Contact Us | Meliora Dental").

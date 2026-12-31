@@ -127,6 +127,17 @@ async def test_two_people_at_one_company_are_two_records_and_the_same_person_is_
         assert again["added"] == 0 and again["matched"] == 2
 
 
+async def test_people_who_share_a_name_but_not_an_email_or_phone_are_all_kept(db):
+    _, token = await make_user(db, "imp4", "Admin", org_id="org_imp4")
+    async with _client(token) as c:
+        rows = [{"name": "vinit", "contact_name": "vinit", "email": f"p{i}@one.co.uk", "source": "import"} for i in range(4)]
+        rows += [{"name": "Sam Lee", "contact_name": "Sam Lee", "phone": f"0113 550 010{i}", "source": "import"} for i in range(2)]
+        r = (await c.post("/api/leads/accounts", json={"accounts": rows})).json()
+        assert r["added"] == 6 and r["duplicates_total"] == 0
+        again = (await c.post("/api/leads/accounts", json={"accounts": rows})).json()
+        assert again["added"] == 0 and again["matched"] == 6
+
+
 def test_a_run_reports_what_is_new_and_what_it_confirmed_for_each_company():
     """The run window lists each company: the details that were blank and are filled now (with who gave them), and what was confirmed about
     the ones it already had. Fordingbridge had all three, so nothing is new and three checks are listed."""

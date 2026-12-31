@@ -3,14 +3,14 @@ import { ImportProgress } from "./ImportProgress";
 import { offerIfNew } from "../listOffer";
 import { Spinner } from "../../../app/Loader";
 import Papa from "papaparse";
-import * as XLSX from "xlsx";
 import { Check, X, FileSpreadsheet, Upload } from "lucide-react";
 import { api } from "../../../api/apiClient";
 import { askConfirm } from "../Dialogs";
 import { EnrichmentBanner, EnrichmentSourcesModal } from "../EnrichmentSourcesModal";
 import { C } from "../../../tokens";
 import { ImportMapper } from "../ImportMapper";
-import { quarantineCsv, applyMapping, withPeople } from "../importMapping";
+import { csvHeader, dropEmptyUnnamed, evenKeys, readWorkbook } from "../../../utils/sheetRows";
+import { quarantineCsv, applyMapping, STANDARD_FIELDS, withPeople } from "../importMapping";
 import { pendingList } from "../openList";
 import { CallButton, useCallDialog } from "../CallFlow";
 import { ConsentDeclaration } from "../ConsentDeclaration";
@@ -26,8 +26,8 @@ import { customColumns, endedLine } from "./accountsLogic";
 async function parseImportFile(file) {
   const name = file.name.toLowerCase();
   if (/\.(csv|tsv|txt)$/.test(name)) {
-    const parsed = await new Promise((resolve, reject) => Papa.parse(file, { header: true, skipEmptyLines: "greedy", complete: resolve, error: reject }));
-    return { sheets: { CSV: parsed.data || [] }, sheetNames: ["CSV"] };
+    const parsed = await new Promise((resolve, reject) => Papa.parse(file, { header: true, transformHeader: csvHeader, skipEmptyLines: "greedy", complete: resolve, error: reject }));
+    return { sheets: { CSV: dropEmptyUnnamed(parsed.data || []) }, sheetNames: ["CSV"] };
   }
   if (/\.json$/.test(name)) {
     let data;
@@ -44,13 +44,10 @@ async function parseImportFile(file) {
       : [];
     const objs = records.filter((r) => r && typeof r === "object");
     if (!objs.length) throw new Error("That JSON file has no list of companies.");
-    return { sheets: { JSON: objs }, sheetNames: ["JSON"] };
+    return { sheets: { JSON: evenKeys(objs) }, sheetNames: ["JSON"] };
   }
-  const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
-  const sheetNames = wb.SheetNames || [];
+  const { sheets, sheetNames } = readWorkbook(await file.arrayBuffer());
   if (!sheetNames.length) throw new Error("That spreadsheet has no sheets.");
-  const sheets = {};
-  for (const sName of sheetNames) sheets[sName] = XLSX.utils.sheet_to_json(wb.Sheets[sName], { defval: "" });
   return { sheets, sheetNames };
 }
 
@@ -60,6 +57,8 @@ const IMPORT_BATCH = 500;
 // "Use" to save the one shown, and one button to accept every best guess. Nothing is saved until a choice is made.
 export function NeedsChoiceTable({ rows, store }) {
   const items = rows.flatMap((a) => openPicks(a).map((f) => ({ a, f })));
+  const doubtful = (f) => Boolean((f.options?.[0]?.reasons || []).length);
+  const sure = items.filter(({ f }) => !doubtful(f));
   const [chosen, setChosen] = useState({});
   const [busy, setBusy] = useState("");
   const key = (a, f) => `${a.id}:${f.field}`;
@@ -72,8 +71,8 @@ export function NeedsChoiceTable({ rows, store }) {
       <div style={{ padding: "10px 12px", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <strong style={{ fontSize: 14 }}>Choose contact details · {items.length.toLocaleString()}</strong>
         <span style={{ ...muted, flex: 1 }}>Nothing is saved until you choose.</span>
-        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={Boolean(busy)}
-          onClick={() => act("all", () => api.acceptBestCheckPicks({ ids: [...new Set(items.map(({ a }) => a.id))] }), "Saved every best guess.")}>Accept all best guesses ({items.length.toLocaleString()})</button>
+        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={Boolean(busy) || !sure.length} title={sure.length < items.length ? "The doubtful ones stay here for you to choose" : undefined}
+          onClick={() => act("all", () => api.acceptBestCheckPicks({ ids: [...new Set(sure.map(({ a }) => a.id))] }), "Saved every best guess.")}>Accept all best guesses ({sure.length.toLocaleString()})</button>
       </div>
       <div className="ui-scroll" style={{ overflowX: "auto" }}>
         <table className="ui-table" style={{ minWidth: 520 }}>
@@ -87,7 +86,7 @@ export function NeedsChoiceTable({ rows, store }) {
                   <td style={{ fontWeight: 600 }}>{niceName(a.name)}</td>
                   <td>{f.field === "phone" ? "Phone" : "Email"}</td>
                   <td><select className="ui-input" aria-label={`Options for ${a.name}`} value={value} onChange={(e) => setChosen((c) => ({ ...c, [key(a, f)]: e.target.value }))} style={{ maxWidth: 320 }}>
-                    {opts.map((o, i) => <option key={o.value} value={o.value}>{o.value}{i === 0 ? " (best guess)" : ""}</option>)}
+                    {opts.map((o, i) => <option key={o.value} value={o.value}>{o.value}{(o.reasons || []).length ? ` (${o.reasons[0].toLowerCase()})` : i === 0 ? " (best guess)" : ""}</option>)}
                   </select></td>
                   <td style={{ textAlign: "right" }}><button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={Boolean(busy) || !value}
                     onClick={() => act(key(a, f), () => api.answerCheckPick(a.id, { field: f.field, value }), "Saved.")}>Use</button></td>
@@ -244,6 +243,8 @@ export function ImportView({ store, onGo, onAskAi }) {
   };
 
   const usable = fields.filter((r) => r.name || r.website);
+  const previewColumns = [...STANDARD_FIELDS.filter((f) => f.key === "name" || fields.some((r) => r[f.key])).map((f) => [f.key, f.key === "contact_name" ? "Contact" : f.label, (r) => r[f.key]]),
+    ...customColumns(fields).map((n) => [`c:${n}`, n, (r) => r.custom?.[n]])];
   // The blanks in what is about to be imported, so the report can say what "Check & improve" will have to fill.
   const blanks = (rows) => ({ phone: rows.filter((r) => !r.phone).length, email: rows.filter((r) => !r.email).length, website: rows.filter((r) => !r.website).length });
   // Free: it only reads our own company records. It runs after the import is already shown, a few at a time, so nobody waits on it;
@@ -378,14 +379,11 @@ export function ImportView({ store, onGo, onAskAi }) {
           </div>
           <div className="ui-scroll" style={{ overflowX: "auto", border: `1px solid ${C.border}`, borderRadius: 6 }}>
             <table className="ui-table" style={{ minWidth: 640 }}>
-              <thead><tr><th>Company</th><th>Website</th><th>Phone</th><th>Contact</th></tr></thead>
+              <thead><tr>{previewColumns.map(([k, label]) => <th key={k}>{label}</th>)}</tr></thead>
               <tbody>
                 {fields.slice(0, 5).map((r, i) => (
                   <tr key={i}>
-                    <td style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }}>{r.name}</td>
-                    <td style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }}>{r.website}</td>
-                    <td style={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis" }}>{r.phone}</td>
-                    <td style={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis" }}>{r.contact_name}</td>
+                    {previewColumns.map(([k, , value]) => <td key={k} title={value(r) || ""} style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{value(r)}</td>)}
                   </tr>
                 ))}
               </tbody>

@@ -252,6 +252,13 @@ async def run_bulk(run_id: str) -> None:
             return
         await _finish("done")
         logger.info(f"[data_sources] {source.name} bulk run {run_id}: done -- {processed} row(s) processed.")
+        from app.services import trading_places
+
+        if source.id in trading_places.REGISTERS:
+            try:
+                await trading_places.refresh()
+            except Exception as err:
+                logger.error(f"[data_sources] trading addresses not worked out after {source.name}: {err}")
 
 
 # ── The people job: read each company's directors (and owners) from the registry in the background ──────────────
@@ -281,8 +288,22 @@ def people_days(limit: int, share: int, owners: bool, extras: bool = False) -> f
     return calls / (REGISTRY_CALLS_PER_5_MIN * 12 * 24 * max(10, min(int(share or 75), 100)) / 100.0)
 
 
+def _parse_shard(shard_index: Optional[int], shard_total: Optional[int]):
+    """Validates an optional (shard_index, shard_total) pair so multiple machines never overlap."""
+    if shard_index is None and shard_total is None:
+        return None, None
+    if shard_index is None or shard_total is None:
+        raise ValueError("Set both shard_index and shard_total together, or leave both empty.")
+    idx, total = int(shard_index), int(shard_total)
+    if total < 2 or total > 64:
+        raise ValueError("shard_total must be between 2 and 64.")
+    if idx < 0 or idx >= total:
+        raise ValueError(f"shard_index must be between 0 and {total - 1}.")
+    return idx, total
+
+
 async def start_people_run(db: AsyncSession, source: DataSource, *, limit: int, share: int = 75, owners: bool = False, priority: str = "",
-                           extras: bool = False) -> DataSourceRun:
+                           extras: bool = False, shard_index: Optional[int] = None, shard_total: Optional[int] = None) -> DataSourceRun:
     """Creates the run row for the people job (the caller commits, then spawns run_people). Same one-run-at-a-time rule as any source."""
     import uuid
 
@@ -294,6 +315,7 @@ async def start_people_run(db: AsyncSession, source: DataSource, *, limit: int, 
     limit = int(limit or 0)
     if limit < 1 or limit > PEOPLE_MAX_LIMIT:
         raise ValueError(f"Choose how many companies to read, from 1 to {PEOPLE_MAX_LIMIT:,}.")
+    shard_index, shard_total = _parse_shard(shard_index, shard_total)
     current = await latest_run(db, source.id)
     if current and current.status in ACTIVE_STATUSES:
         raise ValueError(f"A run is already {current.status} for this source -- stop it first.")
@@ -307,6 +329,9 @@ async def start_people_run(db: AsyncSession, source: DataSource, *, limit: int, 
                              "ix_business_records_registry_todo ON business_records (rank_score DESC NULLS LAST, id) WHERE registry_read_at IS NULL;")
     cursor = {"people": True, "job": "people", "limit": limit, "total": limit, "share": max(10, min(int(share or 75), 100)), "owners": bool(owners),
               "extras": bool(extras), "failed": 0, "waiting": "", "priority": parse_priority(priority)}
+    if shard_total is not None:
+        cursor["shard_index"] = shard_index
+        cursor["shard_total"] = shard_total
     run = DataSourceRun(id=f"dsr_{uuid.uuid4().hex[:16]}", source_id=source.id, status="running", cursor=cursor)
     db.add(run)
     source.run_state = "running"
@@ -332,14 +357,20 @@ def parse_priority(raw) -> list:
     return out
 
 
-def _people_todo(skip: set, districts: Optional[list] = None, extras: bool = False):
+def _people_todo(skip: set, districts: Optional[list] = None, extras: bool = False,
+                 shard_index: Optional[int] = None, shard_total: Optional[int] = None):
     """The companies still to read: active, with a real registry number, never read, best-ranked first. With `districts`, only companies in those
-    postcode districts: the job reads them first, then carries on with everyone else."""
+    postcode districts: the job reads them first, then carries on with everyone else. With `shard_index`/`shard_total`, only this machine's hash slice."""
+    from sqlalchemy import text
+
     from app.models.models import BusinessRecord as B
 
     todo = B.registry_read_at.is_(None) if extras else B.people_checked_at.is_(None)  # with extras: every company not yet read in full
     q = select(B).where(todo, B.confidence_tier == "verified_registry", B.status.ilike("active%"),
                         B.registration_number.op("~")("^[A-Z0-9]{8}$"))
+    if shard_index is not None and shard_total is not None and shard_total > 1:
+        q = q.where(text("(hashtext(business_records.registration_number) & 2147483647) % :shard_total = :shard_index")
+                    .bindparams(shard_total=int(shard_total), shard_index=int(shard_index)))
     if districts:
         from sqlalchemy import func, or_
 
@@ -416,7 +447,8 @@ async def start_full_read_when_due() -> int:
                     continue
                 try:
                     run = await start_people_run(db, source, limit=PEOPLE_MAX_LIMIT, share=last.cursor.get("share") or 75,
-                                                 priority=" ".join(last.cursor.get("priority") or []), extras=True)
+                                                 priority=" ".join(last.cursor.get("priority") or []), extras=True,
+                                                 shard_index=last.cursor.get("shard_index"), shard_total=last.cursor.get("shard_total"))
                 except ValueError as err:
                     await _alert_people_stopped(source.name, last.id, f"The directors are all read, but the full details could not start: {err}")
                     continue
@@ -449,6 +481,7 @@ async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
                 return
         cursor: Dict[str, Any] = dict(run.cursor or {})
         limit, owners, extras = int(cursor.get("limit") or 0), bool(cursor.get("owners")), bool(cursor.get("extras"))
+        shard_index, shard_total = cursor.get("shard_index"), cursor.get("shard_total")
         interval = people_interval(cursor.get("share") or 75)  # per call: the pacer spaces every call, however many a company needs
         done, with_people, none_found, failed = int(run.records_found or 0), int(run.records_new or 0), int(run.records_updated or 0), int(cursor.get("failed") or 0)
         skip: set = state["skip"]
@@ -480,7 +513,8 @@ async def _people_loop(run_id: str, state: Dict[str, Any]) -> None:
                 if not live or live.status != "running":
                     return  # paused or stopped elsewhere
                 if not queue:
-                    queue = list((await db.execute(_people_todo(skip, priority or None, extras).with_only_columns(BusinessRecord.id)
+                    queue = list((await db.execute(_people_todo(skip, priority or None, extras, shard_index=shard_index, shard_total=shard_total)
+                                                   .with_only_columns(BusinessRecord.id)
                                                    .limit(min(PEOPLE_QUEUE, limit - done)))).scalars().all())
                 if not queue and priority:
                     priority = []  # every company in the chosen districts is read: carry on with the best-ranked companies everywhere

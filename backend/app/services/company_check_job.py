@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import select
 
 from app.core.tenancy import current_org, org_scope
-from app.services import check_fixes, check_picks
+from app.services import check_fixes, check_picks, page_identity
 from app.services import company_check as cc
 from app.services import credits as credit
 
@@ -326,7 +326,7 @@ async def estimate(db, accounts: List[Any], include_email: bool, include_web: bo
     with_contact = sum(1 for a in accounts if len((a.contact_name or "").split()) >= 2)
     if include_email and ready.get("email"):
         with_contact += await _director_rows(db, [a for a in accounts if len((a.contact_name or "").split()) < 2], bool(ready.get("sources")))
-    web_rows = (len(accounts) if web_all else sum(1 for a in accounts if not a.researched_at)) if include_web else 0  # Enrich contact searches again even where a search ran before
+    web_rows = (len(accounts) if web_all else sum(1 for a in accounts if not page_identity.researched(a))) if include_web else 0  # Enrich contact searches again even where a search ran before
     phone_rows = sum(1 for a in accounts if cc.phone_shape(a.phone or "") == "ok") if include_phone and ready.get("phone") else 0
     social_pages = len(accounts) * SOCIAL_PER_COMPANY if include_social and await search_on() else 0  # no web search: nothing to pay for
     # TPS screening, when ticked: every UK number on file now that wasn't screened recently. Forced, the recent ones are asked (and

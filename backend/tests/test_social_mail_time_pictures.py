@@ -64,6 +64,9 @@ def _mail_setup(monkeypatch, posts, approvers=("boss@example.com",)):
         return {"ok": True}
 
     org = {"approverEmails": list(approvers), "timezone": "UTC", "timeFormat": "24h"}
+    from app.api import scheduler
+
+    monkeypatch.setattr(scheduler, "_publishable_networks", lambda _db: asyncio.sleep(0, None))
     monkeypatch.setattr(AM, "load_org", lambda _db: asyncio.sleep(0, org))
     monkeypatch.setattr(AM, "_company_name", lambda _db: asyncio.sleep(0, "Co"))
     monkeypatch.setattr(AM, "_schedules_for", lambda *_a: asyncio.sleep(0, {}))
