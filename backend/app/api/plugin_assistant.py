@@ -527,7 +527,13 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
         return
     if plan and (plan.get("posts") or plan.get("deleteIds")):
         plan["ask"] = "\n".join(dict.fromkeys(x for x in (t.message.strip(), ask) if x))[:4000]  # the picture is planned from their own words
-        line = did = _outline_line(plan)
+        choice = res.get("networkChoice") if isinstance(res.get("networkChoice"), dict) else None
+        if choice:  # they named no network: the card lets them tick which ones, so its line does not name the one the AI chose
+            plan["networkChoice"] = choice
+            line = did = _outline_line({**plan, "posts": [p if p.get("existing") else {**p, "channel": ""} for p in plan.get("posts") or []]})
+            line = f"{line}. Tick the networks to post on: each one ticked gets its own post"
+        else:
+            line = did = _outline_line(plan)
         needs_account = str(res.get("needsAccount") or "")
         if needs_account:
             line += f". {needs_account}"
@@ -545,6 +551,7 @@ async def _plan_posts(t: Turn, args: Dict[str, Any]) -> None:
         t.notes.append(f"An outline is on screen as a card: {line}. Nothing is on the calendar until the person presses its button. Say so in one or two sentences, with the real numbers, and offer one change they could ask for. Do not list the posts."
                        + (" Say what the card says about accounts that are not connected: pressing the button saves those posts as drafts, and an account is only needed to approve and publish them. "
                           "Never say they are scheduled or will go out, and never say no posts can be made." if needs_account else "")
+                       + (" They named no network, so the card has a tick box for each connected network. Tell them to tick the networks they want on the card (one, several or all) before pressing the button, and do not name a network yourself." if choice else "")
                        + (" They gave no number, so only one post was planned. End by asking whether they want more and how many, instead of offering a change." if ask_more else "")
                        + (f" Say the posts use their pinned day{'s' if len(used) > 1 else ''}: {', '.join(_day_name(d) for d in used)}." if used else "")
                        + (f" They also pinned {_day_name(spare[0])}: ask whether they want a post there too." if spare else "")

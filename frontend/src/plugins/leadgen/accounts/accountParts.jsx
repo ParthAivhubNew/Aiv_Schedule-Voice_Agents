@@ -4,6 +4,8 @@ import { Lightbulb, ExternalLink, MoreHorizontal, ChevronDown, Eye, Plus, X } fr
 import { FONT_BODY, C } from "../../../tokens";
 import { askText } from "../Dialogs";
 import { Tooltip } from "../../../app/ui";
+import { PendingPick } from "../SummaryParts";
+import { waitingFor } from "../contactPicks";
 import { HOW_WORD, VIEWS_KEY, nothingNew, barColor, completenessTip, domainOf, fileContact, menuSpot, openPicks, readViews, researchFound, sourceWords, tipsFor, wasLookedUp } from "./accountsLogic";
 
 export const text = { fontFamily: FONT_BODY };
@@ -49,14 +51,53 @@ export function NewTag() {
 }
 
 // A cell with nothing to show leaves the value empty: whether we have looked is told by a hover note and the Check column, never in place of the data.
-export function Empty({ a, field }) {
+// "2 found · choose" in the grid: a button that lists what Enrich found right there, each with where it was seen and a "Use this"
+// button. Choosing is free. The list sits above the table (fixed to the button's place) so a narrow column never clips it.
+export function ChoosePick({ a, field, waiting, onPicked }) {
+  const [spot, setSpot] = useState(null);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!spot) return undefined;
+    const away = (e) => { if (!ref.current?.contains(e.target)) setSpot(null); };
+    const key = (e) => { if (e.key === "Escape") setSpot(null); };
+    const gone = () => setSpot(null);
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", gone);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); window.removeEventListener("resize", gone); };
+  }, [spot]);
+  const what = field === "phone" ? "numbers" : "addresses";
+  const toggle = (e) => {
+    e.stopPropagation();
+    if (spot) return setSpot(null);
+    const r = e.currentTarget.getBoundingClientRect();
+    const width = Math.min(360, window.innerWidth - 16);
+    const below = window.innerHeight - r.bottom > 260 || r.top < 260;
+    return setSpot({ left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), width, ...(below ? { top: r.bottom + 6 } : { bottom: window.innerHeight - r.top + 6 }) });
+  };
+  return (
+    <span ref={ref} onClick={(e) => e.stopPropagation()} style={{ display: "inline-block" }}>
+      <button type="button" aria-haspopup="dialog" aria-expanded={Boolean(spot)} onClick={toggle}
+        title={`Enrich found ${waiting} different ${what} and couldn't tell which is this company's, so none was saved. Click to see them and choose. Free.`}
+        style={{ all: "unset", cursor: "pointer", ...text, fontSize: 11.5, fontWeight: 600, color: C.warning, textDecoration: "underline", textUnderlineOffset: 2, whiteSpace: "nowrap" }}>{waiting} found · choose</button>
+      {spot ? (
+        <div role="dialog" aria-label={`Choose the right ${field} for ${a.name || "this company"}`}
+          style={{ position: "fixed", zIndex: 60, ...spot, maxHeight: 320, overflowY: "auto", boxSizing: "border-box", padding: 12, background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, boxShadow: "var(--ui-shadow-pop, 0 12px 32px rgba(20,24,40,.16))", ...text, fontSize: 13, color: C.textInk, whiteSpace: "normal", textAlign: "left" }}>
+          <div style={{ fontSize: 12, color: C.slate, marginBottom: 8 }}>{a.name ? `${a.name}: ` : ""}Enrich could not tell which of these {what} is right, so none was saved. Choosing is free.</div>
+          <PendingPick companyId={a.company_id || a.id} kind={field} options={waitingFor(field, { account: a })} onPicked={() => { setSpot(null); onPicked?.(); }} />
+        </div>
+      ) : null}
+    </span>
+  );
+}
+
+export function Empty({ a, field, onPicked }) {
   if (field && (a.on_file || []).includes(field)) {
     return <span title="Our records hold this. Open the company to see it." style={{ ...text, fontSize: 11.5, fontWeight: 600, color: C.infoInk, background: C.infoSoft, borderRadius: 4, padding: "1px 6px" }}>On file</span>;
   }
   const waiting = field ? openPicks(a)[field] : 0;
   if (waiting) {
-    return <span title={`Enrich found ${waiting} different ${field === "phone" ? "numbers" : "addresses"} and couldn't tell which is this company's, so none was saved. Open the company to choose.`}
-      style={{ ...text, fontSize: 11.5, fontWeight: 600, color: C.warning }}>{waiting} found · choose</span>;
+    return <ChoosePick a={a} field={field} waiting={waiting} onPicked={onPicked} />;
   }
   const nothing = nothingNew(a.verification);
   if (nothing) {

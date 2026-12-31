@@ -465,11 +465,11 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>{ph.text}
                           {a.verification?.phone?.verified === true ? <span title={a.verification.phone.note} style={{ color: C.success }}>✓</span> : null}
                         </span>
-                      ) : <Empty a={a} field="phone" />}
+                      ) : <Empty a={a} field="phone" onPicked={store.reload} />}
                       {em ? (
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 2, minWidth: 0, overflowWrap: "anywhere" }}>{em.text}
                         </span>
-                      ) : <Empty a={a} field="email" />}
+                      ) : <Empty a={a} field="email" onPicked={store.reload} />}
                     </div>
                     {ct ? <div className="fl-co-meta">{ct.text}{ct.title ? ` · ${ct.title}` : ""}</div> : null}
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }} onClick={stop}>
@@ -519,10 +519,11 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                 <tr key={a.id} data-check={stateOf(a)} style={{ background: rowBg(a), "--gt-bg": rowBg(a),
                   boxShadow: stateOf(a) === "now" ? `inset 3px 0 0 ${C.cobalt}` : stateOf(a) === "new" ? `inset 3px 0 0 ${C.success}` : undefined }}>
                   <td style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}><label className="row-tick" title="Select this company"><input type="checkbox" checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} aria-label={`Select ${a.name}`} /></label></td>
-                  <td>
+                  {/* The whole company cell opens the side profile, not only the name; its own buttons and links keep their own job. */}
+                  <td className="acc-open" title={`Open ${a.name}`} style={{ cursor: "pointer" }} onClick={(e) => { if (!e.target.closest("button,a,input,label,[role='button'],[role='dialog']")) onOpen(a); }}>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 8, verticalAlign: "bottom" }}>
                       <AccountAvatar a={a} size={26} />
-                      <button type="button" title={a.name} onClick={() => onOpen(a)} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5, display: "inline-block", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}>{displayName(a.name)}</button>
+                      <button type="button" title={a.name} onClick={(e) => { e.stopPropagation(); onOpen(a); }} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5, display: "inline-block", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}>{displayName(a.name)}</button>
                     </span>
                     {a.outside_area ? <span title={OUTSIDE_TIP} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.warningBright, border: `1px solid ${C.warningBright}`, borderRadius: 6, padding: "0 5px" }}>{OUTSIDE_TAG}</span> : null}
                     {a.excluded ? <span title={a.excluded} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.red, border: `1px solid ${C.red}`, borderRadius: 6, padding: "0 5px" }}>Excluded</span> : null}
@@ -563,7 +564,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                           {isNew(a, "phone") ? <NewTag /> : null}
                           <MoreContacts kind="phone" values={otherValues(allNumbers(a).map((n) => n.text), phoneFor(a).text, "phone")} />
                         </>
-                      ) : <Empty a={a} field="phone" />}
+                      ) : <Empty a={a} field="phone" onPicked={store.reload} />}
                     </td>
                   ) : null}
                   {showing("email") ? <td style={{ maxWidth: 240, whiteSpace: "nowrap" }} title={emailFor(a)?.text || ""}>
@@ -575,7 +576,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                         {isNew(a, "email") ? <span style={{ flex: "none" }}><NewTag /></span> : null}
                       </div>
                       <MoreContacts kind="email" values={otherEmails(a)} />
-                    </>) : <Empty a={a} field="email" />}</td> : null}
+                    </>) : <Empty a={a} field="email" onPicked={store.reload} />}</td> : null}
                   {showing("contact") ? (
                     <td>
                       {contactFor(a)

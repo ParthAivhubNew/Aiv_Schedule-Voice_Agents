@@ -2440,6 +2440,20 @@ def _keep_one_post(plan: Optional[Dict[str, Any]], said: str) -> bool:
     return True
 
 
+def network_choice(plan: Optional[Dict[str, Any]], said: str, connected: Optional[set]) -> Optional[Dict[str, List[str]]]:
+    """The networks to offer on the outline card when the person named none: every connected one, all ticked, so one post is not quietly
+    planned for a single network the AI chose. None when they named a network, when there is no new post, or when there is only one to offer."""
+    fresh = [p for p in (plan or {}).get("posts") or [] if not p.get("existing")]
+    if not fresh or any(re.search(words, said or "", re.I) for words in _NETWORK_WORDS.values()):
+        return None
+    planned = [c for c in _NETWORK_WORDS if any(p.get("channel") == c for p in fresh)]
+    options = [c for c in _NETWORK_WORDS if connected is None or c in connected or c in planned]
+    if len(options) < 2:
+        return None
+    # In test mode nothing is connected or sent, so every network is on offer and only the planned one starts ticked.
+    return {"options": options, "picked": planned if connected is None else [c for c in options if c in connected] or planned}
+
+
 async def _connected_networks(db: AsyncSession) -> Optional[set]:
     """The networks with a working login. None = no limit: in test mode nothing is sent, so no login is needed."""
     from app.services import social_test_mode
@@ -2908,6 +2922,7 @@ Current calendar (id | date time | channel | status | headline):
         "posts": (structured_plan or {}).get("posts") or [],
         "leftOut": left_out,
         "needsAccount": needs_account,
+        "networkChoice": None if pictures else network_choice(structured_plan, _last_user_text(chat_msgs), connected),
         "error": llm_res.get("error"),
     }
 
