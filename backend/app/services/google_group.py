@@ -45,12 +45,15 @@ def place_of(f: Dict[str, Any]) -> places.Place:
 def looked_for(f: Dict[str, Any]) -> str:
     """The trade in words, as a person would type it into Google."""
     codes = {str(c) for c in f.get("sic_codes") or []}
-    typed = [*(f.get("sector") or []), *(f.get("keyword") or []), *(f.get("industry_types") or [])]
+    typed = [*(f.get("sector") or []), *(f.get("keyword") or [])]
     trades = [search_synonyms.LABELS.get(g, g).lower() for g, (_w, sics) in search_synonyms.GROUPS.items() if sics and set(sics) <= codes]
-    words = typed or trades[:2] or ([f["name_contains"]] if f.get("name_contains") else [])
+    # The trade's everyday name before a register's own label: Google reads "restaurants" better than "Restaurant/Cafe/Canteen".
+    words = typed or trades[:2] or list(f.get("industry_types") or []) or ([f["name_contains"]] if f.get("name_contains") else [])
     if not words and codes:
         raise Refused(NEEDS_TRADE)
-    return " or ".join(words[:3])[:120] or "businesses"
+    trade = " or ".join(words[:3]) or "businesses"
+    special = str(f.get("speciality") or "").strip()  # a kind no register records ("Indian vegetarian"): Google is asked for it by name
+    return (f"{special} {trade}" if special else trade)[:120]
 
 
 def check_rules(f: Dict[str, Any], policy: Any) -> None:
@@ -113,7 +116,7 @@ async def ask_google(text: str, place: places.Place) -> Tuple[Optional[List[Dict
     async def ask(client: httpx.AsyncClient, key: str) -> Answer:
         resp = await client.post("https://places.googleapis.com/v1/places:searchText", headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": _FIELDS}, json=body)
         if resp.status_code != 200:
-            logger.warning(f"[google_group] refused ({resp.status_code})")
+            logger.warning(f"[google_group] refused ({resp.status_code}): {resp.text[:300]}")  # Google's own reason: a key that is restricted, or an API not switched on
             return Answer(outcome=_google_failure(resp.status_code), status=resp.status_code)
         found = resp.json().get("places") or []
         return Answer(found, outcome="found" if found else "none", status=200)
@@ -144,6 +147,11 @@ async def rows(db: AsyncSession, f: Dict[str, Any], place: places.Place, policy:
     if not keep:
         return []
     held = await _held(db, sorted({r["postcode"] for r in keep}))
-    keep = [r for r in keep if not any(site_check.same_business(n, r["name"]) for n in held.get(r["postcode"], []))]
+    known = lambda r: any(site_check.same_business(n, r["name"]) for n in held.get(r["postcode"], []))
+    if f.get("speciality"):
+        # Asked for a kind the register does not record: a place already held is still an answer, so it is shown and marked instead of hidden.
+        keep = [{**r, "on_register": True} if known(r) else r for r in keep]
+    else:
+        keep = [r for r in keep if not known(r)]
     _, opted_out = await optouts.blocked(db, [], [r["phone"] for r in keep if r["phone"]])
     return [r for r in keep if not r["phone"] or optouts.phone_key(r["phone"]) not in opted_out]

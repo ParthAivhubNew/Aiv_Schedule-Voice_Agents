@@ -79,6 +79,48 @@ def _cached_system(system_text: str) -> List[Dict[str, Any]]:
     return [{"type": "text", "text": p, "cache_control": {"type": "ephemeral"}} for p in parts]
 
 
+# A model may refuse an option the others accept: newer models reject `temperature`, and some want `max_completion_tokens` in place of
+# `max_tokens`. The provider says so in its 400 answer; that is learnt per model (for this process), and the request is sent again without it.
+_REFUSED: Dict[str, set] = {}
+
+
+def _fit(payload: Dict[str, Any]) -> Dict[str, Any]:
+    refused = _REFUSED.get(str(payload.get("model") or ""))
+    if not refused:
+        return payload
+    out = dict(payload)
+    if "temperature" in refused:
+        out.pop("temperature", None)
+    if "max_tokens" in refused and "max_tokens" in out:
+        out["max_completion_tokens"] = out.pop("max_tokens")
+    return out
+
+
+def _learn(model: Any, status: int, body: str) -> bool:
+    """True when this 400 names an option the model refuses that was not known yet, so sending again is worth it."""
+    if status != 400:
+        return False
+    said = (body or "").lower()
+    found = set()
+    if "temperature" in said and any(w in said for w in ("deprecated", "unsupported", "not support", "only the default")):
+        found.add("temperature")
+    if "max_completion_tokens" in said:
+        found.add("max_tokens")
+    known = _REFUSED.setdefault(str(model or ""), set())
+    new = found - known
+    known |= new
+    return bool(new)
+
+
+async def _post(client: httpx.AsyncClient, url: str, headers: Dict[str, str], payload: Dict[str, Any]) -> httpx.Response:
+    res = await client.post(url, headers=headers, json=_fit(payload))
+    for _ in range(2):  # at most one more try per refused option
+        if res.status_code != 400 or not _learn(payload.get("model"), 400, res.text):
+            break
+        res = await client.post(url, headers=headers, json=_fit(payload))
+    return res
+
+
 _pending_records: set = set()  # background recordings in flight, kept so they are not collected before they finish
 _record_in_background = True  # tests switch this off (tests/conftest.py): a stray insert would race the database reset between tests
 
@@ -191,14 +233,16 @@ async def resolve_llm_credentials(
             "model": mod
         }
 
-    # The organisation's own AI model (any OpenAI-style endpoint it gave on the Data sources screen) answers its calls. A model named for another
-    # provider is not sent to it, so its own model name (or "default") is used.
+    # One of the organisation's own AI models answers its calls: the one the person picked for this request, else the organisation's default
+    # (see own_ai.load). A model named for another provider is not sent to it, so its own model name (or "default") is used.
     from app.services import own_ai as OA
 
     mine = await OA.load()
+    if mine and mine["provider"] != OA.CUSTOM:  # a known provider, called at its own address with the organisation's key
+        return {"provider": mine["provider"], "api_key": mine["api_key"], "base_url": None, "model": mine["model"], "own": True}
     if mine:
         return {"provider": "openai", "api_key": mine["api_key"], "base_url": mine["base_url"], "model": mine["model"] or "default",
-                "context_tokens": mine["context_tokens"]}
+                "context_tokens": mine["context_tokens"], "own": True}
 
     # A key the organisation saved itself for the provider it asked for is used first. Credit charges are unchanged.
     if prov in ("openai", "deepseek"):
@@ -489,7 +533,7 @@ async def _call_anthropic(
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(_read_timeout(max_tokens), connect=10.0)) as client:
-            res = await client.post("https://api.anthropic.com/v1/messages", headers=headers, json=payload)
+            res = await _post(client, "https://api.anthropic.com/v1/messages", headers, payload)
             if res.status_code == 200:
                 data = res.json()
                 text = "".join([block.get("text", "") for block in data.get("content", [])])
@@ -588,7 +632,7 @@ async def _call_openai_compatible(
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(_read_timeout(max_tokens), connect=10.0)) as client:
-            res = await client.post(endpoint, headers=headers, json=payload)
+            res = await _post(client, endpoint, headers, payload)
             if res.status_code == 200:
                 data = res.json()
                 choice = (data.get("choices") or [{}])[0]
@@ -709,7 +753,7 @@ async def call_open_chat_llm_with_tools(
 
         try:
             client = _get_llm_client()
-            res = await client.post("https://api.anthropic.com/v1/messages", headers=headers, json=payload)
+            res = await _post(client, "https://api.anthropic.com/v1/messages", headers, payload)
             if res.status_code != 200:
                 err_text = res.text[:300]
                 logger.error(f"[TOOLS] Anthropic API error status {res.status_code}: {err_text}")
@@ -773,14 +817,14 @@ async def call_open_chat_llm_with_tools(
     try:
         client = _get_llm_client()
         try:
-            res = await client.post(endpoint, headers=headers, json=payload)
+            res = await _post(client, endpoint, headers, payload)
         except httpx.TimeoutException:
             raise
         except httpx.TransportError as dropped:
             # The provider closed the connection before answering (a reused connection it had already hung up, most often). Nothing was
             # run, so one more try is safe: without it the chat waited and then answered with half a sentence ("I'll check the register for ...").
             logger.warning(f"[TOOLS] connection to {endpoint} dropped ({dropped}); trying once more")
-            res = await client.post(endpoint, headers=headers, json=payload)
+            res = await _post(client, endpoint, headers, payload)
         if res.status_code != 200:
             err_text = res.text[:300]
             logger.error(f"[TOOLS] LLM API error ({endpoint}) status {res.status_code}: {err_text}")
@@ -987,35 +1031,39 @@ async def _stream_anthropic(
 
     try:
         client = _get_llm_client()
-        async with client.stream("POST", "https://api.anthropic.com/v1/messages", headers=headers, json=payload) as response:
-            if response.status_code != 200:
-                err_body = await response.aread()
-                logger.error(f"[STREAM] Anthropic error {response.status_code}: {err_body.decode(errors='ignore')[:200]}")
-                return
-            async for line in response.aiter_lines():
-                line = line.strip()
-                if not line or not line.startswith("data:"):
-                    continue
-                data_str = line[5:].strip()
-                if not data_str:
-                    continue
-                try:
-                    ev = json.loads(data_str)
-                    ev_type = ev.get("type")
-                    if ev_type == "content_block_delta":
-                        text_delta = ev.get("delta", {}).get("text", "")
-                        if text_delta:
-                            yield text_delta
-                    elif ev_type == "message_start":  # input and cache counts arrive first, output counts in message_delta
-                        msg = ev.get("message") or {}
-                        raw_usage.update(msg.get("usage") or {})
-                        sink["model"] = msg.get("model") or sink.get("model")
-                        sink["usage"] = _usage(raw_usage, anthropic=True)
-                    elif ev_type == "message_delta" and ev.get("usage"):
-                        raw_usage.update({k: v for k, v in ev["usage"].items() if v is not None})
-                        sink["usage"] = _usage(raw_usage, anthropic=True)
-                except Exception:
-                    continue
+        for _try in range(3):  # sent again without an option this model refuses (see _fit)
+            async with client.stream("POST", "https://api.anthropic.com/v1/messages", headers=headers, json=_fit(payload)) as response:
+                if response.status_code != 200:
+                    err_body = await response.aread()
+                    if _try < 2 and _learn(payload.get("model"), response.status_code, err_body.decode(errors="ignore")):
+                        continue
+                    logger.error(f"[STREAM] Anthropic error {response.status_code}: {err_body.decode(errors='ignore')[:200]}")
+                    return
+                async for line in response.aiter_lines():
+                    line = line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str:
+                        continue
+                    try:
+                        ev = json.loads(data_str)
+                        ev_type = ev.get("type")
+                        if ev_type == "content_block_delta":
+                            text_delta = ev.get("delta", {}).get("text", "")
+                            if text_delta:
+                                yield text_delta
+                        elif ev_type == "message_start":  # input and cache counts arrive first, output counts in message_delta
+                            msg = ev.get("message") or {}
+                            raw_usage.update(msg.get("usage") or {})
+                            sink["model"] = msg.get("model") or sink.get("model")
+                            sink["usage"] = _usage(raw_usage, anthropic=True)
+                        elif ev_type == "message_delta" and ev.get("usage"):
+                            raw_usage.update({k: v for k, v in ev["usage"].items() if v is not None})
+                            sink["usage"] = _usage(raw_usage, anthropic=True)
+                    except Exception:
+                        continue
+            return
     except Exception as e:
         logger.error(f"[STREAM] Anthropic stream error: {e}")
 
@@ -1051,30 +1099,34 @@ async def _stream_openai_compatible(
 
     try:
         client = _get_llm_client()
-        async with client.stream("POST", endpoint, headers=headers, json=payload) as response:
-            if response.status_code != 200:
-                err_body = await response.aread()
-                logger.error(f"[STREAM] {prov} error {response.status_code}: {err_body.decode(errors='ignore')[:200]}")
-                return
-            async for line in response.aiter_lines():
-                line = line.strip()
-                if not line or not line.startswith("data:"):
-                    continue
-                data_str = line[5:].strip()
-                if data_str == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data_str)
-                    if chunk.get("usage"):
-                        sink["usage"] = _usage(chunk["usage"])
-                        sink["model"] = chunk.get("model") or target_model
-                    choices = chunk.get("choices") or []
-                    if choices:
-                        delta = choices[0].get("delta", {}).get("content", "")
-                        if delta:
-                            yield delta
-                except Exception:
-                    continue
+        for _try in range(3):  # sent again without an option this model refuses (see _fit)
+            async with client.stream("POST", endpoint, headers=headers, json=_fit(payload)) as response:
+                if response.status_code != 200:
+                    err_body = await response.aread()
+                    if _try < 2 and _learn(payload.get("model"), response.status_code, err_body.decode(errors="ignore")):
+                        continue
+                    logger.error(f"[STREAM] {prov} error {response.status_code}: {err_body.decode(errors='ignore')[:200]}")
+                    return
+                async for line in response.aiter_lines():
+                    line = line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                        if chunk.get("usage"):
+                            sink["usage"] = _usage(chunk["usage"])
+                            sink["model"] = chunk.get("model") or target_model
+                        choices = chunk.get("choices") or []
+                        if choices:
+                            delta = choices[0].get("delta", {}).get("content", "")
+                            if delta:
+                                yield delta
+                    except Exception:
+                        continue
+            return
     except Exception as e:
         logger.error(f"[STREAM] OpenAI compatible stream ({endpoint}) failed: {e}")
 

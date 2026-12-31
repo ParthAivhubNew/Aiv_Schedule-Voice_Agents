@@ -32,6 +32,7 @@ import {
   Lock,
   Mail,
   Database,
+  Cpu,
   Bot,
   Shield,
   FileSpreadsheet,
@@ -50,6 +51,7 @@ import { MailboxesView, useOutreachData } from "./OutreachViews";
 import { Compose, MailView } from "./MailView";
 import { AccountPanel, AccountsView, AddAccountForm, useLeadAccounts } from "./AccountsViews";
 import { FindLeadsView } from "./FindLeadsView";
+import { OwnAiModels } from "../../components/AiModels";
 import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "./AssistantPanel";
 import { WORKFLOWS_HEADER, workflowsOpenNow } from "../../workflows/openWorkflows";
 import { ActionMenu } from "./ActionMenu";
@@ -90,7 +92,7 @@ const LEADS_ACCENT = APPS.find((a) => a.id === "leadgen")?.accent; // the app's 
 
 const SAVED_VIEWS = ["saved_people", "saved_companies", "lists"];
 // Every screen this plugin can show. Any other address under #/leadgen/ gets a "Page not found" instead of a blank page.
-const KNOWN_VIEWS = ["find_leads", "lists", "territory", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "website_leads", "inbound_forms", "visitors", "deals", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "meeting_hours", "subscription", "assistant", "connectors", "team"];
+const KNOWN_VIEWS = ["find_leads", "lists", "territory", "saved_people", "saved_companies", "account", "company", "outreach", "mail", "mailboxes", "website_leads", "inbound_forms", "visitors", "deals", "import_match", "changes", "retention", "member_list", "data_access", "administration", "business", "meeting_hours", "subscription", "assistant", "connectors", "my_models", "team"];
 
 export default function LeadGenerationPlugin({
   operator,
@@ -366,6 +368,7 @@ export default function LeadGenerationPlugin({
     { id: "business", label: "Company profile", icon: Building2, group: "Settings", title: "What the AI may say about you, and who your ideal customer is" },
     { id: "mailboxes", label: "Email accounts", icon: Mail, group: "Settings", title: "Connect the email accounts you send from, warm them up and check their health" },
     { id: "connectors", label: "Data sources", short: "Sources", icon: Database, group: "Settings", title: "Where your leads' data comes from, and what's switched on" },
+    ...(embedViews ? [] : [{ id: "my_models", label: "My AI models", short: "Models", icon: Cpu, group: "Settings", title: "AI models you add with your own key. Only you can see and use them" }]),
     ...(showDataAccess ? [{ id: "administration", label: "Administration", icon: Shield, group: "Settings", title: "Users, roles and what each person can see and do" }] : []),
     { id: "subscription", label: "Plan & credits", icon: CreditCard, group: "Settings", title: "Your Leads plan and credits" },
   ], embedViews);
@@ -425,6 +428,7 @@ export default function LeadGenerationPlugin({
     import_match: { title: "Import & match", desc: "Upload your customer records, match them to the Companies House register, and confirm the ones we are not sure about." },
     changes: { title: "Monthly changes", desc: "What changed each month at the companies you follow: status, name, address, directors and insolvency notices." },
     connectors: { title: "Data sources", desc: "Where company details come from, and what is switched on for you." },
+    my_models: { title: "My AI models", desc: "AI models you add with your own key. Only you can see and use them." },
     retention: { title: "Review old contacts", desc: "Companies nobody has contacted for 12 months. Keep what you need and delete the rest." },
     mailboxes: { title: "Email accounts", desc: "The accounts your campaigns send from." },
     data_access: { title: "Data access", desc: "Choose what each person in your organisation can see and do. Admins always see everything." },
@@ -532,6 +536,7 @@ export default function LeadGenerationPlugin({
           {view === "import_match" && !embedViews && canUseRecords(operator) && <ImportMatchView operator={operator} toast={showToast} onReviewCount={setReviewWaiting} />}
           {view === "changes" && !embedViews && canUseRecords(operator) && <MonthlyChangesView toast={showToast} />}
           {view === "connectors" && !embedViews && <ConnectorsView />}
+          {view === "my_models" && !embedViews && <div style={{ maxWidth: 820 }}><OwnAiModels personal /></div>}
           {view === "retention" && !embedViews && <RetentionReview toast={showToast} onGo={goTo} />}
           {view === "business" && <CompanyProfilePage />}
           {view === "meeting_hours" && !embedViews && <MeetingHoursView operator={operator} store={store} />}

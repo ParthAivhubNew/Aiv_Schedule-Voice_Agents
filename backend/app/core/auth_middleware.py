@@ -400,7 +400,11 @@ class AuthMiddleware:
         # Every database session in this request runs inside the user's organisation.
         from app.core.tenancy import actor_scope, org_scope, route_scope, scope_actor
 
-        with org_scope(ctx["org_id"]), actor_scope(ctx["operator_id"]), scope_actor(ctx["operator_id"]), route_scope(method, path):
+        from app.services.own_ai import choice_scope
+
+        # The AI model this person picked on the screen (one of their organisation's own, or the built-in one); none means the default.
+        picked = dict(scope.get("headers") or []).get(b"x-ai-model", b"").decode("latin-1")
+        with org_scope(ctx["org_id"]), actor_scope(ctx["operator_id"]), scope_actor(ctx["operator_id"]), route_scope(method, path), choice_scope(picked):
             return await self.app(scope, receive, send)
 
 

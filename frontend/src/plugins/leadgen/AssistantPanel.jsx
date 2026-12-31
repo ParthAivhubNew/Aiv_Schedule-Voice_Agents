@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, BarChart3, Route, BookOpen, Brain, Building2, CalendarClock, Check, ChevronRight, Clock, FileSpreadsheet, Globe, Image as ImageIcon, ListPlus, Mail, ArrowRight, Maximize2, Mic, PenLine, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Trash2, Users, X } from "lucide-react";
+import { AiModelPicker } from "../../components/AiModelPicker";
 import { api } from "../../api/apiClient";
 import { AUTH_LOST_EVENT, SESSION_SET_EVENT, signedInId } from "../../api/authStore";
 import { Spinner } from "../../app/Loader";
@@ -15,7 +16,8 @@ import { choiceAction, customizeText, groupChats, isHashScreen, liveChoices, que
 import { profileGaps, profileIsThin } from "./profileThin";
 import { webResultText } from "./foundText";
 import { addedText } from "./journeyLogic";
-import { creditWord, useLeadCredits } from "./CreditsChip";
+import { announceCreditsChanged, creditWord, useLeadCredits, useRatePrice } from "./CreditsChip";
+import { ownModelNote, useRate } from "../../app/usePrice";
 import { RichText } from "./RichText";
 import { PictureStrip, PicturesButton, chatPicturesCss } from "./ChatPictures";
 import { LiveLog, StatusLine, WorkLog, useStepsOpen } from "./WorkLog";
@@ -289,9 +291,11 @@ const css = `
 .as-dots i{width:5px;height:5px;border-radius:50%;background:var(--ui-muted,#6B7280);animation:mo-dot 1.1s ease-in-out infinite}
 .as-dots i:nth-child(2){animation-delay:.15s}.as-dots i:nth-child(3){animation-delay:.3s}
 .as-foot{flex:none;padding:10px 14px 12px;border-top:1px solid var(--ui-line,#E3E6EF);background:${C.surface}}
-.as-box{display:flex;align-items:flex-end;gap:8px;border:1px solid var(--ui-line,#E3E6EF);border-radius:12px;padding:8px 8px 8px 12px;background:${C.surface};transition:border-color .15s,box-shadow .15s}
+.as-box{display:flex;flex-direction:column;gap:6px;border:1px solid var(--ui-line,#E3E6EF);border-radius:16px;padding:10px 10px 8px 14px;background:${C.surface};transition:border-color .15s,box-shadow .15s}
+.as-box-row{display:flex;align-items:center;gap:4px;min-width:0;margin-left:-6px}
+.as-box-row .as-grow{flex:1;min-width:8px}
 .as-box:focus-within{border-color:var(--ui-accent,#3457D5);box-shadow:0 0 0 3px var(--ui-accent-soft,#EEF2FE)}
-.as-box textarea{all:unset;box-sizing:border-box;flex:1;min-width:0;min-height:30px;padding:5px 0;font:13.5px/1.45 Inter,sans-serif;max-height:120px;overflow-y:hidden;scrollbar-width:none;color:var(--ui-ink,#111827);white-space:pre-wrap}
+.as-box textarea{all:unset;box-sizing:border-box;flex:none;width:100%;min-width:0;min-height:46px;padding:2px 0;font:13.5px/1.45 Inter,sans-serif;max-height:120px;overflow-y:hidden;scrollbar-width:none;color:var(--ui-ink,#111827);white-space:pre-wrap}
 .as-box textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .as-box textarea:focus,.as-box textarea:focus-visible{outline:none !important}
 .as-box textarea::-webkit-scrollbar{display:none}
@@ -491,6 +495,8 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   const [newMemory, setNewMemory] = useState(""); // highlighted slash command
   const [webSaved, setWebOn] = useState(readWeb); // the Web search switch: only when it is on does the assistant get its web search
   const webRate = useLeadCredits()?.rates?.lead_lookup?.credits;
+  const searchPrice = useRatePrice("ai_search"); // what one search asked here costs, from the price list
+  const searchOwn = ownModelNote(useRate("ai_search")); // said when the lower price is the fee for the organisation's own AI model
   const web = webSaved && !webOff; // a person with an area limit has no web search: its results cannot be kept inside their areas
   const setWeb = (v) => { setWebOn(v); try { localStorage.setItem(WEB_KEY, v ? "on" : "off"); } catch { /* the choice just is not remembered */ } };
   const filters = sharedRef(sh, "filters");
@@ -674,8 +680,9 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
       // found nothing is shown too, so the list never keeps companies the search no longer matches.
       if (res.found?.filters) onSearch?.(res.found.filters, { asked: res.found.asked || 0, total: res.found.total });
       if (res.state) turn.current = res.state;
+      if (res.credits_charged > 0) announceCreditsChanged(); // the balance in the menu follows the search just paid for
       setSuggest(res.suggestions || []);
-      next = [...asked, { id: answerId, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, log: res.log, plan: res.plan, tookMs: res.took_ms, found: res.found, proposals: cards, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
+      next = [...asked, { id: answerId, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, log: res.log, plan: res.plan, tookMs: res.took_ms, charged: res.credits_charged || 0, found: res.found, proposals: cards, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
     }
     setMessages(next);
     if (!failure) remember(next);
@@ -1147,12 +1154,17 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
             {boxNote}
             {cfg.id === "social" ? <PictureStrip pics={pics} onRemove={(id) => setPics(pics.filter((p) => p.id !== id))} /> : null}
             <div className="as-box">
-              {cfg.id === "social" ? <PicturesButton pics={pics} setPics={setPics} disabled={busy} /> : null}
               <textarea ref={boxRef} rows={1} value={input} placeholder={cfg.placeholder} aria-label="Message the assistant"
                 onChange={(e) => { if (mic.listening) { typedOver.current = true; mic.stop(); } setInput(e.target.value); }} onKeyDown={onKey} />
+              {/* Inside the box, under the words: what goes with the message on the left (a picture, the AI model in use), speaking and sending on the right. */}
+              <div className="as-box-row">
+              {cfg.id === "social" ? <PicturesButton pics={pics} setPics={setPics} disabled={busy} /> : null}
+              <AiModelPicker compact />
+              <span className="as-grow" />
               {mic.supported ? <button type="button" className="as-mic" data-on={mic.listening} aria-pressed={mic.listening} aria-label={mic.listening ? "Stop listening" : "Speak your message"} title={mic.listening ? "Stop listening" : "Speak your message"} onClick={toggleMic}><Mic size={15} /></button> : null}
               {busy ? <button type="button" className="as-send" aria-label="Stop" title="Stop" onClick={stop}><Square size={13} fill="currentColor" /></button>
                 : <button type="button" className="as-send" aria-label="Send" disabled={!input.trim() && !(cfg.id === "social" && pics.length)} onClick={() => send()}><ArrowUp size={16} /></button>}
+              </div>
             </div>
             {mic.error ? <div role="alert" style={{ ...muted, color: C.red, marginTop: 6 }}>{mic.error}</div> : mic.listening ? <div role="status" style={{ ...muted, marginTop: 6 }}>Listening… speak, then press the mic again or Send.</div> : null}
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
@@ -1162,7 +1174,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
               </button> : null}
               {cfg.leads && onImport ? <button type="button" className="as-web" onClick={onImport} title="Bring in your own spreadsheet of companies"><FileSpreadsheet size={13} aria-hidden="true" /> Import</button> : null}
             </div>
-            <div style={{ ...muted, fontSize: 11.5, marginTop: 6 }}>{cfg.leads ? (web ? "Register answers come from the company register. Web results are labelled Web, and you confirm before they cost anything." : "Answers come from the company register and your own account.") + " " : ""}{cfg.foot}</div>
+            <div style={{ ...muted, fontSize: 11.5, marginTop: 6 }}>{cfg.leads ? (web ? "Register answers come from the company register. Web results are labelled Web, and you confirm before they cost anything." : "Answers come from the company register and your own account.") + " " : ""}{cfg.leads && searchPrice ? `A new search uses ${searchPrice}${searchOwn}; questions about your account, or about the search on screen, are free. ` : ""}{cfg.foot}</div>
           </div>
         ) : null}
         </div>

@@ -568,6 +568,48 @@ def _carry_trade(message: str, filters: Dict[str, Any], current: Optional[Dict[s
             filters[k] = list(cur[k]) if isinstance(cur[k], list) else cur[k]
     if before != {k: filters.get(k) for k in _TRADE_KEYS}:
         out.changes.append("Kept the trade from the search on screen")
+    if cur.get("speciality") and not filters.get("speciality"):
+        filters["speciality"] = cur["speciality"]  # the same trade elsewhere is still the same kind of it
+
+
+def _speciality(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any]], out: Guarded) -> None:
+    """A kind of the trade no register records ("Indian vegetarian" restaurants) cannot narrow the register search. It is kept beside the
+    filters, said plainly, and used when Google is asked. The model's own guess is dropped: only what the person typed, or what the search on
+    screen already carries, counts."""
+    special = str(filters.get("speciality") or "").strip()
+    if not special:
+        return
+    if special == str((current or {}).get("speciality") or ""):
+        return
+    low = _squash(message)
+    words = [w for w in re.findall(r"[a-z]{3,}", special.lower())]
+    typed = [w for w in words if w[:4] in low]  # the first letters, so a corrected spelling ("vegeterian") still counts
+    trade_words = {_stem(w) for g in search_synonyms.groups_in(message) for term in search_synonyms.GROUPS[g][0] for w in term.lower().split()}
+    kept = [w for w in special.split() if _stem(w.lower()) not in trade_words]
+    if not typed or not kept:
+        filters.pop("speciality", None)
+        return
+    filters["speciality"] = " ".join(kept)
+    # The same words as a name or trade filter would hide every match whose name does not carry them ("Royal Tandoori").
+    mine = {_stem(w.lower()) for w in kept}
+    for key in ("sector", "keyword"):
+        left = [w for w in filters.get(key) or [] if not {_stem(x) for x in str(w).lower().split()} <= mine]
+        if left:
+            filters[key] = left
+        else:
+            filters.pop(key, None)
+    if {_stem(x) for x in str(filters.get("name_contains") or "").lower().split()} <= mine:
+        filters.pop("name_contains", None)
+
+
+def speciality_note(filters: Dict[str, Any]) -> str:
+    """Said first when a search carries a kind of the trade the register does not record."""
+    special = str((filters or {}).get("speciality") or "").strip()
+    if not special:
+        return ""
+    one_place = len((filters or {}).get("areas") or (filters or {}).get("towns") or []) == 1
+    return (f'The register does not record "{special}", so this is every match for the trade.'
+            + (f' Press "See what Google lists" under the results to ask Google for {special} ones.' if one_place else ""))
 
 
 def _blab_trade_and_place(filters: Dict[str, Any], out: Guarded) -> None:
@@ -618,6 +660,7 @@ def guard(message: str, filters: Dict[str, Any], current: Optional[Dict[str, Any
         _trades_to_sic(f, out, message)
         _widening(message, f, out, current)
         _register_types(message, f, out)
+        _speciality(message, f, current, out)
     _county(_county_spelling(said.message, out), f, out)
     if out.clarify:
         return out

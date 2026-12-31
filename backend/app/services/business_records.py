@@ -1007,6 +1007,11 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
             wide.append({"term": str(w["term"])[:80], "sic_codes": [re.sub(r"\D", "", str(c)) for c in (w.get("sic_codes") or [])[:10] if re.sub(r"\D", "", str(c))]})
     if wide:
         out["widened_from"] = wide
+    # A kind of the trade no register records ("Indian vegetarian" restaurants). Kept so the person is told and Google can be asked for it;
+    # like widened_from, it never reaches the query.
+    special = re.sub(r"\s+", " ", re.sub(r"[^0-9A-Za-z&' -]", " ", str((filters or {}).get("speciality") or ""))).strip()[:60]
+    if len(special) >= 3:
+        out["speciality"] = special
     picked = [v for v in dict.fromkeys(_as_list((filters or {}).get("record_sources"))) if v in RECORD_SOURCES]
     if picked:
         out["record_sources"] = picked

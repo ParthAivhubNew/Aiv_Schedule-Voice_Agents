@@ -488,13 +488,16 @@ async def _keys(org_id: str, uses: Dict[str, int], staff: bool, empty: Optional[
 
     try:
         with org_scope(org_id):
-            mine = await OA.load()
+            mine = [m for m in await OA.models() if not m["owner"]]  # the company's models; a person's own are theirs alone
     except Exception as err:
-        logger.warning(f"[connectors] own AI model unread for {org_id}: {err}")
-        mine = None
-    out.append(_entry("own_ai", "Your own AI model", "keys", "connected" if mine else "not_connected",
-                      "Use an AI model your company runs or pays for. Any OpenAI-style endpoint works: give its address, its context size, and a model name and key if it needs them.",
-                      statusText="Your model answers your AI calls." if mine else "Not connected. Your AI calls use Outreach's models.", provides=[], logo="custom_ai",
+        logger.warning(f"[connectors] own AI models unread for {org_id}: {err}")
+        mine = []
+    own_default = next((m["label"] for m in mine if m["is_default"] and m["usable"]), "")
+    out.append(_entry("own_ai", "Your own AI models", "keys", "connected" if mine else "not_connected",
+                      "Add AI models your company runs or pays for: a model at OpenAI, Anthropic, Google and others with your key, or any OpenAI-style "
+                      "endpoint. Everyone in your company can pick them on any AI screen, and you choose which one is the default.",
+                      statusText=(f"{len(mine)} added. The default is {own_default}." if own_default else f"{len(mine)} added. The default is the built-in model.") if mine
+                      else "None added. Your AI calls use the built-in model.", provides=[], logo="custom_ai",
                       askable=False))
     return out
 

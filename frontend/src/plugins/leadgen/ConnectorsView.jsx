@@ -5,7 +5,8 @@ import { openSupport } from "../../hub/openSupport";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { ConnectorPricing } from "./ConnectorPricing";
 import { OWN_KEY_TARGET, OwnKeyForm } from "./OwnKeyForm";
-import { DATA_PROVIDER_FORMS, DataProviderForm, OwnAiForm } from "./ConnectForms";
+import { DATA_PROVIDER_FORMS, DataProviderForm } from "./ConnectForms";
+import { OwnAiModels } from "../../components/AiModels";
 import { EmptyState, Pill } from "../../app/ui";
 import { CSS as LISTS_CSS } from "./ListsAdmin";
 import { NextLine } from "./StatStrip";
@@ -160,9 +161,9 @@ function OwnDetails({ c, onChanged }) {
   const [own, setOwn] = useState(null);
   const loadOwn = useCallback(() => api.getOwnKeys().then((r) => setOwn(r || {})).catch(() => setOwn({})), []);
   useEffect(() => {
-    if (DATA_PROVIDER_FORMS[c.id] || c.id === "own_ai") loadOwn();
+    if (DATA_PROVIDER_FORMS[c.id]) loadOwn();
   }, [c.id, loadOwn]);
-  if (c.id === "own_ai" && own) return <OwnAiForm key={c.id} status={own.ai} onChanged={() => { loadOwn(); onChanged?.(); }} />;
+  if (c.id === "own_ai") return <OwnAiModels key={c.id} onChanged={onChanged} />;
   if (OWN_KEY_TARGET[c.id] && c.keySource && c.keySource !== "checking") {
     return <OwnKeyForm connector={c} source={c.keySource} onChanged={onChanged} />;
   }

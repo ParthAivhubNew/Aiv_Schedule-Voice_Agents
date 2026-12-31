@@ -20,7 +20,7 @@ import { numbersToCheck } from "../phoneNumbers";
 import { C } from "../../../tokens";
 import { AddToListDialog } from "../Lists";
 import { TpsCheckDialog } from "../TpsCheckDialog";
-import { CheckDialog, CheckRun, LOCK_TIP, VerdictBadge, VERDICTS, VERDICT_ORDER, useCompanyCheck, useLocked } from "../CheckCompanies";
+import { CheckDialog, CheckRun, EnrichingMark, LOCK_TIP, rowRunState, VerdictBadge, VERDICTS, VERDICT_ORDER, useCompanyCheck, useLocked } from "../CheckCompanies";
 import { askConfirm, askText } from "../Dialogs";
 import { CallButton, useCallDialog } from "../CallFlow";
 import { StageBadge } from "../LeadActivity";
@@ -475,6 +475,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }} onClick={stop}>
                       <StageBadge stage={a.connection?.stage || "new"} />
                       <VerdictBadge verification={a.verification} />
+                      <EnrichingMark run={rowRunState(a.id, check.job, locked, Boolean(store.researching[a.id]))} />
                     </div>
                     <div onClick={stop} style={{ marginLeft: -8 }}><RowActions big a={a} working={store.researching[a.id]} locked={locked.has(a.id)} onOpen={() => onOpen(a)} onList={listsStore ? () => setListing([a.id]) : null} onReveal={() => revealRows([a])} onRemove={listId ? () => removeFromList([a.id]) : null} /></div>
                   </div>
@@ -537,6 +538,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                         {flags[a.id] ? <span title={flags[a.id].map((f) => FLAG_WORDS[f][1]).join(" ")} style={{ ...text, fontSize: 10.5, fontWeight: 600, color: C.warningInk, background: C.warningSoft, borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap" }}>{flags[a.id].map((f) => FLAG_WORDS[f][0]).join(" · ")}</span> : null}
                       </div>
                     ) : null}
+                    <div style={{ marginTop: 3 }}><EnrichingMark run={rowRunState(a.id, check.job, locked, Boolean(store.researching[a.id]))} /></div>
                   </td>
                   <td style={{ whiteSpace: "nowrap", paddingLeft: 4, paddingRight: 8 }}><RowActions a={a} working={store.researching[a.id]} locked={locked.has(a.id)} onOpen={() => onOpen(a)} onList={listsStore ? () => setListing([a.id]) : null} onReveal={() => revealRows([a])} onRemove={listId ? () => removeFromList([a.id]) : null} /></td>
                   {showing("source") ? <td style={{ color: C.slate, whiteSpace: "nowrap" }}>{firstSeen(a)}</td> : null}
