@@ -56,7 +56,7 @@ export function SavedPeople({ store, onOpen, onGo }) {
     return (
       <EmptyState icon={Users} title="No people yet"
         body="A person appears here when a saved company has a contact name, from your import or from a company check that found the team. Open Companies to check and improve them.">
-        <button type="button" className="ui-btn ui-btn--primary" title="Open your saved companies" onClick={() => onGo("saved_companies")}>Go to Companies</button>
+        <button type="button" className="ui-btn ui-btn--primary" title="Open your saved companies" onClick={() => onGo("saved_companies")}>Go to All companies</button>
       </EmptyState>
     );
   }
@@ -128,11 +128,12 @@ const tabsCss = `
 .sv-tab[data-on="true"]{background:${C.surface};color:var(--ui-ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .sv-tab:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
 .sv-count{font-weight:500;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+@media (max-width:820px){.sv-tabs{height:auto;overflow-y:hidden;scrollbar-width:none}.sv-tab{padding:0 9px;flex:1 0 auto;justify-content:center}.sv-tab svg{display:none}}
 `;
 
 // Lists, Companies and People are one place: every saved company sits in a list, so the lists and everything saved are tabs of one page.
 export function SavedTabs({ view, counts, onChange }) {
-  const tabs = [["lists", "Lists", ListChecks], ["saved_companies", "Companies", Building2], ["saved_people", "People", Users]];
+  const tabs = [["lists", "Lists", ListChecks], ["saved_companies", "All companies", Building2], ["saved_people", "All people", Users]];
   return (
     <div role="tablist" aria-label="Saved records" className="sv-tabs">
       <style>{tabsCss}</style>

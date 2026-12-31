@@ -45,7 +45,7 @@ export const workflowsDoc = {
         {
           type: "steps",
           items: [
-            "Press “New workflow” (or “Create a workflow” on an empty page).",
+            "Press “Create a workflow”, or “Use this” beside an example on an empty page.",
             "On “What should start it?” pick the event, grouped under Voice, Leads and Social. Under each event are ready-made examples you can start from.",
             "In the editor, check “When this happens”. For some events you can narrow it with “Only when the result is”, for example a call outcome.",
             "Optionally press “Only for some companies” to add filters. Each filter is an “Only if” line, and more are “and”. You can add up to six.",

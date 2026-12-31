@@ -248,3 +248,13 @@ export const when = (iso) => {
   if (mins < 60 * 24) return `${Math.round(mins / 60)} h ago`;
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 };
+
+// The one next step for the list, or null: a switched-on workflow that failed, then switching the first one on when none is.
+export function workflowNext(workflows) {
+  const all = workflows || [];
+  const failed = all.find((w) => w.enabled && w.stats?.failed);
+  if (failed) return { id: failed.id, what: `Next: look at ${failed.name}.`, why: `${failed.stats.failed} ${failed.stats.failed === 1 ? "run" : "runs"} failed. You can see why and try again.`, button: "Open" };
+  const ready = all.find((w) => !w.off_by_admin);
+  if (ready && all.every((w) => !w.enabled)) return { id: ready.id, what: `Next: switch on ${ready.name}.`, why: "Nothing runs until a workflow is switched on.", button: "Open" };
+  return null;
+}

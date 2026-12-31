@@ -32,7 +32,7 @@ export function AuthShowcase() {
 
 const SHOW_CSS = `
 .auth-show { position: relative; display: flex; flex-direction: column; min-height: 100vh; box-sizing: border-box; padding: 40px clamp(32px, 5vw, 64px); color: ${C.onAccent}; font-family: ${FONT_BODY};
-  background: radial-gradient(900px 600px at 0% 0%, rgba(52,87,213,.22), transparent 60%), #111520; }
+  background: radial-gradient(900px 600px at 0% 0%, rgba(14,102,82,.3), transparent 60%), #111520; }
 .sh-body { margin: auto 0; max-width: 500px; padding: 48px 0; }
 .sh-body h2 { font-size: clamp(28px, 3vw, 38px); font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; margin: 0 0 14px; text-wrap: balance; }
 .sh-body > p { font-size: 15px; line-height: 1.55; color: #A7AEBD; margin: 0 0 36px; }

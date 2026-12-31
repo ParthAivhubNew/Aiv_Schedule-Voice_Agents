@@ -36,3 +36,8 @@ def test_never_offers_more_than_match():
 def test_no_search_yet_still_gives_a_sensible_default():
     p = save_proposal("p0", "L", {"keyword": "x"}, None)
     assert p["params"]["how_many"] == 25
+
+
+def test_save_them_after_a_short_preview_saves_the_ones_listed_not_25():
+    p = save_proposal("p0", "Leeds Dentists", {"keyword": "dentists"}, _found(8, 46))
+    assert p["title"].startswith("Save these 8") and p["params"]["how_many"] == 8 and "38 more match" in p["detail"]

@@ -60,10 +60,10 @@ export function ExclusionRulesBody({ data, error, loading, draft = "", onDraft =
               <input id="exc-add" value={draft} disabled={busy} placeholder="85200, church, Places of Worship, BN9" aria-describedby="exc-help"
                 onChange={(e) => onDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onAdd(); } }}
                 style={{ ...field, flex: "1 1 260px", minWidth: 0 }} />
-              <button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 44 }} disabled={busy || !splitItems(draft).length} onClick={() => onAdd()}>
+              <button type="button" className="ui-btn ui-btn--primary" disabled={busy || !splitItems(draft).length} onClick={() => onAdd()}>
                 <Plus size={14} aria-hidden="true" /> Add
               </button>
-              <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy || checking || !splitItems(draft).length} onClick={() => onCheck()}>
+              <button type="button" className="ui-btn ui-btn--secondary" disabled={busy || checking || !splitItems(draft).length} onClick={() => onCheck()}>
                 {checking ? "Counting…" : "Check effect"}
               </button>
             </div>
@@ -71,7 +71,7 @@ export function ExclusionRulesBody({ data, error, loading, draft = "", onDraft =
             <span id="exc-help" style={{ ...muted, fontSize: 12.5 }}>{INPUT_HELP} {KEEP_HELP}</span>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} role="group" aria-label="Common rules">
               {QUICK_ADDS.map((q) => (
-                <button key={q.label} type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => onQuick(q.text)}>{q.label}</button>
+                <button key={q.label} type="button" className="ui-btn ui-btn--secondary" disabled={busy} onClick={() => onQuick(q.text)}>{q.label}</button>
               ))}
             </div>
           </section>
@@ -85,13 +85,13 @@ export function ExclusionRulesBody({ data, error, loading, draft = "", onDraft =
           {groups.length === 0 ? <div style={muted}>{EMPTY_LINE}</div> : null}
           {groups.map((g) => (
             <section key={g.title} style={card} aria-label={g.title}>
-              <div style={{ ...text, padding: "10px 12px 4px", fontSize: 11, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", color: C.slate }}>{g.title} <span>{g.rules.length}</span></div>
+              <div style={{ ...text, padding: "10px 12px 4px", fontSize: 12.5, fontWeight: 600, color: C.slate }}>{g.title} <span>{g.rules.length}</span></div>
               {g.rules.map((r) => <RuleRow key={r.id} rule={r} busy={busy} onToggle={onToggle} onRemove={onRemove} />)}
             </section>
           ))}
 
           <div>
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-expanded={historyOpen} aria-controls="exc-history" style={{ minHeight: 44 }} onClick={onHistory}>
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-expanded={historyOpen} aria-controls="exc-history" onClick={onHistory}>
               <History size={14} aria-hidden="true" /> Recent changes
             </button>
             {historyOpen ? (
@@ -181,7 +181,7 @@ export function ExclusionRules() {
       <ExclusionRulesBody data={data} error={error} loading={!data && !error} draft={draft} onDraft={(v) => { setDraft(v); setProblem(""); setEffect(""); }} onAdd={add} onCheck={check} effect={effect} checking={checking}
         onQuick={(t) => add(t)} onToggle={toggle} onRemove={remove} busy={busy} message={message} problem={problem}
         history={history} historyOpen={historyOpen} onHistory={toggleHistory} />
-      {error && !data ? <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={load}>Try again</button> : null}
+      {error && !data ? <button type="button" className="ui-btn ui-btn--secondary" onClick={load}>Try again</button> : null}
     </div>
   );
 }

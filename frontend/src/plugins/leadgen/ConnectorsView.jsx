@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, CheckCircle2, RefreshCw, Search, X, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, RefreshCw, Search, X, XCircle } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { openSupport } from "../../hub/openSupport";
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { ConnectorPricing } from "./ConnectorPricing";
 import { OWN_KEY_TARGET, OwnKeyForm } from "./OwnKeyForm";
 import { DATA_PROVIDER_FORMS, DataProviderForm, OwnAiForm } from "./ConnectForms";
-import { Pill } from "../../app/ui";
+import { EmptyState, Pill } from "../../app/ui";
+import { CSS as LISTS_CSS } from "./ListsAdmin";
+import { NextLine } from "./StatStrip";
+import { sourcesNext } from "./settingsNext";
 import { Loader, Spinner } from "../../app/Loader";
 import { GoogleG } from "./SourceMark";
 import {
@@ -86,35 +89,48 @@ export function StatusPill({ c }) {
   return <Pill tone={toneOf(c.status)}>{c.statusLabel}</Pill>; // good, warn, bad, muted or soon: the shared Pill's tones
 }
 
-function Card({ c, onOpen, saved }) {
-  const t = TONE_COLOURS[toneOf(c.status)];
+function Row({ c, kinds, onOpen, saved }) {
   const counts = countLine(c, saved);
+  const via = Array.isArray(c.via) && c.via.some((v) => v.id !== c.logo) ? c.via : [];
+  const off = c.status !== "connected";
+  const word = off && c.askable ? "Ask for it" : off && (OWN_KEY_TARGET[c.id] || DATA_PROVIDER_FORMS[c.id] || c.id === "own_ai") ? "Connect" : "Details";
   return (
-    <button type="button" onClick={() => onOpen(c.id)} className="connector-card"
-      style={{ ...text, textAlign: "left", background: C.surface, border: `1px solid ${c.status === "connected" ? t.border : C.border}`, borderRadius: 8,
-        padding: "16px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12, cursor: "pointer", minHeight: 108, boxSizing: "border-box",
-        boxShadow: "0 1px 2px rgba(0,0,0,0.03)" }}>
-      <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minWidth: 0, width: "100%" }}>
+    <tr>
+      <td style={{ whiteSpace: "normal" }}>
         <span style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-          <span style={{ flexShrink: 0, display: "flex" }}><Logo name={c.logo} size={40} /></span>
-          <span style={{ ...head, fontSize: 13, fontWeight: 600, color: C.ink, overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", lineHeight: 1.3 }} title={c.name}>{c.name}</span>
+          <span style={{ flexShrink: 0, display: "flex" }}><Logo name={c.logo} size={28} /></span>
+          <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
+            <button type="button" className="src-name" onClick={() => onOpen(c.id)}>{c.name}</button>
+            {c.recordsPending || counts ? <span style={{ fontSize: 12, color: C.slate }}>{c.recordsPending ? <PendingRecords /> : null}{counts}</span> : null}
+          </span>
         </span>
-        <ArrowRight size={14} aria-hidden="true" style={{ color: C.slateLight, flexShrink: 0 }} />
-      </span>
-      {Array.isArray(c.via) && c.via.some((v) => v.id !== c.logo) ? (
-        <span style={{ display: "flex", alignItems: "center", gap: 4 }} aria-label={`Running through ${c.via.map((v) => v.name).join(", ")}`}>
-          {c.via.map((v) => { const L = FINDER_LOGOS[v.id] || BLANK_LOGO; return <span key={v.id} title={v.name} style={{ display: "inline-flex" }}><L size={20} /></span>; })}
-        </span>
-      ) : null}
-      <span style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 8px", minWidth: 0 }}>
+      </td>
+      <td className="hide-mobile" style={{ whiteSpace: "normal", color: C.slate }}>
+        {kindLabels(c, kinds).join(", ")}
+        {via.length ? (
+          <span style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 4 }} aria-label={`Running through ${via.map((v) => v.name).join(", ")}`}>
+            {via.map((v) => { const L = FINDER_LOGOS[v.id] || BLANK_LOGO; return <span key={v.id} title={v.name} style={{ display: "inline-flex" }}><L size={18} /></span>; })}
+          </span>
+        ) : null}
+      </td>
+      <td style={{ whiteSpace: "normal" }}>
         <StatusPill c={c} />
-        {c.updatedText && c.status !== "connected" ? <span style={{ fontSize: 11, color: C.slate, whiteSpace: "nowrap" }}>{c.updatedText}</span> : null}
-        {c.recordsPending ? <span style={{ fontSize: 11, color: C.slate }}><PendingRecords /></span> : null}
-        {counts ? <span style={{ fontSize: 11, color: C.slate, maxWidth: "100%" }}>{counts}</span> : null}
-      </span>
-    </button>
+        {c.updatedText && c.status !== "connected" ? <span style={{ display: "block", fontSize: 12, color: C.slate, marginTop: 2 }}>{c.updatedText}</span> : null}
+      </td>
+      <td className="hide-mobile" style={{ textAlign: "right" }}>
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={`${word}: ${c.name}`} onClick={() => onOpen(c.id)}>{word}</button>
+      </td>
+    </tr>
   );
 }
+
+const SOURCES_CSS = `
+.src-table { width: 100%; border: 1px solid ${C.border}; border-radius: 12px; background: ${C.surface}; overflow-x: auto; }
+.src-name { all: unset; cursor: pointer; font: 600 13.5px ${FONT_BODY}; color: ${C.ink}; overflow-wrap: anywhere; }
+.src-name:hover { text-decoration: underline; }
+.src-name:focus-visible { outline: 2px solid ${C.cobalt}; outline-offset: 2px; border-radius: 4px; }
+.src-group th { background: ${C.neutralBg}; font-weight: 600; color: ${C.textInk}; }
+`;
 
 function Fact({ label, value }) {
   if (value === null || value === undefined || value === "") return null;
@@ -277,30 +293,13 @@ export function ConnectorsView({ initialData = null }) {
   const totals = summary(list);
   const open = list.find((c) => c.id === openId) || null;
   const close = useCallback(() => setOpenId(null), []);
-  const pill = (id, label) => (
-    <button key={id} type="button" onClick={() => setGroup(id)} aria-pressed={group === id}
-      style={{ ...text, fontSize: 12.5, fontWeight: 600, padding: "6px 12px", borderRadius: 999, cursor: "pointer", minHeight: 32,
-        border: `1px solid ${group === id ? C.ink : C.border}`, background: group === id ? C.ink : C.surface, color: group === id ? C.onAccent : C.textInk }}>
-      {label}
-    </button>
-  );
+  const next = sourcesNext(list);
+  const tab = (id, label) => <button key={id} type="button" data-on={group === id} aria-pressed={group === id} onClick={() => setGroup(id)}>{label}</button>;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18, minHeight: "100%", ...text }}>
-      <div className="ui-card" style={{ padding: "20px 24px", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div>
-          <h1 style={{ ...head, fontSize: 22, fontWeight: 700, color: C.ink, margin: 0 }}>Data sources</h1>
-          <p style={{ fontSize: 13, color: C.slate, margin: "4px 0 0" }}>Where your leads' data comes from, and what's switched on for your account.</p>
-        </div>
-        {data ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", fontSize: 12.5, padding: "10px 14px", background: C.neutralBg, borderRadius: 8, border: `1px solid ${C.borderLight}` }}>
-            <span style={{ color: TONE_COLOURS.good.ink, fontWeight: 600 }}>{totals.connected} connected</span>
-            {totals.attention ? <span style={{ color: TONE_COLOURS.warn.ink, fontWeight: 600 }}>{totals.attention} need a look</span> : null}
-            <span style={{ color: C.slate }}>{totals.soon} not connected</span>
-            <span style={{ color: C.slateLight, marginLeft: "auto" }}>{data.countsAt ? `Counts from ${shortDate(data.countsAt)}` : "Record counts are being worked out"}</span>
-          </div>
-        ) : null}
-      </div>
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, minHeight: "100%", ...text }}>
+      <style>{LISTS_CSS}{SOURCES_CSS}</style>
+      {next ? <NextLine what={next.what} why={next.why} button={next.button} onGo={() => setOpenId(next.id)} /> : null}
 
       {loading && !data ? (
         <div style={{ minHeight: "52vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -317,38 +316,45 @@ export function ConnectorsView({ initialData = null }) {
 
       {data ? (
         <>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {pill("all", "All")}
-              {(data.groups || []).map((g) => pill(g.id, g.label))}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div className="lad-seg" role="group" aria-label="Kind of source" style={{ maxWidth: "100%", overflowX: "auto" }}>
+              {tab("all", "All")}
+              {(data.groups || []).map((g) => tab(g.id, g.label))}
             </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <label style={{ fontSize: 12.5, color: C.slate, display: "flex", alignItems: "center", gap: 6 }}>
-                Data they provide
-                <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ ...text, fontSize: 13, minHeight: 34, borderRadius: 8, border: `1px solid ${C.border}`, padding: "0 8px" }}>
-                  <option value="all">Any</option>
-                  {(data.kinds || []).map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
-                </select>
-              </label>
-              <span style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
-                <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, color: C.slateLight }} />
-                <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search connectors" aria-label="Search connectors" name="connector-search" autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"
-                  style={{ ...text, fontSize: 13, minHeight: 34, borderRadius: 8, border: `1px solid ${C.border}`, padding: "0 10px 0 30px", width: 200, maxWidth: "100%" }} />
-              </span>
-            </div>
+            <span style={{ flex: 1 }} />
+            <select className="ui-input" aria-label="Data they provide" value={kind} onChange={(e) => setKind(e.target.value)} style={{ width: "auto", height: 36 }}>
+              <option value="all">Any data</option>
+              {(data.kinds || []).map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+            </select>
+            <span style={{ position: "relative", display: "inline-flex", alignItems: "center", flex: "0 1 220px" }}>
+              <Search size={14} aria-hidden="true" style={{ position: "absolute", left: 10, color: C.slateLight }} />
+              <input type="search" className="ui-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search sources" aria-label="Search sources" name="connector-search" autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"
+                style={{ height: 36, paddingLeft: 30, width: "100%" }} />
+            </span>
           </div>
-          {groups.length ? groups.map((g) => (
-            <section key={g.id} aria-label={g.label}>
-              <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", color: C.slate, margin: "2px 0 8px" }}>{g.label}</div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(max(215px, calc((100% - 48px) / 5)), 1fr))", gap: 12 }}>
-                {g.items.map((c) => <Card key={c.id} c={c} onOpen={setOpenId} saved={data?.saved} />)}
-              </div>
-            </section>
-          )) : (
-            <div style={{ fontSize: 13, color: C.slate, padding: "24px 12px", textAlign: "center", border: `1px dashed ${C.border}`, borderRadius: 10 }}>
-              No connector matches. Clear the search or pick another filter.
+          {groups.length ? (
+            <div className="src-table">
+              <table className="ui-table" style={{ width: "100%" }}>
+                <thead><tr><th scope="col">Source</th><th scope="col" className="hide-mobile">Gives you</th><th scope="col">Status</th><th scope="col" className="hide-mobile"><span className="sr-only">Open</span></th></tr></thead>
+                {groups.map((g) => (
+                  <tbody key={g.id} aria-label={g.label}>
+                    {group === "all" ? <tr className="src-group"><th colSpan={4} scope="rowgroup">{g.label}</th></tr> : null}
+                    {g.items.map((c) => <Row key={c.id} c={c} kinds={data.kinds} onOpen={setOpenId} saved={data.saved} />)}
+                  </tbody>
+                ))}
+              </table>
             </div>
+          ) : (
+            <EmptyState icon={Search} title="No source matches" body="Clear the search and filters to see them all.">
+              <button type="button" className="ui-btn ui-btn--secondary" onClick={() => { setQuery(""); setKind("all"); setGroup("all"); }}>Clear filters</button>
+            </EmptyState>
           )}
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", fontSize: 12.5, color: C.slate }}>
+            <span>{totals.connected} connected ·</span>
+            {totals.attention ? <span style={{ color: TONE_COLOURS.warn.ink }}>{totals.attention} need a look ·</span> : null}
+            <span>{totals.soon} not connected ·</span>
+            <span>{data.countsAt ? `Counts from ${shortDate(data.countsAt)}` : "Record counts are being worked out"}</span>
+          </div>
         </>
       ) : null}
 

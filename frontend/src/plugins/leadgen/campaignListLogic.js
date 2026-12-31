@@ -104,3 +104,28 @@ export function funnel(t, opensTracked = true) {
     { key: "booked", label: "Booked", value: t.booked, pct: pct(t.booked), good: true },
   ];
 }
+
+// The Next column: the one thing to do with this campaign, as the words on its button. Every one opens the campaign.
+export function nextOf(j) {
+  const r = j.results || {};
+  if (j.status !== "completed" && n(r.waiting_for_approval)) return "Approve emails";
+  if (j.status !== "completed" && n(j.tasks_open)) return "Do your tasks";
+  if (j.status === "draft") return n(r.people) ? "Finish and start" : "Add people";
+  if (j.status === "paused") return "Check and resume";
+  if (j.status === "completed") return endedEmpty(j) ? "Open" : "See results";
+  return "See progress";
+}
+
+// The line at the top of the page: what to do first across every campaign, or null when nothing waits.
+// go: "open" (that campaign) | "tasks" (the tab with every task).
+export function campaignNext(journeys) {
+  const all = (journeys || []).filter((j) => !j.archived && j.status !== "completed");
+  const now = sendingNow(all);
+  if (now.approval) return { go: "open", id: now.firstApproval, what: `Next: read ${now.approval} ${now.approval === 1 ? "email" : "emails"} waiting for your approval.`, why: "They go out in the next sending window once you approve them.", button: "Review" };
+  if (now.tasks) return { go: "tasks", id: "", what: `Next: do ${now.tasks} ${now.tasks === 1 ? "task" : "tasks"}.`, why: "People wait at a task until you mark it done.", button: now.tasks === 1 ? "Show the task" : "Show the tasks" };
+  const paused = all.find((j) => j.status === "paused");
+  if (paused) return { go: "open", id: paused.id, what: `Next: check ${paused.name}.`, why: "It is paused, so nothing goes out until you resume it.", button: "Open" };
+  const draft = all.find((j) => j.status === "draft");
+  if (draft) return { go: "open", id: draft.id, what: `Next: finish ${draft.name}.`, why: "It is a draft. Nothing is sent until you press Start.", button: "Open" };
+  return null;
+}

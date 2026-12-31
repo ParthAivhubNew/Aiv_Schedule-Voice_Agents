@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Data sources</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 1270px">
+<div class="side"><dc-import name="Nav" active="data" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Data sources</h1></div><p class="mut">Where company details come from, and what is switched on for you.</p></div><div class="acts"></div></div><div class="bar"><div class="tabs" style=""><sc-for list="{{tb}}" as="tt" hint-placeholder-count="3"><button type="button" class="{{tt.cls}}" onClick="{{tt.go}}">{{tt.label}}</button></sc-for></div><span class="sp"></span><select class="btn" aria-label="Data they provide"><option>Any data</option><option>Company details</option><option>Directors and people</option><option>Addresses and places</option><option>Phone numbers</option><option>Emails</option><option>Websites</option><option>Sole traders</option><option>Financial and credit</option><option>Phone screening</option><option>Your own files and records</option></select><input class="field srch" aria-label="Search sources" placeholder="Search sources" value="{{f.q.v}}" onChange="{{f.q.on}}"></div><div class="body"><div class="wrap"><table class="tbl box" style="min-width: 640px"><thead><tr><th scope="col" style="width: 40%">Source</th><th scope="col" style="width: 25%">Gives you</th><th scope="col" style="width: 20%">Status</th><th scope="col" style="width: 15%"><br></th></tr></thead><tbody><sc-for list="{{src}}" as="x" hint-placeholder-count="12"><tr><td style="font-weight: 500">{{x.n}}</td><td class="mut">{{x.g}}</td><td><span class="{{x.c}}">{{x.s}}</span></td><td><button type="button" class="btn quiet" onClick="{{x.go}}">{{x.b}}</button></td></tr></sc-for></tbody></table></div></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 1270}}'>
+class Component extends DCLogic {
+S = [["B Corp list", "reg", "Company details", "14 Dec 2026"], ["Charity Commission", "reg", "Company details", "8 Dec 2026"], ["Companies House", "reg", "Company details", "28 Dec 2026"], ["Companies House directors", "reg", "People", "Connected"], ["CQC care directory", "reg", "Company details", "27 Oct 2026"], ["Food hygiene ratings", "reg", "Company details", "23 Dec 2026"], ["Gender Pay Gap Service", "reg", "Company details", "27 Oct 2026"], ["ICO register", "reg", "Company details", "28 Dec 2026"], ["NHS practices", "reg", "Addresses", "29 Nov 2026"], ["Scottish Charity Register", "reg", "Company details", ""], ["Licensed business data", "biz", "Emails", "Connected"], ["Web scrape", "biz", "Websites", "Connected"], ["Research", "biz", "Company details", "Connected"], ["Experian", "biz", "Financial and credit", ""], ["TPS and CTPS check", "look", "Phone screening", "Connected"], ["Google details", "look", "Phone numbers", "Connected"], ["Your provider keys", "key", "Your own accounts", ""], ["Your own CRM or files", "own", "Your files and records", ""]];
+state = { menu: '', msg: '', tb: 'all', q: '', on: {} };
+renderVals() { const s = this.state; return { ...this.menus({}), f: this.inp(['q']), tb: this.tabs('tb', ['all|All', 'reg|Official registers', 'biz|Business data', 'look|Look-ups we run', 'key|Provider keys', 'own|Your own systems']), src: this.S.filter((x) => (s.tb === 'all' || x[1] === s.tb) && x[0].toLowerCase().includes(s.q.toLowerCase())).map((x) => { const on = x[3] || s.on[x[0]]; return { n: x[0], g: x[2], c: on ? 'pill ok' : 'pill', s: x[3] ? (x[3] === 'Connected' ? x[3] : 'Updated ' + x[3]) : on ? 'Connected' : 'Not connected', b: on ? 'Details' : 'Connect', go: () => on ? this.setState({ msg: x[0] + ' is switched on for your account.' }) : this.setState({ on: { ...s.on, [x[0]]: true } }) }; }) }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

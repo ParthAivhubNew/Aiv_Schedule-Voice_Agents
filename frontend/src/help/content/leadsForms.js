@@ -43,7 +43,7 @@ export const leadsFormsDoc = {
         {
           type: "steps",
           items: [
-            "Press \"New form\", or \"Create your first form\" if you have none. Name it, for example \"Contact us\", and press \"Create form\".",
+            "Press \"Create form\", or \"Create your first form\" if you have none. Name it, for example \"Contact us\", and press \"Create form\".",
             "On the \"Fields\" tab, add the questions you need and put them in order.",
             "On the \"Settings\" tab, choose where new leads go and what visitors see after they send.",
             "Press \"Save\", then \"Publish\". The link is live as soon as you publish.",
@@ -62,7 +62,7 @@ export const leadsFormsDoc = {
           type: "callout",
           tone: "note",
           title: "Edits go live when you publish",
-          text: "Saving keeps your changes private. The live form changes only when you press \"Publish changes\". Until then the status reads \"Published, edits not live\". \"Unpublish\" takes the link offline, and you can publish again later.",
+          text: "Saving keeps your changes private. The live form changes only when you press \"Publish changes\". Until then the status reads \"Published, edits not live\". \"Unpublish\", in the \"...\" menu, takes the link offline, and you can publish again later.",
         },
       ],
     },

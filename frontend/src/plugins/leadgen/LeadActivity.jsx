@@ -12,7 +12,7 @@ import { notesChanged } from "./Notes";
 import { TimeAnswer } from "./TimeAnswer";
 import { NOTE_MAX, cleanNote, noteProblem } from "./notesLogic";
 import {
-  ACTION_WORDS, ACTIVITY_INTRO, KIND_FILTERS, SCORE_WHY, STAGE_INTRO, STAGE_TIPS,
+  ACTION_WORDS, KIND_FILTERS, SCORE_WHY, STAGE_INTRO, STAGE_TIPS,
   actionTip, bookingState, callState, emailState, filterFor, kindCount, pillText, scoreBand, withFind,
 } from "./activityLogic";
 
@@ -58,30 +58,33 @@ function Journey({ stage }) {
   );
 }
 
-// One thing you can start: the button, one line on what it does, and when it is off, why and how to fix it.
-function Action({ name, state, onGoTab, children, button }) {
+// One thing you can start. On the full page: the button, one line on what it does, and when it is off, why and how to fix it.
+// In a side panel (quiet) only the button shows, as its tooltip says what it does, and the reason when it is off.
+function Action({ name, state, onGoTab, children, button, quiet = false, sayWhy = true }) {
   const why = useId();
   const off = state && !state.ok;
+  const reason = off ? (
+    <div id={why} hidden={!sayWhy} style={{ ...muted, fontSize: 12, color: C.textInk, ...(quiet ? { flexBasis: "100%", order: 1 } : {}) }}>
+      <b>{state.reason}</b>{" "}
+      {state.fix && state.fixTab && onGoTab ? <button type="button" className="ui-link" onClick={() => onGoTab(state.fixTab)}>{state.fix}</button> : state.fix}
+      {state.plan ? <button type="button" className="ui-link" onClick={() => openPlans("voice")}>See Voice plans</button> : null}
+    </div>
+  ) : null;
+  if (quiet) return <>{button(off ? why : undefined)}{reason}{children}</>;
   return (
     <div style={card}>
       {button(off ? why : undefined)}
       <div style={{ ...muted, fontSize: 12 }}>{ACTION_WORDS[name].does}</div>
-      {off ? (
-        <div id={why} style={{ ...muted, fontSize: 12, color: C.textInk }}>
-          <b>{state.reason}</b>{" "}
-          {state.fix && state.fixTab && onGoTab ? <button type="button" className="ui-link" onClick={() => onGoTab(state.fixTab)}>{state.fix}</button> : state.fix}
-          {state.plan ? <button type="button" className="ui-link" onClick={() => openPlans("voice")}>See Voice plans</button> : null}
-        </div>
-      ) : null}
+      {reason}
       {children}
     </div>
   );
 }
 
 // One part of the tab: its own card on the full company page, a plain heading in a side panel.
-function Part({ cards, title, right = null, children }) {
+function Part({ cards, title, tip, right = null, children }) {
   if (cards) return <Section title={title} right={right}>{children}</Section>;
-  return <><div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><div style={{ ...heading, flex: 1 }}>{title}</div>{right}</div>{children}</>;
+  return <><div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><div title={tip} style={{ ...heading, flex: 1 }}>{title}</div>{right}</div>{children}</>;
 }
 
 const EVENTS_PER_PAGE = 10;
@@ -207,56 +210,10 @@ export function LeadActivity({ cards = false, account, store, find, onGoTab }) {
   );
 
   return (
-    <section style={{ display: "flex", flexDirection: "column", gap: cards ? 16 : 12 }}>
-      {cards ? null : <div style={muted}>{ACTIVITY_INTRO}</div>}
-
-      <Part cards={cards} title="Start something">
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 210px), 1fr))", gap: 8 }}>
-        {noVoice ? null : <Action name="call" state={states.call} onGoTab={onGoTab} button={(why) => (
-          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.call.ok}
-            aria-describedby={why} title={actionTip("call", states.call)} onClick={start.call}>
-            <Phone size={13} /> Call
-          </button>
-        )} />}
-        <Action name="email" state={states.email} onGoTab={onGoTab} button={(why) => (
-          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.email.ok}
-            aria-describedby={why} title={states.email.ok ? `${ACTION_WORDS.email.does} To: ${email}` : actionTip("email", states.email)} onClick={start.email}>
-            <Mail size={13} /> Write an email
-          </button>
-        )} />
-        <Action name="meeting" state={states.booking} onGoTab={onGoTab} button={() => <div style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink, display: "flex", gap: 6, alignItems: "center" }}><CalendarPlus size={14} aria-hidden="true" /> Book a meeting</div>}>
-          {states.booking.ok ? (
-            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-              <input ref={dateRef} className="ui-input" type="date" style={{ height: 30, width: "auto", minWidth: 0, maxWidth: "100%" }} aria-label="Meeting date" value={pick.date} onChange={(e) => setPick((p) => ({ ...p, date: e.target.value }))} />
-              <input className="ui-input" type="time" style={{ height: 30, width: "auto", minWidth: 0 }} aria-label="Meeting time" value={pick.time} onChange={(e) => setPick((p) => ({ ...p, time: e.target.value }))} />
-              <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!pick.date || !pick.time || busy === "book" || timeAnswer?.ok === false} title={timeAnswer?.ok === false ? timeAnswer.reason : bookTip}
-                onClick={() => run("book", async () => { await api.bookFromLead({ lead_id: account.id, date: pick.date, time: pick.time }); setPick({ date: "", time: "" }); }, "Booked. It is in your calendar and they have an invitation on its way.")}>Book</button>
-              {timeAnswer ? (
-                <div style={{ flex: "1 1 100%", display: "grid", gap: 6 }}>
-                  <TimeAnswer answer={timeAnswer} onPick={(date, time) => setPick({ date, time })} />
-                  {timeAnswer.ok === false ? <a href="#/leadgen/meeting_hours" style={{ ...muted, color: C.info }}>Change your availability</a> : null}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-        </Action>
-        <Action name="link" state={states.booking} onGoTab={onGoTab} button={(why) => (
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.booking.ok || busy === "link"}
-            aria-describedby={why} title={states.booking.ok ? `${ACTION_WORDS.link.does} Paste it into an email or message.` : actionTip("link", states.booking)}
-            onClick={() => copy("link", async () => (await api.getBookingLink(account.id)).url, "Booking link copied. Paste it into an email or message.")}><Copy size={13} /> Copy booking link</button>
-        )} />
-        <Action name="times" state={states.booking} onGoTab={onGoTab} button={(why) => (
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.booking.ok || busy === "times"}
-            aria-describedby={why} title={actionTip("times", states.booking)}
-            onClick={() => copy("times", async () => (await api.getLeadSlots(account.id)).text, "Your free times are copied. Paste them into your reply.")}><CalendarClock size={13} /> Copy times to reply with</button>
-        )} />
-      </div>
-      </Part>
-
-      <Part cards={cards} title="Stage" right={stagePicker}>
-      {cards ? null : <div style={muted}>{STAGE_INTRO}</div>}
+    <section style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <Part cards={cards} title="Stage" tip={STAGE_INTRO} right={stagePicker}>
       <Journey stage={stage} />
-      <div style={{ ...muted, color: C.textInk }}>Now: {STAGE_TIPS[stage] || STAGE_TIPS.new}</div>
+      <div style={{ ...muted, color: C.textInk }}>{STAGE_TIPS[stage] || STAGE_TIPS.new}</div>
       {score != null ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={muted} title={SCORE_WHY}>
@@ -271,6 +228,49 @@ export function LeadActivity({ cards = false, account, store, find, onGoTab }) {
           <PhoneCall size={12} style={{ verticalAlign: "-2px" }} /> {lead.next_action || "Follow up"}: {when(lead.next_action_at)}
         </div>
       ) : null}
+      </Part>
+
+      <Part cards={cards} title="Start something">
+      <div style={cards ? { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 210px), 1fr))", gap: 8 } : { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        {noVoice ? null : <Action quiet={!cards} name="call" state={states.call} onGoTab={onGoTab} button={(why) => (
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.call.ok}
+            aria-describedby={why} title={actionTip("call", states.call)} onClick={start.call}>
+            <Phone size={13} /> Call
+          </button>
+        )} />}
+        <Action quiet={!cards} name="email" state={states.email} onGoTab={onGoTab} button={(why) => (
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.email.ok}
+            aria-describedby={why} title={states.email.ok ? `${ACTION_WORDS.email.does} To: ${email}` : actionTip("email", states.email)} onClick={start.email}>
+            <Mail size={13} /> Write an email
+          </button>
+        )} />
+        <Action quiet={!cards} name="meeting" state={states.booking} onGoTab={onGoTab} button={() => <div title={ACTION_WORDS.meeting.does} style={{ ...text, fontSize: 13, fontWeight: 600, color: C.ink, display: "flex", gap: 6, alignItems: "center", ...(cards ? {} : { order: 1, flexBasis: "100%", marginTop: 6 }) }}><CalendarPlus size={14} aria-hidden="true" /> Book a meeting</div>}>
+          {states.booking.ok ? (
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", ...(cards ? {} : { order: 1, flexBasis: "100%" }) }}>
+              <input ref={dateRef} className="ui-input" type="date" style={{ height: 30, width: "auto", minWidth: 0, maxWidth: "100%" }} aria-label="Meeting date" value={pick.date} onChange={(e) => setPick((p) => ({ ...p, date: e.target.value }))} />
+              <input className="ui-input" type="time" style={{ height: 30, width: "auto", minWidth: 0 }} aria-label="Meeting time" value={pick.time} onChange={(e) => setPick((p) => ({ ...p, time: e.target.value }))} />
+              <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={!pick.date || !pick.time || busy === "book" || timeAnswer?.ok === false} title={timeAnswer?.ok === false ? timeAnswer.reason : bookTip}
+                onClick={() => run("book", async () => { await api.bookFromLead({ lead_id: account.id, date: pick.date, time: pick.time }); setPick({ date: "", time: "" }); }, "Booked. It is in your calendar and they have an invitation on its way.")}>Book</button>
+              {timeAnswer ? (
+                <div style={{ flex: "1 1 100%", display: "grid", gap: 6 }}>
+                  <TimeAnswer answer={timeAnswer} onPick={(date, time) => setPick({ date, time })} />
+                  {timeAnswer.ok === false ? <a href="#/leadgen/meeting_hours" style={{ ...muted, color: C.info }}>Change your availability</a> : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </Action>
+        <Action quiet={!cards} sayWhy={cards} name="link" state={states.booking} onGoTab={onGoTab} button={(why) => (
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.booking.ok || busy === "link"}
+            aria-describedby={why} title={states.booking.ok ? `${ACTION_WORDS.link.does} Paste it into an email or message.` : actionTip("link", states.booking)}
+            onClick={() => copy("link", async () => (await api.getBookingLink(account.id)).url, "Booking link copied. Paste it into an email or message.")}><Copy size={13} /> Copy booking link</button>
+        )} />
+        <Action quiet={!cards} sayWhy={cards} name="times" state={states.booking} onGoTab={onGoTab} button={(why) => (
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ alignSelf: "flex-start" }} disabled={!states.booking.ok || busy === "times"}
+            aria-describedby={why} title={actionTip("times", states.booking)}
+            onClick={() => copy("times", async () => (await api.getLeadSlots(account.id)).text, "Your free times are copied. Paste them into your reply.")}><CalendarClock size={13} /> Copy times to reply with</button>
+        )} />
+      </div>
       </Part>
 
       {suggestions.length ? (
@@ -334,7 +334,7 @@ export function LeadActivity({ cards = false, account, store, find, onGoTab }) {
           return (
             <React.Fragment key={f.kind || "all"}>
               <button type="button" title={f.tip} aria-describedby={`${ids}-tip-${f.kind || "all"}`} aria-pressed={kind === f.kind}
-                className={`ui-btn ui-btn--sm ${kind === f.kind ? "ui-btn--primary" : "ui-btn--ghost"}`} onClick={() => { setKind(f.kind); setPage(1); }}>
+                className={`ui-btn ui-btn--sm ui-btn--ghost`} style={kind === f.kind ? { background: "var(--ui-hover)", color: C.ink, fontWeight: 600 } : undefined} onClick={() => { setKind(f.kind); setPage(1); }}>
                 {n == null ? f.label : pillText(f.label, n)}
               </button>
               <span id={`${ids}-tip-${f.kind || "all"}`} hidden>{f.tip}</span>
@@ -342,7 +342,7 @@ export function LeadActivity({ cards = false, account, store, find, onGoTab }) {
           );
         })}
       </div>
-      <div style={{ ...muted, fontSize: 12 }}>{filter.tip}</div>
+      {cards ? <div style={{ ...muted, fontSize: 12 }}>{filter.tip}</div> : null}
       {error ? <div role="alert" style={{ ...text, fontSize: 13, color: C.red }}>{error} <button type="button" className="ui-link" onClick={load}>Try again</button></div> : null}
       {!data && !error ? <Loader compact label="Loading" /> : null}
       {data && !data.events.length ? (

@@ -27,7 +27,8 @@ export const accountDoc = {
       id: "home-screen-and-apps",
       heading: "The home screen and switching apps",
       blocks: [
-        p("The home screen shows three apps, side by side. Each is bought on its own."),
+        p("The home screen starts with what needs you today, most pressing first. The green button is the one to do next. Below it are shortcuts, your numbers, your next meetings and your apps. There are three apps, and each is bought on its own."),
+        p("Admins of a new company see the first steps instead, until they are done. “Skip to Today” shows the everyday page. The steps stay under Settings, in “Getting started”."),
         {
           type: "table",
           headers: ["App", "Role", "What it does"],
@@ -37,10 +38,10 @@ export const accountDoc = {
             ["Social", "Plan & publish posts", "Plan posts in a chat, see them on a calendar, then approve and publish across your channels."],
           ],
         },
-        p("Under the three apps is a “Workflows” card, which opens automations that work across all three. Under that are “Support” and “Documentation” buttons."),
-        p("Admins see more on each app card. A green plan name shows the plan the company holds. The card also shows credits left, or “Out of credits: paused until you top up”. For an app with no plan it shows the price it starts from (“From” and the monthly price), with “See plans” and “Try it”. With a plan it shows “Open” and “Manage plan”. Anyone can open an app to try it before buying."),
+        p("“Workflows”, at the end of “Your apps”, opens automations that work across all three. “Support” and “Documentation” are in the profile menu."),
+        p("Admins see more beside each app: the name of the plan the company holds, and the credits left. When an app is out of credits its button is “Top up”. Apps without a plan are listed under “Add to Outreach” with the price they start from, “See plans” and “Try it first”."),
         p("Once you are inside an app, the name of the app sits under the Outreach name at the top of the left menu. Press it and “Switch app” lists the others. Pressing the Outreach name takes you home."),
-        p("On a phone, the home screen is three large tiles. Plans and credits are in the profile menu and inside each app."),
+        p("On a phone, the home screen is the one thing to do next, then three large tiles. Plans and credits are in the profile menu and inside each app."),
       ],
     },
     {
@@ -48,18 +49,19 @@ export const accountDoc = {
       heading: "Plans and credits, per app",
       blocks: [
         p("Each app has its own plan and its own credits. Leads credits, Voice credits and Social credits are separate wallets. Running out in one app pauses only that app. The other apps keep working."),
-        p("Admins manage a plan from inside the app. Open the app and choose “Plan & credits”, or press “Manage plan” or “See plans” on the home screen. The page for an app shows these parts."),
+        p("Admins manage a plan from inside the app. Open the app and choose “Plan & credits”, or press “See plans” or “Top up” on the home screen. The page for an app shows these parts."),
         {
           type: "table",
           headers: ["Part", "What it shows"],
           rows: [
             ["Credits", "Your balance for this app. Voice credits can be shown as minutes of calls."],
             ["Your plan", "The plan name, its monthly price, the credits it gives each month, and the renewal date. “Cancel plan” or “Keep my plan”."],
-            ["Credits are used like this", "The current rate for each action in this app."],
+            ["What each thing costs", "The current rate for each action in this app, in credits or in money on the plan you pick. “Estimate a job” beside it adds up what a job needs."],
             ["Monthly plans", "The plans on sale. “Subscribe”, “Upgrade” or “Downgrade”."],
             ["One-off top-ups", "Extra credits you buy once. Choose how many, then “Buy”."],
             ["Card & invoices", "Opens the page where you update your card and see invoices. It appears once you have a payment on file."],
             ["Latest activity", "A list of credits added and spent, with dates."],
+            ["Where your credits went, by month", "Open it for a month's totals, a chart and the spreadsheet."],
           ],
         },
         p("Prices show with “+ VAT” when VAT is added. Cards from other countries see and pay in their own currency."),
@@ -82,7 +84,7 @@ export const accountDoc = {
           ],
         },
         p("Plan credits do not carry over. Unused credits are replaced when the plan renews. Cancelling asks why, and the reasons are: “It costs too much”, “I am not using it enough”, “It is missing something I need”, “I am switching to another tool”, “I just need a break” or “Something else”."),
-        p("If a payment fails, a red bar says “Your last payment failed. Update your card in Card & invoices.”"),
+        p("If a payment fails, a line at the top says “Next: update your card.” Press “Card & invoices” beside it."),
         {
           type: "callout",
           tone: "note",
@@ -95,7 +97,7 @@ export const accountDoc = {
       id: "what-uses-credits",
       heading: "What uses credits",
       blocks: [
-        p("These are the starting rates. Your plan page always shows the current ones under “Credits are used like this”. An action that is free shows no rate."),
+        p("These are the starting rates. Your plan page always shows the current ones under “What each thing costs”. An action that is free shows no rate."),
         {
           type: "table",
           headers: ["App", "Action", "Credits"],
@@ -253,7 +255,7 @@ export const accountDoc = {
             ["Admin APIs & Webhooks", "Admins: the Voice, Leads and Social APIs and keys."],
           ],
         },
-        p("The “Get started” list on the home screen, shown to admins until it is done or hidden, has six steps: “Describe your company”, “Set your working hours”, “Add a phone number”, “Invite your team”, “Connect a mailbox” and “Make your first call”."),
+        p("The first steps on the home screen, shown to admins until they are done or skipped, depend on the apps you have. Everyone gets “Describe your business”, “Choose a plan or top up” and “Invite your team”. Leads adds “Find and save your first companies” and “Connect a mailbox”. Voice adds “Set your working hours”, “Add a phone number” and “Make your first call”."),
       ],
     },
   ],

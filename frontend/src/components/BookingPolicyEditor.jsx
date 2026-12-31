@@ -107,9 +107,9 @@ export function BookingPolicyEditor({ bookingPolicy, onChange, style, showCatalo
                 style={{
                   padding: "8px 12px",
                   borderRadius: 10,
-                  border: n.enabled ? "2px solid #3457D5" : `1px solid ${C.border}`,
-                  background: n.enabled ? "#EAEEFC" : "#fff",
-                  color: n.enabled ? "#26409E" : C.slate,
+                  border: n.enabled ? `2px solid ${C.cobalt}` : `1px solid ${C.border}`,
+                  background: n.enabled ? C.cobaltSoft : "#fff",
+                  color: n.enabled ? C.cobaltDeep : C.slate,
                   fontWeight: 700,
                   fontSize: 12,
                   cursor: "pointer",

@@ -16,7 +16,7 @@ const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
 const card = { border: `1px solid ${C.border}`, borderRadius: 12, background: C.surface, padding: 14, display: "grid", gap: 12, minWidth: 0 };
 const field = { minHeight: 44, padding: "0 10px", border: `1px solid ${C.border}`, borderRadius: 8, fontFamily: FONT_BODY, fontSize: 14, background: C.surface, maxWidth: "100%" };
 
-export const EMPTY_LINE = "No other users yet. Add people in Users and roles.";
+export const EMPTY_LINE = "No other users yet. Add people under Users.";
 const PERSON_SIZES = [10, 25, 50]; // people to a page, ten at first
 
 export const HEADING_LINE = "Choose what each person in your organisation can see and do. Admins always see everything.";
@@ -90,7 +90,7 @@ export function UserCard({ user, roles, allowed, onSaved, managers = [], initial
       <AccessEditor draft={draft} allowed={allowed} idBase={base} disabled={busy} />
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 44 }} disabled={!dirty || draft.needsAreas || busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className="ui-btn ui-btn--primary" disabled={!dirty || draft.needsAreas || busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
       </div>
       <div role="status" aria-live="polite" style={{ display: "grid", gap: 4 }}>
         {saved ? <div style={{ ...text, fontSize: 13.5, color: C.textInk }}>{saved}</div> : null}
@@ -155,8 +155,8 @@ export function DataAccessBody({ data, error, loading, onSaved, initialOpen = ""
   return (
     <div style={{ display: "grid", gap: 14, width: "100%", minWidth: 0 }}>
       <div>
-        <h2 style={{ ...text, margin: 0, fontSize: 20, color: C.textInk }}>Data access</h2>
-        <p style={{ ...muted, margin: "4px 0 0" }}>{HEADING_LINE}</p>
+        <h2 style={{ ...text, margin: 0, fontSize: 15, fontWeight: 600, color: C.textInk }}>Data access and areas</h2>
+        <p style={{ ...muted, margin: "2px 0 0" }}>{HEADING_LINE}</p>
       </div>
       {error ? <div role="alert" style={{ ...text, fontSize: 13.5, color: C.red }}>{error}</div> : null}
       {loading ? <CardsSkeleton count={2} label="Loading data access" /> : null}
@@ -176,7 +176,7 @@ export function DataAccessBody({ data, error, loading, onSaved, initialOpen = ""
           {others.length ? (
             <section aria-label="People" style={{ ...card, padding: 0, gap: 0, overflow: "hidden" }}>
               <div style={{ ...muted, fontSize: 12, padding: "8px 14px" }}>
-                {others.length} {others.length === 1 ? "person" : "people"}. Click a person to change what they can see.
+                {others.length} {others.length === 1 ? "person" : "people"}. Click a person to change what they see and their postcode areas.
               </div>
               {matches.length === 0 ? <div style={{ ...muted, padding: "10px 14px", borderTop: `1px solid ${C.borderLight}` }}>Nobody matches that.</div> : null}
               {shown.map((u) => (
@@ -202,7 +202,7 @@ export function DataAccess() {
   return (
     <div style={{ display: "grid", gap: 20 }}>
       <DataAccessBody data={data} error={error} loading={!data && !error} onSaved={onSaved} />
-      {error && !data ? <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44, marginTop: 10 }} onClick={load}>Try again</button> : null}
+      {error && !data ? <button type="button" className="ui-btn ui-btn--secondary" style={{ marginTop: 10 }} onClick={load}>Try again</button> : null}
     </div>
   );
 }

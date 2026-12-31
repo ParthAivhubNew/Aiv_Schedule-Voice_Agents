@@ -124,16 +124,12 @@ export function FoundSummary({ account, store }) {
     if (hint) return { k, label, value: hint, tone: "hint", badge: "In your file, not saved as the contact yet" };
     return { k, label, value: "", tone: "missing", badge: looked ? "Not found" : "Not checked yet" };
   });
-  const tone = { research: ["#1D4ED8", "#DBEAFE"], new: ["#15803D", "#DCFCE7"], yours: [C.slate, "#F1F5F9"], hint: ["#92400E", "#FFFBEB"], missing: [C.slateLight, "#F8FAFC"] };
+  const tone = { research: [C.infoInk, C.infoSoft], new: [C.successInk, C.successSoft], yours: [C.slate, C.neutralSoft], hint: [C.warningInk, C.warningBg], missing: [C.slateLight, C.neutralBg] };
   const tried = [account.verification?.checked_at && `company check ${new Date(account.verification.checked_at).toLocaleDateString()}`,
     account.researched_at && `web look-up ${new Date(account.researched_at).toLocaleDateString()}`, account.registry && "our records"].filter(Boolean);
   const missing = rows.filter((r) => r.tone === "missing");
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.ink, marginRight: "auto" }}>Contact details</div>
-        <QualityBar found={f} wide />
-      </div>
       <div style={{ ...text, fontSize: 12.5, color: C.slate }}>
         {sourceWords(account.source)}. {f.filled?.length ? `We have added ${f.filled.length} detail${f.filled.length === 1 ? "" : "s"} since.` : "We have not added anything yet."}
       </div>
@@ -153,7 +149,6 @@ export function FoundSummary({ account, store }) {
       <div style={{ ...text, fontSize: 12, color: C.slateLight }}>
         {tried.length ? `Checked: ${tried.join(", ")}.` : "Not checked yet."}
         {missing.length ? ` ${missing.length === 1 ? "One detail is" : `${missing.length} details are`} still missing${looked ? "" : ". Use Research on the company\u2019s full profile to search for them"}.` : ""}
-        {` The ${f.after_pct}% counts four details: website, phone, email and contact, 25% each.`}
       </div>
     </section>
   );

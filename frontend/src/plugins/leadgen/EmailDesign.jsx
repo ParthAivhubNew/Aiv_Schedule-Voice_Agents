@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Monitor, Send, Smartphone, X } from "lucide-react";
+import { Eye, Monitor, Send, Smartphone, X } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 
@@ -96,6 +96,32 @@ const ColourField = ({ id, name, value, onChange }) => (
     </div>
   </Field>
 );
+
+// The preview used to sit beside every email editor, taking the right-hand third of the page whether it was wanted or not.
+// It now opens from a Preview button, in a dialog over the editor: Escape, the X or a click outside closes it.
+export function PreviewButton({ onClick, disabled = false, title = "See the email as it will arrive" }) {
+  return <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={disabled} title={title} onClick={onClick}><Eye size={14} aria-hidden="true" /> Preview</button>;
+}
+
+export function PreviewDialog({ onClose, children, width = 760 }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Email preview" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      style={{ position: "fixed", inset: 0, zIndex: 1500, background: "var(--ui-scrim, rgba(15,23,42,.45))", display: "grid", placeItems: "center", padding: 12 }}>
+      <div style={{ background: C.surface, borderRadius: 14, width: `min(${width}px, 100%)`, maxHeight: "94vh", overflow: "auto", padding: 16, display: "grid", gap: 12, boxShadow: "0 12px 40px rgba(0,0,0,.25)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <h2 style={{ ...text, fontSize: 17, fontWeight: 700, color: C.ink, margin: 0, flex: 1 }}>Preview</h2>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={onClose} aria-label="Close preview"><X size={16} /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 // The brand editor with the live preview beside it, and a test send to the sender's own mailbox.
 export function BrandDialog({ design, mailboxes, subject, body, onClose, onSaved, toast }) {

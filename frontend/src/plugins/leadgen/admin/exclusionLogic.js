@@ -1,7 +1,7 @@
 // Pure helpers for Administration > Exclusions: reading what an admin typed, grouping the rules, and the plain lines the confirm dialog shows.
 import { formatDate, plural } from "./adminLogic";
 
-export const TITLE = "Exclusions";
+export const TITLE = "Never show these companies";
 export const SUB = "Companies your whole organisation leaves out. Everyone in your organisation sees searches, counts and the public API with these rules applied. Only admins can change them.";
 export const EMPTY_LINE = "Nothing is left out yet. Add a rule above and it applies to everyone in your organisation.";
 export const NOTHING_TYPED = "Type what to leave out, such as 85200, church or Charity register.";

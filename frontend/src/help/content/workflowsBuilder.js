@@ -22,7 +22,7 @@ export const workflowsBuilderDoc = {
         {
           type: "steps",
           items: [
-            "Initiate Workflow: Click 'New workflow' (or 'Create a workflow' on an empty directory).",
+            "Initiate Workflow: Click 'Create a workflow'.",
             "Select the Trigger Event: Choose which event starts the pipeline. Triggers are organized by app: Voice (e.g. Call Completed, Meeting Booked), Leads (e.g. Email Replied, New Form Submission), or Social (e.g. Post Published).",
             "Define Filter Conditions: Narrow the trigger using 'Only when' rules (for example, only trigger if the call outcome was 'Meeting Booked' or only if the prospect's company is in London).",
             "Add Sequential Steps: Click 'Add Step' to attach actions: Change Stage, Send Email, Create Task, Webhook Dispatch, Delay / Wait, or Conditional Branch.",

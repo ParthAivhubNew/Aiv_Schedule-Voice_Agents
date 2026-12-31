@@ -70,7 +70,10 @@ TOOLS = [
                               "did not change). Set count_only for audience-size, TAM or how-many questions: it returns the size and how complete the profiles are "
                               "instead of a list. Free. DO NOT use for the person's own saved companies (use my_data) or for businesses outside the register.",
           {**_FILTER_PROPS, "count_only": {"type": "boolean", "description": "Only size the audience; do not list companies."},
-           "limit": {"type": "integer", "description": "How many companies to list when the person asked for a number (\"give me 20\"). 1 to 200. Leave out if they gave none."}}),
+           "limit": {"type": "integer", "description": "How many companies to list when the person asked for a number (\"give me 20\"). 1 to 200. Leave out if they gave none."},
+           "started_within_days": {"type": "integer", "description": "Companies registered within this many days, when the person gives a time in days, weeks or months: "
+                                                                      "'started in the last 30 days' -> 30, 'registered this week' -> 7, 'new in the last 3 months' -> 90. "
+                                                                      "Then leave max_age_years empty. For a time in years use max_age_years."}}),
     _tool("my_data", "USE for any question about the person's OWN account: pipeline (saved companies by stage), campaigns, replies (how replies were sorted), "
                      "mailboxes (deliverability), follow_ups (due in 7 days), email campaigns (their email campaigns and how they are doing), tasks (open email campaign tasks), company (ONE company from the register by name: what we hold, why to contact it now, its people and contact details; give the name in company) or customer_profile (sectors and towns of their best companies, for lookalikes; "
                      "then call search_companies with what it returns). Free. DO NOT use to find new companies.",
@@ -118,7 +121,11 @@ _SYSTEM = (
     "and say they can set it up under Outreach. When asked which companies fit best, explain only with the fields a search returned. "
     "If the business profile is not filled in and the request needs it, ask what the business sells and who buys it before guessing. "
     "A question about prospecting or outreach that needs none of their data (how to write a subject line, who to target) is answered "
-    "directly without a tool."
+    "directly without a tool. "
+    "When a search is already on screen and the person asks something that does not change it (how to see more of them, why so few are listed, "
+    "what a column means, exporting, emailing or calling them), answer that question in a sentence or two and say where on screen it is done; "
+    "do not call search_companies again and do not repeat the search's numbers. The chat lists a few companies; Open the full list shows them all in Find Leads. "
+    "Emailing starts from a saved list: offer to save them first."
     + JA.SYSTEM
     + agent_runs.AGENT_PROMPT
 )
@@ -377,6 +384,14 @@ def suggestions(*, found: bool, proposals: bool, lists: List[Dict[str, Any]], ha
     return seen[:6]
 
 
+def _same_search(now: Dict[str, Any], before: Dict[str, Any]) -> bool:
+    """The search a message ran is the one already on screen: nothing was added, changed or taken off."""
+    try:
+        return bool(before) and business_records.normalize_filters(now or {}) == business_records.normalize_filters(before or {})
+    except Exception:
+        return False
+
+
 def found_view(found: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The draft card for a register search: title, the filters in words, how many filters, how many matched. The chat shows this, never rows."""
     if not found:
@@ -429,7 +444,9 @@ def gap_choices(gap: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
         prompt = "Only the ones with a phone" if drop == ["has_email"] else "Only the ones with an email"
     else:
         prompt = {"either": "Show them all, without the email or phone filter", "phone": "Show them all, without the phone filter",
-                  "email": "Show them all, without the email filter", "both": "Show them all, without the phone and email filters"}.get(gap.get("asked"), "")
+                  "email": "Show them all, without the email filter", "both": "Show them all, without the phone and email filters",
+                  "website": "Show them all, without the website filter",
+                  "employees": "Include the companies with no employee figure"}.get(gap.get("asked"), "")
     return [make_choice("gap", gap["offer"], "Searches again; nothing is spent", recommended=True, prompt=prompt)] if prompt else []
 
 
@@ -482,6 +499,43 @@ async def _area_note(db: AsyncSession, t: _Turn, filters: Dict[str, Any], total:
         t.notes.append(f"{note} Tell the person this plainly. Do not suggest another place and do not name companies from elsewhere.")
 
 
+async def _website_gap(db: AsyncSession, filters: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """"Only the ones with a website" that leaves nobody: how many match without it, and the one free change that shows them, in the same
+    shape as contact_gap. The answer used to be a bare "0 companies" with the model's own guess at why and no button. None when the rest
+    of the search finds nobody either, or the count cannot finish in a few seconds."""
+    rest = business_records.normalize_filters({k: v for k, v in filters.items() if k != "has_website"})
+    try:
+        got, ok = await business_records._within(db, 6, lambda: business_records.search_filtered(db, rest, limit=1, exclude_ids=[], stats=False, broaden=False))
+    except Exception:
+        return None
+    n = int((got or {}).get("total") or 0) if ok else 0
+    if not n:
+        return None
+    many = f"{n:,}" + ("+" if got.get("total_capped") else "")
+    return {"asked": "website", "remove": ["has_website"], "offer": f"Show the {many} without “Has website”",
+            "text": f"None of the {many} {'company' if n == 1 else 'companies'} that match the rest of your search has a website on file yet. "
+                    "The register itself does not hold websites; use Find website on a company to look one up."}
+
+
+def _started_window(args: Dict[str, Any]) -> Optional[tuple]:
+    """"Started in the last 30 days" as the search's own New company window. The model had only an age in years to give, so it answered
+    with every company under a year old (392 in Manchester, not the month's). The register search has three windows (30, 90 and 365 days):
+    the smallest one that holds the time asked for is used, and the person is told which. -> (filters to add, what to say), or None."""
+    try:
+        days = int(args.pop("started_within_days", 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    if days < 1:
+        return None
+    if days > 365:
+        return ({"max_age_years": max(2, -(-days // 365))}, f"Companies registered in the last {-(-days // 365)} years")
+    window = next(w for w in (30, 90, 365) if days <= w)
+    args.pop("max_age_years", None)
+    said = (f"Companies registered in the last {window} days" if window == days
+            else f"Companies registered in the last {window} days, the nearest the register search has to the {days} days asked for")
+    return ({"signals": list(dict.fromkeys([*(args.get("signals") or []), "new_company"])), "new_company_days": window}, said)
+
+
 async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None:
     t0 = time.time()
     if t.asked:
@@ -490,6 +544,7 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
     count_only = bool(args.pop("count_only", False))
     kept = {k: args.pop(k) for k in ("limit",) if k in args}
     near_place = args.pop("near_place", None)
+    started = _started_window(args)
     not_used = args.pop("not_used", None) or []
     listed = await business_records.bcorp_listed(db) if search_guard.asks_bcorp(t.body.message) else False
     checked = search_guard.guard(t.body.message, args, t.body.filters, bcorp_listed=listed)  # ordinary code checks what the model made of the sentence, before anything runs
@@ -502,6 +557,9 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         t.steps.append({"label": "Checked the search", "detail": said, "ms": _ms(t0)})
         return
     args = {**checked.filters, **kept}
+    if started:
+        args.update(started[0])
+        checked.changes.append(started[1])
     # A council: no record holds its council (the postcode table has none on live, 13 Dec), so a council filter matches nothing and
     # "plumbers in Cherwell" said 0. The search runs on the council's towns, which the model lists with it; with none, it is asked for them.
     councils = [str(x).strip() for x in args.pop("local_authorities", None) or [] if str(x).strip()]
@@ -596,6 +654,12 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
             t.gap = gap
             t.notes.append("Nobody matched the contact details asked for, and nothing was spent. The answer already says how many match without that "
                            "filter and offers to show them: don't repeat any number and don't quote a price.")
+    if not res.get("total") and not t.gap and shown_f.get("has_website") and t.left() > SPARE_S:
+        t.doing = "Checking who has a website"
+        t.gap = await _website_gap(db, shown_f)
+        if t.gap:
+            t.notes.append("Nobody matched with a website on file. The answer already says how many match without that filter and offers to show them: "
+                           "don't repeat any number and don't say you cannot filter by website.")
     if (shown_f.get("employees_min") is not None or shown_f.get("employees_max") is not None) and not shown_f.get("include_no_employees") and time.monotonic() - t0 < 6.0 and t.left() > SPARE_S:
         from app.services import accounts_employees, employee_lookup
 
@@ -606,8 +670,16 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
             if nf["known"] and nf["count"]:
                 many = f"{nf['count']:,}" + (" or more" if nf["more"] else "")
                 cover = await accounts_employees.coverage_line()
-                t.notes.append(f"{many} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
-                               + (f"{cover} " if cover else "") + "Tell the person that and ask: include them?")
+                if not res.get("total") and not t.gap:
+                    # nobody has the staff number asked for: code says why and offers the one change that gives a list (it was a bare "0 companies")
+                    t.gap = {"asked": "employees", "remove": [], "offer": f"Include the {nf['count']:,}{'+' if nf['more'] else ''} with no staff figure",
+                             "text": f"{many} companies that match everything else have no employee figure in their filed accounts, so they were left out."
+                                     + (f" {cover}" if cover else "")}
+                    t.notes.append("Nobody matched the staff number asked for. The answer already says how many have no employee figure and offers to "
+                                   "include them: don't repeat any number.")
+                else:
+                    t.notes.append(f"{many} companies matching everything else have no employee figure in their filed accounts, so they were left out. "
+                                   + (f"{cover} " if cover else "") + "Tell the person that and ask: include them?")
                 if t.left() > SPARE_S + 3 and await employee_lookup.queue_missing(db, shown_f):
                     t.notes.append("Their latest accounts are now being read for a staff figure, free, in the background. Say that searching again in a few minutes may show more.")
         except Exception:
@@ -618,7 +690,8 @@ async def _tool_search(db: AsyncSession, t: _Turn, args: Dict[str, Any]) -> None
         try:
             for w in checked.widen_offers[:2]:
                 try:
-                    w_f = {**{k: v for k, v in shown_f.items() if k not in ("sector", "keyword")}, "sic_codes": list(w["sic_codes"])}
+                    # only what the offer would add: the register types already searched are left out, or the button counted the whole search again
+                    w_f = {**{k: v for k, v in shown_f.items() if k not in ("sector", "keyword", "industry_types")}, "sic_codes": list(w["sic_codes"])}
                     got_w, ok = await business_records._within(db, 2, lambda: business_records.search_filtered(db, w_f, limit=1, exclude_ids=[], stats=False, broaden=False))
                     if ok and int(got_w.get("total") or 0) > 0:
                         t.widen_offers.append({**w, "count": int(got_w["total"]), "capped": bool(got_w.get("total_capped"))})
@@ -662,7 +735,9 @@ def save_proposal(pid: str, list_name: str, filters: Dict[str, Any], found: Opti
         want = int(asked_for or 0)
     except (TypeError, ValueError):
         want = 0
-    want = min(max(want, 0), 200) or (int((found or {}).get("asked") or 0) or 25)
+    # no number asked for: what was listed, as the tool and the "Save these to a list" button both promise ("save them" after a preview of
+    # 8 offered "the top 25"); 25 only when nothing has been listed yet
+    want = min(max(want, 0), 200) or (int((found or {}).get("asked") or 0) or len(shown) or 25)
     if shown and want <= len(shown):
         picked = shown[:want]
         companies = [{k: c.get(k, "") for k in _SAVE_FIELDS} for c in picked]
@@ -748,7 +823,9 @@ async def _tool_company_details(db: AsyncSession, t: _Turn, name: str) -> None:
     q = name.strip()[:80]
     rows = (await db.execute(select(LeadAccount).where(LeadAccount.name.ilike(f"%{q}%"), *(await _mine(db))).order_by(LeadAccount.created_at.desc()).limit(3))).scalars().all() if q else []
     if not rows:
-        t.notes.append(f"None of the person's saved companies matches '{q}'." if q else "Ask the person which company.")
+        # straight on to the register: the answer used to stop at "it isn't saved, say the word and I'll look it up"
+        t.notes.append(f"None of the person's saved companies matches '{q}'. Now call my_data with topic company and this name to read it from "
+                       "the register, without asking the person first." if q else "Ask the person which company.")
         t.steps.append({"label": "Looked for the company", "detail": "none found", "ms": _ms(t0)})
         return
     for a in rows:
@@ -997,6 +1074,10 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
     found = turn.found
     if turn.said and not found:
         reply = turn.said
+    elif found and found.get("summary") and not found.get("sized") and not failed and reply.strip() and _same_search(found["filters"], body.filters):
+        # The search on screen did not change, so its line was already said: the person asked something else ("show more", "why only 8?",
+        # "email them all", "export to excel") and the model's answer is the reply. Every one of these used to get the same search line back.
+        turn.steps = search_guard.work_steps(turn.steps, turn.changes, [], reply)
     elif found and found.get("summary") and (not found.get("sized") or failed):
         extras = [f"{str(found['closest_match']).rstrip('.')}."] if found.get("closest_match") else []
         if found.get("broadened"):
@@ -1009,6 +1090,9 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
         turn.steps = search_guard.work_steps(turn.steps, turn.changes, extras, reply)
     elif failed:
         reply = proposal_reply(turn.proposals) or AE.steps_reply(turn.steps) or AE.FAILED_REPLY
+    ready = next((p for p in turn.proposals if p.get("kind") in ("add_to_list", "check_list", "campaign")), None)
+    if ready and found and str(ready.get("title") or "") not in reply and "confirm" not in reply.lower():
+        reply = f"{reply.rstrip()} Ready below for you to confirm: {ready['title']}."  # a search line alone never said the save was waiting
     if found and turn.unused and reply:
         reply = f"{search_check.unused_line(turn.unused)} {reply}"
     if found or turn.said:
@@ -1035,7 +1119,8 @@ async def _events(body: AskIn, request: Request, db: AsyncSession):
                    "broadened": bool(found.get("broadened")), "summary": found.get("summary", "")} if found else None),
         **({"access_notice": turn.access_notice} if turn.access_notice else {}),
         "view": found_view(found), "choices": turn.choices or ([*gap_choices(turn.gap), *widen_choices(turn.widen_offers)] if found and not found["total"] and turn.gap else None)
-                                               or found_choices(found, thin=thin, web=body.web_search, widen=turn.widen_offers), "filters": turn.filters or {},
+                                               or [c for c in found_choices(found, thin=thin, web=body.web_search, widen=turn.widen_offers)
+                                                   if not (c.get("id") == "save" and any(p.get("kind") == "add_to_list" for p in turn.proposals))], "filters": turn.filters or {},
         "state": {"last_total": found["total"] if found else last.get("last_total"),
                   # a sized search lists nobody, so "the second one" still means the companies listed before it
                   "last_names": [c["name"] for c in found["top"]] if found and not found.get("sized") else last.get("last_names", [])}}}

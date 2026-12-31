@@ -78,11 +78,13 @@ export function IcpEditor({ onChanged }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false); // opens by itself when something in it is already set
 
   const apply = (r) => {
     setSaved(r);
     setForm(fromIcp(r.icp));
     setAreasText((r.icp?.postcode_areas || []).join(", "));
+    if ((r.icp?.areas || []).length || (r.icp?.company_types || []).length) setMoreOpen(true);
   };
   useEffect(() => { api.getIcp().then(apply).catch((e) => setError(e.message || "Couldn't load your ideal customer.")); }, []);
   if (!saved) return error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null;
@@ -128,18 +130,18 @@ export function IcpEditor({ onChanged }) {
 
   const current = body();
   return (
-    <div className="ui-card" style={{ padding: 12, display: "grid", gap: 12, marginTop: 14 }}>
+    <div className="ui-card" style={{ padding: 18, display: "grid", gap: 14, maxWidth: 760 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <strong style={{ ...text, fontSize: 13.5, color: C.ink, marginRight: "auto" }}>Your ideal customer</strong>
+        <h2 style={{ ...text, fontSize: 15, fontWeight: 600, color: C.ink, margin: "0 auto 0 0" }}>Who do you want to sell to?</h2>
         {locked ? null : (
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={Boolean(busy)} onClick={draft}
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={Boolean(busy)} onClick={draft}
             title="Reads your own website and fills in who you seem to sell to. Nothing is saved until you press Save">
             {busy === "draft" ? <Spinner size={13} /> : <Sparkles size={14} />} Set it from my website
           </button>
         )}
       </div>
       <div style={muted}>
-        Who you want to sell to. Each company then gets a fit score from 0 to 100, worked out only from facts we hold, with the reasons beside it.
+        Each company then gets a fit score from 0 to 100, worked out only from facts we hold, with the reasons beside it.
         {isIcpSet(saved.icp) ? <> Now: {icpSummary(saved.icp, typeLabels)}.</> : " Nothing is set yet, so no scores show."}
       </div>
       {locked ? <div role="status" style={{ ...muted, fontSize: 12.5, color: C.amber }}>Only an admin can change this. Ask an admin to update it.</div> : null}
@@ -149,6 +151,19 @@ export function IcpEditor({ onChanged }) {
       <label style={label} title="The first part of a postcode: LS for all of Leeds, or LS6 for one district">Postcode areas
         <input className="ui-input" value={areasText} disabled={locked} onChange={(e) => setAreasText(e.target.value)} placeholder="For example LS, BD1, M" />
       </label>
+      <fieldset style={{ border: "none", padding: 0, margin: 0, display: "grid", gap: 6 }}>
+        <legend style={{ ...label, marginBottom: 4 }}>Size, from their filed accounts</legend>
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+          {choices.size_bands.map((s) => (
+            <label key={s.id} style={{ ...muted, display: "inline-flex", gap: 6, alignItems: "center", color: C.textInk }}>
+              <input type="checkbox" disabled={locked} checked={form.size_bands.includes(s.id)} onChange={() => toggle("size_bands", s.id)} /> {s.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <details open={moreOpen} onToggle={(e) => setMoreOpen(e.currentTarget.open)}>
+        <summary style={{ ...muted, cursor: "pointer" }}>More ways to narrow it: distance, company type, charities</summary>
+        <div style={{ display: "grid", gap: 14, marginTop: 12 }}>
       <div style={{ display: "grid", gap: 6 }}>
         <span style={label}>Or a distance around a postcode</span>
         {form.areas.map((a, i) => (
@@ -167,16 +182,6 @@ export function IcpEditor({ onChanged }) {
       </div>
 
       <fieldset style={{ border: "none", padding: 0, margin: 0, display: "grid", gap: 6 }}>
-        <legend style={{ ...label, marginBottom: 4 }}>Size, from their filed accounts</legend>
-        <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
-          {choices.size_bands.map((s) => (
-            <label key={s.id} style={{ ...muted, display: "inline-flex", gap: 6, alignItems: "center", color: C.textInk }}>
-              <input type="checkbox" disabled={locked} checked={form.size_bands.includes(s.id)} onChange={() => toggle("size_bands", s.id)} /> {s.label}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset style={{ border: "none", padding: 0, margin: 0, display: "grid", gap: 6 }}>
         <legend style={{ ...label, marginBottom: 4 }}>Company types</legend>
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
           {choices.company_types.map((t) => (
@@ -189,13 +194,15 @@ export function IcpEditor({ onChanged }) {
       <label style={{ ...muted, display: "inline-flex", gap: 6, alignItems: "center", color: C.textInk }}>
         <input type="checkbox" disabled={locked} checked={form.exclude_charities} onChange={(e) => setForm((f) => ({ ...f, exclude_charities: e.target.checked }))} /> Leave out charities
       </label>
+        </div>
+      </details>
 
       {note ? <div role="status" style={{ ...muted, fontSize: 12.5, color: C.textInk }}>{note}</div> : null}
       {error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null}
       {locked ? null : (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={Boolean(busy)} onClick={save}>{busy === "save" ? "Saving…" : "Save"}</button>
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={Boolean(busy)} onClick={() => { apply(saved); setNote(""); setError(""); }}>Reset</button>
+          <button type="button" className="ui-btn ui-btn--primary" disabled={Boolean(busy)} onClick={save}>{busy === "save" ? "Saving…" : "Save and score my companies"}</button>
+          <button type="button" className="ui-btn ui-btn--ghost" disabled={Boolean(busy)} onClick={() => { apply(saved); setNote(""); setError(""); }}>Reset</button>
           {!isIcpSet(current) ? <span style={{ ...muted, fontSize: 12 }}>Pick at least an industry, an area, a size or a company type for scores to show.</span> : null}
         </div>
       )}

@@ -352,7 +352,7 @@ export const leadsFindDoc = {
       id: "company-profile",
       heading: "A company’s profile panel",
       blocks: [
-        p("Click a company to open its panel on the right. It reads the register as soon as it opens, which is free, and shows these parts."),
+        p("Click a company to open its panel on the right. The “Summary” tab starts with the next step, such as “Save this company” or “Add to a campaign”, and a button that does it. The “Overview” tab reads the register, which is free, and shows these parts."),
         {
           type: "table",
           headers: ["Part", "What it shows"],
@@ -363,7 +363,7 @@ export const leadsFindDoc = {
             ["Found on the web", "What a web search found, always labelled as web and kept apart from register facts."],
           ],
         },
-        p("The panel also has “Full summary”, “More like this”, “Save”, and a star that adds the company to Favourites. If you have the Voice plan and we hold a phone number, it also has “Save & call”: choose the list to save the company in, then check the call before it dials. For a company you have already saved, the button says “Call”. “Note” lets you leave a note that everyone in your organisation sees. Registry facts are labelled “(verified)”. Anything from the web is labelled so you never mistake a web guess for a register fact."),
+        p("The panel also has “Full summary”, “More like this”, “Save”, “Email” when we hold an address, and a star at the top that adds the company to Favourites. If you have the Voice plan and we hold a phone number, it also has “Save & call”: choose the list to save the company in, then check the call before it dials. For a company you have already saved, the button says “Call”. “Note” lets you leave a note that everyone in your organisation sees. Registry facts are labelled “(verified)”. Anything from the web is labelled so you never mistake a web guess for a register fact."),
         p("“Full summary” opens the company’s own page. Its tabs are “Overview”, “People”, “Filings and money”, “Research”, “Notes” and “Activity”. The “Contact details” card stays beside every tab, with a button to copy each detail, and “Where this came from” shows the source of each one. If the company is not saved yet, “Save” asks which list to put it in."),
       ],
     },

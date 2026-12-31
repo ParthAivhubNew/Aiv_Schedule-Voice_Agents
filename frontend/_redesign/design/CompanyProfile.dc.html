@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Company profile</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="prof" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Company profile</h1></div><p class="mut">Set this up once. AI uses it in every email, and it ranks the companies you find.</p></div><div class="acts"><span class="mut">2 of 4 done</span></div></div><div class="bar"><div class="tabs" style=""><sc-for list="{{tb}}" as="tt" hint-placeholder-count="3"><button type="button" class="{{tt.cls}}" onClick="{{tt.go}}">{{tt.label}}</button></sc-for></div></div><div class="body"><sc-if value="{{t1}}" hint-placeholder-val="{{ true }}"><div class="two" style="align-items: start; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr))"><section class="card pad" style="display: flex; flex-direction: column; gap: 14px"><div class="two" style="gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr))"><label class="lab">Company name<input class="field" value="{{f.co.v}}" onChange="{{f.co.on}}" placeholder=""></label><label class="lab">Website<input class="field" value="{{f.web.v}}" onChange="{{f.web.on}}" placeholder=""></label><label class="lab">Sign-off name<input class="field" value="{{f.who.v}}" onChange="{{f.who.on}}" placeholder=""></label><label class="lab">Sign-off job title<input class="field" value="{{f.job.v}}" onChange="{{f.job.on}}" placeholder="For example Founder"></label></div><label class="lab">What your business does<textarea class="field" rows="3" value="{{f.what.v}}" onChange="{{f.what.on}}" placeholder=""></textarea></label><label class="lab">Who it is for<input class="field" value="{{f.For.v}}" onChange="{{f.For.on}}" placeholder=""></label><label class="lab">Proof it may quote, one per line<textarea class="field" rows="3" value="{{f.proof.v}}" onChange="{{f.proof.on}}" placeholder="Only true things"></textarea></label><div class="two" style="gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr))"><label class="lab">What to offer them<input class="field" value="{{f.offer.v}}" onChange="{{f.offer.on}}" placeholder=""></label><label class="lab">Tone<input class="field" value="{{f.tone.v}}" onChange="{{f.tone.on}}" placeholder=""></label></div><div class="acts"><button type="button" class="btn pri" onClick="{{sv}}">Save</button><button type="button" class="btn quiet" onClick="{{rs}}">Reset</button></div></section><section class="card pad"><h2 class="sec">How AI will introduce you</h2><p style="max-width: 56ch; line-height: 1.6">Hi [first name],<br><br>I'm {{f.who.v}} at {{f.co.v}}. {{f.what.v}}<br><br>{{f.offer.v}}?</p><p class="mut" style="margin-top: 14px">Tone: {{f.tone.v}}. Each email is written for the person it goes to.</p></section></div></sc-if><sc-if value="{{t2}}" hint-placeholder-val="{{ false }}"><section class="card pad" style="max-width: 680px; display: flex; flex-direction: column; gap: 14px"><h2 class="sec" style="margin: 0">Who do you want to sell to?</h2><label class="lab">Industries<input class="field" placeholder="Care homes, transport, accountants"></label><label class="lab">Places<input class="field" placeholder="Reading, Berkshire, RG"></label><div style="display: flex; gap: 12px"><label class="lab">At least this many employees<input class="field" placeholder="20"></label><label class="lab">At most<input class="field" placeholder="200"></label></div><label class="lab">Job titles to reach<input class="field" placeholder="Director, operations manager"></label><label class="lab">Leave out<input class="field" placeholder="Franchises, charities"></label><div><button type="button" class="btn pri" onClick="{{ic}}">Save and score my companies</button></div></section></sc-if><sc-if value="{{t3}}" hint-placeholder-val="{{ false }}"><section class="card pad" style="max-width: 680px; display: flex; flex-direction: column; gap: 14px"><h2 class="sec" style="margin: 0">Shown at the end of every email</h2><label class="lab">Name and company<input class="field" placeholder="Parth Barot, AIVHub"></label><label class="lab">Postal address<input class="field" placeholder="Your registered address"></label><label class="lab">Opt-out line<input class="field" placeholder="Reply stop and I will not write again"></label><div><button type="button" class="btn pri" onClick="{{sv}}">Save</button></div></section></sc-if><sc-if value="{{t4}}" hint-placeholder-val="{{ false }}"><section class="card pad" style="max-width: 680px; display: flex; flex-direction: column; gap: 14px"><h2 class="sec" style="margin: 0">Why it is fair to email them</h2><p class="mut">UK GDPR asks you to record your reason. This is still a draft.</p><textarea class="field" rows="5" aria-label="Your reason" placeholder="We email people at work about a service that fits their role, and they can opt out at any time."></textarea><div class="acts"><button type="button" class="btn pri" onClick="{{sv}}">Save and finish</button><button type="button" class="btn " onClick="{{dai}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2 6 6 3-6 3-2 6-2-6-6-3 6-3z"></path></svg>Draft with AI</button></div></section></sc-if></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '', tb: '1', co: 'AIVHub', web: 'https://www.aivhub.com', who: 'Parth Barot', job: '', what: 'We help mid-market teams build dashboards and move off old report servers.', For: 'Mid-market teams in the UK that need reporting', proof: '', offer: 'A 10-minute call to compare notes on reporting', tone: 'Professional, concise, friendly' };
+renderVals() { const s = this.state; const M = this.menus({});  return { ...M, tb: this.tabs('tb', ['1|About you, done', '2|Ideal customer, not set', '3|Email footer, done', '4|Why you may email, draft']), t1: s.tb === '1', t2: s.tb === '2', t3: s.tb === '3', t4: s.tb === '4', f: this.inp(['co', 'web', 'who', 'job', 'what', 'For', 'proof', 'offer', 'tone']), sv: this.say('Saved.'), rs: this.say('Back to the last saved version.'), ic: this.say('Saved. Best matches now come first in Find leads.'), dai: this.say('AI wrote a draft for you to check.') }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

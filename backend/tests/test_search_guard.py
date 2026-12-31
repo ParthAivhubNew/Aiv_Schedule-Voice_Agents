@@ -413,3 +413,100 @@ def test_a_new_trade_the_person_typed_replaces_the_old_one():
     assert it["sic_codes"] == ["62011", "62012", "62020", "62030", "62090"]
     word = guard("florists there", {"sector": ["florists"], "postcode_prefixes": ["OX"]}, current=cur).filters
     assert word["sic_codes"] == ["47760"]
+
+
+def test_a_trade_also_takes_the_food_and_care_registers_own_type():
+    # their records carry no SIC code: by codes alone "restaurants in Leeds" found 6 of about 1,950, and "pubs in Cherwell" none
+    g = guard("restaurants in Leeds", {"sector": ["restaurant"], "towns": ["Leeds"]})
+    assert g.filters["sic_codes"] == ["56101"] and g.filters["industry_types"] == ["Restaurant/Cafe/Canteen"]
+    assert any("carry no SIC code" in c for c in g.changes)
+    assert guard("pubs in Banbury", {"sector": ["pub"], "towns": ["Banbury"]}).filters["industry_types"] == ["Pub/bar/nightclub"]
+    assert guard("care homes in Brighton", {"sector": ["care home"], "towns": ["Brighton"]}).filters["industry_types"] == ["Residential homes", "Nursing homes"]
+    # a trade the model named in other words than the person's still counts
+    assert guard("places to eat in Leeds", {"sector": ["restaurants"], "towns": ["Leeds"]}).filters["industry_types"] == ["Restaurant/Cafe/Canteen"]
+
+
+def test_a_trade_with_no_register_type_and_codes_the_person_picked_stay_as_they_are():
+    assert "industry_types" not in guard("plumbers in Leeds", {"sector": ["plumber"], "towns": ["Leeds"]}).filters
+    picked = {"sic_codes": ["56101"], "towns": ["Leeds"]}  # chosen in the Industry picker: a follow-up must not widen it
+    assert "industry_types" not in guard("only the ones with a phone", {"has_phone": True}, current=picked).filters
+    assert guard("restaurants not takeaways in Leeds", {"sector": ["restaurant"], "towns": ["Leeds"]}).filters["industry_types"] == ["Restaurant/Cafe/Canteen"]
+
+
+def test_a_follow_up_keeps_the_register_type_and_a_new_trade_drops_it():
+    cur = {"sic_codes": ["56101"], "industry_types": ["Restaurant/Cafe/Canteen"], "towns": ["Leeds"]}
+    assert guard("only the ones with a phone", {"has_phone": True}, current=cur).filters["industry_types"] == ["Restaurant/Cafe/Canteen"]
+    assert guard("now show me in Bradford", {"sector": ["restaurant"], "towns": ["Bradford"]}, current=cur).filters["industry_types"] == ["Restaurant/Cafe/Canteen"]
+    assert "industry_types" not in guard("plumbers instead", {"sector": ["plumber"], "towns": ["Leeds"]}, current=cur).filters
+    more = guard("Also include takeaways", {"sic_codes": ["56101", "56103"], "towns": ["Leeds"]}, current=cur).filters
+    assert more["industry_types"] == ["Restaurant/Cafe/Canteen", "Takeaway/sandwich shop"]
+
+
+def test_a_tiny_share_with_a_phone_is_not_said_as_zero_percent():
+    from app.services.search_guard import thin_contacts
+
+    assert thin_contacts(1947, 1).startswith("Fewer than 1% of these have a phone number")
+    assert thin_contacts(100, 5).startswith("Only 5% of these")
+
+
+def test_started_in_the_last_days_uses_the_new_company_window():
+    from app.api.lead_assistant import _started_window
+
+    args = {"towns": ["Manchester"], "started_within_days": 30, "max_age_years": 1}
+    add, said = _started_window(args)
+    assert add == {"signals": ["new_company"], "new_company_days": 30} and "last 30 days" in said
+    assert "max_age_years" not in args and "started_within_days" not in args  # an age in years gave every company under a year old
+    add, said = _started_window({"started_within_days": 7})
+    assert add["new_company_days"] == 30 and "7 days asked for" in said  # the nearest window the search has, and the person is told
+    assert _started_window({"started_within_days": 180})[0]["new_company_days"] == 365
+    assert _started_window({"started_within_days": 800})[0] == {"max_age_years": 3}
+    assert _started_window({"towns": ["Leeds"]}) is None
+
+
+def test_a_website_search_that_finds_nobody_offers_the_list_without_it():
+    from app.api.lead_assistant import gap_choices
+
+    got = gap_choices({"asked": "website", "remove": ["has_website"], "offer": "Show the 1,947 without “Has website”"})
+    assert got and got[0]["label"].startswith("Show the 1,947") and got[0]["prompt"] == "Show them all, without the website filter"
+
+
+def test_a_year_is_not_said_as_years():
+    assert "Age: under 1 year" in lead_filters.describe({"max_age_years": 1})
+    assert "Age: under 2 years" in lead_filters.describe({"max_age_years": 2})
+
+
+def test_the_offer_to_show_them_without_a_website_takes_the_filter_off():
+    cur = {"sic_codes": ["56101"], "industry_types": ["Restaurant/Cafe/Canteen"], "towns": ["Leeds"], "has_website": True}
+    g = guard("Show them all, without the website filter", {"sic_codes": ["56101"], "towns": ["Leeds"], "has_website": True}, current=cur)
+    assert "has_website" not in g.filters and g.filters["industry_types"] == ["Restaurant/Cafe/Canteen"]
+    assert any("website filter" in c for c in g.changes)
+    assert guard("only the ones with a website", {"has_website": True}, current={"towns": ["Leeds"]}).filters["has_website"] is True
+
+
+def test_a_staff_search_that_finds_nobody_offers_the_ones_with_no_figure():
+    from app.api.lead_assistant import gap_choices
+
+    got = gap_choices({"asked": "employees", "remove": [], "offer": "Include the 240 with no staff figure"})
+    assert got and got[0]["prompt"] == "Include the companies with no employee figure"
+
+
+def test_the_word_companies_is_not_read_as_it_companies():
+    from app.services import search_synonyms
+    from app.services.search_guard import _typed_codes
+
+    assert search_synonyms.expand("companies")[1] == [] and search_synonyms.expand("the companies")[1] == []
+    assert search_synonyms.expand("accoutants")[1] == ["69201", "69202", "69203"]  # a misspelt trade is still read
+    assert search_synonyms.expand("sofware companies")[1] == ["62011", "62012"]
+    assert _typed_codes("Include the companies with no employee figure") == set()
+    cur = {"sic_codes": ["69201", "69202", "69203"], "towns": ["Bristol"], "employees_min": 10}
+    g = guard("Include the companies with no employee figure", {"include_no_employees": True}, current=cur)
+    assert g.filters["sic_codes"] == cur["sic_codes"] and g.filters["include_no_employees"] is True  # the trade was taken off: all of Bristol came back
+
+
+def test_a_question_about_the_search_on_screen_is_not_a_new_search():
+    from app.api.lead_assistant import _same_search
+
+    on_screen = {"sic_codes": ["86230"], "towns": ["Leeds"], "status": "Active", "industry_types": ["Dentist"]}
+    assert _same_search({"towns": ["Leeds"], "sic_codes": ["86230"], "industry_types": ["Dentist"]}, on_screen)  # "show more", "why only 8?"
+    assert not _same_search({**on_screen, "has_phone": True}, on_screen)  # a real change still answers with the search line
+    assert not _same_search(on_screen, {})  # the first search of a chat

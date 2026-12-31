@@ -10,7 +10,7 @@ export const leadsMailDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "Mail has two pages in the left menu, under Outreach. \"Email accounts\" is where you connect the mailboxes you send from, warm them up and check their health. \"Inbox and sent\" is where you read replies, see what your email campaigns sent and manage the do-not-email list.",
+          text: "Mail has two pages in the left menu. \"Email accounts\", under Settings, is where you connect the mailboxes you send from, warm them up and check their health. \"Inbox and sent\" is where you read replies, see what your email campaigns sent and manage the do-not-email list.",
         },
         {
           type: "paragraph",
@@ -50,7 +50,7 @@ export const leadsMailDoc = {
           type: "callout",
           tone: "note",
           title: "What is stored",
-          text: "We store the mailbox address, the server settings and the password. The password is kept encrypted and is never shown again. When you open \"Settings\" on a mailbox, the password field shows dots. Leave them alone to keep the saved password, or type a new one. Disconnecting a mailbox stops email campaigns using it. Nothing is deleted from your email account.",
+          text: "We store the mailbox address, the server settings and the password. The password is kept encrypted and is never shown again. When you open \"Settings\" from a mailbox's \"More\" menu, the password field shows dots. Leave them alone to keep the saved password, or type a new one. Disconnecting a mailbox stops email campaigns using it. Nothing is deleted from your email account.",
         },
         {
           type: "paragraph",
@@ -78,11 +78,11 @@ export const leadsMailDoc = {
         },
         {
           type: "paragraph",
-          text: "Under \"Settings to add for\" your domain, each missing record is shown with its type, name and value, and a copy button. Add them where you manage your domain, usually the company where you bought it, in its DNS settings. Then press \"Check my settings\". The page also rechecks by itself about every 90 seconds while a record is missing. \"Re-check DNS\" runs the check on demand.",
+          text: "Under \"Settings to add for\" your domain, each missing record is shown with its type, name and value, and a copy button. Add them where you manage your domain, usually the company where you bought it, in its DNS settings. Then press \"Check my settings\". The page also rechecks by itself about every 90 seconds while a record is missing. \"Re-check DNS\", in the \"More\" menu, runs the check on demand.",
         },
         {
           type: "paragraph",
-          text: "\"Send without DKIM\" is available if you cannot add the record. Expect more of your emails to reach spam, and your domain's reputation, including for your normal email, can suffer. Bounces over 2% still pause the mailbox, and warm-up limits still apply. \"Require DKIM\" turns the safeguard back on.",
+          text: "\"Send without DKIM\" is available if you cannot add the record. Expect more of your emails to reach spam, and your domain's reputation, including for your normal email, can suffer. Bounces over 2% still pause the mailbox, and warm-up limits still apply. \"Set up DKIM\" shows the record to add while sending carries on. \"Require DKIM\", in the \"More\" menu, turns the safeguard back on.",
         },
       ],
     },
@@ -116,7 +116,7 @@ export const leadsMailDoc = {
         },
         {
           type: "paragraph",
-          text: "Warm-up messages are plain, harmless notes. Each one ends with a visible line saying it is an automated warm-up message between Aivhub mailboxes and that no reply or action is needed. Warm-up mail never carries your email campaign design, and it is not listed in \"Sent by email campaigns\". Warm-up uses your own mailboxes to warm each other, so connect two or more. A platform mailbox can also take part when the Outreach team has added one.",
+          text: "Warm-up messages are plain, harmless notes. Each one ends with a visible line saying it is an automated warm-up message between Aivhub mailboxes and that no reply or action is needed. Warm-up mail never carries your email campaign design, and it is not listed in \"Sent by campaigns\". Warm-up uses your own mailboxes to warm each other, so connect two or more. A platform mailbox can also take part when the Outreach team has added one.",
         },
         {
           type: "callout",
@@ -171,7 +171,7 @@ export const leadsMailDoc = {
         },
         {
           type: "paragraph",
-          text: "In \"Inbox and sent\", the \"Deliverability\" card shows the last 7 days for each mailbox: the bounce rate, complaints, and whether SPF, DKIM and DMARC are set up. It gives steps to fix each missing check for your mail provider.",
+          text: "In \"Inbox and sent\", open \"Deliverability\" under the folders. If something needs fixing, it says how many things. It shows the last 7 days for each mailbox: the bounce rate, complaints, and whether SPF, DKIM and DMARC are set up. It gives steps to fix each missing check for your mail provider.",
         },
       ],
     },
@@ -181,15 +181,15 @@ export const leadsMailDoc = {
       blocks: [
         {
           type: "paragraph",
-          text: "\"Inbox and sent\" is a full mail client for your connected mailboxes. The folders are \"Inbox\", \"Sent\", \"Drafts\", \"Archive\", \"Spam\" and \"Trash\", with \"More folders\" hiding the quieter ones. Choose \"All mailboxes\" or one mailbox. You can search, filter by unread, starred or attachments, and select several conversations to archive, delete or move.",
+          text: "\"Inbox and sent\" is a full mail client for your connected mailboxes. The folders are \"Inbox\", \"Sent\", \"Drafts\", \"Archive\", \"Spam\" and \"Trash\", with \"More folders\" hiding the quieter ones. Choose \"All mailboxes\" or one mailbox in the \"Mailbox\" menu. A line at the top says when there is unread mail to read. You can search, filter by unread, starred or attachments, and select several conversations to archive, delete or move.",
         },
         {
           type: "paragraph",
-          text: "Under the folders is a group for your email campaigns. \"Replies\" lists the replies your email campaigns received. \"Sent by email campaigns\" lists every email campaign email with its outcome, and you can filter by mailbox, email campaign and what happened. \"Do not email\" is your do-not-email list.",
+          text: "Your email campaigns have their own folders. \"Campaign replies\" lists the replies they received. \"Sent by campaigns\" lists every email campaign email with its outcome, and you can filter by mailbox, email campaign and what happened. \"Do not email\" is your do-not-email list.",
         },
         {
           type: "paragraph",
-          text: "To write a new email, use the compose button. You can pick which mailbox it goes from, add Cc and Bcc, format the text, add a link and attach files. Mark messages read or unread, star, archive, delete or move them to Spam. These changes are sent back to your mail server, so your mailbox looks the same in every other mail app.",
+          text: "To write a new email, press \"Write an email\". You can pick which mailbox it goes from, add Cc and Bcc, format the text, add a link and attach files. With a conversation open, \"Reply\", \"Reply all\" and \"Forward\" are under it and \"Archive\" is above it. The \"...\" menu has the star, mark as unread, move to Spam, delete, and \"Do not email this person\", which asks you first. These changes are sent back to your mail server, so your mailbox looks the same in every other mail app.",
         },
         {
           type: "callout",
@@ -214,7 +214,7 @@ export const leadsMailDoc = {
             ["Interested", "\"Send times\" or \"Reply with times\", when booking is part of your plan."],
             ["Question", "\"Reply\" or \"Draft a reply\"."],
             ["Not interested", "\"Mark lost\", or \"Stop and add to do-not-email\" on the Replies list."],
-            ["Out of office", "\"Wait 3 days\". The email campaign does not stop for an out-of-office reply."],
+            ["Out of office", "Wait 3 days, then follow up. The email campaign does not stop for an out-of-office reply."],
             ["Unsubscribe", "Already added to your do-not-email list."],
           ],
         },
@@ -252,7 +252,7 @@ export const leadsMailDoc = {
         },
         {
           type: "paragraph",
-          text: "Sync copies your mailbox folders into \"Inbox and sent\". The first sync reads roughly the last 30 days. After that, new mail arrives about every 5 minutes. Press the refresh button, \"Check for new mail\", to look straight away. If a mailbox cannot be read, you see the reason in a message.",
+          text: "Sync copies your mailbox folders into \"Inbox and sent\". The first sync reads roughly the last 30 days. After that, new mail arrives about every 5 minutes. Press \"Refresh\" to look straight away. If a mailbox cannot be read, you see the reason in a message.",
         },
         {
           type: "paragraph",

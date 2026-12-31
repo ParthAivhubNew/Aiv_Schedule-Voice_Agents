@@ -74,7 +74,7 @@ export const leadsConnectorsDoc = {
         {
           type: "steps",
           items: [
-            "Open the Connectors tab and click on any connector card.",
+            "Open Data sources, under Settings, and click a source.",
             "In the detail modal, click the 'Edit Configuration' button in the header or bottom banner.",
             "Update the Base Gateway URL or proxy endpoint to route requests through your internal network.",
             "Enter your custom API Key or Bearer Token. Use the visibility toggle to safely inspect entered secrets.",

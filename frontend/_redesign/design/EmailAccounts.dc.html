@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Email accounts</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="mailb" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Email accounts</h1></div><p class="mut">A new mailbox warms up over 3 to 4 weeks. You can send small numbers from day one.</p></div><div class="acts"><button type="button" class="btn pri" onClick="{{cn}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Connect mailbox</button></div></div><div class="body"><section class="card pad"><div class="acts" style="justify-content: space-between"><div class="acts"><h2 style="font-size: 16px; font-weight: 600">outreach@yourdomain.example</h2><span class="{{pc}}">{{ps}}</span></div><div class="acts"><button type="button" class="btn " onClick="{{pause}}">{{pl}}</button><div class="rel"><button type="button" class="btn " aria-expanded="{{m.more.open}}" onClick="{{m.more.t}}">More<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg></button><sc-if value="{{m.more.open}}" hint-placeholder-val="{{ false }}"><div class="menu"><sc-for list="{{m.more.items}}" as="x" hint-placeholder-count="3"><button type="button" onClick="{{x.go}}">{{x.label}}</button></sc-for></div></sc-if></div></div></div><sc-if value="{{warn}}" hint-placeholder-val="{{ true }}"><div class="next" style="background: #FFF1DB; margin: 14px 0"><span><b style="font-weight: 600">DKIM is skipped.</b> More of your emails may land in spam.</span><button type="button" class="btn pri" onClick="{{dk}}">Set up DKIM</button></div></sc-if><div class="two" style="margin-top: 14px; column-gap: 48px"><div><div class="kv"><span class="mut">Campaign emails today</span><span>0 of 40</span></div><div class="kv"><span class="mut">Warm-up emails</span><span>0</span></div><div class="kv"><span class="mut">Replies</span><span>0</span></div><div class="kv"><span class="mut">Bounce rate, 7 days</span><span>0.0%, sending pauses above 2%</span></div></div><div><div class="kv"><span class="mut">SPF</span><span>Set up</span></div><div class="kv"><span class="mut">DKIM</span><span>{{dkim}}</span></div><div class="kv"><span class="mut">DMARC</span><span>Set up</span></div><div class="kv"><span class="mut">MX</span><span>Set up</span></div></div></div></section></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '', p: false, dk: false };
+renderVals() { const s = this.state; const M = this.menus({"more": ["Re-check DNS|DNS checked. No change.", "Test connection|Connection works.", "View sent|Opens in Email center.", "Mailbox settings", "Add sender alias", "Require DKIM|Sending now waits until DKIM is set up.", "Disconnect"]});  return { ...M, warn: !s.dk, dkim: s.dk ? 'Set up' : 'Skipped', dk: this.set({ dk: true, msg: 'DKIM is set up.' }), ps: s.p ? 'Paused' : 'Sending', pc: s.p ? 'pill do' : 'pill ok', pl: s.p ? 'Start sending' : 'Pause sending', pause: this.set({ p: !s.p }), cn: this.say('Choose Google, Microsoft or another provider.') }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>
