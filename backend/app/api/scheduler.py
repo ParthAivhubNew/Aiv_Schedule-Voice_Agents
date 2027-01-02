@@ -1640,10 +1640,10 @@ async def oauth_callback(
     if error:
         if partner_back:
             return HTMLResponse(partner_callback_html(False, plat, partner_back, error=error_description or error))
-        html = callback_html(False, plat, error=error_description or error)
+        html = callback_html(False, plat, error=error_description or error, frontend=back)
         return HTMLResponse(html)
     if not code or not state:
-        html = callback_html(False, plat, error="Missing code/state from the platform. Click Connect again.")
+        html = callback_html(False, plat, error="Missing code/state from the platform. Click Connect again.", frontend=back)
         return HTMLResponse(html)
     try:
         result = await finish_oauth(db, plat, code, state)
@@ -1651,7 +1651,7 @@ async def oauth_callback(
         logger.exception("OAuth callback failed")
         if partner_back:
             return HTMLResponse(partner_callback_html(False, plat, partner_back, error=str(e)))
-        html = callback_html(False, plat, error=str(e))
+        html = callback_html(False, plat, error=str(e), frontend=back)
         return HTMLResponse(html)
     if partner_back:
         if result.get("ok"):

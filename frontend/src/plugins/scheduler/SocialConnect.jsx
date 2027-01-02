@@ -384,9 +384,9 @@ export function SocialConnect({ showToast, onDrafted, onOpenApprovals }) {
 
         {tab === "audience" ? (
           <section role="tabpanel" aria-label="People who commented" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <Intro title="Find new customers in your post comments" about="Someone who comments on a post may want what you sell. For each post below you can:"
+            <Intro title="See what people say about your posts" about="For each post below you can:"
               points={[
-                ["See who commented", "the people who commented or replied, ready to add to your leads."],
+                ["See who commented", "the people who commented or replied. On networks other than Facebook and Instagram you can also add them to your leads."],
                 booking.available && ["Copy booking link", "a link to put in the post or its comments, so people can book a meeting with you. You see which post each meeting came from."],
                 leads.available && ["Email this post", "send the post to one of your lead lists. You check the email before it goes."],
               ]}

@@ -122,6 +122,7 @@ services:
 
       # --- Platform, Auth, & Search ---
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://outreach.aivhub.com}
+      FRONTEND_URL: ${FRONTEND_URL:-${PUBLIC_BASE_URL:-https://outreach.aivhub.com}}
       LIVEKIT_URL: ${LIVEKIT_URL:-ws://livekit:7880}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-secret1234567890abcdef1234567890abcdef}
