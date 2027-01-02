@@ -212,6 +212,27 @@ async def test_facebook_and_instagram_commenters_never_reach_leads(db):
         assert "Ann Reed" in names and "Sam Hart" not in names
 
 
+async def test_facebook_comments_without_a_name_are_kept_and_named_later(db):
+    from app.models.models import SocialEngager
+    from app.services import social_engagement as SE
+
+    def reply(shared):
+        return {"data": [{"id": "9_1", "from": {"id": "77", "name": "Demo Page"}, "message": "First"},
+                         {"id": "9_2", "message": "Great going", **({"from": {"id": "88", "name": "Asha"}} if shared else {})},
+                         {"id": "9_3", "message": "Nice"}]}
+
+    async def names():
+        rows = await db.execute(select(SocialEngager.name).where(SocialEngager.post_id == "sp_hidden").order_by(SocialEngager.name))
+        return list(rows.scalars().all())
+
+    for _ in range(2):
+        await SE.save_engagers(db, "sp_hidden", "facebook", SE.parse_graph_comments("facebook", reply(False)))
+    assert await names() == ["Demo Page", "Someone on Facebook", "Someone on Facebook"]
+    assert (await SE.summary(db))["posts"]["sp_hidden"]["people"] == 3
+    await SE.save_engagers(db, "sp_hidden", "facebook", SE.parse_graph_comments("facebook", reply(True)))
+    assert await names() == ["Asha", "Demo Page", "Someone on Facebook"]
+
+
 async def test_a_booking_link_shows_free_times_and_a_post_gets_the_credit(db):
     from app.public_api import book_page
 

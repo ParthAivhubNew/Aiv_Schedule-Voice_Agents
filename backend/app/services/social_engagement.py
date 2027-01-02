@@ -48,8 +48,11 @@ def parse_graph_comments(platform: str, data: Dict[str, Any]) -> List[Dict[str, 
         handle = c.get("username") or who.get("id") or ""
         name = who.get("name") or c.get("username") or ""
         text = c.get("message") or c.get("text") or ""
+        hidden = f"comment:{c['id']}" if platform == "facebook" and c.get("id") else ""
         if not handle and not name:
-            continue
+            if not (hidden and text):
+                continue
+            handle, name = hidden, "Someone on Facebook"
         url = ""
         if platform == "instagram" and c.get("username"):
             url = f"https://www.instagram.com/{c['username']}/"
@@ -58,7 +61,7 @@ def parse_graph_comments(platform: str, data: Dict[str, Any]) -> List[Dict[str, 
         elif platform == "facebook" and who.get("id"):
             url = f"https://www.facebook.com/{who['id']}"
         out.append({"handle": str(handle), "name": str(name), "text": str(text)[:1000], "kind": "reply" if platform == "threads" else "comment",
-                    "at": _when(c.get("created_time") or c.get("timestamp")), "profile_url": url})
+                    "at": _when(c.get("created_time") or c.get("timestamp")), "profile_url": url, "hidden_handle": hidden})
     return out
 
 
@@ -139,6 +142,12 @@ async def save_engagers(db: AsyncSession, post_id: str, network: str, people: Li
         if not handle:
             continue
         sid = _key(post_id, network, handle, p.get("kind", "comment"), p.get("text", ""))
+        hidden = p.get("hidden_handle") or ""
+        if hidden and hidden != handle:
+            # Facebook now shares the name of someone first saved without one.
+            nameless = await db.get(SocialEngager, _key(post_id, network, hidden, p.get("kind", "comment"), p.get("text", "")))
+            if nameless:
+                await db.delete(nameless)
         if await db.get(SocialEngager, sid):
             continue
         db.add(SocialEngager(id=sid, post_id=post_id, network=network, handle=handle[:200], name=(p.get("name") or "")[:200],
