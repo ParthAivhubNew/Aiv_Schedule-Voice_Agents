@@ -16,7 +16,7 @@ PROMPT = (" PICTURES: you CAN make and change post pictures, whatever an earlier
           "When they ask for an image and the calendar has no post it belongs to, use plan_posts with all of their text: the new post is made together with its picture.")
 
 TOOL = tool("make_picture", "USE when the person wants a post's picture changed (colours, words on it, light, objects, background, style) or a new picture drawn for a post that exists. "
-            "Works on the open post unless they name another. Never use plan_posts for a picture-only request.",
+            "Works on the open post unless they name another. Photos attached to the message are put into the picture. Never use plan_posts for a picture-only request.",
             {"request": {"type": "string", "description": "What the picture should show or what to change, in the person's own words. For a long message give a short summary: their full message is used."},
              "action": {"type": "string", "enum": ["change", "new"], "description": "change: keep this picture and alter part of it. new: draw a different picture from scratch."},
              "post": {"type": "string", "description": "a few words from the headline, only when they mean a post other than the open one"}}, ["request", "action"])
@@ -90,8 +90,12 @@ async def make_picture(t: Turn, args: Dict[str, Any]) -> None:
         return
     mode = "edit" if args.get("action") != "new" and post.image_url else "new"
     auto = post.id == focus  # they asked for it on the post in front of them: the card starts at once, like the Redraw button
+    from app.api.plugin_assistant import _attached
+
+    photos = [p["id"] for p in _attached(t.workspace)]
     title = "Change this picture" if mode == "edit" else "Draw a new picture"
-    t.propose("picture", title, f"For “{(post.title or 'your post')[:80]}”. Uses one AI picture credit.", {"post_id": post.id, "mode": mode, "request": request, "auto": auto})
+    t.propose("picture", title, f"For “{(post.title or 'your post')[:80]}”. {'Your photo goes into it. ' if len(photos) == 1 else 'Your photos go into it. ' if photos else ''}Uses one AI picture credit.",
+              {"post_id": post.id, "mode": mode, "request": request, "auto": auto, **({"pictures": photos} if photos else {})})
     t.step("Prepared the picture", request[:80], t0)
     now = "It is being drawn now and appears on the post in a minute or two" if auto else "It is drawn when they press the button on the card"
     t.notes.append(f"A card to {'change the picture' if mode == 'edit' else 'draw a new picture'} is on screen. {now}. Say that in one or two short sentences. Do not say it is finished, and do not write an image brief."

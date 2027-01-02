@@ -2869,6 +2869,7 @@ export function SocialWorkspace({
       const day = raw.date || pinFallback;
       const key = share ? normPlan((raw.headline || "") + " " + (raw.plan || "")) + (sameDays ? "" : "_" + day) : raw.id;
       const own = (raw.media || []).filter((m) => m && m.id);
+      const inside = raw.ownPhotos || []; // placed in the designed picture, not used as the picture itself
       created.push({
         ...(own.length ? { pendingMedia: own, media: own.map((m) => ({ id: m.id, url: m.url, kind: "image" })) } : {}),
         ...(mail ? { pendingMail: mail } : {}),
@@ -2882,7 +2883,8 @@ export function SocialWorkspace({
         caption: "",
         imagePrompt: own.length ? "" : raw.headline || "",
         imageUrl: own.length ? own[0].url || "" : "",
-        batchId: stamp + "_" + key + (own.length ? "_" + own.map((m) => m.id).join("_") : ""),
+        batchId: stamp + "_" + key + (own.length || inside.length ? "_" + [...own.map((m) => m.id), ...inside].join("_") : ""),
+        ...(inside.length ? { ownPhotos: inside } : {}),
         uniqueForChannel: !share,
         status: "draft",
         genState: "queued",
@@ -2978,6 +2980,7 @@ export function SocialWorkspace({
           existingCopy: revisionNote ? [lead.headline, lead.caption].filter(Boolean).join("\n\n") : "",
           skipImage: skipImage || !!(lead.pendingMedia && lead.pendingMedia.length),
           ask: opts.ask || "",
+          ...(lead.ownPhotos?.length ? { ownPhotos: lead.ownPhotos } : {}),
         })),
       });
       if (revisionNote) {
@@ -3152,7 +3155,9 @@ export function SocialWorkspace({
         prompt,
         title: p.headline,
         theme: p.headline,
-        ...(mode ? { postId: p.id, mode, change } : {}),
+        postId: p.id, // the server draws the post's own photos in again
+        ...(mode ? { mode, change } : {}),
+        ...(opts.pictures?.length ? { pictures: opts.pictures } : {}),
         ...(!p.imagePrompt || p.imagePrompt === p.headline ? { fromPost: true, caption: p.caption || "", channel: p.channel, change } : {}),
         ...(look && look.style ? { style: look.style } : {}),
         ...(look && look.quality ? { quality: look.quality } : {}),
@@ -3204,10 +3209,10 @@ export function SocialWorkspace({
   };
 
   // The assistant's picture card: changes the post's picture, or draws a new one, and says how it went.
-  const pictureFromChat = async ({ post_id: id, request, mode }) => {
+  const pictureFromChat = async ({ post_id: id, request, mode, pictures }) => {
     const p = postsRef.current.find((x) => x.id === id);
     if (p && isLocked(p.status)) throw new Error("That post has gone out, so its picture can't change.");
-    const res = await regenImage(p, request, null, { mode: mode === "edit" && p?.imageUrl ? "edit" : "new" });
+    const res = await regenImage(p, request, null, { mode: mode === "edit" && p?.imageUrl ? "edit" : "new", pictures });
     if (!res.ok) throw new Error(res.text);
     return res.text;
   };

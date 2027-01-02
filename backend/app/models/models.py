@@ -2183,6 +2183,7 @@ class SocialMedia(Base):
     alt_text = Column(Text, default="")
     tags = Column(JSON, default=list)
     source = Column(String, default="upload")  # upload | ai | import
+    made_from = Column(JSON, nullable=True)  # ids of the person's own photos inside an AI picture, so a redraw uses them again
     created_by = Column(String, default="")
     last_used_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)

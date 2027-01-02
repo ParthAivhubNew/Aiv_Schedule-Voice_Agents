@@ -22,6 +22,7 @@ import { WrittenPosts } from "./WrittenPosts";
 import { OutlineNetworks, newPostCount, pickedNetworks, withNetworks } from "./OutlineNetworks";
 import { RichText } from "./RichText";
 import { PictureStrip, PicturesButton, chatPicturesCss } from "./ChatPictures";
+import { waitingPictures } from "./waitingPictures";
 import { LiveLog, StatusLine, WorkLog, useStepsOpen } from "./WorkLog";
 import { applyLogEvent, emptyLog } from "./workLogData";
 
@@ -626,7 +627,8 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
     const from = opts.base || messages; // a switched pick-one asks again from that answer, not from the end of the chat
     const prior = from.map((m) => ({ role: m.role, content: m.text, ...(m.sig ? { sig: m.sig } : {}) }));
     const asked = [...from, { id: `u${Date.now()}`, role: "user", text, ...(opts.display ? { display: opts.display } : {}), ...(attached.length ? { pictures: attached } : {}) }];
-    const ws = workspace ? { workspace: { ...workspace(), ...(attached.length ? { pictures: attached } : {}) } } : {};
+    const sent = attached.length ? attached : cfg.id === "social" ? waitingPictures(from) : [];
+    const ws = workspace ? { workspace: { ...workspace(), ...(sent.length ? { pictures: sent } : {}) } } : {};
     setMessages(asked);
     setBusy(true);
     const mine = ++run.current;

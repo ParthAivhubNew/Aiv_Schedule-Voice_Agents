@@ -67,14 +67,18 @@ def _relative(url: str) -> str:
     return f"{MS.MEDIA_URL_PREFIX}/{path.name}" if path else url
 
 
-async def remember(db: AsyncSession, url: Optional[str], *, source: str = "ai", name: str = "") -> Optional[SocialMedia]:
-    """Keep a picture the AI drew (or one set by older code) in the library, once. Never raises."""
+async def remember(db: AsyncSession, url: Optional[str], *, source: str = "ai", name: str = "", made_from: Optional[List[str]] = None) -> Optional[SocialMedia]:
+    """Keep a picture the AI drew (or one set by older code) in the library, once. made_from: the person's photos in it. Never raises."""
     try:
         if not url or not MS.local_media_path(url):
             return None
         rel = _relative(url)
         found = (await db.execute(select(SocialMedia).where(SocialMedia.url == rel))).scalars().first()
-        return found or await add_file(db, rel, name=name, source=source)
+        row = found or await add_file(db, rel, name=name, source=source)
+        if made_from:
+            row.made_from = list(made_from)
+            await db.flush()
+        return row
     except Exception:
         logger.exception("Could not add %s to the media library", url)
         return None

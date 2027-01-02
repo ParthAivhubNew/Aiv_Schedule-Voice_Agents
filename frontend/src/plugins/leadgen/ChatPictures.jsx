@@ -96,7 +96,7 @@ export function PicturesButton({ pics, setPics, disabled }) {
             </button>
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => upload(e.target.files)} />
           </div>
-          <div style={{ fontSize: 11.5, color: C.slate, marginTop: 4 }}>Pick from your library or upload. The posts use these instead of AI pictures.</div>
+          <div style={{ fontSize: 11.5, color: C.slate, marginTop: 4 }}>Pick from your library or upload. Say if each one is the whole picture or goes inside a designed one.</div>
           {items === null ? <div style={{ padding: 16, textAlign: "center" }}><Spinner size={14} /></div>
             : items.length ? (
               <div className="cp-grid">
