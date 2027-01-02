@@ -310,7 +310,7 @@ export function NotificationBell({ notifications = [], setNotifications, onNavig
 
             <div style={{ flex: 1, overflowY: "auto", padding: "10px 10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
               {waiting > 0 ? (
-                <div style={{ borderRadius: 10, background: C.cobaltSoft, border: "1px solid rgba(52,87,213,0.25)", padding: "10px 12px", display: "flex", alignItems: "center", gap: 10, justifyContent: "space-between", flexWrap: "wrap" }}>
+                <div style={{ borderRadius: 10, background: C.cobaltSoft, border: "1px solid rgba(14,102,82,0.25)", padding: "10px 12px", display: "flex", alignItems: "center", gap: 10, justifyContent: "space-between", flexWrap: "wrap" }}>
                   <span style={{ fontFamily: FONT_BODY, fontSize: 12.5, color: C.textInk, lineHeight: 1.4 }}>
                     {waiting.toLocaleString()} contact {waiting === 1 ? "detail needs" : "details need"} a choice
                   </span>
@@ -332,7 +332,7 @@ export function NotificationBell({ notifications = [], setNotifications, onNavig
                     style={{
                       borderRadius: 10,
                       background: n.unread ? C.cobaltSoft : "#fff",
-                      border: `1px solid ${n.unread ? "rgba(52,87,213,0.25)" : C.borderLight}`,
+                      border: `1px solid ${n.unread ? "rgba(14,102,82,0.25)" : C.borderLight}`,
                       padding: "10px 10px 8px",
                       cursor: "pointer",
                     }}

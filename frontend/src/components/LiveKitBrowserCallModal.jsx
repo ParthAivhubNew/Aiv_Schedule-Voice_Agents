@@ -559,7 +559,7 @@ export function LiveKitBrowserCallModal({
                       background: isMuted ? "#64748B" : C.cobalt,
                       borderRadius: 4,
                       transition: "height 0.08s ease",
-                      boxShadow: isMuted ? "none" : "0 0 10px rgba(52,87,213,0.5)",
+                      boxShadow: isMuted ? "none" : "0 0 10px rgba(14,102,82,0.5)",
                     }}
                   />
                 ))}
@@ -787,7 +787,7 @@ export function LiveKitBrowserCallModal({
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 8,
-                    boxShadow: "0 6px 18px rgba(52, 87, 213, 0.35)",
+                    boxShadow: "0 6px 18px rgba(14, 102, 82, 0.35)",
                   }}
                 >
                   <Headphones size={16} />

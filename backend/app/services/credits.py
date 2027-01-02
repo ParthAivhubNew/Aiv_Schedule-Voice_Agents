@@ -83,6 +83,12 @@ DEFAULT_RATES: Dict[str, Dict[str, Any]] = {
     "google_view": {"label": "Google details view", "unit": "view", "credits": 1, "wallet": "leadgen", "charged": True},
     # A LinkedIn, Facebook, X or Instagram page: one web search limited to that site, so it is priced below a website, phone or email.
     "lead_social": {"label": "Social page found", "unit": "page", "credits": 2, "wallet": "leadgen", "charged": True},
+    # One search asked of the AI assistant in Leads: charged when it lists companies, once a day for the same search. A question that runs
+    # no search, or asks about the search already on screen, is free.
+    "ai_search": {"label": "AI assistant search", "unit": "search", "credits": 1, "wallet": "leadgen", "charged": True},
+    # What an AI search, an AI-written post or an AI image costs when the organisation's own AI model answers (services/own_ai.py): the
+    # organisation pays its provider for the model, so only this small fee is taken instead of the item's usual price (see rates()).
+    "ai_own_model": {"label": "AI on your own model (search, post or image)", "unit": "use", "credits": 0.3, "wallet": "leadgen", "charged": True},
     "email_send": {"label": "Email sent", "unit": "email", "credits": 1, "wallet": "leadgen", "charged": True},
     # Company checks (Saved Accounts > Check companies). Starting prices, editable in the rate card.
     # Checks against our own records are free, so they have no item. A half credit is allowed: a run
@@ -215,7 +221,29 @@ async def rates(db, at: Optional[datetime] = None) -> Dict[str, Dict[str, Any]]:
         if k in out and row.credits is not None and row.credits >= 0:
             out[k]["credits"] = _price(row.credits)
             out[k]["version"] = row.version
+    if at is None and await using_own_model():
+        # Today's prices for this request: the items its own model does cost the own-model fee. Every charge, hold and price shown reads this
+        # one list, so they always agree. A price list asked for a past date (`at`) is left as it was.
+        fee = out[OWN_MODEL_ITEM]["credits"]
+        for k in OWN_MODEL_ITEMS:
+            if out[k]["credits"] > fee:
+                out[k].update(built_in=out[k]["credits"], credits=fee, own_model=True)
     return out
+
+
+OWN_MODEL_ITEM = "ai_own_model"
+OWN_MODEL_ITEMS = ("ai_search", "ai_post", "ai_image")  # what the organisation's own AI model is charged the small fee for
+
+
+async def using_own_model() -> bool:
+    """This request's AI is answered by one of the organisation's own models (the person's pick, else the organisation's default)."""
+    try:
+        from app.services import own_ai
+
+        return bool(await own_ai.load())
+    except Exception as err:
+        logger.warning("own-model price not applied: %s", type(err).__name__)
+        return False
 
 
 def _price(v: Any) -> Any:

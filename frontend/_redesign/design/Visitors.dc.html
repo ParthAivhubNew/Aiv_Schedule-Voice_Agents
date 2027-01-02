@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Website visitors</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="visit" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Website visitors</h1></div></div><div class="acts"></div></div><div class="body"><div class="two" style="align-items: start"><section class="card pad"><h2 class="sec">Connect your website</h2><p class="mut" style="margin-bottom: 12px">Add your site, then paste one line of code into every page. Load it after your cookie banner is accepted.</p><label class="lab">Your sites<input class="field" placeholder="example.co.uk, shop.example.co.uk"></label><div class="acts" style="margin-top: 12px"><button type="button" class="btn pri" onClick="{{sv}}">Save sites</button><button type="button" class="btn " onClick="{{cc}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v10H9zM5 15V5h10"></path></svg>Copy code</button></div></section><section class="card pad"><h2 class="sec">Last 30 days</h2><div class="kv"><span>Page views</span><span>0</span></div><div class="kv"><span>Visitors without a name</span><span>0</span></div><p class="mut" style="margin-top: 12px">People you emailed are named when they open your site from that email. Nobody has visited yet.</p></section></div><h2 class="sec" style="margin-top: 24px">What people ask on your calls</h2><div class="wrap"><table class="tbl box" style="min-width: 700px"><thead><tr><th scope="col" style="width: 60%">Question</th><th scope="col" style="width: 20%">Topic</th><th scope="col" style="width: 20%">Calls</th></tr></thead><tbody>
+<tr><th scope="row">Can we book an appointment?</th><td>Booking</td><td>1</td></tr>
+<tr><th scope="row">How does it connect to our data?</th><td>Product</td><td>1</td></tr>
+<tr><th scope="row">Would that suit a small team?</th><td>Pricing</td><td>1</td></tr>
+</tbody></table></div></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '' };
+renderVals() { const s = this.state; const M = this.menus({});  return { ...M, sv: this.say('Sites saved.'), cc: this.say('Code copied.') }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

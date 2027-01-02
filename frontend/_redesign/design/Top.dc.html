@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Top bar</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; z-index: 15; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 56px; padding: 8px 24px; border-bottom: 1px solid #E4E9E7; background: #fff"><label class="field" style="flex: 0 1 460px; width: auto; margin: 0 auto; display: flex; align-items: center; gap: 9px; color: #56635F"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M20 20l-4-4"></path></svg><input aria-label="Search or ask" placeholder="Search companies, people, lists, or ask a question" style="flex: 1; min-width: 0; border: 0; outline: 0; background: none"><span class="sm">⌘K</span></label><a class="btn" href="Plan.dc.html">187 credits</a><div class="rel"><button type="button" class="btn " onClick="{{ai}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2 6 6 3-6 3-2 6-2-6-6-3 6-3z"></path></svg>AI Assistant</button><sc-if value="{{isAi}}" hint-placeholder-val="{{ false }}"><div class="menu" style="width: 330px; padding: 16px"><div class="sec">What would you like done?</div><textarea class="field" rows="3" aria-label="Ask the assistant" placeholder="Find 50 care homes near Reading and save them to a list"></textarea><div style="display: flex; flex-direction: column; gap: 6px; margin: 10px 0"><button type="button" class="btn" style="justify-content: flex-start">Find companies like my best customer</button><button type="button" class="btn" style="justify-content: flex-start">Write a first email for a list</button><button type="button" class="btn" style="justify-content: flex-start">Who should I call today?</button></div><button type="button" class="btn pri">Ask</button></div></sc-if></div><div class="rel"><button type="button" class="btn" aria-label="Notifications, 3 need you" onClick="{{bell}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"></path></svg>3</button><sc-if value="{{isBell}}" hint-placeholder-val="{{ false }}"><div class="menu" style="width: 320px"><a href="Inbox.dc.html">Harbour Lane Transport replied</a><a href="ListDetail.dc.html">4 companies need checking</a><a href="Campaigns.dc.html">Draft campaign ready to review</a></div></sc-if></div><div class="rel"><button type="button" aria-label="Account menu for Parth Barot" onClick="{{me}}" style="width: 36px; height: 36px; border: 0; border-radius: 50%; background: #17211F; color: #fff; font-size: 12px; font-weight: 600">PB</button><sc-if value="{{isMe}}" hint-placeholder-val="{{ false }}"><div class="menu"><a href="CompanyProfile.dc.html">Company profile</a><a href="Administration.dc.html">Administration</a><a href="Plan.dc.html">Plan and credits</a><button type="button">Get support</button><button type="button">Sign out</button></div></sc-if></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1216, "height": 56}}'>
+class Component extends DCLogic {
+state = { o: '' };
+renderVals() { const t = (k) => () => this.setState({ o: this.state.o === k ? '' : k }); return { ai: t('ai'), bell: t('bell'), me: t('me'), isAi: this.state.o === 'ai', isBell: this.state.o === 'bell', isMe: this.state.o === 'me' }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

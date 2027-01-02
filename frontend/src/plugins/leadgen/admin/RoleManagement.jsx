@@ -9,9 +9,8 @@ import {
   LEVELS, LEVEL_NAMES, grantedCount, grantedLine, groupSections, groupState, isActiveItem, levelOf, peopleIn, peopleLine, peopleNotIn,
   plural, roleIdsAfterAdd, roleIdsAfterMove, roleListLine, sameLevels, searchGroups, setGroupLevel, setLevel, userRoles,
 } from "./adminLogic";
-import { ADMIN_CSS, DrawerShell, InactiveChip, ItemActions, Live, PageHead, Section, card, field, muted, text } from "./adminUi";
+import { ADMIN_CSS, DrawerShell, InactiveChip, ItemActions, Live, Section, card, field, muted, text } from "./adminUi";
 
-export const ROLES_TITLE = "Role management";
 export const ROLES_SUB = "Who each role is, what it can do, and who is in it.";
 export const ADMIN_ROLE_LINE = "Admin roles have full access to everything, so their permissions cannot be changed.";
 export const SYSTEM_ROLE_LINE = "This is a starter role. You can change its name, access and description.";
@@ -52,7 +51,7 @@ export function PermissionsPanel({ role, sections, levels, onChange, initialQuer
           <Search size={15} aria-hidden="true" style={{ position: "absolute", left: 10, top: 14, color: C.slateLight }} />
           <input id="adm-perm-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a permission by name…" style={{ ...field, width: "100%", paddingLeft: 32 }} />
         </div>
-        <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={() => setOpen(allOpen ? [] : groups.map((g) => g.name))}>{allOpen ? "Collapse all" : "Expand all"}</button>
+        <button type="button" className="ui-btn ui-btn--secondary" onClick={() => setOpen(allOpen ? [] : groups.map((g) => g.name))}>{allOpen ? "Collapse all" : "Expand all"}</button>
       </div>
       {groups.length === 0 ? <div style={muted}>No permission matches that name.</div> : null}
       {groups.map((g) => {
@@ -107,7 +106,7 @@ export function PeoplePanel({ role, roles, users, busy, onAdd, onMove, initialAd
     <div style={{ display: "grid", gap: 10 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
         <span style={{ ...text, fontSize: 13.5, color: C.textInk }}>{peopleLine(members.length, role.name)}</span>
-        <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} aria-expanded={adding} onClick={() => setAdding(!adding)} disabled={others.length === 0}><Plus size={14} aria-hidden="true" /> Add people</button>
+        <button type="button" className="ui-btn ui-btn--secondary" aria-expanded={adding} onClick={() => setAdding(!adding)} disabled={others.length === 0}><Plus size={14} aria-hidden="true" /> Add people</button>
       </div>
       {adding ? (
         <fieldset style={{ ...card, padding: 12, margin: 0, display: "grid", gap: 4 }}>
@@ -119,8 +118,8 @@ export function PeoplePanel({ role, roles, users, busy, onAdd, onMove, initialAd
             </label>
           ))}
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-            <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={() => { setAdding(false); setPicked([]); }}>Cancel</button>
-            <button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 44 }} disabled={!picked.length || busy} onClick={async () => { const done = await onAdd(others.filter((u) => picked.includes(u.id))); if (done === false) return; setPicked([]); setAdding(false); }}>Add {picked.length ? plural(picked.length, "person", "people") : ""}</button>
+            <button type="button" className="ui-btn ui-btn--secondary" onClick={() => { setAdding(false); setPicked([]); }}>Cancel</button>
+            <button type="button" className="ui-btn ui-btn--primary" disabled={!picked.length || busy} onClick={async () => { const done = await onAdd(others.filter((u) => picked.includes(u.id))); if (done === false) return; setPicked([]); setAdding(false); }}>Add {picked.length ? plural(picked.length, "person", "people") : ""}</button>
           </div>
         </fieldset>
       ) : null}
@@ -157,8 +156,8 @@ export function RoleDrawer({ role, roles = [], onSave, onCancel, busy }) {
       subtitle={adding ? "A role says what a person can open and change. You set its permissions on the next screen." : "Its name, what it is for, and whether it is an admin role."}
       footer={(
         <>
-          <button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={onCancel}>Cancel</button>
-          <button type="submit" form="adm-role-form" className="ui-btn ui-btn--primary" style={{ minHeight: 44, minWidth: 120 }} disabled={busy || !name.trim()}>{adding ? "Create role" : "Save"}</button>
+          <button type="button" className="ui-btn ui-btn--secondary" onClick={onCancel}>Cancel</button>
+          <button type="submit" form="adm-role-form" className="ui-btn ui-btn--primary" style={{ minWidth: 120 }} disabled={busy || !name.trim()}>{adding ? "Create role" : "Save"}</button>
         </>
       )}>
       <form id="adm-role-form" style={{ display: "grid", gap: 24 }}
@@ -215,7 +214,7 @@ export function RolePanel({ role, roles, sections, users, busy, onSaveLevels, on
           <div style={muted}>{grantedLine(granted)}{role.description ? ` · ${role.description}` : ""}</div>
         </div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 44 }} disabled={!dirty || busy} onClick={() => onSaveLevels(role, draft)}>Save Changes</button>
+          <button type="button" className="ui-btn ui-btn--primary" disabled={!dirty || busy} onClick={() => onSaveLevels(role, draft)}>Save Changes</button>
         </div>
       </div>
       {role.is_system ? <div style={muted}>{SYSTEM_ROLE_LINE}</div> : null}
@@ -242,16 +241,18 @@ export function RoleManagementBody({ roles, sections = [], users = [], error = "
   return (
     <div style={{ display: "grid", gap: 14 }}>
       <style>{ADMIN_CSS}</style>
-      <PageHead title={ROLES_TITLE} sub={ROLES_SUB} action={<button type="button" className="ui-btn ui-btn--primary" style={{ minHeight: 44 }} onClick={onNew}><Plus size={15} aria-hidden="true" /> New role</button>} />
+      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+        <span style={{ ...muted, flex: "1 1 240px" }}>{ROLES_SUB}</span>
+        <button type="button" className="ui-btn ui-btn--primary" onClick={onNew}><Plus size={15} aria-hidden="true" /> New role</button>
+      </div>
       <Live message={notice} error={error} />
-      {error && loading && onRetry ? <div><button type="button" className="ui-btn ui-btn--secondary" style={{ minHeight: 44 }} onClick={onRetry}>Try again</button></div> : null}
+      {error && loading && onRetry ? <div><button type="button" className="ui-btn ui-btn--secondary" onClick={onRetry}>Try again</button></div> : null}
       {loading && !error ? <CardsSkeleton count={3} label="Loading roles" /> : null}
       {creating ? <RoleDrawer role={null} roles={list} busy={busy} onCancel={onCancelCreate} onSave={onCreate} /> : null}
       {!loading ? (
         list.length === 0 ? <div style={muted}>{NO_ROLES}</div> : (
           <div className="adm-split">
             <nav style={{ ...card, overflow: "hidden" }} aria-label="Roles">
-              <div style={{ ...text, padding: "12px 14px", fontSize: 14, fontWeight: 700, color: C.textInk, borderBottom: `1px solid ${C.border}` }}>Roles</div>
               {list.map((r) => {
                 const on = isActiveItem(r);
                 return (

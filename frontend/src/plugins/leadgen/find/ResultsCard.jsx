@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Spinner, TopBar } from "../../../app/Loader";
-import { ArrowLeft, List, Map as MapIcon, Plus, Send, ShieldCheck, Star, Users, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, List, Map as MapIcon, Plus, Send, ShieldCheck, Star, Users, X } from "lucide-react";
 import { C } from "../../../tokens";
 import { CheckDialog, CheckRun } from "../CheckCompanies";
 import { TpsCheckDialog } from "../TpsCheckDialog";
@@ -19,6 +19,7 @@ import { EMPTY_FORM, FAVOURITES, appliedWords, asAccount, draftTitle, formToFilt
 import { NO_MAP_FILTER, mapFilterWords } from "../mapPins";
 import { offerIfNew } from "../listOffer";
 import { muted, text } from "./findParts";
+import { FindGuide } from "./FindGuide";
 
 // Find Leads' results card: the draft strip, the companies and people tables, the map and the pager. Moved out of FindLeadsSearch unchanged. What it uses comes in five groups (results, searching, mapArea, selection, contacts), unpacked
 // here under the same names, so the body reads as it did inside the screen.
@@ -44,7 +45,8 @@ function ResultsCardBody({
   const barRows = onPeople ? pickedPeopleCompanies : pickedRows;
   const barLabel = onPeople ? `${peopleSel.count.toLocaleString()} of ${people.length.toLocaleString()} selected` : selectedWord;
   const barClear = onPeople ? peopleSel.clear : sel.clear;
-  const barSave = onPeople ? bulkSavePeople : bulkSave;
+  const saveTicked = onPeople ? bulkSavePeople : bulkSave;
+  const barSave = async (name) => { if (await saveTicked(name)) setSavedNow(true); };
   const saveShown = async () => {
     const name = await askList({ title: `Add ${rows.length.toLocaleString()} ${one(rows.length)} to a list`, confirm: "Add" });
     if (!name) return;
@@ -54,6 +56,9 @@ function ResultsCardBody({
   const toMap = () => (view === "map" ? mapRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }) : setView("map"));
   const showHolding = searched && tab !== "people" && !form.includeHolding && !(form.sizes || []).includes("dormant");
   const showContacted = searched && tab !== "people" && !form.includeContacted;
+  const [leftOutShown, setLeftOutShown] = useState(false); // the rules always applied: one word in the toolbar, opened when wanted
+  const leftOut = (showHolding ? 1 : 0) + (showContacted ? 1 : 0);
+  const [savedNow, setSavedNow] = useState(false); // something was saved from here: the guide moves on to the list
   const widened = form.keep?.widened_from || [];
   return (
     <div className="ui-card fl-card" data-map={view === "map" ? "true" : undefined} style={{ overflow: "hidden", position: "relative" }}>
@@ -86,6 +91,11 @@ function ResultsCardBody({
         </div>
         {tab === "companies" && !icp.loading && !icp.isSet && onSetIcp ? <IcpPrompt onSet={onSetIcp} compact /> : null}
         <span style={{ flex: 1 }} />
+        {leftOut ? (
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-expanded={leftOutShown} title="Kinds of company this search leaves out. Open to change them" onClick={() => setLeftOutShown((v) => !v)}>
+            {leftOut === 1 ? "1 rule" : `${leftOut} rules`} on <ChevronDown size={14} aria-hidden="true" />
+          </button>
+        ) : null}
         {sort === "best" && !ranked && !area ? <span style={{ ...muted, fontSize: 12 }} title="Best match puts the companies with the most details first. It needs the register to be ranked once on the server (scripts/rank_business_records.py). Until then the newest companies come first. The Details we hold filter still works.">Newest first · ranking not run yet</span> : null}
         <span id="fl-grid-tools" style={{ display: "contents" }} />
         {!area ? (
@@ -95,12 +105,13 @@ function ResultsCardBody({
         ) : null}
         <MoreMenu items={more} label="More: import, start again" />
       </div>
+      {searched && !area ? <FindGuide picked={barCount} saved={savedNow} people={onPeople} /> : null}
       {broadenedNote && !busy ? (
         <div role="status" style={{ ...muted, fontSize: 12.5, padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>{broadenedNote}.</div>
       ) : null}
-      {showHolding || showContacted || widened.length ? (
+      {(leftOutShown && leftOut) || widened.length ? (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "8px 16px", borderBottom: `1px solid ${C.borderLight}` }}>
-          {showHolding ? (
+          {leftOutShown && showHolding ? (
             <span className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
               Excluding head offices, holding &amp; dormant
               <button type="button" aria-label="Include head offices, holding and dormant companies" title="Bring them back" disabled={busy}
@@ -108,7 +119,7 @@ function ResultsCardBody({
                 style={{ all: "unset", cursor: "pointer", display: "inline-flex", color: C.slate }}><X size={12} /></button>
             </span>
           ) : null}
-          {showContacted ? (
+          {leftOutShown && showContacted ? (
             <span className="ui-chip" style={{ cursor: "default", display: "inline-flex", alignItems: "center", gap: 4 }}>
               Excluding companies contacted in the last
               <input type="number" min="1" max="3650" aria-label="Days back for already contacted" disabled={busy} value={form.contactedDays || "90"}

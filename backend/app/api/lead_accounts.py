@@ -624,9 +624,30 @@ async def _log_search(db: AsyncSession, body: SearchIn, answer: Dict[str, Any]) 
         logger.warning(f"[audit] search not logged: {err}")
 
 
+async def _unless_gone(request: Request, work):
+    """Run a search, and stop it when the browser has gone (the person changed a filter, pressed Stop or left the page). Without this
+    every search already superseded ran to its end, up to 25 s each, so a few quick filter changes left the database busy with
+    answers nobody would read and the search that mattered waited behind them. Cancelling the task cancels its running query."""
+    task = asyncio.ensure_future(work)
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=0.5)
+            if done:
+                return task.result()
+            if await request.is_disconnected():
+                raise HTTPException(status_code=499, detail="The search was cancelled.")
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except BaseException:  # the cancellation itself, or whatever the query raised while stopping
+                pass
+
+
 @router.post("/search")
-async def search_companies(body: SearchIn, db: AsyncSession = Depends(get_db)):
-    answer = await _routed_search(body, db)
+async def search_companies(body: SearchIn, request: Request, db: AsyncSession = Depends(get_db)):
+    answer = await _unless_gone(request, _routed_search(body, db))
     await _log_search(db, body, answer)
     return answer
 

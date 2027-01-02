@@ -6,13 +6,19 @@ import { api } from "../api/apiClient";
 // Subscription page. `refreshKey` changes when the balance may have (e.g. the page shown).
 // The full card shows the label, the balance and a Top up button. In the icon rail (global.css) only the coin shows,
 // in the same state colour, so low or empty credits are still noticed.
+const CREDITS_CHANGED = "leads-credits-changed"; // announced by plugins/leadgen/CreditsChip.jsx (announceCreditsChanged)
+
 export function PluginCredits({ wallet, operator, onOpen, refreshKey }) {
   const [w, setW] = useState(null);
   const isAdmin = Boolean(operator?.is_admin);
 
   useEffect(() => {
-    if (!isAdmin) return;
-    api.getBillingOverview().then((ov) => setW(ov.wallets.find((x) => x.key === wallet) || null)).catch(() => {});
+    if (!isAdmin) return undefined;
+    const load = () => api.getBillingOverview().then((ov) => setW(ov.wallets.find((x) => x.key === wallet) || null)).catch(() => {});
+    load();
+    // Something just spent credits (a search, a lookup, a Google list): the balance follows at once, not on the next page change.
+    window.addEventListener(CREDITS_CHANGED, load);
+    return () => window.removeEventListener(CREDITS_CHANGED, load);
   }, [isAdmin, wallet, refreshKey]);
 
   if (!w) return null;

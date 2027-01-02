@@ -721,9 +721,14 @@ async def _within(db: AsyncSession, seconds: int, work) -> Tuple[Any, bool]:
     return out, True
 
 
+# Named, not SEARCH_TIMEOUTS[0]: when "8s" was added in front of the tuple, [0] stopped meaning the typed search's 25 s, so no typed
+# search split its time any more and a broad one ran its count to the limit and failed ("That search is too broad to finish").
+_TYPED_TIMEOUTS = ("25s",)  # the assistant's 8 s probe sets its own shorter limits around the whole search
+
+
 def _guarded() -> bool:
     """Only a typed search (the usual 25 s) splits its time. The opening list has its own longer limit and background reading."""
-    return SEARCH_TIMEOUT.get() == SEARCH_TIMEOUTS[0]
+    return SEARCH_TIMEOUT.get() in _TYPED_TIMEOUTS
 
 
 class _Uncounted(int):
@@ -1002,6 +1007,11 @@ def normalize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:
             wide.append({"term": str(w["term"])[:80], "sic_codes": [re.sub(r"\D", "", str(c)) for c in (w.get("sic_codes") or [])[:10] if re.sub(r"\D", "", str(c))]})
     if wide:
         out["widened_from"] = wide
+    # A kind of the trade no register records ("Indian vegetarian" restaurants). Kept so the person is told and Google can be asked for it;
+    # like widened_from, it never reaches the query.
+    special = re.sub(r"\s+", " ", re.sub(r"[^0-9A-Za-z&' -]", " ", str((filters or {}).get("speciality") or ""))).strip()[:60]
+    if len(special) >= 3:
+        out["speciality"] = special
     picked = [v for v in dict.fromkeys(_as_list((filters or {}).get("record_sources"))) if v in RECORD_SOURCES]
     if picked:
         out["record_sources"] = picked
@@ -1221,7 +1231,9 @@ def _trade_conditions(f: Dict[str, Any], any_activity: bool) -> list:
         picks.append(and_(func.coalesce(B.sic_codes, "") == "", or_(*[_whole_word(w, c) for w in trade for c in (B.name, B.industry)], _trades_as(trade))))
     # A register's own type, exactly: the column holds one, or several joined by "|" (the care register).
     # Any capitalisation, and spaces around the "|" ("A | B"), since the picker merges spellings into one chip.
-    picks += [func.coalesce(B.industry, "").op("~*")(r"(^|\|)\s*" + re.escape(v) + r"\s*(\||$)") for v in f.get("industry_types") or []]
+    # On the column itself, not coalesce(industry, ''): the trigram index on industry then finds the rows. Wrapped, the test read every
+    # record whenever no place narrowed the search. An empty industry matches neither way, so the answer is the same.
+    picks += [B.industry.op("~*")(r"(^|\|)\s*" + re.escape(v) + r"\s*(\||$)") for v in f.get("industry_types") or []]
     if picks:
         conds.append(or_(*picks))
     return conds
@@ -2601,6 +2613,56 @@ async def _area_conditions(db: AsyncSession, filters: Dict[str, Any], poly, excl
     return f, where, broadened
 
 
+# A drawn area is read in steps of AREA_CHUNK, and each step used to sort every company in the area again to find its own slice
+# (ORDER BY ... OFFSET scan): one step over London read 110,000 rows on a store of 0.8M, so on millions each step ran to the time
+# limit, and a scan of ten steps did that ten times. The order is now worked out once for the first AREA_ORDER_CAP companies and kept;
+# every later step is a read of 1,500 rows by id.
+AREA_ORDER_CAP = 30_000
+AREA_ORDER_SECONDS = 15
+_AREA_ORDERS: Dict[str, Tuple[float, List[str], bool]] = {}  # area + filters + organisation -> (when, ids in order, in the order asked for)
+_AREA_ORDER_TTL = 600.0
+
+
+async def _area_order(db: AsyncSession, where, f: Dict[str, Any], broadened: bool) -> List[str]:
+    """The ids of the area's companies, best first, worked out once and kept for the steps that follow. When even that one sort can't
+    finish in AREA_ORDER_SECONDS (a very dense area on a very big store), the companies are taken in register order instead, which
+    needs no sort: the map still fills, which is what an area search is for."""
+    import time
+
+    ranked = await ranking_ready(db)
+    key = f"{_count_key(where)}|{ranked}"
+    async with _flight("area|" + key):  # the count and the first step, or two people drawing the same area, sort it once
+        kept = _AREA_ORDERS.get(key)
+        if kept and time.monotonic() - kept[0] < _AREA_ORDER_TTL:
+            return kept[1]
+        B = BusinessRecord
+        # Sorted, not walked along an index, so the undated companies can go last (a plain DESC would open the list with them).
+        order = _order("best", f, broadened) if ranked else _primary_trade_first(f) + [B.incorporated_on.desc().nullslast(), B.id]
+        ids, done = await _within(db, AREA_ORDER_SECONDS, lambda: _rows(db, where, order, AREA_ORDER_CAP + 1, 0, ids=True))
+        if not done:
+            logger.warning(f"[business_records] area too dense to sort in {AREA_ORDER_SECONDS}s: read in register order, filters={f}")
+            ids, _ = await _within(db, AREA_ORDER_SECONDS, lambda: _rows(db, where, [B.id], AREA_ORDER_CAP + 1, 0, ids=True))
+            ids = ids or []
+        if len(_AREA_ORDERS) > 40:
+            _AREA_ORDERS.clear()
+        _AREA_ORDERS[key] = (time.monotonic(), list(ids), bool(done))
+        return _AREA_ORDERS[key][1]
+
+
+async def _area_step(db: AsyncSession, where, f: Dict[str, Any], broadened: bool, scan: int, chunk: int) -> Tuple[List[Any], bool]:
+    """(rows, more): the companies at `scan` .. `scan + chunk` of the area's kept order. Past AREA_ORDER_CAP (a scan that deep is rare)
+    the rest are read in register order, a page at a time, leaving out the ones already given."""
+    ids = await _area_order(db, where, f, broadened)
+    if scan < min(len(ids), AREA_ORDER_CAP):
+        end = min(scan + chunk, AREA_ORDER_CAP)
+        return await _by_ids(db, ids[scan:end]), len(ids) > end
+    if len(ids) <= AREA_ORDER_CAP:
+        return [], False
+    B = BusinessRecord
+    rows = await _rows(db, and_(where, B.id.notin_(ids[:AREA_ORDER_CAP])), [B.id], chunk + 1, scan - AREA_ORDER_CAP)
+    return rows[:chunk], len(rows) > chunk
+
+
 async def area_candidates(db: AsyncSession, filters: Dict[str, Any], area: Any) -> Dict[str, Any]:
     """How many companies sit in the postcode districts a drawn area touches (an upper bound: the
     shape itself is applied as they are read). Cheap, so the user can choose how many to see."""
@@ -2632,12 +2694,7 @@ async def search_in_area(db: AsyncSession, filters: Dict[str, Any], area: Any, *
         return {"rows": [], "points": {}, "total": 0, "next_scan": None, "filters": f, "broadened": False}
     scan = max(0, int(scan or 0))
     chunk = max(1, min(int(chunk or AREA_CHUNK), AREA_CHUNK))
-    rows = (await db.execute(
-        select(BusinessRecord).where(where)
-        .order_by(*_order("best" if await ranking_ready(db) else "newest", f, broadened)).offset(scan).limit(chunk + 1)
-    )).scalars().all()
-    more = len(rows) > chunk
-    rows = rows[:chunk]
+    rows, more = await _area_step(db, where, f, broadened, scan, chunk)
     at = {r.id: (r.postcode if _TRADING_IX[1] is False else r.trading_postcode or r.postcode) for r in rows}
     coords = await geocoding.geocode(db, list(at.values()))
     inside, points = [], {}

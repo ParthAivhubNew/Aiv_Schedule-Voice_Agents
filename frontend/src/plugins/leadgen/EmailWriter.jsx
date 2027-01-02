@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Spinner } from "../../app/Loader";
 import { Sparkles } from "lucide-react";
+import { AiModelPicker } from "../../components/AiModelPicker";
 import { api } from "../../api/apiClient";
 import { announceCreditsChanged } from "./CreditsChip";
 import { C, FONT_BODY } from "../../tokens";
@@ -75,7 +76,7 @@ export function ProfileBox({ onReady, onManage, page = false, compact = false, s
   const showAbout = section !== "footer";
   const showFooter = !section || section === "footer";
   const box = (
-    <div className="ui-card" style={{ padding: 12, display: "grid", gap: 10, borderColor: ready || section === "footer" ? undefined : C.amber }}>
+    <div className="ui-card" style={{ padding: page ? 18 : 12, display: "grid", gap: page ? 14 : 10, borderColor: page || ready || section === "footer" ? undefined : C.amber }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         {page ? null : <strong style={{ ...text, fontSize: 13.5, color: C.ink }} title="The same company profile your other Outreach tools use">About your business</strong>}
         {(!ready && section !== "footer") || (!open && !page) ? (
@@ -118,7 +119,7 @@ export function ProfileBox({ onReady, onManage, page = false, compact = false, s
             <label style={label} title="Optional, shown under the name">Sign-off job title<input className="ui-input" value={form.sender_title} onChange={set("sender_title")} maxLength={80} placeholder="For example Founder" /></label>
           </div> : null}
           {locked ? <div role="status" style={{ ...muted, fontSize: 12.5, color: C.amber }}>Only an admin can change this, because every tool reads it. Ask an admin to update it.</div> : null}
-          {showAbout ? <div style={{ ...muted, fontSize: 12 }}>This is your company profile, shared with your other Outreach tools: change it here and it changes there.{saved.services ? ` Your ${saved.services} saved service${saved.services === 1 ? " is" : "s are"} included automatically.` : ""}</div> : null}
+          {showAbout ? <div style={{ ...muted, fontSize: 12 }}>{page ? "" : "This is your company profile, shared with your other Outreach tools: change it here and it changes there."}{saved.services ? ` Your ${saved.services} saved service${saved.services === 1 ? " is" : "s are"} included automatically.` : ""}</div> : null}
           {showAbout ? <label style={label} title="Plain words. The AI cannot say more about you than this">What your business does (required)
             <textarea className="ui-input" rows={3} value={form.sells} onChange={set("sells")} maxLength={700} style={{ height: "auto", padding: "8px 10px" }} placeholder="For example Bookkeeping and year-end accounts for small shops and cafes" /></label> : null}
           {showAbout ? <label style={label} title="Who you help. Helps the AI aim the email">Who it is for<input className="ui-input" value={form.audience} onChange={set("audience")} maxLength={400} placeholder="For example Owner-run shops with fewer than 10 staff" /></label> : null}
@@ -136,8 +137,8 @@ export function ProfileBox({ onReady, onManage, page = false, compact = false, s
           {error ? <div role="alert" style={{ ...muted, color: C.red }}>{error}</div> : null}
           {locked ? null : (
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy} title="Save what the AI may say about your business" onClick={save}>{busy ? "Saving…" : "Save"}</button>
-              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Put back what was last saved" onClick={() => { apply(saved); setError(""); }}>Reset</button>
+              <button type="button" className="ui-btn ui-btn--primary" disabled={busy} title="Save what the AI may say about your business" onClick={save}>{busy ? "Saving…" : "Save"}</button>
+              <button type="button" className="ui-btn ui-btn--ghost" title="Put back what was last saved" onClick={() => { apply(saved); setError(""); }}>Reset</button>
             </div>
           )}
         </div>
@@ -179,6 +180,7 @@ export function SequenceWriter({ accountIds, personalise, setPersonalise, ready,
           title={ready ? "Write the whole sequence from your business details and what this list has in common" : "Fill in About your business first"}>
           {busy ? <Spinner size={14} /> : <Sparkles size={14} />} Write the emails with AI
         </button>
+        <AiModelPicker />
         <label style={{ ...muted, display: "inline-flex", gap: 6, alignItems: "center" }} title="Adds an opening line about each company, built from facts we hold about it. You review every line before sending">
           <input type="checkbox" checked={personalise} onChange={(e) => setPersonalise(e.target.checked)} /> Open each email with a line about that company{linePrice ? ` (${linePrice})` : ""}
         </label>

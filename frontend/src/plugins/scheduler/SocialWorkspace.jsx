@@ -2,6 +2,10 @@ import React, { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, 
 import { Loader } from "../../app/Loader";
 import { useBrand } from "../../brand/BrandContext";
 import { aiImagesOff, allowedChannels, connectedNetworks, networkOptions, RULE_NOTES } from "./socialRulesUi";
+import { OwnAiModels } from "../../components/AiModels";
+import { AiModelPicker } from "../../components/AiModelPicker";
+import { PostGrid, ViewPicker } from "./SocialGrid";
+import { SocialGuide, startsOnBrand, useBrandSaved } from "./SocialGuide";
 import { AssistantButton, AssistantPanel, assistantHasChat, usePanelOpen } from "../leadgen/AssistantPanel";
 import { WORKFLOWS_HEADER, openWorkflows, workflowsOpenNow } from "../../workflows/openWorkflows";
 import { createPortal } from "react-dom";
@@ -22,6 +26,7 @@ import {
   Maximize2,
   Plus,
   Plug,
+  Cpu,
   Send,
   Settings2,
   Sparkles,
@@ -85,7 +90,7 @@ import { accountFor, savedNotice, sentAs } from "./savedNotice";
 import { CalendarViews, useCalendarView, viewDays, viewStep, viewTitle } from "../../components/CalendarViews";
 import { Figure } from "../../components/Figures";
 import { SocialDays } from "./SocialDays";
-import { BrandedImg, DeckChatIntro, DeckSuggestions, SocialCarousel, ViewSwitch, ViewTabs, brandOffFor, deckSuggestions, useBrandKit } from "./SocialCarousel";
+import { BrandedImg, DeckChatIntro, DeckSuggestions, SocialCarousel, brandOffFor, deckSuggestions, useBrandKit } from "./SocialCarousel";
 import { askYes } from "../../utils/ask";
 
 const LS_POSTS = "aivhub_social_v2_posts";
@@ -2524,7 +2529,7 @@ export function SocialWorkspace({
   // Stripe returns here with ?billing=... after a payment started on the Subscription page, and
   // Home links straight to /scheduler/subscription.
   // Settings → Social settings opens /scheduler/accounts, so the setup pages can be named in the address too.
-  const routePage = () => { const m = routeHash().match(/^#\/scheduler\/(subscription|accounts|theme|plan|insights|audience|listening|library|media)\b/); return m ? m[1] : ""; };
+  const routePage = () => { const m = routeHash().match(/^#\/scheduler\/(subscription|accounts|theme|my_models|plan|insights|audience|listening|library|media)\b/); return m ? m[1] : ""; };
   const [page, showPage] = useState(() => (new URLSearchParams(window.location.search).has("billing") ? "subscription" : routePage() || "plan"));
   const [accountsTab, setAccountsTab] = useState({ id: "accounts" });
   const pageRef = useRef(page);
@@ -3538,8 +3543,10 @@ export function SocialWorkspace({
     if (off.length) bits.push("No " + off.map(channelTitle).join(" or ") + " account is connected, so " + (off.length === nets.length ? "they stay" : "those posts stay") + " drafts until you connect one under Accounts.");
     if (result.updated.length) bits.push("Updated " + result.updated.length + " post" + (result.updated.length === 1 ? "" : "s") + ".");
     if (result.deleted.length) bits.push("Removed " + result.deleted.length + " post" + (result.deleted.length === 1 ? "" : "s") + ".");
-    return bits.join(" ") || "Nothing needed changing.";
+    // The posts it started go back with the words, so the assistant's card can show each one and open it.
+    return { text: bits.join(" ") || "Nothing needed changing.", ids: [...result.created, ...result.updated].map((p) => p.id).filter(Boolean) };
   };
+  const postOf = (id) => posts.find((p) => p.id === id) || null;
 
 
   const closeApprovals = () => {
@@ -3687,6 +3694,29 @@ export function SocialWorkspace({
     setApprovalOpen(false);
     setPage(id);
   };
+  // The guide at the top of every page: what this company has done so far, and so what comes next.
+  const brandSaved = useBrandSaved();
+  const guideFacts = useMemo(() => {
+    const today = todayIso();
+    const coming = posts.filter((p) => p.status !== "posted" && String(p.date || "") >= today).map((p) => p.date).sort();
+    return {
+      brandSaved, ready: accountsLoaded && !schedulerPlanLoading, connected: testOn || (accounts || []).some((a) => a && a.status === "connected"),
+      posts: posts.length, waiting: posts.filter((p) => needsAction(p.status)).length,
+      approvedEver: posts.some((p) => ["approved", "scheduled", "publishing", "posted"].includes(p.status)), upcoming: coming.length > 0, nextDate: coming[0] || "",
+    };
+  }, [brandSaved, accountsLoaded, schedulerPlanLoading, testOn, accounts, posts]);
+  const guideGo = (id) => {
+    if (id === "approvals") return openApprovals();
+    if (id === "assistant") { goPage("plan"); return setAssistantOpen(true); }
+    return goPage(id);
+  };
+  // A brand new company opens on Brand look, not an empty calendar. Decided once, and never over a page the address asked for.
+  const landed = useRef(false);
+  useEffect(() => {
+    if (landed.current || !guideFacts.ready || brandSaved === null) return;
+    landed.current = true;
+    if (startsOnBrand(guideFacts) && !pluginLocked && !routePage() && pageRef.current === "plan") { showPage("theme"); setAssistantOpen(false); } // one thing on screen: the assistant comes back at "Make your first post"
+  }, [guideFacts, brandSaved, pluginLocked]);
   const shellRef = useRef(null);
   useAutoFoldSidebar("(min-width: 821px) and (max-width: 1180px)");
   useLayoutEffect(() => {
@@ -3772,11 +3802,14 @@ export function SocialWorkspace({
   };
   const switchView = (v) => {
     if (v === "calendar") { setPlanView("calendar"); setPhoneDeck(false); return; }
+    if (v === "grid") { setPlanView("grid"); setPhoneDeck(false); if (page !== "plan" && page !== "overview") goPage("plan"); return; }
     setPlanView("carousel");
     if (!assistantOpen) setAssistantOpen(true);
     if (page !== "plan" && page !== "overview") goPage("plan");
   };
-  const viewSwitch = phone && !showDeck ? null : <span className={phone ? undefined : "narrow-only"}><ViewSwitch value={showDeck ? "carousel" : "calendar"} onChange={switchView} /></span>;
+  const showGrid = !pluginLocked && !approvalOpen && planView === "grid" && (page === "plan" || page === "overview"); // every post as a small square
+  const viewNow = showDeck ? "carousel" : showGrid ? "grid" : "calendar";
+  const viewSwitch = <span className={phone ? undefined : "narrow-only"}><ViewPicker value={viewNow} onChange={switchView} /></span>;
   const [pendingOpen, setPendingOpen] = useState(() => {
     const id = window.__aivhubOpenPost || "";
     window.__aivhubOpenPost = "";
@@ -3888,6 +3921,7 @@ export function SocialWorkspace({
   const settingsItems = [
     { id: "accounts", label: "Social accounts", icon: Plug, title: "The social accounts your posts go out on", active: page === "accounts" && !approvalOpen, locked: pluginLocked, onClick: () => goPage("accounts") },
     { id: "theme", label: "Brand look", icon: Palette, title: "Your logo, colours and what your business does, used in every post", active: page === "theme" && !approvalOpen, locked: pluginLocked, onClick: () => goPage("theme") },
+    { id: "my_models", label: "My AI models", icon: Cpu, title: "AI models you add with your own key. Only you can see and use them", active: page === "my_models" && !approvalOpen, locked: pluginLocked, onClick: () => goPage("my_models") },
     { id: "workflows", label: "Workflows", icon: Workflow, title: "When a post goes live or something else happens, do something automatically", locked: pluginLocked,
       onClick: () => { if (pluginLocked) { showToast("Choose a plan or buy a top-up to unlock Social."); return; } openWorkflows({ from: "social", event: "post.published" }); } },
     { id: "subscription", label: "Plan & credits", icon: Wallet, title: "Your Social plan and credits", active: page === "subscription" && !approvalOpen, onClick: () => { setApprovalOpen(false); setPage("subscription"); } },
@@ -3903,6 +3937,7 @@ export function SocialWorkspace({
     plan: ["Post calendar", "Plan posts with the AI, see what needs you and what goes out next, and publish."],
     approvals: ["Posts to approve", "Posts waiting for your yes before they go out."],
     accounts: ["Social accounts", "Where your posts go, and how the AI makes them."],
+    my_models: ["My AI models", "AI models you add with your own key. Only you can see and use them."],
     theme: ["Brand look", "Your logo, colours and what your business does, used in every post."],
     audience: ["Comments & ideas", "See who commented on your posts, and get ideas for new ones."],
     subscription: ["Plan & credits", "Your Social plan, credits and top-ups."],
@@ -3916,9 +3951,10 @@ export function SocialWorkspace({
         onOpenPlan={() => { setApprovalOpen(false); setPage("subscription"); }} onHome={onBackToHub} onLogout={onLogout} refreshKey={page} nav={nav} tabs={["plan", "approvals", "insights", "accounts"]} />
 
       <div className={assistantOpen ? "app-main is-tight" : "app-main"} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <PluginHeader assistant={false} assistantPlugin="social" nav={nav} title={topTitle[0]} sub={!phone && !approvalOpen && !pluginLocked && (page === "plan" || page === "overview") ? <ViewTabs value={showDeck ? "carousel" : "calendar"} onChange={switchView} /> : topTitle[1]} accountBar={socialBar} onBack={page === "assistant" ? () => goPage("plan") : null}>
+        <PluginHeader assistant={false} assistantPlugin="social" nav={nav} title={topTitle[0]} sub={!phone && !approvalOpen && !pluginLocked && (page === "plan" || page === "overview") ? <ViewPicker value={viewNow} onChange={switchView} /> : topTitle[1]} accountBar={socialBar} onBack={page === "assistant" ? () => goPage("plan") : null}>
           {page !== "assistant" && !pluginLocked ? <span className="social-hdr-ai-btn"><AssistantButton label="AI Assistant" open={assistantOpen} onClick={() => setAssistantOpen((o) => !o)} /></span> : null}
         </PluginHeader>
+        {!pluginLocked && page !== "subscription" ? <SocialGuide facts={guideFacts} page={approvalOpen ? "approvals" : assistantOpen && (page === "plan" || page === "overview") ? "assistant" : page} onGo={guideGo} /> : null}
         <CreditsPaused count={pausedPosts.length} reason={pausedPosts[0] && pausedPosts[0].genError} busy={resumeBusy}
           onContinue={() => resumeGeneration("continue")} onStartNew={() => resumeGeneration("new")}
           onTopUp={operator?.is_admin ? () => { setApprovalOpen(false); setPage("subscription"); } : null} />
@@ -4017,7 +4053,7 @@ export function SocialWorkspace({
           </div>
         ) : page === "assistant" && !pluginLocked ? (
           <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-            <AssistantPanel page plugin="social" boxNote={pinNote} workspace={workspaceNow} onPlanOutline={applyOutline} onPicture={pictureFromChat} open onClose={() => goPage("plan")} />
+            <AssistantPanel page plugin="social" boxNote={pinNote} workspace={workspaceNow} onPlanOutline={applyOutline} postOf={postOf} onOpenPost={(id) => openApprovals(id)} onPicture={pictureFromChat} open onClose={() => goPage("plan")} />
           </div>
         ) : page === "accounts" ? (
           <>
@@ -4044,6 +4080,10 @@ export function SocialWorkspace({
             onOpenTheme={() => goPage("theme")}
           />
           </>
+        ) : page === "my_models" ? (
+          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: HUB_PAPER, padding: 20 }}>
+            <div style={{ maxWidth: 820 }}><OwnAiModels personal /></div>
+          </div>
         ) : page === "theme" ? (
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: HUB_PAPER }}>
             <ThemePage showToast={showToast} onOpenVoice={() => setVoiceOpen(true)} />
@@ -4072,6 +4112,8 @@ export function SocialWorkspace({
           <div style={{ flex: 1, overflowY: "auto", padding: "20px 24px 24px", background: HUB_PAPER }}>
             <SubscriptionPage wallet="scheduler" back="/scheduler" />
           </div>
+        ) : showGrid ? (
+          <PostGrid posts={posts} brandKit={brandKit} onOpen={(p) => openApprovals(p.id)} viewSwitch={viewSwitch} />
         ) : showDeck ? (
           <>
             {serverDown || posts.some((p) => p.syncError) ? (
@@ -4403,7 +4445,7 @@ export function SocialWorkspace({
           </div>
         </div>
       ) : null}
-      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" boxNote={pinNote} workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} onPicture={pictureFromChat} open={assistantOpen}
+      {!pluginLocked && page !== "assistant" ? <AssistantPanel plugin="social" boxNote={pinNote} workspace={workspaceNow} seed={assistantSeed} onPlanOutline={applyOutline} postOf={postOf} onOpenPost={(id) => openApprovals(id)} onPicture={pictureFromChat} open={assistantOpen}
         wide={showDeck && !!deckOpenPost} intro={showDeck && deckOpenPost ? ({ busy, send }) => <DeckChatIntro connectedTo={connectedTo} post={deckOpenPost} brandKit={brandKit} busy={busy} onAsk={send} onFix={() => openApprovals(deckOpenPost.id)} /> : null}
         footerTop={showDeck ? ({ busy, send }) => <DeckSuggestions rec={deckSuggestions(deckCtx, posts, brandKit)} busy={busy} onPick={(a) => runDeckAction(a, send)} onReset={deckCtx ? () => pickDeck(null) : null} /> : null} onClose={() => setAssistantOpen(false)} onExpand={() => { setAssistantOpen(false); goPage("assistant"); }} /> : null}
       {!pluginLocked && page !== "assistant" && !assistantOpen ? (
@@ -4426,7 +4468,8 @@ export function SocialWorkspace({
               <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 13.5, color: C.ink }}>
                 <Sparkles size={15} color={C.teal} aria-hidden="true" /> AI Assistant
               </span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                <AiModelPicker style={{ minWidth: 0 }} />
                 <button
                   type="button"
                   className="social-rail-btn"

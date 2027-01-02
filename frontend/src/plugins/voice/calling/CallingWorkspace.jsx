@@ -28,6 +28,7 @@ import {
   PhoneOutgoing,
   PhoneOff,
   Plug,
+  Cpu,
   Radio,
   Search,
   Sparkles,
@@ -115,6 +116,7 @@ import { ConversationTemplatesView } from "../ConversationTemplatesView";
 import { LiveCallCard, LIVE_CARD_KEYFRAMES } from "./LiveCallCard";
 import { CallSummary } from "./CallSummary";
 import { navigateHash, onRouteChange, replaceHash, routeHash } from "../../../utils/route";
+import { OwnAiModels } from "../../../components/AiModels";
 import { watchTooltips } from "../../../utils/autoTooltips";
 import { CALL_LIST_STAGED, peekCallList, setOpenList, stageCallList, takeCallList } from "../../../utils/leadToVoice";
 import { useConnection } from "../../../hooks/useConnections";
@@ -177,7 +179,7 @@ const WA_POPUP_CSS = `
   @media (max-width: 900px) { .wa-overlay { padding: 0; } .wa-window { border-radius: 0; max-height: none; } }
 `;
 
-const SIMPLE_PAGES = new Set([...PAGES.map((p) => p.id), "subscription", "live", "whatsapp", "hours", "numbers", "studio"]);  // WhatsApp, Working Hours, Numbers and Voice & rules are sub-tabs
+const SIMPLE_PAGES = new Set([...PAGES.map((p) => p.id), "subscription", "live", "whatsapp", "hours", "numbers", "studio", "my_models"]);  // WhatsApp, Working Hours, Numbers and Voice & rules are sub-tabs
 
 const MAX_CONCURRENT = 2;
 
@@ -2845,6 +2847,7 @@ export function CallingWorkspace({
     ai: ["AI config", "Keys and secrets stay encrypted in the database."],
     company: ["Company profile", "Your company details, working hours and AI caller."],
     analytics: ["Call stats", "Calls, connect rate, meetings booked and the best times to call."],
+    my_models: ["My AI models", "AI models you add with your own key. Only you can see and use them."],
     hours: ["Company profile", "Which days and hours calls go out and meetings can be booked. Weekends too, if you want."],
     numbers: ["Plan & credits", "Verify your business, buy UK numbers and turn on WhatsApp."],
     subscription: ["Plan & credits", "Your calling plan, credits, and phone numbers."],
@@ -2882,6 +2885,7 @@ export function CallingWorkspace({
             sub("templates", "What the AI says", Sparkles, "The opening line and wording the AI uses on calls", page === "templates", "calling"),
             sub("studio", "Voice & rules", SlidersHorizontal, "The voice, pace and rules the AI follows", page === "studio", "calling"),
             visiblePages.some((p) => p.id === "ai") ? sub("ai", "AI config", Plug, "Keys for the AI services (staff only)", page === "ai", "connections") : null,
+            embedded ? null : { id: "my_models", label: "My AI models", icon: Cpu, title: "AI models you add with your own key. Only you can see and use them", active: page === "my_models", locked: pluginLocked, onClick: () => goPage("my_models") },
             { id: "workflows", label: "Workflows", icon: Workflow, title: "When a call ends or a meeting is booked, do something automatically", locked: pluginLocked,
               onClick: () => (pluginLocked ? goPage("subscription") : openWorkflows({ from: "voice", event: "call.completed" })) },
             { id: "subscription", label: "Plan & credits", icon: Wallet, title: "Your calling plan, credits and phone numbers", active: page === "subscription" || page === "numbers", onClick: () => goPage("subscription") },
@@ -2914,7 +2918,7 @@ export function CallingWorkspace({
           .calling-scroll::-webkit-scrollbar-thumb { background: ${C.lineStrong}; border-radius: 99px; }
           .calling-scroll::-webkit-scrollbar-track { background: transparent; }
         `}</style>
-        <div data-wf-anchor="" style={{ minHeight: 56, padding: "8px 16px 8px 24px", boxSizing: "border-box", borderBottom: `1px solid ${C.border}`, ...headerTint(C.cobalt), display: "flex", alignItems: "center", gap: 12, position: "relative", zIndex: 60, overflow: "visible", flexShrink: 0 }}>
+        <div data-wf-anchor="" style={{ minHeight: 56, padding: "8px 16px 8px 24px", boxSizing: "border-box", borderBottom: `1px solid ${C.border}`, ...headerTint(), display: "flex", alignItems: "center", gap: 12, position: "relative", zIndex: 60, overflow: "visible", flexShrink: 0 }}>
           <MobileNavButton nav={nav} />
           {page === "list" && !pluginLocked && !workflowsOn ? (
             <div style={{ position: "relative", flexShrink: 0 }}>
@@ -4485,6 +4489,8 @@ export function CallingWorkspace({
               </div>
             </div>
           )}
+
+          {page === "my_models" && !embedded && <div style={{ maxWidth: 820 }}><OwnAiModels personal /></div>}
 
           {page === "hours" && canSee(operator, "company") && (
             <>

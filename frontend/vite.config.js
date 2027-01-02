@@ -26,6 +26,8 @@ const embedPaths = {
 
 export default defineConfig({
   plugins: [react(), adminPortalPaths, embedPaths],
+  // _redesign holds design mock-ups and backup copies of old screens; their old tests are not part of the app.
+  test: { exclude: ['**/node_modules/**', '**/dist/**', '_redesign/**'] },
   build: {
     rollupOptions: {
       input: {

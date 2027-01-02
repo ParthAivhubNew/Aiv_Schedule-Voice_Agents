@@ -1126,6 +1126,10 @@ async def lifespan(app: FastAPI):
 
         return asyncio.create_task(labelled())
 
+    # Find Leads' search indexes: built in the background where a big store never had them made by hand (services/search_indexes.py).
+    from app.services import search_indexes
+    app.state.search_indexes_task = job("search_indexes", lambda: search_indexes.ensure(delay=20))
+
     # Instructions pushed by an older version had the sync day written in as "today".
     from app.services.telnyx_assistant_sync import sync_active_prompt_to_telnyx
     job("telnyx_prompt_sync", sync_active_prompt_to_telnyx)

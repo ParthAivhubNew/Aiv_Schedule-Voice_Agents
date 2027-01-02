@@ -12,10 +12,11 @@ describe("a calmer Find Leads", () => {
     const search = read("./FindLeadsSearch.jsx");
     expect(search).toContain('label: "Import a spreadsheet"');
     expect(search).not.toContain("<Upload size={14} /> Import");
-    // The page header has Import only on Lists, where imported companies end up.
+    // Outside Find Leads, Import is one menu beside the tabs of Lists, where imported companies end up (not on All people, not in an embed).
     const plugin = read("../LeadGenerationPlugin.jsx");
-    expect(plugin.match(/<Upload size=\{14\} \/> Import/g)).toHaveLength(1);
-    expect(plugin).toContain('(view === "lists" || view === "saved_companies") && !isLocked && !embedViews ? (');
+    expect(plugin.match(/onClick: goImport/g)).toHaveLength(1);
+    expect(plugin).toContain('{view !== "saved_people" && !embedViews ? (');
+    expect(plugin).not.toContain("<Upload size={14} /> Import");
   });
 
   it("opens on no filters with an ideal customer, and offers its filters under Saved searches instead", () => {
@@ -89,14 +90,16 @@ describe("Find Leads polish", () => {
   });
 });
 
-describe("filters as a slide-over", () => {
+describe("filters: a column beside the results, or a slide-over with less room", () => {
   const search = read("./FindLeadsSearch.jsx");
-  it("starts closed so the results get the whole width, and Escape or the backdrop closes it", () => {
-    expect(search).toContain("const [filtersShown, setFiltersShown] = useState(false);");
+  it("the slide-over starts closed, and Escape or the backdrop closes it; the column stays until you close it", () => {
+    expect(search).toContain("const [filtersOver, setFiltersOver] = useState(false);");
+    expect(search).toContain("const filtersShown = docked ? filtersDocked : filtersOver;");
+    expect(search).toContain("if (!filtersShown || docked) return undefined;"); // Escape is the slide-over's
     expect(search).toContain('<div className="fl-scrim" data-open={filtersShown}');
     expect(search).toContain('if (e.key === "Escape") setFiltersShown(false);');
     expect(search).toMatch(/\.fl-filters\{position:fixed !important;/);
-    expect(read("./FilterPanel.jsx")).toContain("else search(e); onClose?.(); }}>");
+    expect(read("./FilterPanel.jsx")).toContain("else search(e); if (!docked) onClose?.(); }}>");
   });
 
   it("shows the filters in use as chips that each take one off and search again", () => {

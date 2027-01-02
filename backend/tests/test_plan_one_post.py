@@ -201,3 +201,15 @@ async def test_a_plan_left_out_is_asked_for_again_and_never_claimed(client, monk
     replies[:] = [claim, claim]
     bad = (await client.post("/api/scheduler/chat-plan", json=ask)).json()
     assert bad["status"] == "error" and not bad["posts"] and "nothing was added" in bad["reply"]
+
+
+def test_the_networks_are_offered_when_none_was_named():
+    plan = {"posts": [{"channel": "instagram", "date": "2099-01-01"}]}
+    both = {"instagram", "linkedin", "facebook"}
+    assert S.network_choice(plan, "a post for new year by our organization", both) == {
+        "options": ["linkedin", "facebook", "instagram"], "picked": ["linkedin", "facebook", "instagram"]}
+    assert S.network_choice(plan, "a new year post on Instagram", both) is None  # they said where
+    assert S.network_choice(plan, "a new year post", {"instagram"}) is None  # only one to offer
+    assert S.network_choice({"posts": [{"id": "p1", "existing": True, "channel": "x"}]}, "reword it", both) is None
+    test_mode = S.network_choice(plan, "a new year post", None)  # nothing connected in test mode: all on offer, the planned one ticked
+    assert test_mode["picked"] == ["instagram"] and len(test_mode["options"]) > 3

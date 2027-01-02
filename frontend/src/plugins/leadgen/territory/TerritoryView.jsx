@@ -6,7 +6,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Download, MapPin, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { C, FONT_BODY } from "../../../tokens";
 import { api } from "../../../api/apiClient";
-import { FilterCards } from "../FilterCards";
+import { EmptyState } from "../../../app/ui";
+import { CSS as LISTS_CSS } from "../ListsAdmin";
+import { NextLine, StatStrip } from "../StatStrip";
+import { territoryNext } from "../pageNext";
 import { saveBlob } from "../importMatchLogic";
 import { CHANNELS, DNC_STATUS, PRIVACY_NOTE, STALE_LINE, clearPendingCall, dueLine, errorText, exportRange, recentLine, forParam, lastLine, NEW_DEFAULT, NEW_SIZES, VIEW_DEFAULT, VIEW_SIZES, LIST_DEFAULT, clampNewSize, clampListSize, LIST_SIZES, readListSize, writeListSize, newHeading, newPaging, readNewSize, readPendingCall, readyLine, activityCards, readOnlyLine,
   savePendingCall, TODAY_EMPTY, doneLine, reportLine, todayLine, telHref, writeNewSize, showMoreText, territoryQuery, tileCards, tileMissLine, tpsLine, tpsRow, tpsRunLine } from "./territoryLogic";
@@ -52,40 +55,26 @@ const css = `
 .tr-clear:focus-visible { outline: 2px solid var(--ui-accent); }
 .tr-tps { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; width: fit-content; }
 .tr-tps-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
-.tr-tps.is-ok { color: #15803d; background: #f0fdf4; }
-.tr-tps.is-due { color: #b45309; background: #fffbeb; }
-.tr-tps.is-never { color: #b91c1c; background: #fef2f2; }
-.tr-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.tr-chip { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 999px;
-  font-family: ${FONT_BODY}; font-size: 12.5px; font-weight: 600; color: var(--ui-ink-2); background: var(--ui-surface); border: 1px solid var(--ui-line); white-space: nowrap; }
-.tr-chip:hover { border-color: var(--ui-line-strong); }
-.tr-chip:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-.tr-chip .tr-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tr-tone); }
-.tr-chip .tr-n { color: var(--ui-muted); font-variant-numeric: tabular-nums; }
-.tr-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--tr-tone) 12%, var(--ui-surface)); border-color: var(--tr-tone); color: var(--ui-ink); }
-.tr-chip[aria-pressed="true"] .tr-n { color: var(--ui-ink); }
-@media (pointer: coarse) { .tr-chip { min-height: 40px; } }
+.tr-tps.is-ok { color: ${C.green}; background: ${C.greenSoft}; }
+.tr-tps.is-due { color: ${C.amber}; background: ${C.amberSoft}; }
+.tr-tps.is-never { color: ${C.red}; background: ${C.redSoft}; }
 .tr-fit { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .tr-fit > * { flex-shrink: 0; }
 .tr-fit > .tr-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
+@media (max-width: 760px), (max-height: 640px) { .tr-fit { overflow-y: auto; } .tr-fit > .tr-scroll { flex: none; overflow: visible; padding-right: 0; } }
 @media (min-width: 900px) { .tr-card { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 0 14px 0 0; gap: 0 10px; } .tr-card > .tr-actions { padding: 0; flex-wrap: nowrap; } .tr-card.is-dnc > .tr-row { opacity: 0.55; } }
 @media (max-width: 640px) { .tr-row { grid-template-columns: minmax(0, 1fr); } .tr-pills { justify-content: flex-start; } }
 `;
 
-// What was logged on each business, as one row of filters under the search box: picking one shows only those businesses; picking it again clears it.
-function ActivityChips({ counts, active, onPick }) {
+// What was logged on each business, as one menu beside the search box: picking one shows only those businesses.
+export function LoggedFilter({ counts, active, onPick }) {
   const cards = activityCards(counts);
   if (!cards.length) return null;
   return (
-    <div className="tr-chips" role="group" aria-label="Filter by what was logged">
-      <span style={{ ...muted, fontWeight: 600, color: C.textInk, marginRight: 2 }}>Filter by what was logged:</span>
-      {cards.map((c) => (
-        <button key={c.id} type="button" className="tr-chip" aria-pressed={active === c.id ? "true" : "false"} title={c.tip} style={{ "--tr-tone": c.tone }}
-          onClick={() => onPick(active === c.id ? "all" : c.id)}>
-          <span className="tr-dot" aria-hidden="true" />{c.label}<span className="tr-n">{c.count.toLocaleString("en-GB")}</span>
-        </button>
-      ))}
-    </div>
+    <select className="ui-input" aria-label="Filter by what was logged" value={cards.some((c) => c.id === active) ? active : ""} onChange={(e) => onPick(e.target.value || "all")} style={{ height: 36, width: "auto", maxWidth: "100%" }}>
+      <option value="">Anything logged or not</option>
+      {cards.map((c) => <option key={c.id} value={c.id} title={c.tip}>{c.label} ({c.count.toLocaleString("en-GB")})</option>)}
+    </select>
   );
 }
 
@@ -289,7 +278,7 @@ export function writeLastAdvisor(userKey, id) {
 
 // viewFor ({id, name}): one advisor's list opened from Team activity by their regional manager (plan 17, D4): read only, no buttons, with the
 // activity filters. The server refuses any write from there too.
-export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, userKey = "" }) {
+export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, userKey = "", onGiveArea = null }) {
   const [people, setPeople] = useState(null);
   const keep = `territory.${viewFor ? viewFor.id : "own"}`;
   const [forId, setForIdState] = useSessionState(`${keep}.person`, isAdmin && !viewFor ? readLastAdvisor(userKey) : "");
@@ -472,6 +461,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
   const to = Math.min(total, page * size);
   const pickSize = (n) => { const v = clampListSize(n, viewFor ? VIEW_DEFAULT : LIST_DEFAULT); setSize(v); writeListSize(v, !!viewFor); }; // a new size starts again at page 1 (load does)
 
+  const next = editable ? territoryNext(today) : null;
   const picker = (
     <select id="tr-person" aria-label="Whose territory" className="ui-input" style={{ width: 240, maxWidth: "100%", height: 36, marginLeft: barSlot ? 14 : 0 }} value={forId} onChange={(e) => { setForId(e.target.value); setTile("all"); }}>
       <option value="">Choose an advisor</option>
@@ -482,12 +472,19 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
     <div className={viewFor ? undefined : "tr-fit"} style={viewFor ? { display: "grid", gap: 14, fontFamily: FONT_BODY } : { fontFamily: FONT_BODY }}>
       <style>{css}</style>
       {picking ? (barSlot ? createPortal(picker, barSlot) : picker) : null}
-      {picking && people && !people.length ? <div style={muted}>Nobody has a territory yet. Give advisors their postcode districts in Administration.</div> : null}
+      {picking && people && !people.length ? (
+        <EmptyState icon={MapPin} title="Give each advisor an area" body="Choose the postcode districts each person looks after. Their companies, calls and visits then show here.">
+          {onGiveArea ? <button type="button" className="ui-btn ui-btn--primary" onClick={onGiveArea}>Set up areas</button> : <span style={muted}>You set these in Administration.</span>}
+        </EmptyState>
+      ) : null}
 
       {picking && !forId && people && people.length ? (
-        <div role="status" style={{ ...muted, fontSize: 18, fontWeight: 500, color: C.textInk, minHeight: "55vh", display: "grid", placeItems: "center", textAlign: "center", padding: 24 }}>
-          <span>Select an advisor in the top dropdown to see their information.</span>
-        </div>
+        <EmptyState icon={MapPin} title="Whose territory do you want to see?" body="Pick an advisor to see their businesses, and who to contact first.">
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+            {people.slice(0, 8).map((p) => <button key={p.id} type="button" className="ui-btn ui-btn--secondary" onClick={() => { setForId(p.id); setTile("all"); }}>{p.name}</button>)}
+          </div>
+          {people.length > 8 ? <span style={muted}>The others are in the advisor menu at the top.</span> : null}
+        </EmptyState>
       ) : null}
 
       {data ? (
@@ -502,16 +499,16 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
       {data?.counts && data.new_in_area && !q ? <NewInArea key={`${who}:${data.built_at || ""}`} info={data.new_in_area} forQ={forQ} onOpen={setOpenId} toast={toast} /> : null}
 
       {data?.counts ? (
-        <div role="tablist" aria-label="My territory" style={{ display: "flex", gap: 6 }}>
+        <div role="tablist" aria-label="My territory" className="lad-seg" style={{ alignSelf: "flex-start", justifySelf: "start", minHeight: 40 }}>
+          <style>{LISTS_CSS}</style>
           {[["today", "Today"], ["all", "All businesses"]].map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? "ui-btn ui-btn--primary ui-btn--sm" : "ui-btn ui-btn--ghost ui-btn--sm"}
-              style={{ minHeight: 40 }} onClick={() => setView(id)}>{label}</button>
+            <button key={id} type="button" role="tab" aria-selected={view === id} data-on={view === id} onClick={() => setView(id)}>{label}</button>
           ))}
         </div>
       ) : null}
       {data?.counts && view === "today" ? (
-        <div style={{ display: "grid", gap: 8 }}>
-          <div role="status" style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{todayLine(today)}</div>
+        <div className={viewFor ? undefined : "tr-scroll"} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8, alignContent: "start" }}>
+          {next ? <NextLine what={next.what} why={todayLine(today)} button={next.button} onGo={() => setOpenId(next.id)} /> : <div role="status" style={{ ...muted, color: C.textInk, fontWeight: 600 }}>{todayLine(today)}</div>}
           {report && reportLine(report) ? <div style={muted}>{reportLine(report)}</div> : null}
           {today && !today.rows?.length ? <div style={muted}>{TODAY_EMPTY}</div> : null}
           <div className="tr-list">
@@ -519,7 +516,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
           </div>
         </div>
       ) : null}
-      {view === "all" && data?.counts ? <FilterCards cards={tileCards(data.counts)} active={tile} onPick={(id) => setTile(id)} /> : null}
+      {view === "all" && data?.counts ? <StatStrip label="Show businesses" min={130} items={tileCards(data.counts).map((c) => ({ key: c.id, label: c.label, title: c.tip, value: c.count.toLocaleString("en-GB"), note: c.sub, bad: c.id === "flagged" && c.count > 0, on: tile === c.id, onClick: () => setTile(tile === c.id ? "all" : c.id) }))} /> : null}
       {view === "all" && !q && data?.counts ? <TpsRecheckAll counts={data.counts} forQ={forQ} canEdit={editable} toast={toast} onDone={refresh} /> : null}
 
       {view === "all" && (data?.counts || q) ? (
@@ -531,6 +528,7 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
             placeholder="Search by name or postcode" style={{ height: 36, paddingLeft: 30, paddingRight: typed ? 34 : 12, width: "100%" }} />
           {typed ? <button type="button" className="tr-clear" aria-label="Clear search" title="Clear search" onClick={(e) => { e.preventDefault(); clearSearch(); document.getElementById("tr-q")?.focus(); }}><X size={15} aria-hidden="true" /></button> : null}
         </label>
+        {data?.counts ? <LoggedFilter counts={data.counts} active={tile} onPick={setTile} /> : null}
         {typed || tile !== "all" ? (
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ minHeight: 36 }} onClick={() => { clearSearch(); setTile("all"); }}
             title="Clear the search and the picked card or filter, and show every business">
@@ -539,7 +537,6 @@ export function TerritoryView({ isAdmin, canEdit = true, toast, viewFor = null, 
         ) : null}
         </div>
       ) : null}
-      {view === "all" && data?.counts ? <ActivityChips counts={data.counts} active={tile} onPick={(id) => setTile(id)} /> : null}
 
       {pending && !sheet ? (
         <div role="status" style={{ ...muted, color: C.textInk, border: `1px solid ${C.border}`, borderRadius: 10, padding: 10, background: C.surface, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

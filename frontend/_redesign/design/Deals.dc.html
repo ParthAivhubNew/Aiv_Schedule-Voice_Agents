@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Deals</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="deals" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Deals</h1></div></div><div class="acts"><div class="rel"><button type="button" class="btn quiet" aria-expanded="{{m.more.open}}" onClick="{{m.more.t}}">Send to CRM<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg></button><sc-if value="{{m.more.open}}" hint-placeholder-val="{{ false }}"><div class="menu"><sc-for list="{{m.more.items}}" as="x" hint-placeholder-count="3"><button type="button" onClick="{{x.go}}">{{x.label}}</button></sc-for></div></sc-if></div><button type="button" class="btn pri" onClick="{{add}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add deal</button></div></div><sc-if value="{{adding}}" hint-placeholder-val="{{ false }}"><div class="body" style="flex: none; padding-top: 0"><div class="card pad" style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px"><label class="lab" style="flex: 2 1 220px">Company<input class="field" value="{{f.co.v}}" onChange="{{f.co.on}}" placeholder="Pick a saved company"></label><label class="lab" style="flex: 1 1 120px">Value (£)<input class="field" inputmode="numeric" value="{{f.val.v}}" onChange="{{f.val.on}}"></label><label class="lab" style="flex: 1 1 150px">Expected close<input type="date" class="field"></label><button type="button" class="btn pri" onClick="{{save}}">Save deal</button><button type="button" class="btn quiet" onClick="{{add}}">Cancel</button></div></div></sc-if><div class="body"><div class="card" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; padding: 16px 20px; margin-bottom: 18px"><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">£{{open}}</div><div class="mut">Open pipeline</div></div><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">£{{won}}</div><div class="mut">Won, last 90 days</div></div><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">{{rate}}</div><div class="mut">Win rate</div></div><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">{{avg}}</div><div class="mut">Average days to win</div></div></div><div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px"><sc-for list="{{cols}}" as="c" hint-placeholder-count="4"><section style="min-height: 440px; padding: 12px; border-radius: 10px; background: #F2F6F4"><h2 style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; padding: 2px 4px 12px">{{c.name}}<span class="mut" style="font-weight: 400">{{c.n}}, £{{c.sum}}</span></h2><sc-for list="{{c.deals}}" as="d" hint-placeholder-count="1"><article class="card" style="padding: 14px; margin-bottom: 10px"><div style="font-weight: 600">{{d.name}}</div><div class="mut" style="margin-bottom: 10px">£{{d.value}}</div><select class="field" aria-label="{{d.lab}}" value="{{d.stage}}" onChange="{{d.move}}"><option>Interested</option><option>Meeting booked</option><option>Won</option><option>Lost</option></select></article></sc-for><sc-if value="{{c.empty}}" hint-placeholder-val="{{ false }}"><p class="mut" style="padding: 4px">Nothing here yet.</p></sc-if></section></sc-for></div><p class="mut" style="margin-top: 14px">A booked meeting with a saved company opens a deal by itself.</p></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '', adding: false, co: '', val: '', D: [['Harbour Lane Transport', 1800, 'Interested'], ['Northgate Advisory', 900, 'Interested'], ['Westbay Medical Supply', 1500, 'Meeting booked']] };
+renderVals() { const s = this.state, sum = (n) => s.D.filter((d) => n.includes(d[2])).reduce((a, d) => a + d[1], 0), cnt = (n) => s.D.filter((d) => d[2] === n).length, w = cnt('Won'), l = cnt('Lost');
+return { ...this.menus({ more: ['Salesforce, not available yet|Salesforce is not available yet.', 'HubSpot, not available yet|HubSpot is not available yet.'] }), adding: s.adding, add: this.set({ adding: !s.adding }), f: this.inp(['co', 'val']), save: () => s.co && this.setState({ D: [...s.D, [s.co, Number(s.val) || 0, 'Interested']], co: '', val: '', adding: false, msg: 'Deal added.' }), open: sum(['Interested', 'Meeting booked']).toLocaleString('en-GB'), won: sum(['Won']).toLocaleString('en-GB'), rate: w + l ? Math.round(100 * w / (w + l)) + '%' : 'None yet', avg: w ? '12' : 'None yet',
+cols: ['Interested', 'Meeting booked', 'Won', 'Lost'].map((name) => { const deals = s.D.map((d, i) => ({ name: d[0], value: d[1].toLocaleString('en-GB'), stage: d[2], lab: 'Stage of ' + d[0], move: (e) => { const D = s.D.map((x) => x.slice()); D[i][2] = e.target.value; this.setState({ D }); } })).filter((d) => d.stage === name); return { name, deals, n: deals.length, sum: sum([name]).toLocaleString('en-GB'), empty: !deals.length }; }) }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

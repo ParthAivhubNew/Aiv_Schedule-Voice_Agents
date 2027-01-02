@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Loader, Dotted } from "../../app/Loader";
 import { C } from "../../tokens";
 import { api } from "../../api/apiClient";
-import { Pill, Note, btn as baseBtn, card, cell, input, th, useAction, useLoad, when } from "../../app/ui";
+import { EmptyState, Pill, Note, btn as baseBtn, card, cell, input, th, useAction, useLoad, when } from "../../app/ui";
+import { ActionMenu } from "./ActionMenu";
 import { askConfirm, askText } from "./Dialogs";
 import { useConnection } from "../../hooks/useConnections";
 import { notice } from "../../utils/notice";
@@ -40,7 +41,7 @@ const label = { fontSize: 12, fontWeight: 600, color: C.slate, display: "grid", 
 const small = { fontSize: 12, color: C.slate };
 
 // The one thing a person needs to know about a mailbox right now, with its colour and any action.
-const TONES = { red: { bg: C.dangerBg, ink: C.dangerInk }, amber: { bg: C.warningBg, ink: C.warningInk }, blue: { bg: C.infoBg, ink: "#1e40af" }, green: { bg: C.successBg, ink: C.successInk } };
+const TONES = { red: { bg: C.dangerBg, ink: C.dangerInk }, amber: { bg: C.warningBg, ink: C.warningInk }, blue: { bg: C.infoBg, ink: C.info }, green: { bg: C.successBg, ink: C.successInk } };
 export function readiness(m) {
   if (m.status === "error") return { tone: "red", title: "Connection problem.", body: "The mailbox login is failing, so nothing can send. Check the password in Settings, then use Test connection." };
   if (!m.spf_verified) return { tone: "red", title: "Permission to send is not set up (SPF).", body: "Add the setting below. Without it most inboxes reject your emails, so this mailbox cannot send yet." };
@@ -54,12 +55,6 @@ export function readiness(m) {
   if (m.bounce_health && m.bounce_health.state === "warning") return { tone: "amber", title: "Bounces are getting high.", body: m.bounce_health.text };
   if (m.status === "warming") return { tone: "blue", title: "Warming up.", body: `Day ${m.consecutive_healthy_days} of about 21. This mailbox sends a few emails a day and sends more each day, until it reaches your daily target. Do not rush it: it protects your emails from going to spam.` };
   return null;
-}
-
-// A passing check is green. A missing one is red when sending depends on it, and a quiet grey "not set" when it is only recommended.
-function Check({ ok, children, tip, optional = false, warn = false }) {
-  const color = warn ? C.amber || "#B45309" : ok ? C.green : optional ? C.slate : C.red;
-  return <span title={tip} style={{ fontSize: 12, color, fontWeight: 600, cursor: tip ? "help" : undefined }}>{warn ? "⚠" : ok ? "✓" : optional ? "–" : "✗"} {children}{!ok && optional ? " (not set)" : ""}</span>;
 }
 
 function CopyBox({ text }) {
@@ -77,9 +72,9 @@ function CopyBox({ text }) {
 
 // What is still missing for a mailbox's domain, with the exact record to add. Re-checks by itself
 // every 90 seconds while the page is open so the ticks turn green without pressing anything.
-function SetupGuide({ mailbox: m, onCheck, onAuto }) {
+function SetupGuide({ mailbox: m, onCheck, onAuto, showDkim = false }) {
   // A DKIM step the person chose to skip is not shown as outstanding.
-  const steps = (m.setup || []).filter((x) => !(x.key === "dkim" && m.dkim_override));
+  const steps = (m.setup || []).filter((x) => showDkim || !(x.key === "dkim" && m.dkim_override));
   const [selector, setSelector] = useState(m.dkim_selector || "");
   const missing = steps.length > 0;
   useEffect(() => {
@@ -92,7 +87,7 @@ function SetupGuide({ mailbox: m, onCheck, onAuto }) {
   return (
     <div style={{ display: "grid", gap: 10, border: `1px solid ${C.border}`, borderRadius: 10, padding: 12 }}>
       <div style={{ fontSize: 13, fontWeight: 700 }}>Settings to add for {m.email.split("@")[1]}</div>
-      <div style={small}>These {steps.length === 1 ? "is a short setting" : "are short settings"} that prove your emails really come from you, so they reach inboxes instead of spam. Add {steps.length === 1 ? "it" : "each one"} where you manage your domain, usually the company where you bought it, such as GoDaddy or Namecheap, under \"DNS settings\". For each one, copy the Name and Value below into a new record of the Type shown. It can take a few minutes to an hour to work, and this page checks again by itself.</div>
+      <div style={small}>These {steps.length === 1 ? "is a short setting" : "are short settings"} that prove your emails really come from you, so they reach inboxes instead of spam. Add {steps.length === 1 ? "it" : "each one"} where you manage your domain, usually the company where you bought it, such as GoDaddy or Namecheap, under "DNS settings". For each one, copy the Name and Value below into a new record of the Type shown. It can take a few minutes to an hour to work, and this page checks again by itself.</div>
       {steps.map((s) => (
         <div key={s.key} style={{ display: "grid", gap: 4, fontSize: 12 }}>
           <div style={{ fontWeight: 700 }}>{s.title} <span style={{ fontWeight: 400, color: C.slate }}>· {s.why}</span></div>
@@ -108,7 +103,7 @@ function SetupGuide({ mailbox: m, onCheck, onAuto }) {
         </div>
       ))}
       <div style={row}>
-        <button title="Check now whether these settings are in place" type="button" style={btn(true)} onClick={() => onCheck(selector.trim() || undefined)}>Check my settings</button>
+        <button title="Check now whether these settings are in place" type="button" className="ui-btn ui-btn--primary" onClick={() => onCheck(selector.trim() || undefined)}>Check my settings</button>
         {!required ? <span style={small}>Optional, but it helps more of your emails reach the inbox.</span> : null}
       </div>
     </div>
@@ -139,15 +134,12 @@ export function useOutreachData() {
 const blankBox = { email: "", display_name: "", preset: "one.com", password: "", smtp_host: "", smtp_port: "", imap_host: "", imap_port: "", username: "", max_daily_target: 40, signature: "" };
 
 // Extra "send as" addresses for one mailbox (set up at the email provider first), usable per journey.
-function AliasBox({ mailbox: m, run }) {
-  const [open, setOpen] = useState(false);
+function AliasBox({ mailbox: m, run, open }) {
   const [address, setAddress] = useState("");
   const [name, setName] = useState("");
   const domain = m.email.split("@")[1];
   const aliases = m.aliases || [];
-  if (!open && !aliases.length) {
-    return <div><button type="button" style={btn(false)} title="Let this mailbox send as another address on your domain, like sales@" onClick={() => setOpen(true)}>Add sender alias</button></div>;
-  }
+  if (!open && !aliases.length) return null; // opened from the mailbox's menu
   return (
     <div style={{ display: "grid", gap: 6, borderTop: `1px solid ${C.border}`, paddingTop: 8 }}>
       <div style={small}>Aliases: other addresses on @{domain} this mailbox can send as. Create the alias at your email provider first, then add it here and pick it in a journey.</div>
@@ -217,115 +209,140 @@ export function ConnectMailboxForm({ onConnected, onCancel }) {
   );
 }
 
+const SENDING = ["warming", "active", "graduated"];
+const factLine = { display: "flex", justifyContent: "space-between", gap: 12, padding: "7px 0", borderBottom: `1px solid ${C.borderLight}`, fontSize: 13.5 };
+const FACT_TONES = { good: C.green, warn: C.amber, bad: C.red };
+function FactLine({ name, value, tone, tip }) {
+  return <div style={factLine} title={tip}><span style={{ color: C.slate }}>{name}</span><span style={{ textAlign: "right", color: FACT_TONES[tone] || C.ink }}>{value}</span></div>;
+}
+
+// One mailbox: its state, the one thing to do about it, today's numbers beside its domain settings, and everything else in the menu.
+export function MailboxCard({ mailbox: m, run, onViewSent, reload }) {
+  const [editing, setEditing] = useState("");
+  const [patch, setPatch] = useState({});
+  const [aliasOpen, setAliasOpen] = useState(false);
+  const [showDkim, setShowDkim] = useState(false);
+  const dns = m.dns || {};
+  const sending = SENDING.includes(m.status);
+  const note = readiness(m);
+  const skipped = Boolean(m.dkim_override && !m.dkim_verified);
+  const ready = m.spf_verified && (m.dkim_verified || m.dkim_override);
+  const start = { display_name: m.display_name, max_daily_target: m.max_daily_target, signature: m.signature, password: "" };
+  const skipDkim = async () => {
+    if (await askConfirm({ title: "Send without DKIM?", body: "Without DKIM, Gmail, Outlook and others are much more likely to put your emails in spam, and your domain's reputation can suffer, including for your normal email. You can turn this off at any time. Bounces over 2% still pause the mailbox, and warm-up limits still apply.", confirm: "Send without DKIM", danger: true })) run(() => api.emailDkimOverride(m.id, true), "This mailbox can now send without DKIM.");
+  };
+  const skipWarmup = async () => {
+    if (await askConfirm({ title: "Skip warm-up?", body: "Only do this for a mailbox that already sends email every day. It will send up to its daily target straight away.", confirm: "Skip warm-up" })) run(() => api.emailWarmup(m.id, "skip"), "Sending at full volume.");
+  };
+  const disconnect = async () => {
+    if (await askConfirm({ title: `Disconnect ${m.email}?`, body: "Campaigns stop using it. Nothing is deleted from your email account.", confirm: "Disconnect", danger: true })) run(() => api.emailDeleteMailbox(m.id), "Mailbox disconnected.");
+  };
+  return (
+    <section aria-label={m.email} style={{ ...card, background: C.surface, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}>
+      <div style={row}>
+        <h2 style={{ fontSize: 15, fontWeight: 600, margin: 0, color: C.ink, overflowWrap: "anywhere" }}>{m.email}</h2>
+        <Pill tone={STATUS_TONE[m.status]}>{STATUS_TEXT[m.status] || m.status}</Pill>
+        <span style={{ flex: 1 }} />
+        {sending
+          ? <button type="button" className="ui-btn ui-btn--secondary" title="Stops everything this mailbox sends, warm-up and email campaigns, until you start it again" onClick={() => run(() => api.emailWarmup(m.id, "pause"), "Sending paused.")}>Pause sending</button>
+          : <button type="button" className="ui-btn ui-btn--primary" disabled={!ready} title={ready ? "Begin the gradual ramp-up that builds your sending reputation" : "Add the DNS records below first"} onClick={() => run(() => api.emailWarmup(m.id, "start"), "Warm-up started.")}>Start warm-up</button>}
+        <ActionMenu label="More" ariaLabel={`More for ${m.email}`} items={[
+          { label: "Re-check DNS", title: "Look up this domain's SPF, DKIM, DMARC and MX records now", onClick: () => run(() => api.emailCheckDns(m.id), "DNS records re-checked.") },
+          { label: "Test connection", title: "Check the mailbox login and servers work", onClick: () => run(() => api.emailTestMailbox(m.id), "Connection works.") },
+          onViewSent && { label: "View sent", title: "See every email this mailbox has sent, and what became of it", onClick: () => onViewSent(m.id) },
+          { label: "Settings", title: "Change the name, daily target, password or signature", onClick: () => { setEditing(editing === m.id ? "" : m.id); setPatch(start); } },
+          { label: "Add sender alias", title: "Let this mailbox send as another address on your domain, like sales@", onClick: () => setAliasOpen(true) },
+          (!sending || m.status === "warming") && { label: "Skip warm-up…", title: "For a mailbox that already sends normal email every day. Email campaigns can then send straight away instead of after the first week of warm-up", onClick: skipWarmup },
+          skipped && { label: "Require DKIM", title: "Go back to requiring DKIM before this mailbox sends", onClick: () => run(() => api.emailDkimOverride(m.id, false), "DKIM is required again.") },
+          "line",
+          { label: "Disconnect", danger: true, title: "Disconnect this mailbox. Email campaigns stop using it", onClick: disconnect },
+        ]} />
+      </div>
+      {m.last_error ? <div style={{ fontSize: 12.5, color: C.red }}>{m.last_error}</div> : null}
+      {note ? (
+        <div role="status" style={{ fontSize: 13, color: TONES[note.tone].ink, background: TONES[note.tone].bg, borderRadius: 8, padding: "10px 12px", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ flex: "1 1 260px", lineHeight: 1.5 }}><strong style={{ fontWeight: 600 }}>{note.title}</strong> {note.body}</span>
+          {note.action === "skip" ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Send without a DKIM record. Mail is more likely to be junked" onClick={skipDkim}>Send without DKIM…</button> : null}
+          {note.action === "require" && (m.setup || []).some((x) => x.key === "dkim") ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" aria-expanded={showDkim} title="Shows the record to add. Sending carries on meanwhile" onClick={() => setShowDkim(!showDkim)}>{showDkim ? "Hide DKIM steps" : "Set up DKIM"}</button> : null}
+        </div>
+      ) : null}
+      {m.campaign_quota && m.today_campaign_sent >= m.campaign_quota ? <div role="status" style={{ fontSize: 12.5, color: C.warningInk }}>This mailbox has sent everything it is allowed today. Connect another mailbox to send more today; the rest waits for tomorrow.</div> : null}
+
+      <SetupGuide mailbox={m} showDkim={showDkim} onCheck={(sel) => run(() => api.emailCheckDns(m.id, sel), "DNS records checked.")}
+        onAuto={(sel) => api.emailCheckDns(m.id, sel).then(reload).catch(() => {})} />
+      {(dns.recommendations || []).filter((r) => /unavailable|No DKIM record found/.test(r)).map((r) => <div key={r} style={small}>{r}</div>)}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))", gap: "0 32px" }}>
+        <div>
+          <FactLine name="Campaign emails today" value={`${m.today_campaign_sent} of ${m.campaign_quota}`} tip="When campaign emails reach today's allowance, the rest wait until tomorrow" />
+          <FactLine name="Warm-up emails today" value={`${m.today_warmup_sent} of ${m.warmup_quota}`} />
+          <FactLine name="Replies today" value={m.today_replies} />
+          <FactLine name="Bounces today" value={m.today_bounced} />
+          <FactLine name="Bounce rate, 7 days" value={`${(m.bounce_rate_7d * 100).toFixed(1)}%, sending pauses above 2%`} />
+        </div>
+        <div>
+          <FactLine name="SPF" value={m.spf_verified ? "Set up" : "Not set up"} tone={m.spf_verified ? "good" : "bad"} tip="SPF: a DNS record listing which servers may send mail for your domain" />
+          <FactLine name="DKIM" value={m.dkim_verified ? "Set up" : skipped ? "Skipped" : "Not set up"} tone={m.dkim_verified ? "good" : skipped ? "warn" : "bad"} tip={skipped ? "DKIM is skipped: you chose to send without it" : "DKIM: a signature that proves your email wasn't changed on the way"} />
+          <FactLine name="DMARC" value={m.dmarc_verified ? "Set up" : "Not set (optional)"} tone={m.dmarc_verified ? "good" : ""} tip="DMARC: tells receiving servers what to do with mail that fails SPF or DKIM. Recommended, not required" />
+          <FactLine name="MX" value={m.mx_verified ? "Set up" : "Not set up"} tone={m.mx_verified ? "good" : "bad"} tip="MX: the domain can receive mail, so replies reach you" />
+        </div>
+      </div>
+
+      {!sending ? (
+        <details style={small}>
+          <summary style={{ cursor: "pointer" }}>What is warm-up?</summary>
+          <p style={{ margin: "6px 0 0", lineHeight: 1.5 }}>A brand-new mailbox that suddenly sends lots of email looks like spam to Gmail and Outlook. Warm-up fixes that: for about 3 weeks the mailbox sends a few emails a day, which grow slowly, and our system replies to some of them, so inboxes learn your emails are wanted. Skip it only if this mailbox already sends email every day.</p>
+        </details>
+      ) : null}
+      <AliasBox mailbox={m} run={run} open={aliasOpen} />
+      {editing === m.id && (
+        <div style={{ display: "grid", gap: 8, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
+            <label style={label}>Name people see<input style={input} value={patch.display_name} onChange={(e) => setPatch({ ...patch, display_name: e.target.value })} /></label>
+            <label style={label}>Daily target<input style={input} type="number" min={5} max={100} value={patch.max_daily_target} onChange={(e) => setPatch({ ...patch, max_daily_target: e.target.value })} /></label>
+            <label style={label}>New password (optional)<input style={input} type="password" autoComplete="new-password" value={patch.password} onChange={(e) => setPatch({ ...patch, password: e.target.value })} /></label>
+          </div>
+          <label style={label}>Signature<textarea style={{ ...input, minHeight: 60 }} value={patch.signature} onChange={(e) => setPatch({ ...patch, signature: e.target.value })} /></label>
+          <div style={row}>
+            <button title="Save the changes to this mailbox" type="button" className="ui-btn ui-btn--primary" onClick={() => run(async () => {
+              await api.emailUpdateMailbox(m.id, { ...patch, max_daily_target: Number(patch.max_daily_target) || 40, password: patch.password || null });
+              setEditing("");
+            }, "Saved.")}>Save</button>
+            <button type="button" className="ui-btn ui-btn--ghost" title="Put the fields back to what is saved"
+              onClick={() => setPatch({ display_name: m.display_name, max_daily_target: m.max_daily_target, signature: m.signature, password: "" })}>Reset</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function MailboxesView({ outreach, onViewSent }) {
   const [overview] = useLoad(api.emailOverview);
   const [msg, run] = useAction(outreach.reloadMailboxes);
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState("");
-  const [patch, setPatch] = useState({});
-
   const boxes = outreach.mailboxes;
   return (
-    <div style={{ display: "grid", gap: 14 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14, maxWidth: 1040 }}>
       <Note error>{outreach.error}</Note>
       <Note error={msg.error}>{msg.text}</Note>
-      {overview && !overview.warmupPartnerReady && (
-        <Note>Warm-up uses your own mailboxes until the Outreach team adds the platform mailbox. Connect two or more mailboxes so they warm each other up.</Note>
-      )}
-      <div style={row}>
-        <div style={small}>Each mailbox warms up for about 3–4 weeks, rising to your daily target. Email campaigns can send from day one in small numbers and grow as it warms up. Bounces over 2% pause it automatically.</div>
-        {boxes.length > 0 || adding ? <button title={adding ? "Close without saving" : "Connect another mailbox"} type="button" style={{ ...btn(true), marginLeft: "auto" }} onClick={() => setAdding(!adding)}>{adding ? "Cancel" : "Connect mailbox"}</button> : null}
-      </div>
-
-      {adding && <ConnectMailboxForm onConnected={async () => { setAdding(false); await outreach.reloadMailboxes(); }} />}
-
-      {boxes.length === 0 && !adding && (
-        <div style={{ ...card, display: "grid", justifyItems: "center", gap: 8, textAlign: "center", padding: "32px 24px" }}>
-          <div style={{ fontWeight: 700, fontSize: 17 }}>No email account connected yet</div>
-          <div style={{ ...small, maxWidth: 420 }}>Connect the email account your email campaigns should send from. We warm it up for you before it sends at full volume.</div>
-          <button type="button" style={{ ...btn(true), marginTop: 6 }} onClick={() => setAdding(true)}>Connect mailbox</button>
-        </div>
-      )}
-      {boxes.map((m) => {
-        const dns = m.dns || {};
-        const sending = ["warming", "active", "graduated"].includes(m.status);
-        const note = readiness(m);
-        const skipDkim = async () => {
-          if (await askConfirm({ title: "Send without DKIM?", body: "Without DKIM, Gmail, Outlook and others are much more likely to put your emails in spam, and your domain's reputation can suffer, including for your normal email. You can turn this off at any time. Bounces over 2% still pause the mailbox, and warm-up limits still apply.", confirm: "Send without DKIM", danger: true })) run(() => api.emailDkimOverride(m.id, true), "This mailbox can now send without DKIM.");
-        };
-        return (
-          <div key={m.id} style={{ ...card, display: "grid", gap: 12 }}>
-            <div style={row}>
-              <span style={{ fontWeight: 700, fontSize: 15 }}>{m.email}</span>
-              <Pill tone={STATUS_TONE[m.status]}>{STATUS_TEXT[m.status] || m.status}</Pill>
-              <span style={{ ...small, marginLeft: "auto" }} title="What this mailbox has sent so far today, out of what it is allowed today. When email campaign emails reach their allowance, the rest wait until tomorrow">
-                Today: {m.today_campaign_sent} of {m.campaign_quota} campaign emails · {m.today_warmup_sent} of {m.warmup_quota} warm-up · {m.today_replies} {m.today_replies === 1 ? "reply" : "replies"} · {m.today_bounced} {m.today_bounced === 1 ? "bounce" : "bounces"}
-              </span>
-            </div>
-            {m.last_error && <div style={{ fontSize: 12, color: C.red }}>{m.last_error}</div>}
-            {m.campaign_quota && m.today_campaign_sent >= m.campaign_quota ? <div role="status" style={{ fontSize: 12, color: C.warningInk }}>This mailbox has sent everything it is allowed today. Connect another mailbox to send more today; the rest waits for tomorrow.</div> : null}
-
-            <div style={{ display: "grid", gap: 8 }}>
-              <div style={{ ...row, gap: 14 }}>
-                <Check ok={m.spf_verified} tip="SPF: a DNS record listing which servers may send mail for your domain">SPF</Check>
-                <Check ok={m.dkim_verified || m.dkim_override} warn={Boolean(m.dkim_override && !m.dkim_verified)} tip={m.dkim_override && !m.dkim_verified ? "DKIM is skipped: you chose to send without it" : "DKIM: a signature that proves your email wasn't changed on the way"}>{m.dkim_override && !m.dkim_verified ? "DKIM (skipped)" : "DKIM"}</Check>
-                <Check ok={m.dmarc_verified} optional tip="DMARC: tells receiving servers what to do with mail that fails SPF or DKIM. Recommended, not required">DMARC</Check>
-                <Check ok={m.mx_verified} tip="MX: the domain can receive mail, so replies reach you">MX</Check>
-                <span style={small}>Bounce rate, last 7 days: {(m.bounce_rate_7d * 100).toFixed(1)}%</span>
-                <button type="button" style={{ ...btn(false), marginLeft: "auto" }} title="Look up this domain's SPF, DKIM, DMARC and MX records now" onClick={() => run(() => api.emailCheckDns(m.id), "DNS records re-checked.")}>Re-check DNS</button>
-              </div>
-              {note && (
-                <div role="status" style={{ fontSize: 12.5, color: TONES[note.tone].ink, background: TONES[note.tone].bg, borderRadius: 8, padding: "9px 12px", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                  <span style={{ flex: "1 1 260px", lineHeight: 1.5 }}><strong>{note.title}</strong> {note.body}</span>
-                  {note.action === "skip" && <button type="button" style={btn(false)} title="Send without a DKIM record. Mail is more likely to be junked" onClick={skipDkim}>Send without DKIM…</button>}
-                  {note.action === "require" && <button type="button" style={btn(false)} title="Go back to requiring DKIM before this mailbox sends" onClick={() => run(() => api.emailDkimOverride(m.id, false), "DKIM is required again.")}>Require DKIM</button>}
-                </div>
-              )}
-            </div>
-
-            <SetupGuide mailbox={m} onCheck={(sel) => run(() => api.emailCheckDns(m.id, sel), "DNS records checked.")}
-              onAuto={(sel) => api.emailCheckDns(m.id, sel).then(outreach.reloadMailboxes).catch(() => {})} />
-            {(dns.recommendations || []).filter((r) => /unavailable|No DKIM record found/.test(r)).map((r) => <div key={r} style={small}>{r}</div>)}
-
-            {!sending && (
-              <div style={small}>
-                <b>What is warm-up?</b> A brand-new mailbox that suddenly sends lots of email looks like spam to Gmail and Outlook. Warm-up fixes that: for about 3 weeks the mailbox sends a few emails a day, which grow slowly, and our system replies to some of them, so inboxes learn your emails are wanted. Skip it only if this mailbox already sends email every day.
-              </div>
-            )}
-            <div style={row}>
-              {!sending && <button type="button" style={btn(true, !m.spf_verified || !(m.dkim_verified || m.dkim_override))} disabled={!m.spf_verified || !(m.dkim_verified || m.dkim_override)} title={m.spf_verified && (m.dkim_verified || m.dkim_override) ? "Begin the gradual ramp-up that builds your sending reputation" : "Add the DNS records above first"} onClick={() => run(() => api.emailWarmup(m.id, "start"), "Warm-up started.")}>Start warm-up</button>}
-              {sending && <button type="button" style={btn(false)} title="Stops everything this mailbox sends, warm-up and email campaigns, until you start it again" onClick={() => run(() => api.emailWarmup(m.id, "pause"), "Sending paused.")}>Pause sending</button>}
-              {(!sending || m.status === "warming") && <button type="button" style={btn(false)} title="For a mailbox that already sends normal email every day. Email campaigns can then send straight away instead of after the first week of warm-up" onClick={async () => {
-                if (await askConfirm({ title: "Skip warm-up?", body: "Only do this for a mailbox that already sends email every day. It will send up to its daily target straight away.", confirm: "Skip warm-up" })) run(() => api.emailWarmup(m.id, "skip"), "Sending at full volume.");
-              }}>Skip warm-up…</button>}
-              <button type="button" style={btn(false)} title="Check the mailbox login and servers work" onClick={() => run(() => api.emailTestMailbox(m.id), "Connection works.")}>Test connection</button>
-              {onViewSent ? <button type="button" style={btn(false)} title="See every email this mailbox has sent, and what became of it" onClick={() => onViewSent(m.id)}>View sent</button> : null}
-              <button type="button" style={btn(false)} title="Change the name, daily target, password or signature" onClick={() => { setEditing(editing === m.id ? "" : m.id); setPatch({ display_name: m.display_name, max_daily_target: m.max_daily_target, signature: m.signature, password: "" }); }}>Settings</button>
-              <span style={{ flex: 1 }} />
-              <button type="button" style={btn(false)} title="Disconnect this mailbox. Email campaigns stop using it" onClick={async () => { if (await askConfirm({ title: `Disconnect ${m.email}?`, body: "Campaigns stop using it. Nothing is deleted from your email account.", confirm: "Disconnect", danger: true })) run(() => api.emailDeleteMailbox(m.id), "Mailbox disconnected."); }}>Disconnect</button>
-            </div>
-            <AliasBox mailbox={m} run={run} />
-            {editing === m.id && (
-              <div style={{ display: "grid", gap: 8, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
-                  <label style={label}>Name people see<input style={input} value={patch.display_name} onChange={(e) => setPatch({ ...patch, display_name: e.target.value })} /></label>
-                  <label style={label}>Daily target<input style={input} type="number" min={5} max={100} value={patch.max_daily_target} onChange={(e) => setPatch({ ...patch, max_daily_target: e.target.value })} /></label>
-                  <label style={label}>New password (optional)<input style={input} type="password" autoComplete="new-password" value={patch.password} onChange={(e) => setPatch({ ...patch, password: e.target.value })} /></label>
-                </div>
-                <label style={label}>Signature<textarea style={{ ...input, minHeight: 60 }} value={patch.signature} onChange={(e) => setPatch({ ...patch, signature: e.target.value })} /></label>
-                <div style={row}>
-                  <button title="Save the changes to this mailbox" type="button" style={btn(true)} onClick={() => run(async () => {
-                    await api.emailUpdateMailbox(m.id, { ...patch, max_daily_target: Number(patch.max_daily_target) || 40, password: patch.password || null });
-                    setEditing("");
-                  }, "Saved.")}>Save</button>
-                  <button type="button" style={btn(false)} title="Put the fields back to what is saved"
-                    onClick={() => setPatch({ display_name: m.display_name, max_daily_target: m.max_daily_target, signature: m.signature, password: "" })}>Reset</button>
-                </div>
-              </div>
-            )}
+      {boxes.length > 0 || adding ? (
+        <div style={row}>
+          <div style={{ ...small, fontSize: 13, flex: "1 1 260px" }}>
+            A new mailbox warms up over 3 to 4 weeks. You can send small numbers from day one.
+            {overview && !overview.warmupPartnerReady ? " Connect two or more mailboxes so they warm each other up." : ""}
           </div>
-        );
-      })}
+          <button type="button" title={adding ? "Close without saving" : "Connect another mailbox"} className={adding ? "ui-btn ui-btn--ghost" : "ui-btn ui-btn--secondary"} onClick={() => setAdding(!adding)}>{adding ? "Cancel" : "Connect mailbox"}</button>
+        </div>
+      ) : null}
+      {adding ? <ConnectMailboxForm onConnected={async () => { setAdding(false); await outreach.reloadMailboxes(); }} /> : null}
+      {boxes.length === 0 && !adding && !outreach.loading ? (
+        <EmptyState icon={Mail} title="Connect the email account you send from" body="Your campaigns send from it. We warm it up first, so your emails reach inboxes and not spam.">
+          <button type="button" className="ui-btn ui-btn--primary" onClick={() => setAdding(true)}>Connect mailbox</button>
+        </EmptyState>
+      ) : null}
+      {boxes.length === 0 && !adding && outreach.loading ? <Loader compact label="Loading your email accounts" /> : null}
+      {boxes.map((m) => <MailboxCard key={m.id} mailbox={m} run={run} onViewSent={onViewSent} reload={outreach.reloadMailboxes} />)}
     </div>
   );
 }

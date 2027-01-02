@@ -133,7 +133,7 @@ export function accentShades(value) {
     "--ui-accent-soft": mix(base, "#FFFFFF", 0.92),
     "--ui-accent-ink": mix(base, "#000000", 0.3),
     "--ui-ring": `rgba(${r}, ${g}, ${b}, 0.22)`,
-    "--ui-side-active-icon": mix(base, "#FFFFFF", 0.45),
+    "--ui-side-active-icon": base, // the menu is white: the same shade as the buttons
   };
 }
 export const ACCENT_PROPS = ["--ui-accent", "--ui-accent-hover", "--ui-accent-soft", "--ui-accent-ink", "--ui-ring", "--ui-side-active-icon"];

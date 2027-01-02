@@ -32,6 +32,7 @@ export function useSelectionActions({ cardsById, companies, excludedRef, inArea,
     if (!rows.length) return;
     const r = await store.save(rows.map(asAccount), listName);
     if (r) { sel.clear(); offerIfNew(r); }
+    return Boolean(r);
   };
   return { bulkSave, pickedRows, selectAllMatching, selectReach, selectedWord };
 }

@@ -59,6 +59,11 @@ _SCHEMA = {
         "contacted_days": {"type": "integer", "description": "How many days back 'already contacted' looks; 90 unless the person names another number."},
         "include_holding": {"type": "boolean", "description": "True only if the person asks to include head offices, holding companies, dormant companies or residents' management companies (all left out by default)."},
         "name_contains": {"type": "string"},
+        "speciality": {"type": "string",
+                       "description": "A kind, cuisine or style of the trade that no company register records, in the person's own words with "
+                                      "spelling corrected: 'Indian vegetarian' (restaurants), 'vegan' (cafes), 'wedding' (photographers), "
+                                      "'emergency' (plumbers). ALWAYS set it when the person asks for one, and still set the trade in 'sector'. "
+                                      "Never the trade itself, a place, a size or anything another filter covers."},
         "not_keyword": {"type": "array", "items": {"type": "string"},
                         "description": "Words to LEAVE OUT: companies whose name or trade has any of them ('exclude churches and "
                                        "schools' -> ['church', 'school']). Lower-case, singular. Only what the person asked to leave out."},
@@ -308,6 +313,8 @@ def describe(filters: Dict[str, Any]) -> List[str]:
         chips.append("Own website: " + ", ".join(names.get(k, k) for k in filters["site"]))
     if filters.get("widened_from"):
         chips.append("Also including: " + ", ".join(w.get("term", "") for w in filters["widened_from"]))
+    if filters.get("speciality"):
+        chips.append(f"Asked for: {filters['speciality']} (not recorded on the register)")
     if filters.get("industry_types"):
         chips.append("Industry type: " + ", ".join(filters["industry_types"]))
     if filters.get("areas"):
@@ -345,7 +352,7 @@ def describe(filters: Dict[str, Any]) -> List[str]:
     if filters.get("min_age_years") is not None:
         chips.append(f"Age: {filters['min_age_years']:g}+ years")
     if filters.get("max_age_years") is not None:
-        chips.append(f"Age: under {filters['max_age_years']:g} years")
+        chips.append(f"Age: under {filters['max_age_years']:g} year{'' if filters['max_age_years'] == 1 else 's'}")
     if not filters.get("include_contacted"):
         chips.append(f"Excluding companies contacted in the last {int(filters.get('contacted_days') or business_records.CONTACTED_DAYS)} days or in a campaign")
     if not business_records.wants_holding(filters):

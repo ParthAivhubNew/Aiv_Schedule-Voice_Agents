@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { C, FONT_BODY } from "../../tokens";
 import { api } from "../../api/apiClient";
-import { ArrowRight, Check, Copy, Globe, Mail, Newspaper, Phone, Target } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { Spinner } from "../../app/Loader";
-import { Avatar } from "./FindLeadsParts";
 import { FitBadge } from "./FitParts";
-import { nextTarget, summaryRows } from "./summaryLogic";
+import { nextMove, summaryRows } from "./summaryLogic";
 import { CheckNameTag } from "./accounts/accountParts";
 import { AccessNotice } from "./AccessNotice";
 import { isOutsideAccess } from "./accessLogic";
+import { navigateHash } from "../../utils/route";
 import { onCompanyChanged } from "../../api/companySync";
 import { fromEnrich, noneAreRight, saveContactPick, waitingFor } from "./contactPicks";
 
@@ -17,7 +17,7 @@ import { fromEnrich, noneAreRight, saveContactPick, waitingFor } from "./contact
 
 const text = { fontFamily: FONT_BODY };
 const muted = { ...text, fontSize: 12.5, color: C.slate, lineHeight: 1.5 };
-const CONTACTS = [["email", "Best email", Mail], ["phone", "Best phone", Phone], ["website", "Website", Globe]];
+const CONTACTS = [["email", "Email"], ["phone", "Phone"], ["website", "Website"]];
 const SOURCE_NOTE = { Register: "from the register", Web: "from the web", "Your file": "from your file", "Found by us": "found by us" };
 const sourceNote = (word) => SOURCE_NOTE[word] || (word ? word[0].toLowerCase() + word.slice(1) : "");
 
@@ -52,22 +52,20 @@ function NewsLine({ companyId }) {
   const n = news.id === companyId ? news.data : null;
   if (!n || n.skipped || !n.headline) return null;
   return (
-    <div style={card}><Row icon={Newspaper} label="Recent news" last>
+    <Row label="Recent news" note={n.source || ""}>
       {n.url ? <a href={n.url} target="_blank" rel="noreferrer" style={{ color: C.textInk }}>{n.headline}</a> : <span>{n.headline}</span>}
-      {n.source ? <span style={{ ...muted, fontSize: 12 }}>{n.source}</span> : null}
-    </Row></div>
+    </Row>
   );
 }
 
-const card = { border: `1px solid ${C.border}`, borderRadius: 12, background: C.surface, overflow: "hidden" };
-
-function Row({ icon: Icon, label, note = "", right = null, last = false, children }) {
+// One line of the Summary: what it is on the left, the answer with where it came from on the right.
+export function Row({ label, note = "", right = null, children }) {
   return (
-    <div style={{ display: "flex", gap: 12, padding: "11px 14px", borderBottom: last ? 0 : `1px solid ${C.borderLight}`, alignItems: "center" }}>
-      <span aria-hidden="true" style={{ flex: "none", width: 36, display: "inline-flex", justifyContent: "center", color: C.slate }}><Icon size={17} /></span>
+    <div style={{ display: "flex", gap: 12, padding: "10px 0", borderBottom: `1px solid ${C.borderLight}`, alignItems: "center" }}>
+      <span style={{ ...muted, fontSize: 13, flex: "none", width: 92, alignSelf: "flex-start", paddingTop: 1 }}>{label}</span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ ...text, fontSize: 14, fontWeight: 500, color: C.ink, display: "flex", gap: "4px 8px", flexWrap: "wrap", alignItems: "center", minWidth: 0 }}>{children}</div>
-        <div style={{ ...muted, fontSize: 12, lineHeight: 1.4, marginTop: 1 }}>{[label, note].filter(Boolean).join(" · ")}</div>
+        <div style={{ ...text, fontSize: 13.5, fontWeight: 500, color: C.ink, display: "flex", gap: "4px 8px", flexWrap: "wrap", alignItems: "center", minWidth: 0 }}>{children}</div>
+        {note ? <div style={{ ...muted, fontSize: 12, lineHeight: 1.4, marginTop: 1 }}>{note}</div> : null}
       </div>
       {right}
     </div>
@@ -133,52 +131,49 @@ function HeldReveal({ kind, onReveal }) {
   );
 }
 
-export function SummaryTab({ profile, account, loading, error, denied = false, onGoTab, companyId, onPicked, closed = null, onReveal = null }) {
+// quietNext: a person is open above with their own main button, so this one is not green.
+// onSave: saves a company that is not saved yet. campaign: the email campaign it is in. onCampaign(open): open that campaign, or the menu to add it to one.
+export function SummaryTab({ profile, account, loading, error, denied = false, onGoTab, companyId, onPicked, closed = null, onReveal = null, onSave = null, campaign = null, onCampaign = null, quietNext = false }) {
+  const [saving, setSaving] = useState(false);
   const rows = summaryRows({ profile, account });
-  const next = rows.next;
-  const target = nextTarget(next);
-  const saved = Boolean(account);
+  const move = nextMove({ next: rows.next, saved: Boolean(account), canSave: Boolean(onSave), campaign, loading });
   const icpSet = profile ? profile.icp_set : rows.fit != null;
   if (denied) return <div style={{ paddingTop: 6 }}><AccessNotice message={error} /></div>; // outside this account's areas: the notice replaces the content
+  const go = async () => {
+    if (move.act === "save") { setSaving(true); try { await onSave(); } finally { setSaving(false); } }
+    else if (move.act === "tab" || !onCampaign) onGoTab?.(move.tab || "activity");
+    else onCampaign(move.act === "campaign");
+  };
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 14 }}>
-      {error ? <div role="alert" style={{ ...muted, color: C.red, padding: "8px 0" }}>{error}</div> : null}
-      <section aria-label="Next step" style={{ borderRadius: 12, background: C.cobaltSoft, padding: "14px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+    <div style={{ display: "flex", flexDirection: "column", paddingTop: 14 }}>
+      {error ? <div role="alert" style={{ ...muted, color: C.red, padding: "0 0 12px" }}>{error}</div> : null}
+      <section aria-label="Next step" style={{ borderRadius: 10, background: C.cobaltSoft, padding: "12px 14px", marginBottom: 6, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-          <div style={{ ...text, fontSize: 12, fontWeight: 600, color: C.cobaltDeep }}>Next step</div>
-          <div style={{ ...text, fontSize: 15, fontWeight: 600, color: C.ink, marginTop: 2 }}>{next?.label || (loading ? "Reading…" : next?.why || "Nothing to do here")}</div>
-          {next?.label ? <div style={{ ...muted, marginTop: 1 }}>{target && !saved ? "Save this company first, then you can do this here." : next.why}</div> : null}
+          <div style={{ ...text, fontSize: 14, fontWeight: 600, color: C.ink }}>{move.act ? `Next: ${move.title.charAt(0).toLowerCase()}${move.title.slice(1)}` : move.title}</div>
+          {move.why ? <div style={{ ...muted, marginTop: 1 }}>{move.why}</div> : null}
         </div>
-        {next?.label && target && saved ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" aria-label={`Open: ${next.label}`} title={next.why} onClick={() => onGoTab?.(target.tab)}>Open <ArrowRight size={14} aria-hidden="true" /></button> : null}
+        {move.button ? <button type="button" className={`ui-btn ui-btn--${quietNext ? "secondary" : "primary"} ui-btn--sm`} disabled={saving} aria-label={`${move.button}: ${move.title}`} title={move.why} onClick={go}>{saving ? <Spinner size={12} /> : null}{move.button}</button> : null}
       </section>
-      <section aria-label="Contact" style={card}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px", borderBottom: `1px solid ${C.borderLight}`, background: C.neutralBg }}>
-          <Avatar name={rows.who?.name || "?"} size={36} />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ ...text, fontSize: 15, fontWeight: 600, color: rows.who ? C.ink : C.slate, overflowWrap: "anywhere" }}>{rows.who?.name || (loading ? "Reading…" : "No named person yet")}<CheckNameTag check={rows.who?.check} /></div>
-            <div style={{ ...muted, fontSize: 12.5 }}>{rows.who ? [rows.who.role, sourceNote(rows.who.source)].filter(Boolean).join(" · ") : "Who to contact"}</div>
-          </div>
-        </div>
-        {CONTACTS.map(([k, label, icon], i) => {
-          const waiting = rows[k] ? [] : waitingFor(k, { profile, account });
-          const c = rows[k];
-          return (
-            <Row key={k} icon={icon} label={c?.company ? "Company email, not a personal one" : label} note={c ? [sourceNote(c.source), c.checked ? `checked ${c.checked}` : ""].filter(Boolean).join(" · ") : ""} last={i === CONTACTS.length - 1}
-              right={c ? <CopyButton value={c.value} what={k === "phone" ? "phone number" : k} /> : null}>
-              {waiting.length ? <PendingPick companyId={companyId} kind={k} options={waiting} onPicked={onPicked} />
-                : !c && closed?.[k] && onReveal ? <HeldReveal kind={k} onReveal={onReveal} />
-                : <Contact c={c} none={loading ? "Reading…" : "Not found yet"} />}
-            </Row>
-          );
-        })}
-      </section>
-      <section aria-label="Fit" style={{ ...card, padding: "12px 14px", display: "flex", gap: 12, alignItems: "flex-start" }}>
-        <span aria-hidden="true" style={{ flex: "none", width: 36, display: "inline-flex", justifyContent: "center", color: C.slate, paddingTop: 1 }}><Target size={17} /></span>
-        <div style={{ flex: 1, minWidth: 0, ...text, fontSize: 13.5, color: C.slate }}>
-          {rows.fit ? <FitBadge fit={rows.fit} /> : loading ? "Reading…" : icpSet ? "No fit score for this company yet" : "Set your ideal customer to see a fit score"}
-          {rows.fit?.reasons?.length ? <ul style={{ ...muted, margin: "6px 0 0", paddingLeft: 18 }}>{rows.fit.reasons.map((x) => <li key={x}>{x}</li>)}</ul> : null}
-        </div>
-      </section>
+      <Row label="Contact" note={rows.who ? [rows.who.role, sourceNote(rows.who.source)].filter(Boolean).join(" · ") : ""}>
+        {rows.who ? <span style={{ overflowWrap: "anywhere" }}>{rows.who.name}<CheckNameTag check={rows.who.check} /></span> : <span style={{ color: C.slateLight, fontWeight: 400 }}>{loading ? "Reading…" : "No named person yet"}</span>}
+      </Row>
+      {CONTACTS.map(([k, label]) => {
+        const waiting = rows[k] ? [] : waitingFor(k, { profile, account });
+        const c = rows[k];
+        return (
+          <Row key={k} label={c?.company ? "Company email, not a personal one" : label} note={c ? [sourceNote(c.source), c.checked ? `checked ${c.checked}` : ""].filter(Boolean).join(" · ") : ""}
+            right={c ? <CopyButton value={c.value} what={k === "phone" ? "phone number" : k} /> : null}>
+            {waiting.length ? <PendingPick companyId={companyId} kind={k} options={waiting} onPicked={onPicked} />
+              : !c && closed?.[k] && onReveal ? <HeldReveal kind={k} onReveal={onReveal} />
+              : <Contact c={c} none={loading ? "Reading…" : "Not found yet"} />}
+          </Row>
+        );
+      })}
+      <Row label="Fit score">
+        {rows.fit ? <FitBadge fit={rows.fit} /> : loading ? <span style={{ color: C.slateLight, fontWeight: 400 }}>Reading…</span> : icpSet ? <span style={{ color: C.slateLight, fontWeight: 400 }}>No score for this company yet</span>
+          : <button type="button" className="ui-link" title="Say who your best customers are, and every company gets a score" onClick={() => navigateHash("#/leadgen/business")}>Set your ideal customer to see it</button>}
+        {rows.fit?.reasons?.length ? <ul style={{ ...muted, fontWeight: 400, margin: 0, paddingLeft: 18, flexBasis: "100%" }}>{rows.fit.reasons.map((x) => <li key={x}>{x}</li>)}</ul> : null}
+      </Row>
       {companyId ? <NewsLine companyId={companyId} /> : null}
     </div>
   );

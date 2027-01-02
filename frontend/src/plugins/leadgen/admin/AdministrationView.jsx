@@ -12,9 +12,9 @@ import { SearchLog } from "./SearchLog";
 import { ADMIN_CSS, muted, text } from "./adminUi";
 
 export const ADMIN_TABS = [
-  { id: "users", label: "User management", icon: Users },
-  { id: "roles", label: "Role management", icon: ShieldCheck },
-  { id: "access", label: "Data access", icon: Shield },
+  { id: "users", label: "Users", icon: Users },
+  { id: "roles", label: "Roles", icon: ShieldCheck },
+  { id: "access", label: "Data access and areas", icon: Shield },
   { id: "exclusions", label: "Exclusions", icon: Ban },
   { id: "searches", label: "Search log", icon: ScrollText },
 ];
@@ -30,7 +30,7 @@ const useRoomForBar = () => useSyncExternalStore((f) => {
 // In the top bar the name shrinks with the room: on small screens only the name shows, on one line, cut with an ellipsis if it is still too long.
 const ORG_CSS = `
 .adm-org-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:1100px) and (min-width:760px){.adm-org-lead{display:none}.adm-org{padding:6px 10px!important;max-width:100%}.adm-org-name{font-size:13.5px!important}}
+@media (max-width:1100px) and (min-width:760px){.adm-org-lead{display:none}.adm-org{max-width:100%}}
 `;
 export const NOT_ADMIN_LINE = "Administration is for admins only. Ask an administrator for access.";
 
@@ -43,16 +43,13 @@ export function AdministrationBody({ operator, tab, onTab, children }) {
   }
   // The organisation line always sits in the top bar beside the page name (a short form on small screens); with no bar to put it in, it stays above the tabs.
   const banner = operator.org_name ? (
-    <div className="adm-org" role="status" aria-label={`You are in ${operator.org_name}`} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 14px", borderRadius: 12, background: "var(--ui-accent-soft)", color: "var(--ui-accent-ink)", marginLeft: headSlot ? 14 : 0, minWidth: 0, overflow: "hidden" }}>
-      <Building2 size={18} aria-hidden="true" />
-      <span style={{ display: "grid", lineHeight: 1.2, minWidth: 0 }}>
-        <span className="adm-org-lead" style={{ ...text, fontSize: 10.5, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", opacity: 0.8 }}>You are managing</span>
-        <span className="adm-org-name" style={{ ...text, fontSize: 15, fontWeight: 700 }}>{operator.org_name}</span>
-      </span>
+    <div className="adm-org" role="status" aria-label={`You are in ${operator.org_name}`} style={{ display: "flex", alignItems: "center", gap: 6, color: C.slate, marginLeft: headSlot ? 12 : 0, minWidth: 0, overflow: "hidden" }}>
+      <Building2 size={15} aria-hidden="true" style={{ flex: "none" }} />
+      <span className="adm-org-name" style={{ ...text, fontSize: 13.5 }}><span className="adm-org-lead">You are managing </span><strong style={{ fontWeight: 600, color: C.textInk }}>{operator.org_name}</strong></span>
     </div>
   ) : null;
   return (
-    <div style={{ display: "grid", gap: 16, width: "100%", minWidth: 0 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14, width: "100%", minWidth: 0 }}>
       <style>{ADMIN_CSS}{ORG_CSS}</style>
       {operator.org_name ? (headSlot ? createPortal(banner, headSlot) : banner) : null}
       <div className="adm-tabs" role="tablist" aria-label="Administration">

@@ -11,7 +11,7 @@ export const leadsFindDoc = {
       heading: "What Find Leads shows",
       blocks: [
         p("Find Leads searches our company register. The register holds registered companies, plus sole traders and premises we could match from other registers. When you open the screen with no filters, you see the whole register, best profiles first. Filters narrow it down."),
-        p("Searching the register costs no credits. Credits are only used when you ask us to look for a contact detail we do not already hold. The sections below say exactly when."),
+        p("Searching the register with the filters on this page costs no credits. A search you ask the AI Assistant for does use credits, at the price shown under its message box. Otherwise credits are only used when you ask us to look for a contact detail we do not already hold. The sections below say exactly when."),
         p("The screen has three parts. The filter panel is on the left. The results are on the right. Along the top are the “Company or trade” box, “Saved searches”, the “Companies” and “People” switch, and the “List” and “Map” switch. On a phone, the panel and the results are two panes, called “Search” and “Results”."),
         {
           type: "table",
@@ -352,7 +352,7 @@ export const leadsFindDoc = {
       id: "company-profile",
       heading: "A company’s profile panel",
       blocks: [
-        p("Click a company to open its panel on the right. It reads the register as soon as it opens, which is free, and shows these parts."),
+        p("Click a company to open its panel on the right. The “Summary” tab starts with the next step, such as “Save this company” or “Add to a campaign”, and a button that does it. The “Overview” tab reads the register, which is free, and shows these parts."),
         {
           type: "table",
           headers: ["Part", "What it shows"],
@@ -363,7 +363,7 @@ export const leadsFindDoc = {
             ["Found on the web", "What a web search found, always labelled as web and kept apart from register facts."],
           ],
         },
-        p("The panel also has “Full summary”, “More like this”, “Save”, and a star that adds the company to Favourites. If you have the Voice plan and we hold a phone number, it also has “Save & call”: choose the list to save the company in, then check the call before it dials. For a company you have already saved, the button says “Call”. “Note” lets you leave a note that everyone in your organisation sees. Registry facts are labelled “(verified)”. Anything from the web is labelled so you never mistake a web guess for a register fact."),
+        p("The panel also has “Full summary”, “More like this”, “Save”, “Email” when we hold an address, and a star at the top that adds the company to Favourites. If you have the Voice plan and we hold a phone number, it also has “Save & call”: choose the list to save the company in, then check the call before it dials. For a company you have already saved, the button says “Call”. “Note” lets you leave a note that everyone in your organisation sees. Registry facts are labelled “(verified)”. Anything from the web is labelled so you never mistake a web guess for a register fact."),
         p("“Full summary” opens the company’s own page. Its tabs are “Overview”, “People”, “Filings and money”, “Research”, “Notes” and “Activity”. The “Contact details” card stays beside every tab, with a button to copy each detail, and “Where this came from” shows the source of each one. If the company is not saved yet, “Save” asks which list to put it in."),
       ],
     },

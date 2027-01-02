@@ -5,7 +5,7 @@ import { C, FONT_BODY } from "../../tokens";
 import { leadsFromList, fill, CampaignWizard } from "./CampaignWizard";
 import { listReach } from "./Lists";
 import { CheckNote, PersonalLines, ProfileBox, RefineBar, SequenceWriter, unknownFields } from "./EmailWriter";
-import { BrandDialog, DesignBox, DesignPreview, useEmailDesign } from "./EmailDesign";
+import { BrandDialog, DesignBox, DesignPreview, PreviewButton, PreviewDialog, useEmailDesign } from "./EmailDesign";
 
 // New journey, on one page, for someone who has never sent one: pick who, let the AI write the emails, check
 // the summary, press Launch. The exact timing, call steps and "send as" addresses are still there in the step-by-step
@@ -72,6 +72,7 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
   const emailDesign = useEmailDesign();
   const [designed, setDesigned] = useState(false); // send with the brand design: off by default, plain messages often get more replies
   const [brandOpen, setBrandOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   // Start on the list that can actually be emailed, so most people do not have to choose.
   useEffect(() => {
@@ -355,14 +356,15 @@ export function SimpleCampaign({ store, listsStore, outreach, initialListId = ""
         ) : null}
 
         {step === 1 || step === 3 ? (
-        <div style={{ flex: step === 1 ? "2 1 360px" : "1 1 520px", maxWidth: step === 3 ? 760 : undefined, minWidth: 0, display: "grid", gap: 16, position: "sticky", top: 8 }}>
+        <div style={{ flex: step === 1 ? "1 1 260px" : "1 1 520px", maxWidth: step === 3 ? 760 : undefined, minWidth: 0, display: "grid", gap: 16, position: "sticky", top: 8 }}>
           {step === 1 ? (<>
           <DesignBox design={emailDesign.design} designed={designed} setDesigned={setDesigned} onSetup={() => setBrandOpen(true)} />
-          {designed && emailDesign.design ? (
-            <div className="ui-card" style={{ padding: 16 }}>
-              <DesignPreview subject={e ? e.subject : ""} body={e ? e.body : ""} brand={emailDesign.design.brand} mailboxId={sender ? sender.id : ""} />
-            </div>
-          ) : <MailPreview email={e} opener={emails[0]} leads={leads} lines={lines} sender={sender} />}
+          <div><PreviewButton onClick={() => setPreviewOpen(true)} /></div>
+          {previewOpen ? <PreviewDialog onClose={() => setPreviewOpen(false)}>
+            {designed && emailDesign.design
+              ? <DesignPreview subject={e ? e.subject : ""} body={e ? e.body : ""} brand={emailDesign.design.brand} mailboxId={sender ? sender.id : ""} />
+              : <MailPreview email={e} opener={emails[0]} leads={leads} lines={lines} sender={sender} />}
+          </PreviewDialog> : null}
           {brandOpen ? <BrandDialog design={emailDesign.design} mailboxes={mailboxes} subject={e ? e.subject : ""} body={e ? e.body : ""} toast={store.toast}
             onClose={() => setBrandOpen(false)} onSaved={(r) => emailDesign.setDesign(r)} /> : null}
           </>) : null}

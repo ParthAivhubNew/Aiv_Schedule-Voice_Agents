@@ -124,11 +124,11 @@ button, input, select, textarea {
    Controls styled with these classes get real hover, focus and disabled states, which inline
    styles cannot give them. New and reworked screens should use these instead of inline styles. */
 :root {
-  --ui-accent: #3457D5;
-  --ui-accent-hover: #2A49BD;
-  --ui-accent-soft: #EEF2FE;
-  --ui-accent-ink: #26409E;
-  --ui-ring: rgba(52, 87, 213, 0.22);
+  --ui-accent: #0E6652;
+  --ui-accent-hover: #0A4C3D;
+  --ui-accent-soft: #E6F4EF;
+  --ui-accent-ink: #0A4C3D;
+  --ui-ring: rgba(14, 102, 82, 0.22);
   --ui-bg: #F5F6F8;
   --ui-surface: #FFFFFF;
   --ui-sunken: #F8F9FB;
@@ -145,19 +145,19 @@ button, input, select, textarea {
   --ui-r: 8px;
   --ui-r-sm: 6px;
   --ui-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
-  /* The side menu: a deep slate-teal, with the logo's mint marking the page you are on. */
-  --ui-side-bg: #152329;
-  --ui-side-ink: #DEE7E9;
-  --ui-side-strong: #F6FAF9;
-  --ui-side-muted: #A0B4B8;
-  --ui-side-icon: #A6B8BC;
-  --ui-side-hover: rgba(255, 255, 255, 0.05);
-  --ui-side-active: #24423F;
-  --ui-side-active-ink: #B6F3E1;
-  --ui-side-active-icon: #90E3CF;
-  --ui-side-line: #314147;
-  --ui-side-card: #1D2E34;
-  --ui-side-card-line: #32444A;
+  /* The side menu: white like the page, so the work stands out; the accent marks the page you are on. */
+  --ui-side-bg: #FFFFFF;
+  --ui-side-ink: #34413D;
+  --ui-side-strong: #17211F;
+  --ui-side-muted: #56635F;
+  --ui-side-icon: #56635F;
+  --ui-side-hover: #F1F5F3;
+  --ui-side-active: var(--ui-accent-soft);
+  --ui-side-active-ink: var(--ui-accent-ink);
+  --ui-side-active-icon: #0E6652;
+  --ui-side-line: #E3E6EB;
+  --ui-side-card: #F8FAF9;
+  --ui-side-card-line: #E3E6EB;
 }
 
 .ui-btn {
@@ -175,7 +175,7 @@ button, input, select, textarea {
   transition: background-color 0.12s, border-color 0.12s, color 0.12s;
 }
 .ui-btn--sm { height: 30px; padding: 0 10px; font-size: 12.5px; }
-.ui-btn--primary { background: var(--ui-accent); color: #FFFFFF; box-shadow: 0 1px 2px rgba(38, 64, 158, 0.25); }
+.ui-btn--primary { background: var(--ui-accent); color: #FFFFFF; box-shadow: 0 1px 2px rgba(10, 76, 61, 0.2); }
 .ui-btn--primary:hover:not(:disabled) { background: var(--ui-accent-hover); }
 .ui-btn--secondary { background: var(--ui-surface); color: var(--ui-ink); border-color: var(--ui-line); box-shadow: var(--ui-shadow); }
 .ui-btn--secondary:hover:not(:disabled) { background: var(--ui-sunken); border-color: var(--ui-line-strong); }
@@ -313,7 +313,7 @@ button, input, select, textarea {
 .ld-block--compact .ld-orb { width: 34px; height: 34px; animation: none; }
 .ld-label { font: 600 14px Inter, sans-serif; color: var(--ui-ink); }
 .ld-detail { font: 400 12.5px Inter, sans-serif; color: var(--ui-muted); max-width: 420px; line-height: 1.5; }
-@keyframes ld-pulse { 0% { box-shadow: 0 0 0 0 var(--ui-ring); } 70%, 100% { box-shadow: 0 0 0 16px rgba(52, 87, 213, 0); } }
+@keyframes ld-pulse { 0% { box-shadow: 0 0 0 0 var(--ui-ring); } 70%, 100% { box-shadow: 0 0 0 16px rgba(14, 102, 82, 0); } }
 
 .ld-topbar { position: absolute; top: 0; left: 0; right: 0; height: 3px; overflow: hidden; z-index: 5; background: var(--ui-accent-soft); }
 .ld-topbar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 38%; border-radius: 3px; background: linear-gradient(90deg, transparent, var(--ui-accent), transparent); animation: ld-sweep 1.15s ease-in-out infinite; }
@@ -465,29 +465,27 @@ button, input, select, textarea {
 .ui-credits .ui-credits-action { margin-left: 0; }
 .ui-credits .ui-credits-full:not(.ui-credits-action) { display: inline-flex; align-items: baseline; gap: 6px; }
 .ui-credits .ui-credits-full:not(.ui-credits-action) > * { display: inline; }
-.ui-credits:hover { background: #22363D; }
+.ui-credits:hover { background: var(--ui-side-hover); }
 .ui-credits:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .ui-credits-label { display: block; font-size: 13px; line-height: 1.3; color: var(--ui-side-ink); }
-.ui-credits-num { display: block; font-size: 17px; line-height: 1.25; font-weight: 700; color: var(--ui-side-strong); font-variant-numeric: tabular-nums; }
-.ui-credits-action { flex-shrink: 0; margin-left: auto; font-size: 13px; font-weight: 600; color: #A7ECD9; }
+.ui-credits-num { display: block; font-size: 17px; line-height: 1.25; font-weight: 600; color: var(--ui-side-strong); font-variant-numeric: tabular-nums; }
+.ui-credits-action { flex-shrink: 0; margin-left: auto; font-size: 13px; font-weight: 500; color: var(--ui-accent); }
 .ui-credits:hover .ui-credits-action { text-decoration: underline; }
 .ui-credits-mini { display: none; align-items: center; justify-content: center; }
 .ui-credits-mini svg { color: var(--ui-side-active-icon); }
-.ui-credits[data-state="low"] .ui-credits-mini svg { color: #FBBF24; }
-.ui-credits[data-state="empty"] .ui-credits-mini svg { color: #F87171; }
+.ui-credits[data-state="low"] .ui-credits-mini svg { color: #7A4700; }
+.ui-credits[data-state="empty"] .ui-credits-mini svg { color: #B42318; }
 .ui-credits[data-state="low"] { border-color: rgba(251, 191, 36, 0.45); }
-.ui-credits[data-state="low"] .ui-credits-label { color: #FBBF24; }
+.ui-credits[data-state="low"] .ui-credits-label { color: #7A4700; }
 .ui-credits[data-state="empty"] { border-color: rgba(248, 113, 113, 0.5); }
-.ui-credits[data-state="empty"] .ui-credits-label { color: #F87171; }
+.ui-credits[data-state="empty"] .ui-credits-label { color: #B42318; }
 
 /* App sidebar: page links grouped under small labels. */
 .ui-nav-label {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--ui-side-muted);
-  padding: 18px 14px 8px;
+  padding: 14px 12px 4px;
 }
 .ui-nav-item {
   display: flex;
@@ -495,14 +493,14 @@ button, input, select, textarea {
   gap: 12px;
   width: 100%; /* a button does not stretch by itself: items with a sub-menu sit inside a wrapper */
   box-sizing: border-box;
-  height: 38px;
-  margin: 2px 0;
+  height: 34px;
+  margin: 1px 0;
   padding: 0 12px;
   color: var(--ui-side-ink);
   background: transparent;
   border: 0;
   text-align: left;
-  font: 500 14px 'Inter', sans-serif;
+  font: 400 14px 'Inter', sans-serif; /* regular, not medium: 20 medium-weight links in a column read as a wall of bold */
   border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
@@ -513,18 +511,18 @@ button, input, select, textarea {
 .ui-nav-item.ui-nav-support {
   height: 38px;
   margin: 6px 4px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--ui-side-line);
+  background: transparent;
   color: var(--ui-side-strong);
   font-weight: 600;
   border-radius: 10px;
 }
-.ui-nav-item.ui-nav-support:hover { background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.4); }
+.ui-nav-item.ui-nav-support:hover { background: var(--ui-side-hover); }
 .ui-nav-item.ui-nav-support:focus-visible { outline: 2px solid var(--ui-side-active-icon); outline-offset: 2px; }
 .ui-nav-item.ui-nav-support svg { color: var(--ui-side-active-icon); }
 .ui-nav-item svg { color: var(--ui-side-icon, var(--ui-side-muted)); flex-shrink: 0; }
 .ui-nav-item:hover:not(:disabled) { background: var(--ui-side-hover); color: var(--ui-side-strong); }
-.ui-nav-item[aria-current="page"] { background: var(--ui-side-active); color: var(--ui-side-active-ink, var(--ui-side-strong)); font-weight: 600; }
+.ui-nav-item[aria-current="page"] { background: var(--ui-side-active); color: var(--ui-side-active-ink, var(--ui-side-strong)); font-weight: 500; }
 .ui-nav-item[aria-current="page"] svg { color: var(--ui-side-active-icon); }
 
 /* SETTINGS: a heading like LEADS and ENGAGEMENT that folds its setup pages away, below a hairline. */
@@ -544,7 +542,7 @@ button, input, select, textarea {
 .ui-nav-sub { height: 30px; padding-left: 36px; font-size: 12.5px; }
 .ui-nav-flyout {
   position: fixed; z-index: 400; min-width: 200px; padding: 6px;
-  background: var(--ui-side-bg); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px;
+  background: var(--ui-side-bg); border: 1px solid var(--ui-side-line); border-radius: 10px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
 }
 .ui-nav-flyout-title { font-size: 10.5px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ui-side-muted); padding: 6px 10px 4px; }
@@ -565,8 +563,8 @@ button, input, select, textarea {
   font-weight: 500;
   padding: 1px 6px;
   text-align: center;
-  background: #2A3A40;
-  color: #D8E2E4;
+  background: var(--ui-side-hover);
+  color: var(--ui-side-muted);
   border-radius: 6px;
   padding: 2px 7px;
   font-variant-numeric: tabular-nums;
@@ -961,7 +959,7 @@ button, input, select, textarea {
     color: var(--tab-accent);
   }
   .phone-tab[aria-current="page"] .phone-tab-icon {
-    background: rgba(52, 87, 213, 0.12);
+    background: var(--ui-ring);
     background: color-mix(in srgb, var(--tab-accent) 14%, transparent);
   }
   .phone-tab:active .phone-tab-icon {
@@ -1134,8 +1132,8 @@ button, input, select, textarea {
     min-width: 20px;
     padding: 1px 6px;
     border-radius: 10px;
-    background: #EAEEFC;
-    color: #3457D5;
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-ink);
     font-size: 12px;
     font-weight: 700;
   }
@@ -1398,8 +1396,11 @@ button, input, select, textarea {
   .fl-fit .fl-top { flex-shrink: 0; }
   .fl-fit .fl-body { flex: 1 1 auto; min-height: 0; flex-wrap: nowrap !important; align-items: stretch !important; }
   .fl-fit .fl-filters { position: static; max-height: none; overflow-y: auto; }
-  .fl-fit .fl-main { min-height: 0; }
-  .fl-fit .fl-card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  /* The results column scrolls when what sits around the table (notes, the Google list) is taller than the screen; the
+     table keeps a usable height instead of being squeezed away. */
+  .fl-fit .fl-main { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--ui-line-strong) transparent; }
+  .fl-fit .fl-main > * { flex-shrink: 0; }
+  .fl-fit .fl-card { flex: 1 0 0; min-height: min(380px, 60vh); display: flex; flex-direction: column; }
   .fl-fit .fl-card[data-map="true"] { overflow: auto !important; }
   .fl-fit .fl-card > * { flex-shrink: 0; }
   .fl-fit .fl-card > .fl-table { flex: 1 1 auto; flex-shrink: 1; min-height: 0; max-height: none; }
@@ -1568,6 +1569,24 @@ th:hover > .gt-handle::after { background: var(--ui-line-strong, #CBD1D9); }
 .skip-link { position: absolute; left: 8px; top: -48px; z-index: 1000; padding: 8px 14px; background: var(--ui-accent, #3457D5); color: #fff; border-radius: 8px; font-weight: 600; text-decoration: none; }
 .skip-link:focus { top: 8px; }
 [tabindex='-1']:focus { outline: none !important; }
+
+/* The menu is the same white as the page beside it, so it needs an edge (a partner's embed sets its own menu colours and keeps them). */
+.app-sidebar { border-right: 1px solid var(--ui-side-line); }
+
+/* The setup card above the credits: the next unfinished first step, gone once every step is done. */
+.sb-start { display: block; width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 11px 13px; text-align: left; cursor: pointer; font: 500 13px/1.35 'Inter', sans-serif; color: var(--ui-side-strong); background: transparent; border: 1px solid var(--ui-side-line); border-radius: 8px; }
+.sb-start:hover { background: var(--ui-side-hover); }
+.sb-start:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.sb-start-bar { display: block; height: 5px; margin: 8px 0 7px; border-radius: 3px; background: var(--ui-side-line); overflow: hidden; }
+.sb-start-bar > span { display: block; height: 100%; background: var(--ui-accent); }
+.sb-start small { display: block; font-size: 12.5px; font-weight: 400; color: var(--ui-side-muted); }
+@media (min-width: 821px) { body.sidebar-collapsed .app-sidebar .sb-start { display: none; } }
+
+/* Find Leads' guide: one line that says what to do next, until the person hides it. */
+.fl-next { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--ui-line); background: var(--ui-accent-soft); font: 13.5px/1.45 'Inter', sans-serif; color: var(--ui-ink-2); }
+.fl-next > span { flex: 1 1 260px; }
+.fl-next strong { font-weight: 600; color: var(--ui-ink); }
+
 
 @media (min-width: 821px) and (max-width: 1300px) {
   .is-tight .social-hdr-ai-btn { display: none !important; }

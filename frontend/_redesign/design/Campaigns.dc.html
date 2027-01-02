@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Email campaigns</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="camp" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Email campaigns</h1></div><p class="mut">Emails, calls and tasks in order. It stops for anyone who replies, books or opts out.</p></div><div class="acts"><button type="button" class="btn pri" onClick="{{start}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>New campaign</button></div></div><div class="body"><sc-if value="{{mk}}" hint-placeholder-val="{{ false }}"><section class="card pad" style="margin-bottom: 18px"><div class="acts" style="justify-content: space-between; margin-bottom: 12px"><h2 class="sec" style="margin: 0">{{stepT}}</h2><span class="mut">Step {{step}} of 3</span></div><sc-if value="{{w1}}" hint-placeholder-val="{{ true }}"><label class="lab" style="max-width: 460px">List<select class="field" aria-label="List"><option>Care homes, autumn, 24 ready</option><option>Google finds, 4 ready</option><option>Brighton transport, 3 ready</option></select></label></sc-if><sc-if value="{{w2}}" hint-placeholder-val="{{ false }}"><div class="two"><label class="lab">What is it about?<textarea class="field" rows="4" placeholder="A short, polite introduction asking for 10 minutes to compare notes on reporting"></textarea></label><div><div class="sec">Steps</div><div class="kv"><span>Day 0</span><span>First email</span></div><div class="kv"><span>Day 3, if no reply</span><span>Follow-up email</span></div><div class="acts" style="margin-top: 10px"><button type="button" class="btn " onClick="{{aiw}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2 6 6 3-6 3-2 6-2-6-6-3 6-3z"></path></svg>Write with AI</button><button type="button" class="btn " onClick="{{addc}}">Add a call or task</button></div></div></div></sc-if><sc-if value="{{w3}}" hint-placeholder-val="{{ false }}"><div class="kv"><span class="mut">Who</span><span>Care homes, autumn, 24 people</span></div><div class="kv"><span class="mut">Steps</span><span>2 emails over 3 days</span></div><div class="kv"><span class="mut">When</span><span>Monday to Friday, 09:00 to 17:00</span></div><div class="kv"><span class="mut">From</span><span>outreach@yourdomain.example</span></div></sc-if><div class="acts" style="margin-top: 16px"><button type="button" class="btn pri" onClick="{{fwd}}">{{nextL}}</button><button type="button" class="btn quiet" onClick="{{back}}">Back</button><button type="button" class="btn quiet" onClick="{{stop}}">Cancel</button></div></section></sc-if><div class="card" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; padding: 16px 20px; margin-bottom: 18px"><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">28</div><div class="mut">Sent</div></div><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">12</div><div class="mut">Opened</div></div><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">3</div><div class="mut">Replied</div></div><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">1</div><div class="mut">Booked</div></div><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">None</div><div class="mut">Waiting for approval</div></div><div><div style="font-size: 20px; line-height: 28px; font-weight: 600">1</div><div class="mut">Task for you</div></div></div><div class="acts" style="justify-content: space-between; margin-bottom: 12px"><div class="tabs" style=""><sc-for list="{{tb}}" as="tt" hint-placeholder-count="3"><button type="button" class="{{tt.cls}}" onClick="{{tt.go}}">{{tt.label}}</button></sc-for></div><input class="field srch" aria-label="Search campaigns" placeholder="Search campaigns"></div><sc-if value="{{isT}}" hint-placeholder-val="{{ false }}"><div class="wrap"><table class="tbl box" style="min-width: 700px"><thead><tr><th scope="col" style="width: 44%">Task</th><th scope="col" style="width: 30%">Campaign</th><th scope="col" style="width: 14%">Due</th><th scope="col" style="width: 12%"><br></th></tr></thead><tbody>
+<tr><th scope="row">Call Coastline Coaches</th><td>Brighton transport, first email</td><td>Today</td><td><button type="button" class="btn">Call</button></td></tr>
+</tbody></table></div></sc-if><sc-if value="{{isC}}" hint-placeholder-val="{{ true }}"><div class="wrap"><table class="tbl box" style="min-width: 940px"><thead><tr><th scope="col">Campaign</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Sent</th><th scope="col">Replied</th><th scope="col">Meetings</th><th scope="col">Next</th></tr></thead><tbody><sc-for list="{{camps}}" as="c" hint-placeholder-count="5"><tr><td><a class="name" href="CampaignDetail.dc.html">{{c.n}}</a><div class="mut sm">{{c.p}}</div></td><td><span class="{{c.cl}}">{{c.st}}</span></td><td><div style="width: 130px; height: 5px; border-radius: 3px; background: #E4E9E7"><div style="height: 5px; border-radius: 3px; background: #0E6652; width: {{c.w}}"></div></div></td><td>{{c.s}}</td><td>{{c.r}}</td><td>{{c.m}}</td><td><a href="CampaignDetail.dc.html" style="font-weight: 500">{{c.x}}</a></td></tr></sc-for></tbody></table></div></sc-if></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '', tb: 'all', step: 0 };
+renderVals() { const s = this.state, C = [['Brighton transport, first email', '11 people, 2 steps', 'Paused', 'pill do', '55%', 1, 1, 1, 'Fix and resume', 'run'], ['Care homes, autumn', '24 people, 2 steps', 'Draft', 'pill', '0%', 0, 0, 0, 'Review and send', 'dr'], ['Renewals, October', '7 people, 1 step', 'Draft', 'pill', '0%', 0, 0, 0, 'Continue', 'dr'], ['Trade show follow-up', '18 people, 3 steps', 'Finished', 'pill ok', '100%', 18, 2, 0, 'See results', 'fin'], ['Office cleaning, summer', '9 people, 2 steps', 'Finished', 'pill ok', '100%', 9, 0, 0, 'See results', 'fin']];
+return { ...this.menus({}), tb: this.tabs('tb', ['all|All 5', 'run|Running 1', 'dr|Drafts 2', 'fin|Finished 2', 'task|Tasks for you 1']), isT: s.tb === 'task', isC: s.tb !== 'task', camps: C.filter((c) => s.tb === 'all' || c[9] === s.tb).map((c) => ({ n: c[0], p: c[1], st: c[2], cl: c[3], w: c[4], s: c[5], r: c[6], m: c[7], x: c[8] })),
+mk: s.step > 0, step: s.step, stepT: ['', 'Who is it for?', 'What will you say?', 'Ready to send?'][s.step], w1: s.step === 1, w2: s.step === 2, w3: s.step === 3, nextL: ['', 'Next: write the emails', 'Next: review', 'Start campaign'][s.step], start: this.set({ step: 1 }), stop: this.set({ step: 0 }), back: this.set({ step: Math.max(0, s.step - 1) }), fwd: () => s.step === 3 ? this.setState({ step: 0, msg: 'Campaign started. The first emails go out at 09:00.' }) : this.setState({ step: s.step + 1 }), aiw: this.say('AI is writing two emails from your company profile.'), addc: this.say('Choose a call, a task or another email.') }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

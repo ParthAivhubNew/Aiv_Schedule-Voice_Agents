@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workflows</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="flows" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Workflows</h1><div class="tabs" style=""><sc-for list="{{tb}}" as="tt" hint-placeholder-count="3"><button type="button" class="{{tt.cls}}" onClick="{{tt.go}}">{{tt.label}}</button></sc-for></div></div></div><div class="acts"><button type="button" class="btn pri" onClick="{{mk}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Create a workflow</button></div></div><div class="body"><sc-if value="{{t1}}" hint-placeholder-val="{{ true }}"><div class="card pad" style="margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px"><span style="flex: 1 1 320px"><b style="font-weight: 600">0 of {{f.lim.v}} credits used today.</b> <span class="mut">Anything that would go over the limit does not start.</span></span><label class="ck">Daily limit<input class="field" type="number" value="{{f.lim.v}}" onChange="{{f.lim.on}}" style="width: 90px"></label><button type="button" class="btn " onClick="{{sv}}">Save limit</button></div><sc-if value="{{mkg}}" hint-placeholder-val="{{ false }}"><section class="card pad" style="margin-bottom: 18px"><h2 class="sec">New workflow</h2><div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px"><label class="lab" style="flex: 1 1 220px">When this happens<select class="field" aria-label="When"><option>A list is ready to email</option><option>A reply arrives</option><option>A call ends</option><option>A new list is made</option><option>A form is filled in</option></select></label><label class="lab" style="flex: 1 1 220px">Do this<select class="field" aria-label="Do"><option>Tell me</option><option>Check the list</option><option>Find contact details</option><option>Move the lead to a stage</option><option>Add a note</option><option>Plan a follow-up</option><option>Send an email</option></select></label><button type="button" class="btn pri" onClick="{{add}}">Save and switch on</button><button type="button" class="btn quiet" onClick="{{mk}}">Cancel</button></div></section></sc-if><h2 class="sec">Start from an example</h2><div class="two"><sc-for list="{{ex}}" as="e" hint-placeholder-count="4"><div class="card pad" style="display: flex; align-items: center; gap: 12px"><span style="flex: 1">{{e.l}}</span><button type="button" class="btn" onClick="{{e.go}}">{{e.b}}</button></div></sc-for></div></sc-if><sc-if value="{{t2}}" hint-placeholder-val="{{ false }}"><div class="card empty"><h2 style="font-size: 18px; font-weight: 600">No activity yet</h2><p class="mut">When a workflow runs, each step and its cost shows here.</p><div class="acts" style="justify-content: center"><button type="button" class="btn pri" onClick="{{mk}}">Create a workflow</button></div></div></sc-if></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '', tb: '1', lim: 12, mkg: false, on: {} };
+renderVals() { const s = this.state; const M = this.menus({});  return { ...M, tb: this.tabs('tb', ['1|Workflows', '2|Activity']), t1: s.tb === '1', t2: s.tb === '2', f: this.inp(['lim']), mkg: s.mkg, mk: this.set({ mkg: !s.mkg, tb: '1' }), add: this.set({ mkg: false, msg: 'Workflow saved and switched on.' }), sv: this.say('Limit saved.'), ex: ['Check, enrich, then tell me the list is ready', 'Check every new list and tell me', 'Enrich the list once its check is done', 'Tell me when a list is ready to email'].map((l, i) => ({ l, b: s.on[i] ? 'On' : 'Use this', go: () => this.setState({ on: { ...s.on, [i]: !s.on[i] } }) })) }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home, first visit</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 860px">
+<div class="side"><dc-import name="Nav" active="home" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="body" style="padding-top: 32px"><div style="max-width: 760px; margin: 0 auto"><div class="acts" style="justify-content: space-between"><h1 style="font-size: 26px; line-height: 34px; font-weight: 600; letter-spacing: -.018em">Get your first campaign out</h1><a href="HomeDaily.dc.html">Skip to Today</a></div><p class="mut">Two steps done, three to go. Do the green one next.</p><div style="height: 6px; border-radius: 3px; background: #E4E9E7; margin: 16px 0 22px"><div style="width: 40%; height: 6px; border-radius: 3px; background: #0E6652"></div></div><div class="card" style="overflow: hidden; margin-bottom: 16px"><h2 class="sec" style="margin: 0; padding: 14px 20px">Set up</h2><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid #EDF1EF"><span class="logo" style="width: 26px; height: 26px; border-radius: 50%; background: #E6F4EF; color: #0A5544"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"></path></svg></span><div style="flex: 1 1 240px"><span style="font-weight: 500">Connect your mailbox</span><br><span class="mut">Emails go out from your own address.</span></div><a class="btn quiet" href="EmailAccounts.dc.html">Change</a></div><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid #EDF1EF"><span class="logo" style="width: 26px; height: 26px; border-radius: 50%; background: #E6F4EF; color: #0A5544"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"></path></svg></span><div style="flex: 1 1 240px"><span style="font-weight: 500">Tell us about your company</span><br><span class="mut">AI uses this in every email.</span></div><a class="btn quiet" href="CompanyProfile.dc.html">Change</a></div></div><div class="card" style="overflow: hidden; margin-bottom: 16px"><h2 class="sec" style="margin: 0; padding: 14px 20px">Find and email</h2><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid #EDF1EF"><span class="logo" style="width: 26px; height: 26px; border-radius: 50%; ">3</span><div style="flex: 1 1 240px"><span style="font-weight: 500">Find companies you want to sell to</span><br><span class="mut">Search by trade, place and size, then save the ones you like.</span></div><a class="btn pri" href="FindLeads.dc.html">Find companies</a></div><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid #EDF1EF"><span class="logo" style="width: 26px; height: 26px; border-radius: 50%; ">4</span><div style="flex: 1 1 240px"><span style="font-weight: 500">Check their details</span><br><span class="mut">We confirm the company, email and phone.</span></div><a class="btn" href="ListDetail.dc.html">Open a list</a></div><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid #EDF1EF"><span class="logo" style="width: 26px; height: 26px; border-radius: 50%; ">5</span><div style="flex: 1 1 240px"><span style="font-weight: 500">Send your first campaign</span><br><span class="mut">It stops by itself when someone replies.</span></div><a class="btn" href="Campaigns.dc.html">Create campaign</a></div></div><div class="card" style="overflow: hidden"><details style="border: 0"><summary class="sec" style="margin: 0; padding: 14px 20px">When you want more</summary><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid #EDF1EF"><span class="logo" style="width: 26px; height: 26px; border-radius: 50%; ">+</span><div style="flex: 1 1 240px"><span style="font-weight: 500">Import your own contacts</span><br><span class="mut">Bring in a CSV or Excel file.</span></div><a class="btn" href="Lists.dc.html">Import</a></div><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid #EDF1EF"><span class="logo" style="width: 26px; height: 26px; border-radius: 50%; ">+</span><div style="flex: 1 1 240px"><span style="font-weight: 500">Let people book you</span><br><span class="mut">Share a link to your free times.</span></div><a class="btn" href="Meetings.dc.html">Set times</a></div><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid #EDF1EF"><span class="logo" style="width: 26px; height: 26px; border-radius: 50%; ">+</span><div style="flex: 1 1 240px"><span style="font-weight: 500">Collect enquiries from your website</span><br><span class="mut">Every answer becomes a lead.</span></div><a class="btn" href="Forms.dc.html">Create form</a></div></details></div></div></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 860}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '' };
+renderVals() { const s = this.state; const M = this.menus({});  return { ...M }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

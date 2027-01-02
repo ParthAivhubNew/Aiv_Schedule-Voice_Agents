@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, BarChart3, Route, BookOpen, Brain, Building2, CalendarClock, Check, ChevronRight, Clock, FileSpreadsheet, Globe, Image as ImageIcon, ListPlus, Mail, ArrowRight, Maximize2, Mic, PenLine, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Trash2, Users, X } from "lucide-react";
+import { AiModelPicker } from "../../components/AiModelPicker";
 import { api } from "../../api/apiClient";
 import { AUTH_LOST_EVENT, SESSION_SET_EVENT, signedInId } from "../../api/authStore";
 import { Spinner } from "../../app/Loader";
@@ -15,7 +16,10 @@ import { choiceAction, customizeText, groupChats, isHashScreen, liveChoices, que
 import { profileGaps, profileIsThin } from "./profileThin";
 import { webResultText } from "./foundText";
 import { addedText } from "./journeyLogic";
-import { creditWord, useLeadCredits } from "./CreditsChip";
+import { announceCreditsChanged, creditWord, useLeadCredits, useRatePrice } from "./CreditsChip";
+import { ownModelNote, useRate } from "../../app/usePrice";
+import { WrittenPosts } from "./WrittenPosts";
+import { OutlineNetworks, newPostCount, pickedNetworks, withNetworks } from "./OutlineNetworks";
 import { RichText } from "./RichText";
 import { PictureStrip, PicturesButton, chatPicturesCss } from "./ChatPictures";
 import { LiveLog, StatusLine, WorkLog, useStepsOpen } from "./WorkLog";
@@ -203,7 +207,7 @@ function OutlineRows({ plan }) {
   const rows = (plan?.posts || []).filter((x) => !x.existing);
   const changed = (plan?.posts || []).filter((x) => x.existing);
   const cap = (v) => { const t = String(v || ""); return t ? t[0].toUpperCase() + t.slice(1) : ""; };
-  const line = (x) => [x.date, x.time, cap(x.channel)].filter(Boolean).join(" · ");
+  const line = (x) => [x.date, x.time, plan?.networkChoice ? "" : cap(x.channel)].filter(Boolean).join(" · ");
   if (!rows.length && !changed.length && !(plan?.deleteIds || []).length) return null;
   return (
     <div style={{ margin: "0 0 8px", display: "grid", gap: 4 }}>
@@ -289,9 +293,11 @@ const css = `
 .as-dots i{width:5px;height:5px;border-radius:50%;background:var(--ui-muted,#6B7280);animation:mo-dot 1.1s ease-in-out infinite}
 .as-dots i:nth-child(2){animation-delay:.15s}.as-dots i:nth-child(3){animation-delay:.3s}
 .as-foot{flex:none;padding:10px 14px 12px;border-top:1px solid var(--ui-line,#E3E6EF);background:${C.surface}}
-.as-box{display:flex;align-items:flex-end;gap:8px;border:1px solid var(--ui-line,#E3E6EF);border-radius:12px;padding:8px 8px 8px 12px;background:${C.surface};transition:border-color .15s,box-shadow .15s}
+.as-box{display:flex;flex-direction:column;gap:6px;border:1px solid var(--ui-line,#E3E6EF);border-radius:16px;padding:10px 10px 8px 14px;background:${C.surface};transition:border-color .15s,box-shadow .15s}
+.as-box-row{display:flex;align-items:center;gap:4px;min-width:0;margin-left:-6px}
+.as-box-row .as-grow{flex:1;min-width:8px}
 .as-box:focus-within{border-color:var(--ui-accent,#3457D5);box-shadow:0 0 0 3px var(--ui-accent-soft,#EEF2FE)}
-.as-box textarea{all:unset;box-sizing:border-box;flex:1;min-width:0;min-height:30px;padding:5px 0;font:13.5px/1.45 Inter,sans-serif;max-height:120px;overflow-y:hidden;scrollbar-width:none;color:var(--ui-ink,#111827);white-space:pre-wrap}
+.as-box textarea{all:unset;box-sizing:border-box;flex:none;width:100%;min-width:0;min-height:46px;padding:2px 0;font:13.5px/1.45 Inter,sans-serif;max-height:120px;overflow-y:hidden;scrollbar-width:none;color:var(--ui-ink,#111827);white-space:pre-wrap}
 .as-box textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .as-box textarea:focus,.as-box textarea:focus-visible{outline:none !important}
 .as-box textarea::-webkit-scrollbar{display:none}
@@ -448,7 +454,7 @@ export function panelWidth(win, { wide = false, slim = false } = {}) {
   return wide ? Math.round(Math.min(720, Math.max(least, win * 0.41))) : least;
 }
 
-export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, onPicture, footerTop, boxNote = null, wide = false, intro = null }) {
+export function AssistantPanel({ screenFilters, open, onClose, store, lists, onShowResults, onSearch, onGo, onCampaign, onOpenList, onOpenJourney, onOpenCompany, seed, onExpand, onImport, page = false, webOff = false, plugin = "leads", workspace, onPlanOutline, onPicture, postOf, onOpenPost, footerTop, boxNote = null, wide = false, intro = null }) {
   const cfg = PLUGINS[plugin] || PLUGINS.leads;
   const sh = storeFor(cfg.id);
   const [render, setRender] = useState(open);
@@ -491,6 +497,8 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
   const [newMemory, setNewMemory] = useState(""); // highlighted slash command
   const [webSaved, setWebOn] = useState(readWeb); // the Web search switch: only when it is on does the assistant get its web search
   const webRate = useLeadCredits()?.rates?.lead_lookup?.credits;
+  const searchPrice = useRatePrice("ai_search"); // what one search asked here costs, from the price list
+  const searchOwn = ownModelNote(useRate("ai_search")); // said when the lower price is the fee for the organisation's own AI model
   const web = webSaved && !webOff; // a person with an area limit has no web search: its results cannot be kept inside their areas
   const setWeb = (v) => { setWebOn(v); try { localStorage.setItem(WEB_KEY, v ? "on" : "off"); } catch { /* the choice just is not remembered */ } };
   const filters = sharedRef(sh, "filters");
@@ -674,8 +682,9 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
       // found nothing is shown too, so the list never keeps companies the search no longer matches.
       if (res.found?.filters) onSearch?.(res.found.filters, { asked: res.found.asked || 0, total: res.found.total });
       if (res.state) turn.current = res.state;
+      if (res.credits_charged > 0) announceCreditsChanged(); // the balance in the menu follows the search just paid for
       setSuggest(res.suggestions || []);
-      next = [...asked, { id: answerId, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, log: res.log, plan: res.plan, tookMs: res.took_ms, found: res.found, proposals: cards, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
+      next = [...asked, { id: answerId, role: "assistant", text: res.reply, sig: res.sig, steps: res.steps, log: res.log, plan: res.plan, tookMs: res.took_ms, charged: res.credits_charged || 0, found: res.found, proposals: cards, view: res.view || viewFromFound(res.found), choices: res.choices || [] }];
     }
     setMessages(next);
     if (!failure) remember(next);
@@ -764,12 +773,14 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
       return;
     }
     if (p.kind === "plan_outline") {
-      setActs((a) => ({ ...a, [p.id]: { state: "running" } }));
+      const nets = acts[p.id]?.nets; // the networks ticked on the card, when it offered a choice
+      setActs((a) => ({ ...a, [p.id]: { state: "running", nets } }));
       try {
-        const said = await onPlanOutline?.(p.params.plan, p.params.text);
-        setActs((a) => ({ ...a, [p.id]: { state: "done", text: said || "Added to the calendar. The captions and images are being written." } }));
+        const out = await onPlanOutline?.(withNetworks(p.params.plan, nets), p.params.text);
+        const said = typeof out === "string" ? out : out?.text; // Social also says which posts it started, so the card can show them
+        setActs((a) => ({ ...a, [p.id]: { state: "done", text: said || "Added to the calendar. The captions and images are being written.", posts: (out && out.ids) || [] } }));
       } catch (err) {
-        setActs((a) => ({ ...a, [p.id]: { state: "error", text: err.message || "Couldn't add them." } }));
+        setActs((a) => ({ ...a, [p.id]: { state: "error", text: err.message || "Couldn't add them.", nets } }));
       }
       return;
     }
@@ -1076,9 +1087,11 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
                         </div>
                         <div style={{ ...muted, margin: "2px 0 8px" }}>{a.text || (p.kind === "web_search" ? `${p.detail} ${webRate == null ? "" : `${creditWord(webRate)} per company found${p.params?.count ? `, at most ${creditWord(webRate * p.params.count)} for up to ${p.params.count}` : ""}.`}` : p.detail)}</div>
                         {p.kind === "plan_outline" && a.state !== "done" ? <OutlineRows plan={p.params.plan} /> : null}
+                        {p.kind === "plan_outline" && a.state !== "done" ? <OutlineNetworks plan={p.params.plan} chosen={a.nets} disabled={a.state === "running"} onChange={(nets) => setActs((all) => ({ ...all, [p.id]: { ...all[p.id], nets } }))} /> : null}
+                        {p.kind === "plan_outline" && a.state === "done" ? <WrittenPosts ids={a.posts} postOf={postOf} onOpen={onOpenPost} /> : null}
                         {a.state === "done" ? <span style={{ ...muted, color: C.green, display: "inline-flex", gap: 4, alignItems: "center" }}><Check size={14} aria-hidden="true" /> Done</span> : (
-                          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={a.state === "running"} onClick={() => confirm(p)}>
-                            {a.state === "running" ? <><Spinner size={13} /> {p.kind === "picture" ? "Drawing" : p.kind === "web_search" ? "Searching the web" : p.kind === "plan_outline" ? "Adding them" : p.kind === "switch" ? "Asking" : p.kind === "call_list" ? "Making the list" : p.kind.startsWith("journey_") ? "Working" : "Saving"}</> : p.kind === "picture" ? (a.state === "error" ? "Try again" : p.title) : p.kind === "switch" ? (a.state === "error" ? "Try again" : "Switch and ask") : p.kind === "call_list" ? (a.state === "error" ? "Try again" : "Make the list") : p.kind === "go" ? "Open it" : p.kind === "plan" ? "Open the planner" : p.kind === "plan_outline" ? (a.state === "error" ? "Try again" : p.params.plan?.posts?.length === 1 ? "Write this post" : "Write these posts") : p.kind === "web_search" ? (a.state === "error" ? "Try again" : "Search the web") : p.kind === "add_to_list" ? (a.state === "error" ? "Try again" : "Save them") : p.kind === "check_list" ? "Open the check" : p.kind === "journey_open" || p.kind === "company_open" ? "Open it" : p.kind === "journey_edit" ? (a.state === "error" ? "Try again" : "Make the change") : p.kind === "journey_people" ? (a.state === "error" ? "Try again" : "Add them") : p.kind === "journey_control" ? (a.state === "error" ? "Try again" : { start: "Start it", pause: "Pause it", stop: "Stop it" }[p.params.action]) : p.kind === "journey_tasks" ? (a.state === "error" ? "Try again" : "Mark them") : "Set up the campaign"}
+                          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={a.state === "running" || (p.kind === "plan_outline" && Boolean(p.params.plan?.networkChoice) && !pickedNetworks(p.params.plan, a.nets).length)} onClick={() => confirm(p)}>
+                            {a.state === "running" ? <><Spinner size={13} /> {p.kind === "picture" ? "Drawing" : p.kind === "web_search" ? "Searching the web" : p.kind === "plan_outline" ? "Adding them" : p.kind === "switch" ? "Asking" : p.kind === "call_list" ? "Making the list" : p.kind.startsWith("journey_") ? "Working" : "Saving"}</> : p.kind === "picture" ? (a.state === "error" ? "Try again" : p.title) : p.kind === "switch" ? (a.state === "error" ? "Try again" : "Switch and ask") : p.kind === "call_list" ? (a.state === "error" ? "Try again" : "Make the list") : p.kind === "go" ? "Open it" : p.kind === "plan" ? "Open the planner" : p.kind === "plan_outline" ? (a.state === "error" ? "Try again" : p.params.plan?.networkChoice ? (newPostCount(p.params.plan, a.nets) === 1 ? "Write this post" : `Write ${newPostCount(p.params.plan, a.nets) || ""} posts`.replace("  ", " ")) : p.params.plan?.posts?.length === 1 ? "Write this post" : "Write these posts") : p.kind === "web_search" ? (a.state === "error" ? "Try again" : "Search the web") : p.kind === "add_to_list" ? (a.state === "error" ? "Try again" : "Save them") : p.kind === "check_list" ? "Open the check" : p.kind === "journey_open" || p.kind === "company_open" ? "Open it" : p.kind === "journey_edit" ? (a.state === "error" ? "Try again" : "Make the change") : p.kind === "journey_people" ? (a.state === "error" ? "Try again" : "Add them") : p.kind === "journey_control" ? (a.state === "error" ? "Try again" : { start: "Start it", pause: "Pause it", stop: "Stop it" }[p.params.action]) : p.kind === "journey_tasks" ? (a.state === "error" ? "Try again" : "Mark them") : "Set up the campaign"}
                           </button>
                         )}
                         {(a.results || []).map((r, i) => {
@@ -1147,12 +1160,17 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
             {boxNote}
             {cfg.id === "social" ? <PictureStrip pics={pics} onRemove={(id) => setPics(pics.filter((p) => p.id !== id))} /> : null}
             <div className="as-box">
-              {cfg.id === "social" ? <PicturesButton pics={pics} setPics={setPics} disabled={busy} /> : null}
               <textarea ref={boxRef} rows={1} value={input} placeholder={cfg.placeholder} aria-label="Message the assistant"
                 onChange={(e) => { if (mic.listening) { typedOver.current = true; mic.stop(); } setInput(e.target.value); }} onKeyDown={onKey} />
+              {/* Inside the box, under the words: what goes with the message on the left (a picture, the AI model in use), speaking and sending on the right. */}
+              <div className="as-box-row">
+              {cfg.id === "social" ? <PicturesButton pics={pics} setPics={setPics} disabled={busy} /> : null}
+              <AiModelPicker compact />
+              <span className="as-grow" />
               {mic.supported ? <button type="button" className="as-mic" data-on={mic.listening} aria-pressed={mic.listening} aria-label={mic.listening ? "Stop listening" : "Speak your message"} title={mic.listening ? "Stop listening" : "Speak your message"} onClick={toggleMic}><Mic size={15} /></button> : null}
               {busy ? <button type="button" className="as-send" aria-label="Stop" title="Stop" onClick={stop}><Square size={13} fill="currentColor" /></button>
                 : <button type="button" className="as-send" aria-label="Send" disabled={!input.trim() && !(cfg.id === "social" && pics.length)} onClick={() => send()}><ArrowUp size={16} /></button>}
+              </div>
             </div>
             {mic.error ? <div role="alert" style={{ ...muted, color: C.red, marginTop: 6 }}>{mic.error}</div> : mic.listening ? <div role="status" style={{ ...muted, marginTop: 6 }}>Listening… speak, then press the mic again or Send.</div> : null}
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
@@ -1162,7 +1180,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
               </button> : null}
               {cfg.leads && onImport ? <button type="button" className="as-web" onClick={onImport} title="Bring in your own spreadsheet of companies"><FileSpreadsheet size={13} aria-hidden="true" /> Import</button> : null}
             </div>
-            <div style={{ ...muted, fontSize: 11.5, marginTop: 6 }}>{cfg.leads ? (web ? "Register answers come from the company register. Web results are labelled Web, and you confirm before they cost anything." : "Answers come from the company register and your own account.") + " " : ""}{cfg.foot}</div>
+            <div style={{ ...muted, fontSize: 11.5, marginTop: 6 }}>{cfg.leads ? (web ? "Register answers come from the company register. Web results are labelled Web, and you confirm before they cost anything." : "Answers come from the company register and your own account.") + " " : ""}{cfg.leads && searchPrice ? `A new search uses ${searchPrice}${searchOwn}; questions about your account, or about the search on screen, are free. ` : ""}{cfg.foot}</div>
           </div>
         ) : null}
         </div>

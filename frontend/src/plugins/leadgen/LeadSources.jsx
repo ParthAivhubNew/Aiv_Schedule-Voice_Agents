@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { api } from "../../api/apiClient";
 import { C, FONT_BODY } from "../../tokens";
 
-// The "Lead sources" card on Lists (plan 10, Phase 2): the company's saved companies by how they joined and how far each group got, and
+// The "Where your leads came from" card on Lists, folded until opened (plan 10, Phase 2): the company's saved companies by how they joined and how far each group got, and
 // where their phones, emails and websites came from. Read from GET /leadgen/sources/summary; nothing is worked out in the browser.
 
 const text = { fontFamily: FONT_BODY };
@@ -39,11 +40,10 @@ export function LeadSourcesCard({ initialData = null }) {
   }, [initialData]);
   if (error || !data || !data.total) return null; // a summary that can't load leaves the Lists page as it was
   return (
-    <section aria-label="Lead sources" className="ui-card" style={{ ...text, padding: 16, display: "grid", gap: 14 }}>
-      <div>
-        <strong style={{ fontSize: 14, color: C.ink }}>Lead sources</strong>
-        <div style={{ fontSize: 12.5, color: C.slate, marginTop: 2 }}>How your {num(data.total)} saved companies joined, how far each group got, what each group cost in credits, and where their details came from.</div>
-      </div>
+    <details aria-label="Lead sources" className="ui-card ls-src" style={text}>
+      <summary>Where your leads came from <ChevronDown size={15} aria-hidden="true" /></summary>
+      <div style={{ display: "grid", gap: 10, padding: "0 16px 14px" }}>
+        <div style={{ fontSize: 13, color: C.slate }}>How your {num(data.total)} saved companies joined, how far each group got, what each group cost in credits, and where their details came from.</div>
       <div className="ui-scroll" style={{ overflowX: "auto" }}>
         <table className="ui-table" style={{ minWidth: 460 }}>
           <thead>
@@ -76,6 +76,7 @@ export function LeadSourcesCard({ initialData = null }) {
           </div>
         ))}
       </div>
-    </section>
+      </div>
+    </details>
   );
 }

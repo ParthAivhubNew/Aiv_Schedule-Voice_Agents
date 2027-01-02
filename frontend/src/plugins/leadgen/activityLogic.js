@@ -1,8 +1,6 @@
 // Words for a company's Activity tab and its journey control: what each thing does, what it needs, and why it is off.
 // Pure, so the tests can read every sentence a person sees.
 
-export const ACTIVITY_INTRO = "Everything that has happened with this company: calls, emails, meetings, posts and notes. Start one from the buttons below.";
-
 // ---------------------------------------------------------------- stage
 export const STAGE_INTRO = "Where this company is with you. It moves on by itself after a call, a reply to your email or a booked meeting. You can also set it yourself.";
 
@@ -29,7 +27,7 @@ export const SCORE_WHY = "Worked out from what you hold and what has happened: a
 // lead: { stage, can_call, blocked_reason } (from the timeline, else the saved company's connection).
 // find: where this screen lets you look for a missing phone or email: { text, tab }.
 // Each state: { ok, reason, fix, fixTab, plan } (plan: the fix is adding Voice).
-const DNC = { ok: false, reason: "On your do-not-contact list.", fix: "If they agreed to hear from you again, change the stage below." };
+const DNC = { ok: false, reason: "On your do-not-contact list.", fix: "If they agreed to hear from you again, change the stage above." };
 
 export function callState({ lead = {}, phone = "", voice = {} } = {}) {
   const stage = lead.stage || "new";

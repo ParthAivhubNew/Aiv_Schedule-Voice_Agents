@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plan and credits</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="app" style="min-height: 1000px">
+<div class="side"><dc-import name="Nav" active="plan" hint-size="224px,860px"></dc-import></div>
+<main class="main">
+<dc-import name="Top" hint-size="100%,56px"></dc-import>
+<div class="ph"><div><div class="acts"><h1>Plan and credits</h1></div></div><div class="acts"><button type="button" class="btn pri" onClick="{{tu}}">Top up</button></div></div><div class="body"><div class="two" style="margin-bottom: 18px"><section class="card pad"><h2 class="sec">187.3 credits left</h2><div style="height: 6px; border-radius: 3px; background: #E4E9E7"><div style="width: 75%; height: 6px; border-radius: 3px; background: #0E6652"></div></div><p class="mut" style="margin-top: 10px">Of 250 added. Enough for about 37 leads. They expire on 7 January.</p></section><section class="card pad"><h2 class="sec">Monthly plans</h2><div class="kv" style="align-items: center"><span><b style="font-weight: 600">Starter</b>, 250 credits<br><span class="mut">£59.99 a month</span></span><button type="button" class="btn " onClick="{{sb}}">Subscribe</button></div><div class="kv" style="align-items: center"><span><b style="font-weight: 600">Growth</b>, 550 credits <span class="pill ok">24% cheaper per credit</span><br><span class="mut">£99.99 a month</span></span><button type="button" class="btn " onClick="{{sb}}">Subscribe</button></div></section></div><section class="card pad" style="margin-bottom: 18px"><h2 class="sec">What each thing costs, in credits</h2><div class="two"><section><h3 style="font-size: 14px; font-weight: 600; margin-bottom: 4px">Find</h3><div class="kv"><span>Lead researched</span><span class="mut">5 per lead</span></div><div class="kv"><span>Deep web search</span><span class="mut">5 per search</span></div><div class="kv"><span>Google details view</span><span class="mut">1 per view</span></div><div class="kv"><span>Social page found</span><span class="mut">2 per page</span></div><div class="kv"><span>Registry check</span><span class="mut">1 per company</span></div></section><section><h3 style="font-size: 14px; font-weight: 600; margin-bottom: 4px">Contact details</h3><div class="kv"><span>Email found</span><span class="mut">5 per email</span></div><div class="kv"><span>Contact email check</span><span class="mut">2.5 per company</span></div><div class="kv"><span>Phone check</span><span class="mut">1 per 5 numbers</span></div><div class="kv"><span>TPS/CTPS check</span><span class="mut">2 per 5 numbers</span></div></section><section><h3 style="font-size: 14px; font-weight: 600; margin-bottom: 8px">Estimate a job</h3><div style="display: flex; flex-direction: column; gap: 10px"><label class="lab">What<select class="field" value="{{f.u.v}}" onChange="{{f.u.on}}"><option value="5">Research leads</option><option value="1">Check companies</option><option value="2.5">Check emails</option></select></label><label class="lab">How many<input class="field" type="number" value="{{f.q.v}}" onChange="{{f.q.on}}"></label><p style="font-weight: 600">{{est}} credits</p></div></section></div></section><div class="acts" style="justify-content: space-between; margin-bottom: 10px"><h2 class="sec" style="margin: 0">Latest activity</h2><div class="tabs" style=""><sc-for list="{{tb}}" as="tt" hint-placeholder-count="3"><button type="button" class="{{tt.cls}}" onClick="{{tt.go}}">{{tt.label}}</button></sc-for></div><button type="button" class="btn quiet" onClick="{{dl}}">Download spreadsheet</button></div><div class="wrap"><table class="tbl box" style="min-width: 560px"><thead><tr><th scope="col">What</th><th scope="col">When</th><th scope="col">Credits</th></tr></thead><tbody><sc-for list="{{act}}" as="x" hint-placeholder-count="3"><tr><td>{{x.a}}</td><td class="mut">{{x.w}}</td><td>{{x.n}}</td></tr></sc-for></tbody></table></div></div>
+</main>
+<sc-if value="{{msg}}" hint-placeholder-val="{{ false }}"><div class="toast" role="status"><span>{{msg}}</span><button type="button" onClick="{{hush}}">Close</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 1000}}'>
+class Component extends DCLogic {
+state = { menu: '', msg: '', tb: 'all', u: '5', q: 20 };
+renderVals() { const s = this.state; const M = this.menus({});  return { ...M, f: this.inp(['u', 'q']), est: Number(s.u) * (Number(s.q) || 0), tb: this.tabs('tb', ['all|All', 'use|Used', 'add|Added', 'exp|Expired']), act: [['Registry check, 4 companies', 'Today', '-4', 'use'], ['Email found, Coastline Coaches', 'Yesterday', '-5', 'use'], ['Credits added', '24 Dec', '+50', 'add']].filter((x) => s.tb === 'all' || x[3] === s.tb).map((x) => ({ a: x[0], w: x[1], n: x[2] })), tu: this.say('Choose how many credits to add.'), sb: this.say('Payment opens in the live app.'), dl: this.say('Downloading your activity.') }; }
+componentDidUpdate() { const m = this.state.msg; if (m && m !== this.last) { this.last = m; clearTimeout(this.tm); this.tm = setTimeout(() => { this.last = ''; this.setState({ msg: '' }); }, 5000); } }
+componentWillUnmount() { clearTimeout(this.tm); }
+say = (msg) => () => this.setState({ msg, menu: '' });
+set = (o) => () => this.setState(o);
+menus(d) { const o = { msg: this.state.msg, hush: this.set({ msg: '' }), m: {} };
+for (const k in d) o.m[k] = { open: this.state.menu === k, t: () => this.setState({ menu: this.state.menu === k ? '' : k }), items: d[k].map((l) => { const p = l.split('|'); return { label: p[0], go: () => this.setState({ menu: '', msg: p[1] || 'Prototype: “' + p[0] + '” runs here in the live app.' }) }; }) };
+return o; }
+tabs(key, list) { return list.map((l) => { const p = l.split('|'); return { label: p[1], cls: this.state[key] === p[0] ? 'tab on' : 'tab', go: () => this.setState({ [key]: p[0], menu: '' }) }; }); }
+chk(keys) { const o = {}; keys.forEach((k) => { o[k] = { on: !!this.state[k], t: () => this.setState({ [k]: !this.state[k] }) }; }); return o; }
+inp(keys) { const o = {}; keys.forEach((k) => { o[k] = { v: this.state[k], on: (e) => this.setState({ [k]: e.target.value }) }; }); return o; }
+}
+</script>
+</body>
+</html>

@@ -1,13 +1,10 @@
 import { Pager } from "../../../components/Pager";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GridTools } from "../../../components/GridTools";
-import { writeEmail } from "../../../utils/writeEmail";
 import { pagePicked, useBulkSelect } from "../../../components/bulkSelect";
 import { SelectAllNotice } from "../../../components/SelectAllNotice";
 import { takePendingRun } from "../openList";
-import { Spinner } from "../../../app/Loader";
-import { openPhone } from "../../../utils/humanCall";
-import { Building2, Download, Megaphone, Mail, PhoneCall, Plus, Search, ShieldCheck } from "lucide-react";
+import { Building2, Download, ListChecks, Megaphone, MoreHorizontal, Plus, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import { api } from "../../../api/apiClient";
 import { ExportDialog } from "../ExportDialog";
 import { FieldMark, hasGoogleData } from "../SourceMark";
@@ -23,18 +20,19 @@ import { numbersToCheck } from "../phoneNumbers";
 import { C } from "../../../tokens";
 import { AddToListDialog } from "../Lists";
 import { TpsCheckDialog } from "../TpsCheckDialog";
-import { CheckDialog, CheckRun, LOCK_TIP, VerdictBadge, VERDICTS, VERDICT_ORDER, useCompanyCheck, useLocked } from "../CheckCompanies";
+import { CheckDialog, CheckRun, EnrichingMark, LOCK_TIP, rowRunState, VerdictBadge, VERDICTS, VERDICT_ORDER, useCompanyCheck, useLocked } from "../CheckCompanies";
 import { askConfirm, askText } from "../Dialogs";
 import { CallButton, useCallDialog } from "../CallFlow";
 import { StageBadge } from "../LeadActivity";
-import { NotesButton } from "../Notes";
+import { ActionMenu } from "../ActionMenu";
+import { NextStepBar, RowActions } from "./ListNextStep";
 import { FitBadge, IcpPrompt, SignalTags, useIcp } from "../FitParts";
 import { byFit } from "../fitLogic";
 import { CARDS_CSS, useNarrow } from "../cardsLayout";
 import { SearchField } from "../../../components/SearchField";
 import { displayName, legalTag } from "../companyLogic";
 import { OUTSIDE_TAG, OUTSIDE_TIP } from "../accessLogic";
-import { MISSING, bucket, completenessOf, duplicateFlags, FLAG_WORDS, firstSeen, missingOf, openPicks } from "../listLogic";
+import { MISSING, bucket, completenessOf, duplicateFlags, FLAG_WORDS, firstSeen, missingOf, nextInList, openPicks } from "../listLogic";
 import { AccountAvatar, SelectionBar } from "../FindLeadsParts";
 import { originKey, originOptions } from "../originLabels";
 import { EmptyState } from "../../../app/ui";
@@ -42,7 +40,7 @@ import { HIDDEN_KEY, checkState, checkedOn, completeFirst, nothingNew, shownCont
 import { CheckNameTag, Completeness, Empty, Loading, MoreMenu, NewTag, QualityBar, SiteLink, ViewsMenu, muted, text } from "./accountParts";
 import { NeedsChoiceTable } from "./ImportView";
 
-const TABS = [["all", "All Companies", "Every company in this list, whatever its status"], ["ready", "Ready to Contact", "Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, and every detail filled in"], ["needs", "Needs Attention", "Something is still missing before these are Ready to Contact. The Missing filters under the tabs show what"], ["other", "Other Contact Methods", "Sole traders and individuals: a call, letter or LinkedIn task instead of email, until they agree to email"], ["contacted", "Already Contacted", "You have already been in touch"]];
+const TABS = [["all", "All", "Every company in this list, whatever its status"], ["ready", "Ready", "Checked on the company register, email confirmed and working, every phone number checked against TPS and CTPS, and every detail filled in"], ["needs", "Needs attention", "Something is still missing before these are Ready. The Missing filters under the tabs show what"], ["other", "Other contact methods", "Sole traders and individuals: a call, letter or LinkedIn task instead of email, until they agree to email"], ["contacted", "Contacted", "You have already been in touch"]];
 // The old filter cards, now behind one "More filters" menu. Each shows only while some company matches it.
 const MORE_CHIPS = [
   ["new", "New data found", (a) => foundCount(a) > 0, "Companies where we filled in a blank or found extra people, emails or phones"],
@@ -89,7 +87,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const sel = useBulkSelect(`${filter}|${tabPref}|${moreFilter}|${picksOnly}|${viewOnly}|${missingSel.join(",")}|${listId}|${googleOnly}|${tpsOnly}|${fromSource}|${fromOrigin}`); // ids ticked for the bulk actions; a new filter or list clears them
   const [checking, setChecking] = useState(null); // { ids, pendingOnly, mode } while the cost box is open
   const [tpsNumbers, setTpsNumbers] = useState(null); // numbers of the ticked companies while the TPS and CTPS check is open
-  const [listing, setListing] = useState(false); // the Add to list box is open
+  const [listing, setListing] = useState(null); // ids going into a list while the Add to list box is open
   const [exportOpen, setExportOpen] = useState(false); // Export dialog for the ticked companies (administrators only)
   const [hidden, setHidden] = useState(readHidden); // columns this person chose not to see
   const check = useCompanyCheck({ onToast: store.toast, reload: store.reload });
@@ -132,6 +130,14 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
     );
   }
   const base = scopeIds ? store.accounts.filter((a) => scopeIds.has(a.id)) : store.accounts; // the list being looked at, or every company
+  if (listId && !base.length) {
+    return (
+      <EmptyState icon={ListChecks} title="This list is empty" body="Find companies to put in it, or add one yourself. You can also bring in a file with Import above.">
+        <button title="Search for companies to put in this list" type="button" className="ui-btn ui-btn--primary" onClick={() => onGo("find_leads")}><Search size={15} /> Find companies</button>
+        <button title="Type in one company yourself" type="button" className="ui-btn ui-btn--ghost" onClick={onAdd}><Plus size={15} /> Add one company</button>
+      </EmptyState>
+    );
+  }
   const own = customColumns(base);
   const saveHidden = (next) => {
     setHidden(next);
@@ -153,6 +159,12 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
   const newRows = base.filter((a) => stateOf(a) === "new");
   const nowRows = base.filter((a) => stateOf(a) === "now");
   const pinned = !narrow && !picksOnly;
+  const next = nextInList(base);
+  const goNext = () => {
+    if (next.step === "check") { setChecking({ ids: next.ids, pendingOnly: false, mode: "check" }); return; }
+    clearFilters(); setFilter(""); setMissingSel([]); setPicksOnly(false); setViewOnly("");
+    setTabPref(next.step === "fix" ? "needs" : "ready");
+  };
   const q = filter.trim().toLowerCase();
   const buckets = { all: [], ready: [], needs: [], other: [], contacted: [] };
   base.forEach((a) => { buckets[bucket(a)].push(a); buckets.all.push(a); });
@@ -305,11 +317,11 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {heldBack ? (
         <div role="status" style={{ ...text, fontSize: 12.5, color: C.slate }}>
-          {heldBack.toLocaleString()} {heldBack === 1 ? "company with an email moved" : "companies with an email moved"} to Choose Contact Details after the register check. Settle each one to bring {heldBack === 1 ? "it" : "them"} back to Ready to email.
+          {heldBack.toLocaleString()} {heldBack === 1 ? "company with an email moved" : "companies with an email moved"} to Choose contact details after the register check. Settle each one to bring {heldBack === 1 ? "it" : "them"} back to Ready.
         </div>
       ) : null}
       {googleOnly ? (
-        <div role="status" style={{ ...text, fontSize: 13, color: "#1E3A8A", background: C.infoBg, border: "1px solid #93B4F5", borderRadius: 8, padding: "8px 12px" }}>
+        <div role="status" style={{ ...text, fontSize: 13, color: C.infoInk, background: C.infoSoft, borderRadius: 8, padding: "8px 12px" }}>
           Showing only companies with Google data ({matching.length.toLocaleString()}). You can see and use it here, but it can't be downloaded. Open a company to see its live Google details.
         </div>
       ) : null}
@@ -318,10 +330,19 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
         onMore={(job) => lastCheck && setChecking({ ids: lastCheck.ids, mode: lastCheck.mode || "contacts", alreadyUsed: job.selected || null })}
         onRecheck={() => setChecking({ ids: base.filter((a) => a.verification?.pending_registry).map((a) => a.id), pendingOnly: true })} />
 
+      {check.job?.status === "running" ? null : <NextStepBar next={next} inList={Boolean(listId)} onGo={goNext} />}
       {/* On a wide screen the card fills the window: the search, filters, tabs and column headings stay put and only the rows scroll under them. */}
       <div ref={cardRef} className="ui-card" style={pinned ? { overflow: "clip", display: "flex", flexDirection: "column", maxHeight: cardMax || "calc(100dvh - 24px)" } : { overflow: "hidden" }}>
+        <div style={{ padding: "0 12px", borderBottom: `1px solid ${C.borderLight}` }}>
+          <CountTabs label="Companies by what to do next" wrap={!narrow} value={picks ? "__picks" : only ? `__${only}` : tab}
+            onChange={(id) => { setMissingSel([]); if (id === "__picks") { setPicksOnly(true); setViewOnly(""); } else if (id === "__now" || id === "__new") { setViewOnly(id.slice(2)); setPicksOnly(false); } else { setTabPref(id); setPicksOnly(false); setViewOnly(""); } }}
+            tabs={[...tabsShown.map(([k, label, tip]) => ({ id: k, label, tip, count: buckets[k].length })),
+              ...(nowRows.length ? [{ id: "__now", label: "Checking now", tip: "The companies a check is working on at this moment", count: nowRows.length, dot: C.cobalt }] : []),
+              ...(newRows.length ? [{ id: "__new", label: "Just checked", tip: "Checked in the latest run. Earlier results stay in their tabs", count: newRows.length, dot: C.success }] : []),
+              ...(pickRows.length ? [{ id: "__picks", label: "Choose contact details", tip: "We found more than one phone or email for these. Pick the right one", count: pickRows.length, dot: C.warning }] : [])]} />
+        </div>
         <div style={{ padding: "10px 12px", borderBottom: `1px solid ${C.border}`, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <SearchField value={filter} onChange={setFilter} placeholder="Filter by name, website, contact or place" label="Filter saved accounts" height={42} style={{ flex: "1 1 320px" }} />
+          <SearchField value={filter} onChange={setFilter} placeholder="Search name, website, contact or place" label="Search these companies" height={42} style={{ flex: "1 1 260px", maxWidth: narrow ? undefined : 420 }} />
           {/* Plan 13, step 6: the list's filters in one Filters menu, as on Find Leads, instead of a row of coloured pills and drop-downs. */}
           <FilterPopover count={filtersOn.length}>
             <label style={{ ...text, fontSize: 13, display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }} title="Show only companies whose phone, email or website came from Google">
@@ -354,14 +375,6 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
               setPicksOnly(false);
               setViewOnly("");
             }} />
-        </div>
-        <div style={{ padding: "0 12px", borderBottom: `1px solid ${C.border}` }}>
-          <CountTabs label="Companies by what to do next" value={picks ? "__picks" : only ? `__${only}` : tab}
-            onChange={(id) => { setMissingSel([]); if (id === "__picks") { setPicksOnly(true); setViewOnly(""); } else if (id === "__now" || id === "__new") { setViewOnly(id.slice(2)); setPicksOnly(false); } else { setTabPref(id); setPicksOnly(false); setViewOnly(""); } }}
-            tabs={[...tabsShown.map(([k, label, tip]) => ({ id: k, label, tip, count: buckets[k].length })),
-              ...(nowRows.length ? [{ id: "__now", label: "Currently Checking", tip: "The companies a check is working on at this moment", count: nowRows.length, dot: C.cobalt }] : []),
-              ...(newRows.length ? [{ id: "__new", label: "Recently Checked", tip: "Checked in the latest run. Earlier results stay in their tabs", count: newRows.length, dot: C.success }] : []),
-              ...(pickRows.length ? [{ id: "__picks", label: "Choose Contact Details", tip: "We found more than one phone or email for these. Pick the right one", count: pickRows.length, dot: C.warning }] : [])]} />
         </div>
         {inNotReady && Object.keys(missingCounts).length ? (
           <div role="group" aria-label="What is missing" style={{ padding: "8px 12px", borderBottom: `1px solid ${C.borderLight}`, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
@@ -404,35 +417,25 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
             title="Check every phone number on the ticked companies against the TPS and CTPS registers. You see the cost first.">
             <ShieldCheck size={14} /> Check TPS/CTPS
           </button>
-          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!listsStore} onClick={() => setListing(true)}
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!listsStore} onClick={() => setListing(pickedIds)}
             title="Group these companies in a named list, ready for an email campaign">
             Add to list
           </button>
           <CallButton label="Call" lockedLabel="Call · add Voice"
             onClick={() => call.open({ kind: "selected", ids: pickedIds, name: `${pickedIds.length} selected` })}
             onLocked={() => call.open({ kind: "selected", ids: pickedIds, name: `${pickedIds.length} selected` }, true)} />
-          {listId ? (
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={pickedIds.some((i) => locked.has(i))} onClick={() => removeFromList(pickedIds)}
-              title={pickedIds.some((i) => locked.has(i)) ? LOCK_TIP : "Take the ticked companies out of this list"}>
-              Remove from list
-            </button>
-          ) : null}
           {onCampaign && !listId ? (
             <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={!listsStore} title="Put the ticked companies in a list and start an email campaign on it" onClick={startCampaign}>
               <Megaphone size={14} /> Start email campaign
             </button>
           ) : null}
-          {canExport ? (
-            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Export the ticked companies as a spreadsheet" onClick={() => setExportOpen(true)}>
-              <Download size={14} /> Export
-            </button>
-          ) : null}
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ color: C.red }} onClick={deleteTicked}
-            title="Delete the ticked companies for good. They leave every list and email campaign.">
-            Delete
-          </button>
+          <ActionMenu label="More" title="Export, remove or delete the ticked companies" items={[
+            canExport ? { label: "Export", icon: Download, title: "Export the ticked companies as a spreadsheet", onClick: () => setExportOpen(true) } : null,
+            listId ? { label: "Remove from this list", icon: X, disabled: pickedIds.some((i) => locked.has(i)), title: pickedIds.some((i) => locked.has(i)) ? LOCK_TIP : "They stay in your account and in your other lists", onClick: () => removeFromList(pickedIds) } : null,
+            { label: "Delete for good", icon: Trash2, danger: true, title: "Delete the ticked companies for good. They leave every list and email campaign.", onClick: deleteTicked },
+          ]} />
         </SelectionBar>
-        <SelectAllNotice sel={sel} pageIds={pageIds} total={shownIds.length} onSelectAll={() => sel.selectAll(shownIds)} />
+        <SelectAllNotice sel={sel} pageIds={pageIds} total={shownIds.length} quiet onSelectAll={() => sel.selectAll(shownIds)} />
         <GridTools id="my-list" pinned={COMPANY_PIN} hiddenByDefault={COMPANY_HIDDEN} into="acc-grid-tools" />
         {picks ? <NeedsChoiceTable rows={pickRows} store={store} /> : null}
         {narrow && !picks ? (
@@ -460,25 +463,21 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                     <div className="fl-co-reach" onClick={stop}>
                       {ph ? (
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>{ph.text}
-                          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={`Call ${a.name} in the browser`} onClick={() => openPhone({ number: ph.text, leadId: a.id, name: a.name })}><PhoneCall size={14} /></button>
                           {a.verification?.phone?.verified === true ? <span title={a.verification.phone.note} style={{ color: C.success }}>✓</span> : null}
                         </span>
-                      ) : <Empty a={a} field="phone" />}
+                      ) : <Empty a={a} field="phone" onPicked={store.reload} />}
                       {em ? (
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 2, minWidth: 0, overflowWrap: "anywhere" }}>{em.text}
-                          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={`Write an email to ${a.name}`} onClick={() => writeEmail(em.text)}><Mail size={14} /></button>
                         </span>
-                      ) : <Empty a={a} field="email" />}
+                      ) : <Empty a={a} field="email" onPicked={store.reload} />}
                     </div>
                     {ct ? <div className="fl-co-meta">{ct.text}{ct.title ? ` · ${ct.title}` : ""}<CheckNameTag check={ct.check} /></div> : null}
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }} onClick={stop}>
                       <StageBadge stage={a.connection?.stage || "new"} />
                       <VerdictBadge verification={a.verification} />
+                      <EnrichingMark run={rowRunState(a.id, check.job, locked, Boolean(store.researching[a.id]))} />
                     </div>
-                    <div className="fl-co-reach" onClick={stop}>
-                      <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => onOpen(a)}>{store.researching[a.id] ? <><Spinner size={13} /> Working…</> : "Open"}</button>
-                      {listId ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={locked.has(a.id)} onClick={() => removeFromList([a.id])} title={locked.has(a.id) ? LOCK_TIP : "Remove from this list"}>Remove</button> : null}
-                    </div>
+                    <div onClick={stop} style={{ marginLeft: -8 }}><RowActions big a={a} working={store.researching[a.id]} locked={locked.has(a.id)} onOpen={() => onOpen(a)} onList={listsStore ? () => setListing([a.id]) : null} onReveal={() => revealRows([a])} onRemove={listId ? () => removeFromList([a.id]) : null} /></div>
                   </div>
                 </article>
               );
@@ -495,6 +494,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                   <label className="row-tick" title="Select every company on this page"><input type="checkbox" checked={allShownPicked} onChange={() => sel.togglePage(pageIds)} aria-label="Select all companies on this page" /></label>
                 </th>
                 <th>Company</th>
+                <th style={{ width: 1 }} aria-label="Actions" />
                 {showing("source") ? <th title="How and when this company was first saved">First seen via</th> : null}
                 {fitShown ? (
                   <th aria-sort={order === "fit" ? "descending" : "none"} style={{ whiteSpace: "nowrap" }}>
@@ -512,7 +512,6 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                 {showing("check") ? <th>Check</th> : null}
                 {showing("website") ? <th title="The company's own website">Website</th> : null}
                 {shownOwn.map((n) => <th key={n} style={{ whiteSpace: "nowrap" }}>{n}</th>)}
-                <th style={{ width: 1 }} aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -520,10 +519,11 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                 <tr key={a.id} data-check={stateOf(a)} style={{ background: rowBg(a), "--gt-bg": rowBg(a),
                   boxShadow: stateOf(a) === "now" ? `inset 3px 0 0 ${C.cobalt}` : stateOf(a) === "new" ? `inset 3px 0 0 ${C.success}` : undefined }}>
                   <td style={{ padding: 0, width: 48 }} onClick={(e) => e.stopPropagation()}><label className="row-tick" title="Select this company"><input type="checkbox" checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} aria-label={`Select ${a.name}`} /></label></td>
-                  <td>
+                  {/* The whole company cell opens the side profile, not only the name; its own buttons and links keep their own job. */}
+                  <td className="acc-open" title={`Open ${a.name}`} style={{ cursor: "pointer" }} onClick={(e) => { if (!e.target.closest("button,a,input,label,[role='button'],[role='dialog']")) onOpen(a); }}>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 8, verticalAlign: "bottom" }}>
                       <AccountAvatar a={a} size={26} />
-                      <button type="button" title={a.name} onClick={() => onOpen(a)} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5, display: "inline-block", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}>{displayName(a.name)}</button>
+                      <button type="button" title={a.name} onClick={(e) => { e.stopPropagation(); onOpen(a); }} style={{ ...text, all: "unset", cursor: "pointer", fontWeight: 600, color: C.ink, fontSize: 13.5, display: "inline-block", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}>{displayName(a.name)}</button>
                     </span>
                     {a.outside_area ? <span title={OUTSIDE_TIP} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.warningBright, border: `1px solid ${C.warningBright}`, borderRadius: 6, padding: "0 5px" }}>{OUTSIDE_TAG}</span> : null}
                     {a.excluded ? <span title={a.excluded} style={{ ...text, marginLeft: 6, fontSize: 11, fontWeight: 700, color: C.red, border: `1px solid ${C.red}`, borderRadius: 6, padding: "0 5px" }}>Excluded</span> : null}
@@ -531,7 +531,6 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                     {a.favourite || a.pinned ? <span title="Pinned favourite" style={{ color: C.warningBright, marginLeft: 5 }}>★</span> : null}
                     {a.registration_number ? <span title="Verified registration" style={{ color: C.success, marginLeft: 4, fontWeight: 700 }}>✓</span> : null}
                     {legalTag(a.registry?.company_category, a.registration_number) ? <span style={{ ...text, marginLeft: 6, fontSize: 10.5, fontWeight: 600, color: C.slate, background: C.paperSoft, borderRadius: 4, padding: "1px 5px" }}>{legalTag(a.registry?.company_category, a.registration_number)}</span> : null}
-                    <span style={{ marginLeft: 4 }}><NotesButton companyId={a.id} name={a.name} /></span>
                     {a.kind === "person" ? <span title="A person with no company on the row. Only their phone and email are checked." style={{ ...text, fontSize: 11, color: C.slate, background: C.paperSoft, borderRadius: 999, padding: "1px 7px", marginLeft: 6 }}>Person</span> : null}
                     <div style={{ marginTop: 2, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><SourceBadge account={a} /><SearchedMark company={a} /></div>
                     {a.signals?.length || flags[a.id] ? (
@@ -540,7 +539,9 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                         {flags[a.id] ? <span title={flags[a.id].map((f) => FLAG_WORDS[f][1]).join(" ")} style={{ ...text, fontSize: 10.5, fontWeight: 600, color: C.warningInk, background: C.warningSoft, borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap" }}>{flags[a.id].map((f) => FLAG_WORDS[f][0]).join(" · ")}</span> : null}
                       </div>
                     ) : null}
+                    <div style={{ marginTop: 3 }}><EnrichingMark run={rowRunState(a.id, check.job, locked, Boolean(store.researching[a.id]))} /></div>
                   </td>
+                  <td style={{ whiteSpace: "nowrap", paddingLeft: 4, paddingRight: 8 }}><RowActions a={a} working={store.researching[a.id]} locked={locked.has(a.id)} onOpen={() => onOpen(a)} onList={listsStore ? () => setListing([a.id]) : null} onReveal={() => revealRows([a])} onRemove={listId ? () => removeFromList([a.id]) : null} /></td>
                   {showing("source") ? <td style={{ color: C.slate, whiteSpace: "nowrap" }}>{firstSeen(a)}</td> : null}
                   {fitShown ? <td style={{ maxWidth: 260 }}><FitBadge fit={a.fit} /></td> : null}
                   {showing("phone") ? (
@@ -557,15 +558,13 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                             const label = shownOpen ? "TPS not checked" : `${open.length} other number${open.length === 1 ? "" : "s"} not checked`;
                             return <span title="A phone number on this company has not been checked against TPS and CTPS, so it is not Ready yet. Use Check TPS/CTPS." style={{ ...text, marginLeft: 6, fontSize: 11.5, fontWeight: 600, color: C.warning }}>{label}</span>;
                           })()}
-                          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Call this number from your browser" aria-label={`Call ${a.name} in the browser`}
-                            onClick={(e) => { e.stopPropagation(); openPhone({ number: phoneFor(a).text, leadId: a.id, name: a.name }); }}><PhoneCall size={13} /></button>
                           {a.verification?.phone?.verified === true ? <span title={a.verification.phone.note} style={{ color: C.success }}> ✓</span> : null}
                           {a.verification?.phone?.state === "invalid" ? <span title={a.verification.phone.note || "Not a usable number"} style={{ color: C.red }}> ✕</span> : null}
                           {phoneFor(a).fromResearch ? <span style={{ color: C.slateLight, fontSize: 11.5 }}> · from research</span> : null}
                           {isNew(a, "phone") ? <NewTag /> : null}
                           <MoreContacts kind="phone" values={otherValues(allNumbers(a).map((n) => n.text), phoneFor(a).text, "phone")} />
                         </>
-                      ) : <Empty a={a} field="phone" />}
+                      ) : <Empty a={a} field="phone" onPicked={store.reload} />}
                     </td>
                   ) : null}
                   {showing("email") ? <td style={{ maxWidth: 240, whiteSpace: "nowrap" }} title={emailFor(a)?.text || ""}>
@@ -573,13 +572,11 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                       <div style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{emailFor(a).text}</span>
                         <FieldMark flags={a.restricted} notes={a.restricted_note} sources={a.field_sources} field="email" />
-                        <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" style={{ flex: "none" }} title="Write an email to this address" aria-label={`Write an email to ${a.name}`}
-                          onClick={(e) => { e.stopPropagation(); writeEmail(emailFor(a).text); }}><Mail size={13} /></button>
                         {emailFor(a).fromResearch ? <span style={{ color: C.slateLight, fontSize: 11.5, flex: "none" }}>&nbsp;· from research</span> : null}
                         {isNew(a, "email") ? <span style={{ flex: "none" }}><NewTag /></span> : null}
                       </div>
                       <MoreContacts kind="email" values={otherEmails(a)} />
-                    </>) : <Empty a={a} field="email" />}</td> : null}
+                    </>) : <Empty a={a} field="email" onPicked={store.reload} />}</td> : null}
                   {showing("contact") ? (
                     <td>
                       {shownContact(a)
@@ -617,15 +614,6 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
                       {a.custom?.[n] || <span style={{ color: C.slateLight }}>—</span>}
                     </td>
                   ))}
-                  <td style={{ textAlign: "right" }}>
-                    <span style={{ display: "inline-flex", gap: 6 }}>
-                      {a.on_file?.length && a.business_record_id ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Show the website, phone and email we hold. Free." onClick={() => revealRows([a])}>Reveal</button> : null}
-                      <button title="Open this company's full details" type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => onOpen(a)}>
-                        {store.researching[a.id] ? <><Spinner size={13} /> Working…</> : "Open"}
-                      </button>
-                      {listId ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={locked.has(a.id)} onClick={() => removeFromList([a.id])} title={locked.has(a.id) ? LOCK_TIP : "Remove from this list"}>Remove</button> : null}
-                    </span>
-                  </td>
                 </tr>
               ))}
               {!shown.length ? <tr><td colSpan={columnCount} style={{ color: C.slate }}>{filter ? `Nothing matches “${filter}”.` : "Nothing here."}</td></tr> : null}
@@ -643,7 +631,7 @@ export function AccountsView({ store, listsStore, onOpen, onAdd, onGo, onCampaig
       {checking ? (
         <CheckDialog ids={checking.ids} pendingOnly={checking.pendingOnly} mode={checking.mode} alreadyUsed={checking.alreadyUsed} onStart={(b) => { setLastCheck({ ids: b.ids, mode: checking.mode }); setRunShown((k) => k + 1); return check.start(b); }} onClose={() => setChecking(null)} />
       ) : null}
-      {listing && listsStore ? <AddToListDialog ids={pickedIds} listsStore={listsStore} onToast={store.toast} onClose={() => setListing(false)} /> : null}
+      {listing && listsStore ? <AddToListDialog ids={listing} listsStore={listsStore} onToast={store.toast} onClose={() => setListing(null)} /> : null}
       {tpsNumbers ? <TpsCheckDialog numbers={tpsNumbers} wallet="leadgen" onClose={() => setTpsNumbers(null)} onDone={() => store.reload()} /> : null}
       {exportOpen && canExport ? <ExportDialog kind="companies" scope={{ ids: pickedIds }} onClose={() => setExportOpen(false)} /> : null}
       {call.dialog}

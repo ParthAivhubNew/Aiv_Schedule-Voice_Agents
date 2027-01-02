@@ -13,6 +13,7 @@ const APP_PAGES = [
     ["website_leads", "Forms & visitors", "People who filled in your forms or visited your website"],
     ["import_match", "Import & match", "Match a spreadsheet to the register"],
     ["connectors", "Data sources", "Leads settings: where company details come from"],
+    ["my_models", "My AI models", "Leads settings: AI models you add with your own key"],
     ["mailboxes", "Email accounts", "Leads settings: the mailboxes you send from"],
     ["business", "Company profile", "Leads settings: what the AI may say about you, and your ideal customer"],
     ["subscription", "Leads plan & credits", "Leads settings: plan, credits and top-ups"],
@@ -24,6 +25,7 @@ const APP_PAGES = [
     ["analytics", "Call stats", "Calls made, answered and turned into meetings"],
     ["company", "Company profile", "Voice settings: company details and working hours"],
     ["templates", "AI caller", "Voice settings: call scripts and how the caller sounds"],
+    ["my_models", "My AI models", "Voice settings: AI models you add with your own key"],
     ["subscription", "Voice plan & credits", "Voice settings: plan, minutes and top-ups"],
   ].map(([id, label, hint]) => ({ id: `voice:${id}`, label, hint, go: `#/voice/${id}` }))],
   ["Social", [
@@ -35,6 +37,7 @@ const APP_PAGES = [
     ["media", "Pictures & videos", "Your images and videos"],
     ["accounts", "Social accounts", "Social settings: the accounts your posts go to"],
     ["theme", "Brand look", "Social settings: logo, colours and what you do"],
+    ["my_models", "My AI models", "Social settings: AI models you add with your own key"],
     ["subscription", "Social plan & credits", "Social settings: plan, credits and top-ups"],
   ].map(([id, label, hint]) => ({ id: `scheduler:${id}`, label, hint, go: `#/scheduler/${id}` }))],
 ];

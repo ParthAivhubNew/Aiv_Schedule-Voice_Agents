@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../../../api/apiClient", () => ({ api: {}, apiRequest: () => new Promise(() => {}) }));
 
 import { TeamActivityBody } from "./TeamActivity";
-import { COLUMNS, EMPTY_DATES, csvName, headline, lastActiveText, periodQuery, queryString } from "./teamLogic";
+import { COLUMNS, EMPTY_DATES, csvName, headline, hiddenColumns, lastActiveText, periodQuery, queryString, teamNext } from "./teamLogic";
 
 const html = (el) => renderToStaticMarkup(el);
 const esc = (s) => s.replace(/'/g, "&#x27;");
@@ -58,6 +58,28 @@ describe("Team activity page", () => {
   it("has no action buttons for an advisor's businesses", () => {
     const h = body();
     for (const word of ["Log", "Visit</button>", "Call</button>", "Mark do not contact"]) expect(h).not.toContain(word);
+  });
+});
+
+describe("Team activity's next step", () => {
+  const totals = (more) => ({ ...data, totals: { ...data.totals, flagged_calls: 0, follow_ups_overdue: 0, ...more } });
+  it("is calls to check, then overdue follow-ups, then someone who may need support", () => {
+    expect(teamNext(data)).toMatchObject({ card: "flagged_calls", what: "Next: check 1 call." });
+    expect(teamNext(totals({ follow_ups_overdue: 2 }))).toMatchObject({ card: "follow_ups_overdue", what: "Next: ask about 2 overdue follow-ups." });
+    expect(teamNext(totals())).toMatchObject({ badge: "support", what: "Next: talk to Bob." });
+    expect(teamNext({ ...totals(), scope: "self" })).toBeNull();
+    expect(teamNext({ ...totals(), rows: [data.rows[0]] })).toBeNull();
+    expect(teamNext(null)).toBeNull();
+    expect(body()).toContain("Next: check 1 call.");
+  });
+  it("starts with fewer columns, but never hides the one a number was picked for", () => {
+    expect(hiddenColumns("")).toContain("Letters");
+    expect(hiddenColumns("letters")).not.toContain("Letters");
+  });
+  it("offers an area to give only to someone who can give one", () => {
+    const none = { ...data, rows: [row("c", "Cy", { districts: [] })] };
+    expect(body({ data: none })).toContain("No territory");
+    expect(body({ data: none, onGiveArea: noop })).toContain("Give an area");
   });
 });
 

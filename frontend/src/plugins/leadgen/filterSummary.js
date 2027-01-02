@@ -64,6 +64,8 @@ export function summaryChips(group, form, sicLabels = {}) {
         ...fromList(form, "sector"),
         ...split(form.sic).map((c, i, all) => ({ id: `sic:${c}`, text: sicLabels[c] || c, patch: () => ({ sic: without(all, i).join(", ") }) })),
         ...fromArray(form, "industryTypes"),
+        // A kind of the trade no register records ("Indian vegetarian"): it does not narrow the list, it is what Google is asked for.
+        ...(form.keep?.speciality ? [{ id: "speciality", text: `Asked for: ${form.keep.speciality}`, patch: (f) => dropKept(f, "speciality") }] : []),
         ...fromList(form, "notSector", "Not "),
         ...flag("includeSecondary", "Side activities")(form),
         ...flag("includeNonBusiness", "Schools & community")(form),

@@ -4,6 +4,8 @@ import { ProfileTabs } from "../../components/ProfileTabs";
 import { ProfileBox } from "./EmailWriter";
 import { IcpEditor } from "./IcpEditor";
 import { LiaCard } from "./LiaCard";
+import { NextLine } from "./StatStrip";
+import { profileNext } from "./settingsNext";
 import { SECTIONS, sectionStates } from "./companyProfileLogic";
 
 // Company profile: four sections as tabs (About you, Ideal customer, Email footer, Why you may email), each with a status, and a count of
@@ -23,8 +25,10 @@ export function CompanyProfilePage() {
   useEffect(() => { alive.current = true; refresh(); return () => { alive.current = false; }; }, [refresh]);
 
   const states = sectionStates(data);
+  const next = profileNext(states, tab);
   return (
-    <ProfileTabs intro="Set this up once. The AI uses it in every email, fit scores use it to rank companies, and it keeps your emails legal."
+    <ProfileTabs intro="Shared with your other Outreach tools: change it here and it changes there."
+      next={next ? <NextLine what={next.what} why={next.why} button={next.button} onGo={() => setTab(next.id)} /> : null}
       sections={SECTIONS.map((s) => ({ ...s, state: states[s.id] }))} active={tab} onChange={setTab}>
       {tab === "about" ? <ProfileBox page section="about" onChanged={refresh} /> : null}
       {tab === "ideal" ? <IcpEditor onChanged={refresh} /> : null}

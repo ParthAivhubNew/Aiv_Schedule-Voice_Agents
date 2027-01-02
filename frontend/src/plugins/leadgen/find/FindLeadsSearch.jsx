@@ -1,10 +1,11 @@
 import { detailMissing, hiddenNow, isLate, searchKey, skipRepeat } from "../searchGuard";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useHeadSlot, useHeadSlotFits, useWideHead } from "../../../hub/headSlot";
 import { PickOptions, SOCIAL } from "../PickOptions";
 import { Spinner, TableSkeleton, TopBar } from "../../../app/Loader";
-import { AlertTriangle, Building2, Check, List, Map as MapIcon, SlidersHorizontal, Phone, Plus, RefreshCw, RotateCcw, Search, Sparkles, Star, Upload, Users, X, ArrowLeft } from "lucide-react";
+import { writeEmail } from "../../../utils/writeEmail";
+import { AlertTriangle, Building2, Check, List, Mail, Map as MapIcon, SlidersHorizontal, Phone, Plus, RefreshCw, RotateCcw, Search, Sparkles, Star, Upload, Users, X, ArrowLeft } from "lucide-react";
 import { C } from "../../../tokens";
 import { Banner } from "../../../app/ui";
 import { api } from "../../../api/apiClient";
@@ -46,6 +47,7 @@ import { useFavourites } from "./useFavourites";
 import { campaignQuestion, freeListName, trimPeople } from "../listPickerLogic";
 import { useContactActions } from "./useContactActions";
 import { ExclusionSidePanel } from "../../../brand/ExclusionSidePanel";
+import { DOCK_FROM, readDocked, saveDocked, useWiderThan } from "./useDockedFilters";
 import { NO_MAP_FILTER, mapFilterOn, mapFiltered, mapKeeps } from "../mapPins";
 
 // Find Leads layout and control styles.
@@ -60,14 +62,21 @@ const CHAT_CSS = `
 }
 @media (max-width:820px){.fl-scrim{display:none}}
 .fl-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:2px;border-radius:999px;background:var(--ui-accent);color:${C.onAccent};font-size:11px;font-weight:600}
+/* With room for both, the filters are a column beside the results instead of a panel over them. */
+@media (min-width:821px){
+  .fl-root[data-docked="true"] .fl-body{gap:0 !important}
+  .fl-root[data-docked="true"] .fl-filters{position:static !important;flex:0 0 272px;width:272px;transform:none;transition:none;box-shadow:none;z-index:auto;border:1px solid var(--ui-line) !important;border-radius:8px !important;margin-right:12px;padding:4px 14px 0 !important}
+  .fl-root[data-docked="true"] .fl-filters[data-open="false"]{display:none !important}
+  .fl-root[data-docked="true"] .fl-scrim{display:none}
+}
 .fl-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:-2px}
 .fl-chip{display:inline-flex;align-items:center;gap:4px;max-width:280px;height:28px;padding:0 4px 0 10px;border-radius:999px;background:var(--ui-accent-soft);color:var(--ui-accent-ink);font:500 12.5px Inter,sans-serif}
 .fl-chip button{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px}
-.fl-chip button:hover,.fl-chip button:focus-visible{background:rgba(52,87,213,.14)}
+.fl-chip button:hover,.fl-chip button:focus-visible{background:var(--ui-ring)}
 .fl-chips-edit{all:unset;cursor:pointer;font:500 12.5px Inter,sans-serif;color:var(--ui-muted);padding:0 6px;height:28px;display:inline-flex;align-items:center}
 .fl-chips-edit:hover,.fl-chips-edit:focus-visible{color:var(--ui-ink);text-decoration:underline}
-.fl-filters.ui-card{background:${C.surfaceCool};border-color:${C.border}}
-.fl-filters .fl-pin{background:${C.surfaceCool};border-bottom-color:${C.lineStrong}}
+.fl-filters.ui-card{background:${C.surface};border-color:${C.border}}
+.fl-filters .fl-pin{background:${C.surface};border-bottom-color:${C.lineStrong}}
 .fl-main{flex:1 1 560px;min-width:0}
 .app-head-slot .fl-toolbar{gap:8px;flex-wrap:nowrap;width:100%;margin-left:14px}
 .app-head-slot .fl-toolbar .ui-btn{height:36px !important}
@@ -87,7 +96,8 @@ const CHAT_CSS = `
 .fl-seg-btn[data-on="true"]{background:${C.surface};color:var(--ui-ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .fl-seg-btn:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
 @media (max-width:820px){
-  .fl-toolbar .fl-seg{height:auto;flex:1 1 calc(50% - 6px)}
+  .fl-seg{height:auto}
+  .fl-toolbar .fl-seg{flex:1 1 calc(50% - 6px)}
   .fl-seg-btn{flex:1;justify-content:center;min-height:40px;padding:0 10px}
 }
 `;
@@ -126,16 +136,23 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const [openPerson, setOpenPerson] = useState(null); // the person it was opened from (People tab), or null
   const [personEmails, setPersonEmails] = useState({}); // personKey -> {busy | email, status | none | error}: shared by the table and the drawer
   const [draft, setDraft] = useState(null); // { asked }: the list the AI assistant opened here, until the person is done with it
-  // Plan 13, step 6: the filters are a panel that slides over the page when asked for, so the results get the whole width.
-  const [filtersShown, setFiltersShown] = useState(false);
+  // Docked beside the results on a wide page (open until you close it, remembered in this browser); a panel over them on a narrower one.
+  const [rootRef, docked] = useWiderThan(DOCK_FROM);
+  const [filtersOver, setFiltersOver] = useState(false);
+  const [filtersDocked, setFiltersDocked] = useState(readDocked);
+  const filtersShown = docked ? filtersDocked : filtersOver;
+  const setFiltersShown = useCallback((v) => {
+    if (!docked) { setFiltersOver(v); return; }
+    setFiltersDocked((was) => { const next = typeof v === "function" ? v(was) : v; saveDocked(next); return next; });
+  }, [docked]);
   const [rulesShown, setRulesShown] = useState(false); // the exclusion list, as a narrower column beside the filters
   useEffect(() => { if (!filtersShown) setRulesShown(false); }, [filtersShown]);
   useEffect(() => {
-    if (!filtersShown) return undefined;
+    if (!filtersShown || docked) return undefined;
     const esc = (e) => { if (e.key === "Escape") setFiltersShown(false); };
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
-  }, [filtersShown]);
+  }, [filtersShown, docked, setFiltersShown]);
   const drawerOpener = useRef(null);
   const drawerOpen = Boolean(openCo);
   useEffect(() => {
@@ -153,11 +170,12 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   }, [drawerOpen]);
   const filtersOpener = useRef(null);
   useEffect(() => {
+    if (docked) { filtersOpener.current = null; return; } // a column in the page: nothing to come back from
     if (filtersShown) { filtersOpener.current = document.activeElement; return; }
     const back = filtersOpener.current;
     filtersOpener.current = null;
     if (back && back !== document.body && back.isConnected && typeof back.focus === "function") back.focus();
-  }, [filtersShown]);
+  }, [filtersShown, docked]);
   const [groups, setGroups] = useState({ industry: true });
   const [allPeople, setPeople] = useState([]);
   const [openedCos, setOpenedCos] = useState(() => new Set()); // companies whose every person is shown
@@ -224,6 +242,10 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   // Every search can be cancelled: a newer run id makes the older one's answer be ignored when it arrives.
   const runId = useRef(0);
   const runSig = useRef(""); // the search now running
+  // ...and its request is dropped too, so the server stops working on an answer nobody will read (a few quick filter changes used
+  // to leave several 25-second searches running behind the one that mattered).
+  const runAbort = useRef(null);
+  const dropRunning = () => { runAbort.current?.abort(); runAbort.current = null; };
   const openLinkedIn = async (url) => {
     try {
       const r = await api.leadsByLinkedIn(url.trim());
@@ -480,7 +502,9 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     // ...and the last search's count, still adding up its slices, must stop too, or it writes its number beside the new search (D-1).
     if (!offset && JSON.stringify(lastQuery.current?.filters || {}) !== JSON.stringify(query.filters)) { sumRun.current += 1; setCounting(false); setCompanies([]); setTotal(0); setCapped(false); }
     try {
-      r = await api.searchCompanies({ ...query, limit: pageRef.current, offset });
+      dropRunning();
+      const ctl = runAbort.current = new AbortController();
+      r = await api.searchCompanies({ ...query, limit: pageRef.current, offset }, { signal: ctl.signal });
     } catch (err) {
       // A later page that couldn't be read keeps the page already on screen; a first page that failed leaves nothing that belongs to it.
       if (myRun === runId.current) searchHold.settle(() => { if (myRun !== runId.current) return; if (!offset) { lastSummary.current = ""; sumRun.current += 1; setCounting(false); setCompanies([]); setTotal(0); setCapped(false); setTiers(null); setSlowNote(""); } if (isOutsideAccess(err)) { setAccessNotice(err.message); } else { setError(err.message || "The search didn't finish. Try again."); } setBusy(false); });
@@ -598,6 +622,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
 
   const cancelSearch = () => {
     runId.current += 1;
+    dropRunning();
     searchHold.clear();
     setBusy(false);
     setSearched(true); // what was already on screen stays; nothing claims "0 companies" for a search that was stopped
@@ -605,6 +630,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   // Back to a clean start: empty filters, no area, no results, nothing running.
   const resetSearch = () => {
     runId.current += 1;
+    dropRunning();
     setDraft(null); // D-8: the opening list is not the AI's draft
     searchHold.clear();
     supersedeArea();
@@ -848,7 +874,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       if (tab === "people") searchPeople(null, next, 0); else search(null, next, 0, null, undefined, undefined, true);
     }, 300);
   };
-  useEffect(() => () => clearTimeout(rerunTimer.current), []);
+  useEffect(() => () => { clearTimeout(rerunTimer.current); runAbort.current?.abort(); }, []); // leaving the page stops its search too
   const clearGroup = (k) => {
     const next = { ...form, ...Object.fromEntries(GROUP_KEYS[k].map((key) => [key, EMPTY_FORM[key]])) };
     setForm(next);
@@ -865,6 +891,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     if (!pickedPeople.length) return;
     const r = await store.save(pickedPeople.map((p) => asPersonAccount(p, personEmails[personKey(p)]?.email || p.work_email || "")), listName);
     if (r) { peopleSel.clear(); offerIfNew(r); }
+    return Boolean(r);
   };
   const [makingList, setMakingList] = useState(false);
   // Ticked rows straight into a new campaign: the list is made here, without the "go to Lists?" question a normal save asks.
@@ -955,7 +982,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   if (!shown) return null;
 
   return (
-    <div className="pane-root fl-root" data-active={pane} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div ref={rootRef} className="pane-root fl-root" data-docked={docked} data-active={pane} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {call.dialog}
       {pick ? <PickOptions key={`${pick.company.id}:${pick.kind}`} kind={pick.kind} company={pick.company.name} options={pick.options} enrich={fromEnrich(pick.options)} anchorKey={pick.anchor || `${pick.company.id}:${pick.kind}`} onClose={() => setPick(null)}
         onRetry={async (hint) => {
@@ -1021,7 +1048,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       <div className="pane-root fl-body" data-active={pane} style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
       <div className="fl-scrim" data-open={filtersShown} aria-hidden="true" onClick={() => setFiltersShown(false)} />
       {(
-      <FilterPanel open={filtersShown} onClose={() => setFiltersShown(false)} onNewestFirst={() => setSort((v) => (v === "name" ? v : "newest"))} isAdmin={isAdmin} onSeeRules={() => setRulesShown((v) => !v)} activeIn={activeIn} busy={busy} check={check} chipsFor={chipsFor} clearGroup={clearGroup} field={field} fillFromWords={fillFromWords} wordsAsk={wordsAsk} setWordsAsk={setWordsAsk} filterCount={filterCount} form={form} groups={groups} label={label} lookRadius={lookRadius} resetSearch={resetSearch} search={search} searchPeople={searchPeople} setExcluded={setExcluded} setField={setField} setForm={setForm} setGroup={setGroup} setSicLabels={setSicLabels} setWords={setWords} sicLabels={sicLabels} tab={tab} toggleSize={toggleSize} words={words} wordsBusy={wordsBusy} />
+      <FilterPanel open={filtersShown} docked={docked} onClose={() => setFiltersShown(false)} onNewestFirst={() => setSort((v) => (v === "name" ? v : "newest"))} isAdmin={isAdmin} onSeeRules={() => setRulesShown((v) => !v)} activeIn={activeIn} busy={busy} check={check} chipsFor={chipsFor} clearGroup={clearGroup} field={field} fillFromWords={fillFromWords} wordsAsk={wordsAsk} setWordsAsk={setWordsAsk} filterCount={filterCount} form={form} groups={groups} label={label} lookRadius={lookRadius} resetSearch={resetSearch} search={search} searchPeople={searchPeople} setExcluded={setExcluded} setField={setField} setForm={setForm} setGroup={setGroup} setSicLabels={setSicLabels} setWords={setWords} sicLabels={sicLabels} tab={tab} toggleSize={toggleSize} words={words} wordsBusy={wordsBusy} />
       )}
       {filtersShown && rulesShown ? <ExclusionSidePanel onClose={() => setRulesShown(false)} /> : null}
       <div data-pane="results" className="fl-main" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -1111,16 +1138,19 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
         contacts={openCo ? <ContactsPanel key={openCo.id} company={openCo} /> : null}
         onSave={openCo && !(isSaved(openCo) || openCo.saved) ? () => saveOne(openCo) : null}
         saveAction={openCo && openPerson && openPerson.company.id === openCo.id ? (isPersonSaved(openPerson) ? <span style={{ ...text, fontSize: 13, color: C.green, display: "inline-flex", alignItems: "center", gap: 4 }}><Check size={14} /> Saved</span>
-          : <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Save this person as a contact, with their company's details" onClick={() => savePerson(openPerson)}><Plus size={14} /> Save contact</button>)
+          : <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Save this person as a contact, with their company's details" onClick={() => savePerson(openPerson)}><Plus size={14} /> Save contact</button>)
           : openCo ? (isSaved(openCo) || openCo.saved ? <span style={{ ...text, fontSize: 13, color: C.green, display: "inline-flex", alignItems: "center", gap: 4 }}><Check size={14} /> Saved</span>
-          : <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="Save this company to your Unsorted list" onClick={() => saveOne(openCo)}><Plus size={14} /> Save</button>) : null}
+          : <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Save this company to your Unsorted list" onClick={() => saveOne(openCo)}><Plus size={14} /> Save</button>) : null}
+        corner={openCo ? (
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={isFavourite(openCo) ? "In your Favourites list" : "Save to your Favourites list"} aria-pressed={isFavourite(openCo)} disabled={isFavourite(openCo)}
+              style={{ ...(isFavourite(openCo) ? { color: C.warningBright, opacity: 1 } : {}) }} onClick={() => store.save([asAccount(openCo)], FAVOURITES)}><Star size={16} fill={isFavourite(openCo) ? "currentColor" : "none"} /></button>
+        ) : null}
         actions={openCo ? (
           <>
-            {onOpenCompany ? <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" title="The full page: why now, people and contact details" onClick={() => { const id = openCo.id; setOpenCo(null); onOpenCompany(id); }}>Full summary</button> : null}
             {canCall && openCo.phone ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title={savedRow(openCo) ? "Have your AI caller phone them. You confirm before it dials" : "Choose a list to save it in, then have your AI caller phone them. You confirm before it dials"} onClick={() => callOne(openCo)}><Phone size={14} /> {savedRow(openCo) ? "Call" : "Save & call"}</button> : null}
-            {Object.keys(moreLikeThis(openCo)).length ? <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" title="Search for companies with the same main activity, size and area. You can change it before it runs." onClick={() => { const f = moreLikeThis(openCo); setOpenCo(null); setOpenPerson(null); applySaved(f); }}><Search size={14} /> More like this</button> : null}
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={isFavourite(openCo) ? "In your Favourites list" : "Save to your Favourites list"} aria-pressed={isFavourite(openCo)} disabled={isFavourite(openCo)}
-              style={{ marginLeft: "auto", ...(isFavourite(openCo) ? { color: C.warningBright, opacity: 1 } : {}) }} onClick={() => store.save([asAccount(openCo)], FAVOURITES)}><Star size={16} fill={isFavourite(openCo) ? "currentColor" : "none"} /></button>
+            {savedRow(openCo)?.email || openCo.email ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Write an email to this company" onClick={() => writeEmail(savedRow(openCo)?.email || openCo.email)}><Mail size={14} /> Email</button> : null}
+            {onOpenCompany ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="The full page: why now, people and contact details" onClick={() => { const id = openCo.id; setOpenCo(null); onOpenCompany(id); }}>Full summary</button> : null}
+            {Object.keys(moreLikeThis(openCo)).length ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Search for companies with the same main activity, size and area. You can change it before it runs." onClick={() => { const f = moreLikeThis(openCo); setOpenCo(null); setOpenPerson(null); applySaved(f); }}><Search size={14} /> More like this</button> : null}
           </>
         ) : null} />
 

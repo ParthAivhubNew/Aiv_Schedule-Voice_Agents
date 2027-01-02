@@ -4,13 +4,14 @@ import { ArrowLeft, ChevronRight, Check, Copy, Mic, Plus, RotateCcw, Search, Sha
 import { api } from "../api/apiClient";
 import { Loader } from "../app/Loader";
 import { C, FONT_BODY } from "../tokens";
-import { PLUGIN_NAME, STATUS_LABEL, blankWorkflow, blockText, chipText, conditionText, quoteLine, when, whenText, whereItIs } from "./workflowModel";
+import { PLUGIN_NAME, STATUS_LABEL, blankWorkflow, blockText, chipText, conditionText, quoteLine, when, whenText, whereItIs, workflowNext } from "./workflowModel";
 import { setWorkflowsOpen } from "./openWorkflows";
 import { useHeadSlot, useWideHead } from "../hub/headSlot";
 import { GlobalAssistant } from "../hub/GlobalAssistant";
 import { useConnections } from "../hooks/useConnections";
 import { useFlash } from "../components/useFlash";
 import { failText } from "../components/flash";
+import { NextLine, StatStrip } from "../plugins/leadgen/StatStrip";
 import { Select, WorkflowEditor, editorCss } from "./WorkflowEditor";
 
 // Workflows: "when this happens, do that", for the whole company. Opened from the hub or from a plugin's sidebar; it is one page, so a workflow can
@@ -23,103 +24,96 @@ import { Select, WorkflowEditor, editorCss } from "./WorkflowEditor";
 const css = `
 [data-wf-anchor]{z-index:125 !important}
 .app-head-slot > :not([data-wf-tabs]){display:none !important}
-.wf{position:fixed;inset:0;right:var(--as-w,0px);z-index:120;background:var(--ui-bg,#F5F6F8);overflow-y:auto;font-family:${FONT_BODY};color:var(--ui-ink,#111827)}
-.wf-top{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px clamp(12px,4vw,32px);background:var(--ui-surface,#fff);border-bottom:1px solid var(--ui-line,#E3E6EB)}
+.wf{position:fixed;inset:0;right:var(--as-w,0px);z-index:120;background:var(--ui-bg);overflow-y:auto;font-family:${FONT_BODY};color:var(--ui-ink)}
+.wf-top{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px clamp(12px,4vw,32px);background:var(--ui-surface);border-bottom:1px solid var(--ui-line)}
 .wf-top h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wf-main{width:100%;margin:0 auto;box-sizing:border-box;padding:16px clamp(12px,3vw,28px) 72px;display:grid;gap:16px;align-content:start}
-.wf-link{all:unset;cursor:pointer;color:var(--ui-accent,#3457D5);font-size:13px;font-weight:600;border-radius:4px}
+.wf-link{all:unset;cursor:pointer;color:var(--ui-accent);font-size:13px;font-weight:600;border-radius:4px}
 .wf-link:hover{text-decoration:underline;text-underline-offset:3px}
-.wf-link:focus-visible,.wf-seg button:focus-visible,.wf-r:focus-visible,.wf-opt:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
+.wf-link:focus-visible,.wf-seg button:focus-visible,.wf-r:focus-visible,.wf-opt:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
 .wf-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .wf-h1{margin:0;font-size:28px;letter-spacing:-.025em;font-weight:700}
-.wf-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.wf-stat{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;padding:14px 16px;display:grid;gap:3px;min-width:0}
-.wf-stat-l{font-size:12.5px;font-weight:600;color:var(--ui-muted,#6B7280)}
-.wf-stat-v{font-size:24px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.2}
-.wf-stat-v small{font-size:14px;font-weight:500;color:var(--ui-muted,#6B7280)}
-.wf-stat-s{font-size:12.5px;color:var(--ui-muted,#6B7280)}
 .wf-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 4px}
 .wf-search{position:relative;flex:1 1 220px;max-width:380px}
-.wf-search svg{position:absolute;left:11px;top:11px;color:var(--ui-muted,#6B7280)}
+.wf-search svg{position:absolute;left:11px;top:11px;color:var(--ui-muted)}
 .wf-search input{width:100%;padding-left:34px}
-.wf-seg{display:flex;background:var(--ui-hover,#F0F2F5);border-radius:9px;padding:3px}
-.wf-seg button{all:unset;box-sizing:border-box;cursor:pointer;padding:5px 12px;border-radius:7px;color:var(--ui-muted,#6B7280);font-size:13.5px;font-weight:500;min-height:30px;display:flex;align-items:center}
-.wf-seg button[aria-pressed="true"],.wf-seg button[aria-selected="true"]{background:var(--ui-surface,#fff);color:var(--ui-ink,#111827);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.wf-seg{display:flex;background:var(--ui-hover);border-radius:9px;padding:3px}
+.wf-seg button{all:unset;box-sizing:border-box;cursor:pointer;padding:5px 12px;border-radius:7px;color:var(--ui-muted);font-size:13.5px;font-weight:500;min-height:30px;display:flex;align-items:center}
+.wf-seg button[aria-pressed="true"],.wf-seg button[aria-selected="true"]{background:var(--ui-surface);color:var(--ui-ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .wf-lane{margin-top:6px}
 .wf-lane-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 4px 8px}
 .wf-lane-h>span{display:flex;align-items:center;gap:8px;min-width:0}
-.wf-lane-h h2{font-size:14px;color:var(--ui-ink,#111827);font-weight:700;margin:0}
-.wf-lane-ic{width:22px;height:22px;border-radius:6px;background:var(--ui-accent-soft,#EEF2FE);color:var(--ui-accent,#3457D5);display:inline-grid;place-items:center;flex:none}
-.wf-lane-n{font-size:12px;font-weight:600;background:var(--ui-hover,#F0F2F5);color:var(--ui-ink-2,#374151);padding:1px 8px;border-radius:99px;font-variant-numeric:tabular-nums}
-.wf-lane-w{font-size:12.5px;color:var(--ui-muted,#6B7280);white-space:nowrap}
-.wf-rows{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:12px;overflow:hidden}
-.wf-r{display:grid;grid-template-columns:auto minmax(150px,1.1fr) minmax(0,2fr) auto 16px;gap:16px;align-items:center;padding:14px 18px;border-top:1px solid var(--ui-line,#E3E6EB);cursor:pointer}
+.wf-lane-h h2{font-size:14px;color:var(--ui-ink);font-weight:700;margin:0}
+.wf-lane-ic{width:22px;height:22px;border-radius:6px;background:var(--ui-accent-soft);color:var(--ui-accent);display:inline-grid;place-items:center;flex:none}
+.wf-lane-n{font-size:12px;font-weight:600;background:var(--ui-hover);color:var(--ui-ink-2);padding:1px 8px;border-radius:99px;font-variant-numeric:tabular-nums}
+.wf-lane-w{font-size:12.5px;color:var(--ui-muted);white-space:nowrap}
+.wf-rows{background:var(--ui-surface);border:1px solid var(--ui-line);border-radius:12px;overflow:hidden}
+.wf-r{display:grid;grid-template-columns:auto minmax(150px,1.1fr) minmax(0,2fr) auto 16px;gap:16px;align-items:center;padding:14px 18px;border-top:1px solid var(--ui-line);cursor:pointer}
 .wf-r:first-child{border-top:0}
-.wf-r:hover,.wf-r[aria-current="true"]{background:var(--ui-sunken,#F8F9FB)}
+.wf-r:hover,.wf-r[aria-current="true"]{background:var(--ui-sunken)}
 .wf-r b{display:block;font-size:14.5px;overflow-wrap:anywhere}
-.wf-runs-sub{display:block;font-size:12.5px;color:var(--ui-muted,#6B7280);font-variant-numeric:tabular-nums;margin-top:2px}
+.wf-runs-sub{display:block;font-size:12.5px;color:var(--ui-muted);font-variant-numeric:tabular-nums;margin-top:2px}
 .wf-flow{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0}
-.wf-fc{font-size:12px;font-weight:500;color:var(--ui-ink-2,#374151);background:var(--ui-hover,#F0F2F5);border:1px solid var(--ui-line,#E3E6EB);border-radius:6px;padding:2px 8px;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wf-fc--t{background:var(--ui-accent-soft,#EEF2FE);color:var(--ui-accent-ink,#26409E);border-color:transparent;font-weight:600}
-.wf-fa{font-size:12px;color:var(--ui-muted,#6B7280)}
+.wf-fc{font-size:12px;font-weight:500;color:var(--ui-ink-2);background:var(--ui-hover);border:1px solid var(--ui-line);border-radius:6px;padding:2px 8px;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wf-fc--t{background:var(--ui-accent-soft);color:var(--ui-accent-ink);border-color:transparent;font-weight:600}
+.wf-fa{font-size:12px;color:var(--ui-muted)}
 .wf-r[data-off="true"] b,.wf-r[data-off="true"] .wf-flow{opacity:.6}
-.wf-health{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--ui-ink-2,#374151);background:var(--ui-sunken,#F8F9FB);border:1px solid var(--ui-line,#E3E6EB);padding:4px 10px;border-radius:99px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.wf-health--w{background:#FDEFD0;color:#8A5A06;border-color:transparent}
-.wf-health--f{background:#FDE4E1;color:#B42318;border-color:transparent}
-.wf-chev{color:var(--ui-muted,#6B7280);display:inline-flex;transition:transform .15s}
-.wf-r:hover .wf-chev{transform:translateX(2px);color:var(--ui-ink,#111827)}
-.wf-dot{width:8px;height:8px;border-radius:50%;background:var(--ui-good,#0F7B55);flex:none}
-.wf-dot--w{background:#E8A317}.wf-dot--f{background:var(--ui-bad,#B4390A)}.wf-dot--o{background:var(--ui-line-strong,#9CA3AF)}
-.wf-switch{appearance:none;-webkit-appearance:none;flex:none;width:38px;height:22px;border-radius:999px;background:#9CA3AF;position:relative;cursor:pointer;margin:0;transition:background .15s}
+.wf-health{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--ui-ink-2);background:var(--ui-sunken);border:1px solid var(--ui-line);padding:4px 10px;border-radius:99px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wf-health--w{background:${C.amberSoft};color:${C.amber};border-color:transparent}
+.wf-health--f{background:${C.redSoft};color:${C.red};border-color:transparent}
+.wf-chev{color:var(--ui-muted);display:inline-flex;transition:transform .15s}
+.wf-r:hover .wf-chev{transform:translateX(2px);color:var(--ui-ink)}
+.wf-dot{width:8px;height:8px;border-radius:50%;background:${C.green};flex:none}
+.wf-dot--w{background:${C.amber}}.wf-dot--f{background:var(--ui-bad)}.wf-dot--o{background:var(--ui-line-strong)}
+.wf-switch{appearance:none;-webkit-appearance:none;flex:none;width:38px;height:22px;border-radius:999px;background:${C.slateLight};position:relative;cursor:pointer;margin:0;transition:background .15s}
 .wf-switch::before{content:"";position:absolute;inset:-10px -4px}
-.wf-switch::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s}
-.wf-switch:checked{background:var(--ui-accent,#3457D5)}
+.wf-switch::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:${C.onAccent};transition:transform .15s}
+.wf-switch:checked{background:var(--ui-accent)}
 .wf-switch:checked::after{transform:translateX(16px)}
 .wf-switch:disabled{opacity:.5;cursor:default}
-.wf-switch:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
-.wf-empty{text-align:center;padding:56px 20px;background:var(--ui-surface,#fff);border:1px dashed var(--ui-line-strong,#CBD1D9);border-radius:14px;margin-top:14px;display:grid;gap:10px;justify-items:center}
+.wf-switch:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
+.wf-empty{text-align:center;padding:56px 20px;background:var(--ui-surface);border:1px dashed var(--ui-line-strong);border-radius:14px;margin-top:14px;display:grid;gap:10px;justify-items:center}
 .wf-empty h2{font-size:20px;margin:0}
 .wf-chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center}
-.wf-chips button{all:unset;box-sizing:border-box;cursor:pointer;border:1px solid var(--ui-line,#E3E6EB);background:var(--ui-surface,#fff);border-radius:99px;padding:5px 12px;font-size:13.5px;min-height:32px;display:inline-flex;align-items:center}
-.wf-chips button:hover{background:var(--ui-hover,#F0F2F5)}.wf-chips button:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
+.wf-chips button{all:unset;box-sizing:border-box;cursor:pointer;border:1px solid var(--ui-line);background:var(--ui-surface);border-radius:99px;padding:5px 12px;font-size:13.5px;min-height:32px;display:inline-flex;align-items:center}
+.wf-chips button:hover{background:var(--ui-hover)}.wf-chips button:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
 .wf-back{position:sticky;top:0;width:100%;z-index:20;background:rgba(15,23,26,.36);display:flex;justify-content:flex-end}
-.wf-drawer{width:100%;max-width:480px;height:100%;background:var(--ui-surface,#fff);border-left:1px solid var(--ui-line,#E3E6EB);box-shadow:0 16px 32px rgba(16,24,40,.14);display:flex;flex-direction:column;overflow:hidden}
-.wf-dh{padding:18px 20px;border-bottom:1px solid var(--ui-line,#E3E6EB);display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.wf-drawer{width:100%;max-width:480px;height:100%;background:var(--ui-surface);border-left:1px solid var(--ui-line);box-shadow:0 16px 32px rgba(16,24,40,.14);display:flex;flex-direction:column;overflow:hidden}
+.wf-dh{padding:18px 20px;border-bottom:1px solid var(--ui-line);display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .wf-db{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:22px}
 .wf-dh h2{margin:0;font-size:17px;overflow-wrap:anywhere}
 .wf-h3{font-size:13px;font-weight:700;margin:0 0 8px}
 .wf-story{display:flex;flex-direction:column;gap:8px}
-.wf-si{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;background:var(--ui-sunken,#F8F9FB);border:1px solid var(--ui-line,#E3E6EB);border-radius:8px;font-size:13.5px;overflow-wrap:anywhere}
-.wf-sb{font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;background:var(--ui-accent-soft,#EEF2FE);color:var(--ui-accent-ink,#26409E);flex:none;margin-top:1px}
-.wf-sbr{margin-left:18px;padding-left:12px;border-left:2px solid var(--ui-line,#E3E6EB);display:flex;flex-direction:column;gap:6px}
-.wf-sbl{font-size:12px;font-weight:600;color:var(--ui-muted,#6B7280)}
-.wf-confirm{background:#FDE4E1;color:#B42318;border-radius:10px;padding:10px 12px;display:grid;gap:8px;font-size:13.5px}
+.wf-si{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;background:var(--ui-sunken);border:1px solid var(--ui-line);border-radius:8px;font-size:13.5px;overflow-wrap:anywhere}
+.wf-sb{font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;background:var(--ui-accent-soft);color:var(--ui-accent-ink);flex:none;margin-top:1px}
+.wf-sbr{margin-left:18px;padding-left:12px;border-left:2px solid var(--ui-line);display:flex;flex-direction:column;gap:6px}
+.wf-sbl{font-size:12px;font-weight:600;color:var(--ui-muted)}
+.wf-confirm{background:${C.redSoft};color:${C.red};border-radius:10px;padding:10px 12px;display:grid;gap:8px;font-size:13.5px}
 .wf-pill{font-size:12px;font-weight:600;border-radius:99px;padding:1px 9px;white-space:nowrap}
-.wf-pill--done{background:#DDF5EA;color:#0F7B55}.wf-pill--waiting,.wf-pill--approval{background:#FDEFD0;color:#9A5B05}.wf-pill--failed{background:#FDE4E1;color:#B42318}
-.wf-pill--skipped,.wf-pill--stopped,.wf-pill--running{background:var(--ui-hover,#F0F2F5);color:var(--ui-muted,#6B7280)}
+.wf-pill--done{background:${C.greenSoft};color:${C.green}}.wf-pill--waiting,.wf-pill--approval{background:${C.amberSoft};color:${C.amber}}.wf-pill--failed{background:${C.redSoft};color:${C.red}}
+.wf-pill--skipped,.wf-pill--stopped,.wf-pill--running{background:var(--ui-hover);color:var(--ui-muted)}
 .wf-runs{display:grid;gap:0}
-.wf-run{border-top:1px solid var(--ui-line,#E3E6EB);padding:10px 0}
+.wf-run{border-top:1px solid var(--ui-line);padding:10px 0}
 .wf-run:first-child{border-top:0}
 .wf-run-head{display:flex;justify-content:space-between;gap:8px;align-items:center}
 .wf-run-head button.t{all:unset;cursor:pointer;min-width:0;flex:1}
-.wf-run-head button.t:focus-visible{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px;border-radius:6px}
-.wf-log{background:var(--ui-hover,#F0F2F5);border-radius:8px;padding:8px 10px;display:grid;gap:3px;font-size:13px;margin:8px 0 0;list-style:none}
+.wf-run-head button.t:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px;border-radius:6px}
+.wf-log{background:var(--ui-hover);border-radius:8px;padding:8px 10px;display:grid;gap:3px;font-size:13px;margin:8px 0 0;list-style:none}
 .wf-log li{display:flex;gap:8px}
-.wf-card{background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:12px;padding:16px 18px}
+.wf-card{background:var(--ui-surface);border:1px solid var(--ui-line);border-radius:12px;padding:16px 18px}
 .wf-start{margin:24px 0;width:100%;display:grid;gap:4px}
 .wf-start h1{font-size:32px;letter-spacing:-.025em;margin:0}
-.wf-start input.wf-find{width:100%;max-width:720px;border:2px solid var(--ui-ink,#111827);border-radius:12px;padding:13px 16px;font-size:16px;background:var(--ui-surface,#fff);margin:16px 0 6px;color:var(--ui-ink,#111827)}
-.wf-start input.wf-find:focus{outline:2px solid var(--ui-accent,#3457D5);outline-offset:2px}
-.wf-grp{font-size:12px;font-weight:600;color:var(--ui-muted,#6B7280);padding:12px 12px 4px}
+.wf-start input.wf-find{width:100%;max-width:720px;border:2px solid var(--ui-ink);border-radius:12px;padding:13px 16px;font-size:16px;background:var(--ui-surface);margin:16px 0 6px;color:var(--ui-ink)}
+.wf-start input.wf-find:focus{outline:2px solid var(--ui-accent);outline-offset:2px}
+.wf-grp{font-size:12px;font-weight:600;color:var(--ui-muted);padding:12px 12px 4px}
 .wf-evs{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-bottom:10px}
-.wf-opt{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:5px;width:100%;padding:14px;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#E3E6EB);border-radius:10px;transition:border-color .15s}
-.wf-opt:hover{border-color:var(--ui-accent,#3457D5)}
+.wf-opt{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:5px;width:100%;padding:14px;background:var(--ui-surface);border:1px solid var(--ui-line);border-radius:10px;transition:border-color .15s}
+.wf-opt:hover{border-color:var(--ui-accent)}
 .wf-opt[disabled]{opacity:.5;cursor:default}
 .wf-opt b{font-size:13.5px}
-.wf-opt small{color:var(--ui-muted,#6B7280);font-size:12.5px;line-height:1.4}
+.wf-opt small{color:var(--ui-muted);font-size:12.5px;line-height:1.4}
 .wf-start-in{display:flex;align-items:center;gap:6px}
 @media (max-width:900px){
-  .wf-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
   .wf-r{grid-template-columns:auto minmax(0,1fr) auto 16px}
   .wf-r .wf-flow{grid-column:2/-1;grid-row:2}
   .wf-h1{font-size:24px}
@@ -250,10 +244,10 @@ function DailyLimit({ canEdit, flash }) {
   };
   return (
     <div className="wf-card" style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", margin: "0 0 12px" }}>
-      <span style={{ ...text, flex: "1 1 260px" }}>Automated steps today: <strong>{lim.used}</strong> of <strong>{lim.cap}</strong> credits used. A check or enrich that would go over this does not start.</span>
+      <span style={{ ...text, flex: "1 1 260px" }}><strong style={{ fontWeight: 600 }}>{lim.used} of {lim.cap} credits used today.</strong> <span style={{ color: C.slate }}>A check or enrich that would go over the limit does not start.</span></span>
       {canEdit ? (
         <>
-          <input className="ui-input" type="number" min={0} max={100000} aria-label="Daily limit in credits" style={{ width: 110 }} value={val} onChange={(e) => setVal(e.target.value)} />
+          <label style={{ ...muted, display: "flex", gap: 8, alignItems: "center" }}>Daily limit <input className="ui-input" type="number" min={0} max={100000} aria-label="Daily limit in credits" style={{ width: 90 }} value={val} onChange={(e) => setVal(e.target.value)} /></label>
           <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={val === "" || Number(val) === lim.cap} onClick={save}>Save limit</button>
         </>
       ) : null}
@@ -424,6 +418,24 @@ function AdvisorFlows({ meta, flash, onChanged }) {
   );
 }
 
+// Ready-made workflows to start from, for a page with none yet. Using one opens it in the editor; nothing runs until it is saved.
+export function Examples({ list, onUse, onAll }) {
+  return (
+    <section aria-label="Start from an example" style={{ display: "grid", gap: 8 }}>
+      <h2 style={{ ...text, fontSize: 15, fontWeight: 600, margin: 0 }}>Start from an example</h2>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(320px, 100%), 1fr))", gap: 12 }}>
+        {list.slice(0, 4).map((t) => (
+          <div key={t.id} className="wf-card" style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ ...text, flex: 1, minWidth: 0 }}>{t.name}{t.about ? <span style={{ ...muted, display: "block" }}>{t.about}</span> : null}</span>
+            <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" aria-label={`Use this: ${t.name}`} onClick={() => onUse(t)}>Use this</button>
+          </div>
+        ))}
+      </div>
+      {list.length > 4 ? <button type="button" className="wf-link" style={{ justifySelf: "start" }} onClick={onAll}>See all {list.length} examples</button> : null}
+    </section>
+  );
+}
+
 // ── The page ────────────────────────────────────────────────────────────────
 export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true }) {
   const [meta, setMeta] = useState(null);
@@ -520,6 +532,7 @@ export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true })
     const all = meta?.workflows || [];
     return { on: all.filter((w) => w.enabled).length, runs: all.reduce((n, w) => n + (w.stats?.runs || 0), 0), waiting: all.reduce((n, w) => n + (w.stats?.waiting || 0), 0), failed: all.reduce((n, w) => n + (w.stats?.failed || 0), 0) };
   }, [meta]);
+  const next = meta && canEdit ? workflowNext(meta.workflows) : null;
   const chosen = meta && sel ? meta.workflows.find((w) => w.id === sel) : null;
   const fromTemplate = (t) => ({ ...blankWorkflow(t.event), name: t.name, when: t.when || {}, do: JSON.parse(JSON.stringify(t.do)) });
   const editNew = (workflow) => { setEditing({ id: "", workflow }); setMode("edit"); };
@@ -534,7 +547,7 @@ export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true })
   const headSlot = useHeadSlot();
   const wideHead = useWideHead();
   const inBar = Boolean(top && headSlot && wideHead && !inFlow); // the tabs sit in the app's top bar beside the page name; elsewhere they stay on the page
-  const newButton = <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" aria-label="New workflow" onClick={() => setMode("start")}><Plus size={14} aria-hidden="true" /> New<span className="hide-mobile"> workflow</span></button>;
+  const newButton = <button type="button" className={`ui-btn ui-btn--sm ${next ? "ui-btn--secondary" : "ui-btn--primary"}`} aria-label="Create a workflow" onClick={() => setMode("start")}><Plus size={14} aria-hidden="true" /> <span>Create<span className="hide-mobile"> a workflow</span></span></button>;
   const title = mode === "start" ? "New workflow" : mode === "edit" ? (editing?.id ? "Edit workflow" : "New workflow") : "Workflows";
 
   return (
@@ -562,7 +575,7 @@ export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true })
       <div className="wf-main" ref={mainRef} tabIndex={-1} style={{ outline: "none" }}>
         {top && inFlow ? (
           <div className="wf-row">
-            <button type="button" className="wf-link" onClick={back}>Workflows</button><ChevronRight size={12} color="#9AA1AD" aria-hidden="true" />
+            <button type="button" className="wf-link" onClick={back}>Workflows</button><ChevronRight size={12} color={C.slateLight} aria-hidden="true" />
             <span style={{ ...text, fontWeight: 600 }}>{title}</span>
           </div>
         ) : null}
@@ -592,13 +605,14 @@ export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true })
                 {top && canEdit && meta.workflows.length ? <span style={{ marginLeft: "auto" }}>{newButton}</span> : null}
               </div>
 
+              {next && tab === "workflows" ? <NextLine what={next.what} why={next.why} button={next.button} onGo={() => { setSel(next.id); setAskDelete(""); }} /> : null}
               {tab === "workflows" && meta.workflows.length ? (
-                <div className="wf-strip" role="group" aria-label="Workflows overview">
-                  <div className="wf-stat"><span className="wf-stat-l">Working workflows</span><span className="wf-stat-v">{totals.on} <small>/ {meta.workflows.length}</small></span><span className="wf-stat-s">{meta.workflows.length - totals.on} switched off</span></div>
-                  <div className="wf-stat"><span className="wf-stat-l">Total runs</span><span className="wf-stat-v">{totals.runs}</span><span className="wf-stat-s">Across all apps</span></div>
-                  <div className="wf-stat"><span className="wf-stat-l">In progress</span><span className="wf-stat-v" style={totals.waiting ? { color: "#8A5A06" } : undefined}>{totals.waiting}</span><span className="wf-stat-s">Waiting on a step or approval</span></div>
-                  <div className="wf-stat"><span className="wf-stat-l">Needs attention</span><span className="wf-stat-v" style={{ color: totals.failed ? "#B42318" : "#0F7B55" }}>{totals.failed}</span><span className="wf-stat-s">{totals.failed ? "Open a workflow to try again" : "All healthy"}</span></div>
-                </div>
+                <StatStrip label="Workflows overview" min={120} items={[
+                  { key: "on", label: "Switched on", value: `${totals.on} of ${meta.workflows.length}` },
+                  { key: "runs", label: "Runs", value: totals.runs },
+                  { key: "waiting", label: "In progress", value: totals.waiting, title: "Waiting on a step or approval" },
+                  { key: "failed", label: "Failed", value: totals.failed, bad: totals.failed > 0, title: "Open a workflow to try again" },
+                ]} />
               ) : null}
               {own ? <OwnNote meta={meta} /> : <DailyLimit canEdit={canEdit} flash={flash} />}
               {tab === "workflows" ? (
@@ -607,9 +621,6 @@ export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true })
                     <h2>No workflows yet</h2>
                     <div style={{ ...muted, maxWidth: 520 }}>{own ? "Your own workflow starts when you log a visit, call, letter or note in My territory. It can plan a follow-up, add a note to the business, or remind you, after a wait if you like. It runs only for what you log yourself. Your administrator can see it and switch it off." : <>A workflow waits for one event, like a call ending or a reply arriving, then does the steps you set: move the lead, add a note, plan a follow-up, send an email. You can build one from nothing, or start from an example. It does nothing until you save it and switch it on.</>}</div>
                     {canEdit ? <button type="button" className="ui-btn ui-btn--primary" onClick={() => setMode("start")}><Plus size={14} /> Create a workflow</button> : <div style={muted}>{ownRefused || "Only people who can edit company settings can create one. Ask your administrator to set one up for you, or to give you that access."}</div>}
-                    {canEdit && meta.templates.length ? (
-                      <div className="wf-chips"><span style={muted}>Or start from an example:</span>{meta.templates.slice(0, 4).map((t) => <button key={t.id} type="button" title={t.about} onClick={() => editNew(fromTemplate(t))}>{t.name}</button>)}</div>
-                    ) : null}
                   </div>
                 ) : !shown.length ? (
                   <div className="wf-empty"><h2>No match</h2><div style={muted}>Try another word or app.</div></div>
@@ -638,8 +649,8 @@ export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true })
                                 <b>{w.name}</b>
                                 <span className="wf-runs-sub">
                                   {st.runs || 0} {st.runs === 1 ? "run" : "runs"}
-                                  {st.waiting ? <span style={{ color: "#8A5A06", fontWeight: 500 }}> · {st.waiting} waiting</span> : null}
-                                  {st.failed ? <span style={{ color: "#B42318", fontWeight: 500 }}> · {st.failed} failed</span> : null}
+                                  {st.waiting ? <span style={{ color: C.amber, fontWeight: 500 }}> · {st.waiting} waiting</span> : null}
+                                  {st.failed ? <span style={{ color: C.red, fontWeight: 500 }}> · {st.failed} failed</span> : null}
                                 </span>
                               </span>
                               <FlowChips w={w} meta={meta} />
@@ -656,6 +667,7 @@ export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true })
                   );
                 })
               ) : <Activity meta={meta} workflowId={runsFor} setWorkflowId={setRunsFor} canEdit={canEdit} own={own} flash={flash} />}
+              {tab === "workflows" && !meta.workflows.length && canEdit && meta.templates.length ? <Examples list={meta.templates} onUse={(t) => editNew(fromTemplate(t))} onAll={() => setMode("start")} /> : null}
               {tab === "workflows" && meta.advisor_workflows?.length ? <AdvisorFlows meta={meta} flash={flash} onChanged={load} /> : null}
             </div>
           </div>
@@ -664,7 +676,7 @@ export function WorkflowsPage({ context, onClose, canEdit: companyEdit = true })
       {toast}
       {companyEdit && asking ? (
         <div role="presentation" style={{ position: "fixed", inset: 0, zIndex: 130, background: "rgba(18,20,28,.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="wf-ap-title" aria-describedby="wf-ap-text" style={{ background: "#fff", borderRadius: 14, padding: 20, width: "min(440px, 100%)", fontFamily: FONT_BODY, color: C.ink, boxShadow: "0 16px 48px rgba(18,20,28,.3)" }}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="wf-ap-title" aria-describedby="wf-ap-text" style={{ background: C.surface, borderRadius: 14, padding: 20, width: "min(440px, 100%)", fontFamily: FONT_BODY, color: C.ink, boxShadow: "0 16px 48px rgba(18,20,28,.3)" }}>
             <div id="wf-ap-title" style={{ fontSize: 15, fontWeight: 600 }}>{asking.workflow_name} needs your approval</div>
             <div id="wf-ap-text" style={{ fontSize: 13.5, lineHeight: 1.5, margin: "8px 0 0" }}>
               {asking.approval?.problem ? <span style={{ color: C.red }}>{asking.approval.problem}</span> : <>This will use up to <strong>{asking.approval?.credits} credits</strong>. {quoteLine(asking.approval)}</>}
