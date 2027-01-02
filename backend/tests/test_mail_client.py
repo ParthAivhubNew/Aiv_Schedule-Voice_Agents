@@ -201,3 +201,62 @@ async def test_people_only_see_their_own_mailboxes(client, anon, mailbox, fake, 
     assert (await anon.post("/api/email/mail/actions", json={"ids": [msg_id], "action": "trash"}, headers=h)).status_code == 404
     assert (await anon.post("/api/email/mail/send", data={"payload": json.dumps({"mailbox_id": "mb1", "to": ["a@b.test"]})}, headers=h)).status_code == 400
     assert (await anon.get("/api/email/mail/messages")).status_code == 401
+
+
+async def test_a_draft_keeps_its_files_until_it_is_sent(client, mailbox, fake, monkeypatch, tmp_path):
+    from app.services import mail_sync as S
+
+    monkeypatch.setattr(S, "STORE_DIR", tmp_path)
+    kept_on_disk = lambda: sorted(p.name.split("_", 2)[-1] for p in tmp_path.rglob("*") if p.is_file())
+    base = {"mailbox_id": "mb1", "to": "priya@acme.test, half-typ", "bcc": "audit@mine.test", "subject": "Offer", "body_html": "<p>Hi</p>"}
+    draft = (await client.post("/api/email/mail/drafts", json=base)).json()["message"]
+    assert [p["email"] for p in draft["to"]] == ["priya@acme.test", "half-typ"]  # a half-typed address never costs the draft
+    url = f"/api/email/mail/drafts/{draft['id']}/files"
+    await client.post(url, files=[("files", ("offer.pdf", b"one", "application/pdf")), ("files", ("old.txt", b"two", "text/plain"))])
+    added = (await client.post(url, files={"files": ("offer.pdf", b"three", "application/pdf")})).json()["message"]
+    assert [a["name"] for a in added["attachments"]] == ["offer.pdf", "old.txt", "offer.pdf"] and added["has_attachments"]
+
+    assert (await client.delete(f"{url}/1", params={"name": "offer.pdf"})).status_code == 404  # not the file they saw there
+    assert (await client.delete(f"{url}/1", params={"name": "old.txt"})).status_code == 200
+    await client.post("/api/email/mail/drafts", json={**base, "to": "priya@acme.test", "id": draft["id"]})  # an auto-save leaves the files alone
+    opened = (await client.get(f"/api/email/mail/messages/{draft['id']}")).json()["message"]
+    assert [a["name"] for a in opened["attachments"]] == ["offer.pdf", "offer.pdf"] and kept_on_disk() == ["offer.pdf", "offer.pdf"]
+
+    payload = {**base, "to": "priya@acme.test", "draft_id": draft["id"]}
+    r = await client.post("/api/email/mail/send", data={"payload": json.dumps(payload)}, files={"files": ("terms.txt", b"terms", "text/plain")})
+    assert r.status_code == 200, r.text
+    assert [(p.get_filename(), p.get_payload(decode=True)) for p in fake.sent[0].iter_attachments()] == [("offer.pdf", b"one"), ("offer.pdf", b"three"), ("terms.txt", b"terms")]
+    assert len(r.json()["message"]["attachments"]) == 3 and not (tmp_path / "org_default" / draft["id"]).exists()
+
+
+async def test_a_draft_with_a_lost_file_is_not_sent_without_it(client, anon, mailbox, fake, db, monkeypatch, tmp_path):
+    from app.services import mail_sync as S
+
+    monkeypatch.setattr(S, "STORE_DIR", tmp_path)
+    draft = (await client.post("/api/email/mail/drafts", json={"mailbox_id": "mb1", "to": "priya@acme.test", "subject": "Offer"})).json()["message"]
+    url = f"/api/email/mail/drafts/{draft['id']}/files"
+    many = [("files", (f"{i}.txt", b"x", "text/plain")) for i in range(11)]
+    assert (await client.post(url, files=many)).status_code == 400
+    await client.post(url, files={"files": ("offer.pdf", b"one", "application/pdf")})
+    _, other = await make_user(db, "someone", "Operator")
+    assert (await anon.post(url, files={"files": ("x.txt", b"x", "text/plain")}, headers={"Authorization": f"Bearer {other}"})).status_code in (403, 404)
+    S.drop_files("org_default", draft["id"])
+    r = await client.post("/api/email/mail/send", data={"payload": json.dumps({"mailbox_id": "mb1", "to": "priya@acme.test", "subject": "Offer", "draft_id": draft["id"]})})
+    assert r.status_code == 400 and "offer.pdf" in r.json()["detail"] and not fake.sent
+
+
+@pytest.mark.parametrize("original_gone", [False, True])
+async def test_a_reply_reopened_from_drafts_is_still_a_reply(client, mailbox, fake, original_gone):
+    await synced(client, fake, [item("inbox", 1, raw_mail("Proposal", mid="<p1@acme>"))])
+    parent = (await client.get("/api/email/mail/messages")).json()["threads"][0]
+    base = {"mailbox_id": "mb1", "to": "priya@acme.test", "subject": "Re: Proposal", "body_html": "<p>Yes</p>"}
+    draft = (await client.post("/api/email/mail/drafts", json={**base, "in_reply_to_id": parent["id"]})).json()["message"]
+    again = (await client.post("/api/email/mail/drafts", json={**base, "in_reply_to_id": "", "id": draft["id"]})).json()["message"]  # opened again and auto-saved
+    assert again["in_reply_to"] == "<p1@acme>" and again["thread_key"] == parent["thread_key"]
+    if original_gone:
+        for action in ("trash", "delete_forever"):
+            await client.post("/api/email/mail/actions", json={"ids": [parent["id"]], "action": action})
+    r = await client.post("/api/email/mail/send", data={"payload": json.dumps({**base, "in_reply_to_id": "", "draft_id": draft["id"]})})
+    assert r.status_code == 200, r.text
+    assert fake.sent[0]["In-Reply-To"] == "<p1@acme>" and "<p1@acme>" in fake.sent[0]["References"]
+    assert r.json()["message"]["thread_key"] == parent["thread_key"]

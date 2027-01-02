@@ -1162,7 +1162,7 @@ export function AssistantPanel({ screenFilters, open, onClose, store, lists, onS
             {boxNote}
             {cfg.id === "social" ? <PictureStrip pics={pics} onRemove={(id) => setPics(pics.filter((p) => p.id !== id))} /> : null}
             <div className="as-box">
-              <textarea ref={boxRef} rows={1} value={input} placeholder={cfg.placeholder} aria-label="Message the assistant"
+              <textarea ref={boxRef} rows={1} value={input} maxLength={2000} placeholder={cfg.placeholder} aria-label="Message the assistant"
                 onChange={(e) => { if (mic.listening) { typedOver.current = true; mic.stop(); } setInput(e.target.value); }} onKeyDown={onKey} />
               {/* Inside the box, under the words: what goes with the message on the left (a picture, the AI model in use), speaking and sending on the right. */}
               <div className="as-box-row">

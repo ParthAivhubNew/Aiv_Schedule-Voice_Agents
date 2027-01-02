@@ -368,7 +368,7 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
                 <input style={input} value={step.subject} onChange={set("subject")} onFocus={remember("subject")} maxLength={300} placeholder="Quick idea for {{company}}" />
               </label>
               <label style={label}>{step.channel === "manual_email" ? "The email you will send" : "Email"}
-                <textarea ref={bodyBox} onFocus={(e) => { setExamplesOpen(false); remember("body")(e); }} style={{ ...input, minHeight: 110, resize: "vertical" }} value={step.body} onChange={set("body")} placeholder={"Hi {{first_name}},\n\n"} />
+                <textarea ref={bodyBox} onFocus={(e) => { setExamplesOpen(false); remember("body")(e); }} style={{ ...input, minHeight: 110, resize: "vertical" }} value={step.body} maxLength={10000} onChange={set("body")} placeholder={"Hi {{first_name}},\n\n"} />
               </label>
               <div style={{ ...small, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                 <span>Fills in for each person, click to add it to <b>{FIELD_NAMES[shownKey]}</b> where your cursor is:</span>
@@ -386,7 +386,7 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
                   <div style={{ display: "grid", gap: 8, padding: 10, background: C.paperSoft, borderRadius: 10 }}>
                     <strong style={{ fontSize: 12.5 }}>Second version (half the people get this one)</strong>
                     <input aria-label="Second version subject" style={input} value={step.subject_b} onChange={set("subject_b")} onFocus={remember("subject_b")} placeholder="Another subject" />
-                    <textarea aria-label="Second version email" style={{ ...input, minHeight: 90, resize: "vertical" }} value={step.body_b} onChange={set("body_b")} onFocus={remember("body_b")} />
+                    <textarea aria-label="Second version email" style={{ ...input, minHeight: 90, resize: "vertical" }} value={step.body_b} maxLength={10000} onChange={set("body_b")} onFocus={remember("body_b")} />
                     <button type="button" style={{ ...btn(false), justifySelf: "start" }} onClick={() => onChange({ ...step, subject_b: "", body_b: "" })}>Remove the second version</button>
                   </div>
                 ) : <button type="button" style={{ ...btn(false), justifySelf: "start" }} onClick={() => onChange({ ...step, subject_b: step.subject, body_b: step.body || " " })}>Test a second version</button>
@@ -400,7 +400,7 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
                 <input style={input} value={step.goal} onChange={set("goal")} maxLength={600} placeholder="Ask if they'd like a 15 minute intro" />
               </label>
               <label style={label}>Talking points (optional)
-                <textarea style={{ ...input, minHeight: 70, resize: "vertical" }} value={step.notes} onChange={set("notes")} placeholder="Mention the case study. Ask who handles this." />
+                <textarea style={{ ...input, minHeight: 70, resize: "vertical" }} value={step.notes} maxLength={4000} onChange={set("notes")} placeholder="Mention the case study. Ask who handles this." />
               </label>
               <div style={row}>
                 <label style={label}>Call when
@@ -443,7 +443,7 @@ function StepRow({ step, index, count, open, onOpen, onChange, onMove, onRemove,
                 </>
               ) : null}
               <label style={label}>What to do
-                <textarea style={{ ...input, minHeight: 70, resize: "vertical" }} value={step.notes} onChange={set("notes")} placeholder="Instructions for whoever does it" />
+                <textarea style={{ ...input, minHeight: 70, resize: "vertical" }} value={step.notes} maxLength={4000} onChange={set("notes")} placeholder="Instructions for whoever does it" />
               </label>
             </>
           ) : null}
@@ -664,7 +664,7 @@ function ApprovalQueue({ items, reason, busy, onSave, onApprove, onApproveAll })
           {open === a.id ? (
             <>
               <input aria-label="Subject" style={input} value={draft.subject} maxLength={300} onChange={(e) => setDraft((d) => ({ ...d, subject: e.target.value }))} />
-              <textarea aria-label="Email" style={{ ...input, minHeight: 120, resize: "vertical" }} value={draft.body} onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))} />
+              <textarea aria-label="Email" style={{ ...input, minHeight: 120, resize: "vertical" }} value={draft.body} maxLength={10000} onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))} />
               <div style={row}>
                 <button type="button" style={btn(true, busy || !draft.body.trim())} disabled={busy || !draft.body.trim()} onClick={async () => { await onSave(a.id, draft); setOpen(""); }}>Save</button>
                 <button type="button" style={btn(false)} onClick={() => setOpen("")}>Cancel</button>
@@ -1410,8 +1410,8 @@ function NewJourney({ lists, outreach, onGo, onCreated, onCancel, onGuided, init
             </span>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input aria-label="What the email campaign is for" style={{ ...input, flex: "1 1 260px", minHeight: 38 }} value={goal} maxLength={600} onChange={(e) => setGoal(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && goal.trim() && !busy) go("draft", () => api.journeyDraft({ goal: goal.trim(), channels: [...(calls && callOk ? ["call"] : []), ...(tasks ? ["task"] : [])], count: 3 }))(); }}
+            <textarea aria-label="What the email campaign is for" rows={2} style={{ ...input, flex: "1 1 260px", minHeight: 58, resize: "vertical" }} value={goal} maxLength={600} onChange={(e) => setGoal(e.target.value)}
+              onKeyDown={(e) => { if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return; e.preventDefault(); if (goal.trim() && !busy) go("draft", () => api.journeyDraft({ goal: goal.trim(), channels: [...(calls && callOk ? ["call"] : []), ...(tasks ? ["task"] : [])], count: 3 }))(); }}
               placeholder="Introduce us to dental practices in Leeds, then ring them if they have not replied" />
             <button type="button" style={{ ...btn(false, !goal.trim() || Boolean(busy)), background: C.ink, color: C.onAccent, borderColor: C.ink }} disabled={!goal.trim() || Boolean(busy)}
               onClick={go("draft", () => api.journeyDraft({ goal: goal.trim(), channels: [...(calls && callOk ? ["call"] : []), ...(tasks ? ["task"] : [])], count: 3 }))}>

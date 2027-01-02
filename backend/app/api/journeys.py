@@ -20,6 +20,7 @@ POST   /journeys/{id}/clone, DELETE /journeys/{id}
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -33,6 +34,7 @@ from app.database import get_db
 from app.models.models import EmailApproval, EmailCampaign, EmailEnrollment, EmailMessage, EmailSequenceStep, JourneyTask
 from app.services import journeys as J
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/journeys", tags=["Email campaigns"])
 
 
@@ -129,8 +131,11 @@ async def draft(body: DraftIn, request: Request, db: AsyncSession = Depends(get_
                                 owner_id=ctx.get("operator_id") or "")
     except J.JourneyError as err:
         raise _fail(err)
-    except Exception as err:  # the AI being unavailable must not look like a bug: say so and let them use a ready-made journey
-        raise HTTPException(status_code=503, detail=f"The writer isn't available just now ({str(err)[:120]}). Pick a ready-made email campaign instead.")
+    except HTTPException:
+        raise  # already says what is wrong, such as today's writing limit
+    except Exception as err:
+        logger.exception("[journeys] the AI draft failed")
+        raise HTTPException(status_code=503, detail="The writer isn't available just now, so nothing was written. Try again in a minute, or pick a ready-made email campaign.") from err
     await db.commit()
     return {"journey": await J.summary(db, camp, ctx["org_id"])}
 
@@ -160,12 +165,12 @@ async def task_done(task_id: str, body: TaskIn, request: Request, db: AsyncSessi
     return {"task": out}
 
 
-class DraftIn(BaseModel):
+class TaskDraftIn(BaseModel):
     page: Optional[Dict[str, str]] = None
 
 
 @router.post("/tasks/{task_id}/draft")
-async def task_draft(task_id: str, body: DraftIn, request: Request, db: AsyncSession = Depends(get_db)):
+async def task_draft(task_id: str, body: TaskDraftIn, request: Request, db: AsyncSession = Depends(get_db)):
     ctx = current(request)
     try:
         out = await J.draft_linkedin(db, ctx, task_id, body.page)

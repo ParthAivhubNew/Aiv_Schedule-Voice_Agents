@@ -247,9 +247,8 @@ async def using_own_model() -> bool:
 
 
 def _price(v: Any) -> Any:
-    """A price in credits: whole numbers stay whole, otherwise the nearest half credit."""
-    half = round(float(v) * 2) / 2
-    return int(half) if half == int(half) else half
+    """A price in credits, to hundredths like the ledger (so 0.3 stays 0.3); whole numbers stay whole."""
+    return C(v)
 
 
 async def set_rates(db, patch: Dict[str, Any], by: str = "") -> Dict[str, Dict[str, Any]]:
@@ -1289,6 +1288,7 @@ async def reconcile_monthly() -> int:
 
 # ── The nightly check: opening + added - used = closing, every day, kept ──────────────────────────────────────────────────────────────────
 CHECK_CATCH_UP_DAYS = 31
+PRICE_MISMATCH = "do not match the price list"
 
 
 def _day_range(day: str) -> Tuple[datetime, datetime]:
@@ -1308,7 +1308,7 @@ async def check_day(db, day: str, wallet: str) -> Dict[str, Any]:
     """Check one UTC day of one wallet for this organisation and keep the result (credit_balance_day). The opening is yesterday's *stored* closing, so a ledger
     line edited or deleted later shows up as a break here; a day already checked keeps its figures and is only re-judged against them.
     Also: the ledger as a whole must equal what is in the batches less overdraw, and every priced usage line must equal quantity x unit price at the
-    price-list version it names."""
+    price-list version it names, or the own-model fee when the organisation's own AI model did the work."""
     from app.models.models import CreditBalanceDay, CreditEntry, PriceList
 
     start, end = _day_range(day)
@@ -1334,14 +1334,17 @@ async def check_day(db, day: str, wallet: str) -> Dict[str, Any]:
     if not rec["ok"]:
         problems.append(f"the ledger and the credit batches disagree by {rec['difference']}")
     prices = {(p.item, p.version): float(p.credits) for p in (await db.execute(select(PriceList))).scalars().all()}
+    own_fees = {float(DEFAULT_RATES[OWN_MODEL_ITEM]["credits"])} | {float(_price(c)) for (item, _v), c in prices.items() if item == OWN_MODEL_ITEM}
+    own_fees |= {round(f * 2) / 2 for f in own_fees}  # until 2027-01-02 a saved fee was charged at the nearest half credit
     bad = []
     for e in (await db.execute(select(CreditEntry).where(CreditEntry.wallet == wallet, CreditEntry.kind == "usage", CreditEntry.created_at >= start,
                                                          CreditEntry.created_at < end, CreditEntry.price_version.is_not(None)))).scalars().all():
-        listed = prices.get((e.item, e.price_version))
-        if listed is None or abs(listed - float(e.unit_price or 0)) > 0.0001 or abs(float(e.amount) + round(float(e.quantity or 0) * float(e.unit_price or 0), 2)) > RECONCILE_TOLERANCE:
+        listed, unit = prices.get((e.item, e.price_version)), float(e.unit_price or 0)
+        own_fee = e.item in OWN_MODEL_ITEMS and listed is not None and unit < listed and any(abs(f - unit) <= 0.0001 for f in own_fees)
+        if listed is None or (abs(listed - unit) > 0.0001 and not own_fee) or abs(float(e.amount) + round(float(e.quantity or 0) * unit, 2)) > RECONCILE_TOLERANCE:
             bad.append(e.id)
     if bad:
-        problems.append(f"{len(bad)} usage line(s) do not match the price list: {', '.join(bad[:5])}")
+        problems.append(f"{len(bad)} usage line(s) {PRICE_MISMATCH}: {', '.join(bad[:5])}")
     if row is None:
         row = CreditBalanceDay(id=f"cbd_{uuid.uuid4().hex[:14]}", wallet=wallet, day=day)
         db.add(row)
@@ -1360,11 +1363,17 @@ async def nightly_check(db, now: Optional[datetime] = None) -> List[Dict[str, An
     now = now or datetime.utcnow()
     yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
     failed: List[Dict[str, Any]] = []
+    since = (now - timedelta(days=CHECK_CATCH_UP_DAYS)).strftime("%Y-%m-%d")
     for wallet in WALLETS:
         last = (await db.execute(select(func.max(CreditBalanceDay.day)).where(CreditBalanceDay.wallet == wallet))).scalar()
         day = (datetime.strptime(last, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d") if last else yesterday
         if (datetime.strptime(yesterday, "%Y-%m-%d") - datetime.strptime(day, "%Y-%m-%d")).days >= CHECK_CATCH_UP_DAYS:
             day = (datetime.strptime(yesterday, "%Y-%m-%d") - timedelta(days=CHECK_CATCH_UP_DAYS - 1)).strftime("%Y-%m-%d")
+        if day <= yesterday:  # once a day: days that failed only on prices are judged again, and not reported a second time
+            for d, why in (await db.execute(select(CreditBalanceDay.day, CreditBalanceDay.problems).where(
+                    CreditBalanceDay.wallet == wallet, CreditBalanceDay.ok.is_(False), CreditBalanceDay.day >= since))).all():
+                if why and all(PRICE_MISMATCH in str(p) for p in why):
+                    await check_day(db, d, wallet)
         while day <= yesterday:
             res = await check_day(db, day, wallet)
             if not res["ok"]:

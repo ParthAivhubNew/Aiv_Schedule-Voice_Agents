@@ -293,15 +293,16 @@ def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._ -]", "_", name or "file")[:80] or "file"
 
 
-def save_files(org_id: str, message_id: str, files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Attachments go to disk under mailstore/<org>/<message>/; the list kept on the message points at them."""
+def save_files(org_id: str, message_id: str, files: List[Dict[str, Any]], tag: str = "") -> List[Dict[str, Any]]:
+    """Attachments go to disk under mailstore/<org>/<message>/; the list kept on the message points at them.
+    tag: put before the stored names, so files added to a message later never overwrite the ones it has."""
     out = []
     folder = STORE_DIR / re.sub(r"[^A-Za-z0-9_-]", "_", org_id or "org") / message_id
     for n, f in enumerate(files):
         stored = ""
         if f.get("data"):
             folder.mkdir(parents=True, exist_ok=True)
-            stored = f"{n}_{_safe(f['name'])}"
+            stored = f"{tag}{n}_{_safe(f['name'])}"
             (folder / stored).write_bytes(f["data"])
         out.append({"name": f["name"], "type": f.get("type") or "application/octet-stream", "size": f.get("size") or 0, "file": stored})
     return out

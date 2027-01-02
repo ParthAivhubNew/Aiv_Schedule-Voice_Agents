@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { Tooltips } from './components/Tooltips';
+import { TextCounters } from './components/TextCounters';
 import { DialogHost } from './plugins/leadgen/Dialogs';
 import { BrandProvider } from './brand/BrandContext';
 import './app/global.css';
@@ -140,6 +141,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       </BrandProvider>
       <DialogHost />
       <Tooltips />
+      <TextCounters />
       <UpdateNotice />
     </RootErrorBoundary>
   </React.StrictMode>

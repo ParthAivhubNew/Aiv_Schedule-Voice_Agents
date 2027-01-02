@@ -66,7 +66,7 @@ export const leadsDoc = {
       id: "how-it-fits-together",
       heading: "How the pieces fit together",
       blocks: [
-        p("Find Leads is the register. Lists is your own saved collection. A company can be in many lists, and deleting a list never deletes the companies in it. Email campaigns run on a list. Mail shows what the email campaigns sent and received. Forms feed new leads into lists. About your business sets the ideal customer used for the fit score and tells the AI how to describe you."),
+        p("Find Leads is the register. Lists is your own saved collection. A company can be in many lists, and deleting a list never deletes the companies in it. The one exception is the view of companies in no list: deleting that deletes those companies, after asking you. Email campaigns run on a list. Mail shows what the email campaigns sent and received. Forms feed new leads into lists. About your business sets the ideal customer used for the fit score and tells the AI how to describe you."),
         {
           type: "table",
           headers: ["If you want to", "Go to"],

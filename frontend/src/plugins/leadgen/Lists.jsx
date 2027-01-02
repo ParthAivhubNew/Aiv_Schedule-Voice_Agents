@@ -23,7 +23,8 @@ import { offerLists } from "./listOffer";
 import { ActionMenu } from "./ActionMenu";
 import { AdminBar, CSS as LISTS_CSS, GiveListDialog, PersonSelect, SortHead, SortMenu } from "./ListsAdmin";
 import { BulkBar, MergeDialog } from "./ListsBulk";
-import { bulkSummary, listsWord, mergedName, splitLocked } from "./listsBulkLogic";
+import { bulkSummary, listsWord, mergedName } from "./listsBulkLogic";
+import { askAndDelete } from "./deleteLists";
 import { filterLists, groupByPerson, peopleOf, personLine, sortLists } from "./listsAdminLogic";
 import { ConsentDeclaration } from "./ConsentDeclaration";
 import { Pager } from "./FindLeadsParts";
@@ -198,6 +199,17 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
   }, [openId, open, canCall, store.accounts]);
 
   const locked = useLocked();
+  const deleteTip = (l) => (l.ids.some((i) => locked.has(i)) ? LOCK_TIP : l.virtual ? "These companies are in no list. Deleting them removes them from your account for good" : "Delete the list only. The companies stay in your account");
+  const removeLists = async (rows) => {
+    const said = await askAndDelete(rows, { api, locked, ask: async (q) => { const yes = await askConfirm(q); if (yes) setBusy(true); return yes; } });
+    if (said === null) return false;
+    try {
+      if (rows.some((r) => r.virtual)) await store.reload();
+      await reload();
+    } finally { setBusy(false); }
+    store.toast(said);
+    return true;
+  };
   const [picked, setPicked] = useState(() => new Set()); // ids of the lists ticked in the overview table
   const [merging, setMerging] = useState(false);
   const [checking, setChecking] = useState(null); // { ids } of the companies a check is being set up for
@@ -212,18 +224,6 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
     const reachNow = contactLine(memberIds);
     // Asked only for a list that was imported, or that has someone who could be a sole trader; a list of confirmed register companies has nothing to declare.
     const askHowTheyAgreed = members.some((m) => m.source === "import" || (m.email_route || {}).group !== "ready");
-    const act = async (fn, done) => {
-      setBusy(true);
-      try {
-        await fn();
-        await reload();
-        if (done) store.toast(done);
-      } catch (e) {
-        store.toast(e.message || "That didn't work.");
-      } finally {
-        setBusy(false);
-      }
-    };
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div style={{ display: "flex", gap: "10px 16px", alignItems: "flex-end", flexWrap: "wrap" }}>
@@ -269,8 +269,8 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
                 if (!(await askConfirm({ title: `Apply ${fixIds.length.toLocaleString()} ${fixIds.length === 1 ? "company's" : "companies'"} suggested fixes?`, body: "The values you had stay noted in each company's check details.", confirm: "Apply fixes" }))) return;
                 try { const r = await api.acceptCheckFixes(fixIds); await store.reload(); store.toast(r.applied ? `Applied ${r.applied} ${r.applied === 1 ? "fix" : "fixes"}.` : "Nothing to apply."); } catch (e) { store.toast(e.message || "Couldn't apply the fixes."); }
               } } : null,
-            open ? { label: "Delete list", icon: Trash2, danger: true, disabled: busy || open.ids.some((i) => locked.has(i)), title: open.ids.some((i) => locked.has(i)) ? LOCK_TIP : "Delete the list only. The companies stay in your account",
-              onClick: async () => { if (await askConfirm({ title: `Delete the list ${open.name}?`, body: "The companies stay in your account and in your other lists.", confirm: "Delete list", danger: true })) act(async () => { await api.deleteLeadList(open.id); setOpenId(""); }, "List deleted."); } } : null,
+            open ? { label: open.virtual ? "Delete these companies" : "Delete list", icon: Trash2, danger: true, disabled: busy || open.ids.some((i) => locked.has(i)), title: deleteTip(open),
+              onClick: async () => { if (await removeLists([open])) setOpenId(""); } } : null,
             ]} />
           </div>
         </div>
@@ -352,10 +352,6 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
           return n;
         });
         const clear = () => setPicked(new Set());
-        const bulk = async (fn, done) => {
-          setBusy(true);
-          try { await fn(); await reload(); if (done) store.toast(done); } catch (e) { store.toast(e.message || "That didn't work."); } finally { setBusy(false); }
-        };
         const bulkCampaign = async () => {
           if (pickedRows.length === 1) { onCampaign(pickedRows[0].id); return; }
           const name = mergedName(pickedRows.map((r) => r.name));
@@ -368,16 +364,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
             onCampaign(r.list.id);
           } catch (e) { store.toast(e.message || "Couldn't set up the campaign."); } finally { setBusy(false); }
         };
-        const bulkDelete = async () => {
-          const { free, held } = splitLocked(pickedRows, locked);
-          if (!free.length) return;
-          const ok = await askConfirm({ title: `Delete ${listsWord(free.length)}?`, body: `${free.map((r) => r.name).slice(0, 6).join(", ")}${free.length > 6 ? ` and ${free.length - 6} more` : ""}. The companies stay in your account and in your other lists.${held.length ? ` ${listsWord(held.length)} with a company being checked will be kept.` : ""}`, confirm: `Delete ${listsWord(free.length)}`, danger: true });
-          if (!ok) return;
-          let gone = 0;
-          await bulk(async () => { for (const r of free) { try { await api.deleteLeadList(r.id); gone += 1; } catch (_) { /* counted below */ } } }, "");
-          store.toast(gone === free.length ? `Deleted ${listsWord(gone)}.` : `Deleted ${listsWord(gone)}. ${listsWord(free.length - gone)} could not be deleted.`);
-          clear();
-        };
+        const bulkDelete = async () => { if (await removeLists(pickedRows)) clear(); };
         const head = (
           <thead>
             <tr>
@@ -435,6 +422,7 @@ export function ListsView({ store, listsStore, onGo, onOpen, onAdd, onCampaign, 
                 all ? null : { label: "Rename", icon: Pencil, disabled: busy, title: "Change the name of this list", onClick: () => setRenaming(l.id) },
                 canExport ? { label: "Export", icon: Download, title: `Export ${l.name} as a spreadsheet`, onClick: () => setExportTarget({ list_id: l.id }) } : null,
                 admin && !all ? { label: "Give to…", icon: UserPlus, title: "Give this list to a person", onClick: () => setGiving(l) } : null,
+                all ? null : { label: l.virtual ? "Delete these companies" : "Delete list", icon: Trash2, danger: true, disabled: busy || l.ids.some((i) => locked.has(i)), title: deleteTip(l), onClick: () => removeLists([l]) },
               ]} />
             </td>
           </tr>

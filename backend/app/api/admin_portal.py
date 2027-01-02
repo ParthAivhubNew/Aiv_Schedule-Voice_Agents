@@ -952,7 +952,7 @@ async def get_rates(request: Request):
 
 
 class RatesBody(BaseModel):
-    rates: Dict[str, float]  # half credits are allowed (a contact email check is 2.5)
+    rates: Dict[str, float]  # kept to hundredths (a contact email check is 2.5, the own-model fee 0.3)
     override: bool = False  # save although the margin guard says an activity would sell below the floor
     reason: str = ""
 

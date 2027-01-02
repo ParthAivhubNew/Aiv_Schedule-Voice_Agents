@@ -218,7 +218,7 @@ export function Billing({ canEdit }) {
       <div style={heading}>What each activity costs (credits)</div>
       <div style={{ fontSize: 12.5, color: C.slate, marginBottom: 8 }}>
         Change a price and press Save. It applies to everything started from then on; work already under way keeps the price it began with.
-        Half credits are fine. 0 makes the activity free.
+        Part credits are fine, such as 2.5 or 0.3. 0 makes the activity free.
       </div>
       {rates && (
         <>
@@ -233,7 +233,7 @@ export function Billing({ canEdit }) {
                     <td style={cell}>{r.label}</td>
                     <td style={{ ...cell, color: C.slate }}>{r.unit}</td>
                     <td style={cell}>
-                      <input type="number" min="0" step="0.5" aria-label={`Credits for ${r.label}`} disabled={!canEdit} value={rateDraft[k] ?? ""}
+                      <input type="number" min="0" step="0.1" aria-label={`Credits for ${r.label}`} disabled={!canEdit} value={rateDraft[k] ?? ""}
                         onChange={(e) => setRateDraft({ ...rateDraft, [k]: e.target.value })}
                         style={{ ...input, width: 90, ...mono, borderColor: changed ? C.teal : undefined }} />
                     </td>

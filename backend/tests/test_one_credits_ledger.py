@@ -109,3 +109,55 @@ async def test_a_usage_line_that_does_not_match_its_price_fails_the_check(db):
     await db.commit()
     failed = await K.nightly_check(db, TODAY)
     assert any("do not match the price list" in p for f in failed for p in f["problems"])
+
+
+async def own_model_post(db, monkeypatch):
+    async def yes():
+        return True
+
+    await fund(db)
+    await K.set_rates(db, {"ai_post": 2, "ai_image": 1})
+    monkeypatch.setattr(K, "using_own_model", yes)
+    for item in ("ai_post", "ai_image"):
+        assert (await K.hold(db, [{"ref": f"gen:{item}", "item": item, "quantity": 1}]))[0]
+        assert await K.confirm(db, f"gen:{item}", item, 1) == 0.3
+    await db.commit()
+    await db.execute(text("UPDATE credit_ledger SET created_at = :d"), {"d": YESTERDAY_AT})
+    await db.commit()
+
+
+async def test_work_on_the_companys_own_ai_model_passes_the_check(db, monkeypatch):
+    await own_model_post(db, monkeypatch)
+    assert await K.nightly_check(db, TODAY) == []
+
+
+async def test_any_other_price_on_those_items_still_fails(db, monkeypatch):
+    await own_model_post(db, monkeypatch)
+    await db.execute(text("UPDATE credit_ledger SET unit_price = 0.7, amount = -0.7 WHERE item = 'ai_post'"))
+    await db.commit()
+    assert any(K.PRICE_MISMATCH in p for f in await K.nightly_check(db, TODAY) for p in f["problems"])
+
+
+async def test_a_day_failed_only_on_prices_is_judged_again_the_next_night(db, monkeypatch):
+    await own_model_post(db, monkeypatch)
+    assert await K.nightly_check(db, TODAY) == []
+    await db.execute(text("UPDATE credit_balance_day SET ok = false, problems = '[\"8 usage line(s) do not match the price list: cr_1\"]' WHERE wallet = 'scheduler'"))
+    await db.commit()
+    assert (await K.nightly_status(db))["days_failed"] == 1
+    assert await K.nightly_check(db, TODAY + timedelta(days=1)) == []
+    await db.commit()
+    assert (await K.nightly_status(db))["days_failed"] == 0
+
+
+async def test_saving_the_price_list_keeps_a_part_credit_price(db, monkeypatch):
+    assert (await K.set_rates(db, {"ai_own_model": 0.3}))["ai_own_model"]["credits"] == 0.3
+    await own_model_post(db, monkeypatch)
+    assert await K.nightly_check(db, TODAY) == []
+
+
+async def test_own_model_work_charged_at_the_old_rounded_fee_still_passes(db, monkeypatch):
+    await own_model_post(db, monkeypatch)
+    await db.execute(text("UPDATE credit_ledger SET unit_price = 0.5, amount = -0.5 WHERE kind = 'usage'"))
+    await db.execute(text("UPDATE credit_grants SET remaining = remaining - 0.4 WHERE wallet = 'scheduler'"))
+    await db.commit()
+    assert await K.nightly_check(db, TODAY) == []

@@ -71,7 +71,7 @@ export function BulkBar({ rows, summary, admin, canExport, locked, busy, onClear
       <Btn icon={GitMerge} label="Merge" disabled={busy || summary.lists < 2} title={summary.lists < 2 ? "Tick two or more lists to merge them" : "Put the companies of these lists into one new list"} onClick={onMerge} />
       {admin ? <Btn icon={UserPlus} label="Give to…" disabled={busy} title="Hand these lists to a person" onClick={onGive} /> : null}
       {canExport ? <Btn icon={Download} label="Export" disabled={busy || none} title="Export the companies in these lists as one spreadsheet" onClick={onExport} /> : null}
-      <Btn icon={Trash2} kind="danger" label="Delete" disabled={busy || held.length === rows.length} title={held.length === rows.length ? LOCK_TIP : "Delete these lists only. The companies stay in your account"} onClick={onDelete} />
+      <Btn icon={Trash2} kind="danger" label="Delete" disabled={busy || held.length === rows.length} title={held.length === rows.length ? LOCK_TIP : rows.some((r) => r.virtual) ? "Delete these lists. The companies in no list are deleted for good; you are asked first" : "Delete these lists only. The companies stay in your account"} onClick={onDelete} />
       <button type="button" className="lb-x" aria-label="Clear the ticks" title="Clear the ticks" onClick={onClear}><X size={16} /></button>
     </div>
   );

@@ -196,7 +196,7 @@ export function ConnectMailboxForm({ onConnected, onCancel }) {
           <label style={label}>Username (if not the email)<input style={input} value={form.username} onChange={set("username")} /></label>
         </div>
       )}
-      <label style={label}>Signature<textarea style={{ ...input, minHeight: 60 }} value={form.signature} onChange={set("signature")} placeholder={"Sam Smith\nYour Company Ltd"} /></label>
+      <label style={label}>Signature<textarea style={{ ...input, minHeight: 60 }} value={form.signature} maxLength={2000} onChange={set("signature")} placeholder={"Sam Smith\nYour Company Ltd"} /></label>
       {(form.preset === "gmail" || form.preset === "outlook") && (
         <div style={small}>Google and Microsoft need IMAP turned on and an app password (2-step verification on), not your normal password.</div>
       )}

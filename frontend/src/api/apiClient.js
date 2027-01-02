@@ -1023,6 +1023,12 @@ export const api = {
   mailActions: (ids, action, opts = {}) => apiRequest('/email/mail/actions', { method: 'POST', body: { ids, action, ...opts } }),
   mailSync: (mailbox_id = '', force = false) => apiRequest('/email/mail/sync', { method: 'POST', body: { mailbox_id, force }, timeoutMs: 120000 }),
   mailSaveDraft: (data) => apiRequest('/email/mail/drafts', { method: 'POST', body: data }),
+  mailDraftFiles: (id, files) => {
+    const form = new FormData();
+    files.forEach((f) => form.append('files', f, f.name));
+    return apiRequest(`/email/mail/drafts/${encodeURIComponent(id)}/files`, { method: 'POST', body: form, timeoutMs: 120000 });
+  },
+  mailDraftFileRemove: (id, index, name) => apiRequest(`/email/mail/drafts/${encodeURIComponent(id)}/files/${index}?name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
   mailSend: (data, files = []) => {
     const form = new FormData();
     form.append('payload', JSON.stringify(data));

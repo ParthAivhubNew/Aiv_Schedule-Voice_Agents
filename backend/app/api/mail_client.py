@@ -364,7 +364,8 @@ async def act(body: ActionBody, request: Request, db: AsyncSession = Depends(get
 
 
 # ── Writing ─────────────────────────────────────────────────────────────────
-def _addresses(raw: Any, label: str) -> List[str]:
+def _addresses(raw: Any, label: str, strict: bool = True) -> List[str]:
+    """strict=False is for a draft: a half-typed address is kept as it is, and only refused when the email is sent."""
     items = raw if isinstance(raw, list) else re.split(r"[,;\n]+", str(raw or ""))
     out: List[str] = []
     for item in items:
@@ -373,7 +374,7 @@ def _addresses(raw: Any, label: str) -> List[str]:
         a = (m.group(1) if m else a).strip().lower()
         if not a:
             continue
-        if not _EMAIL.match(a):
+        if strict and not _EMAIL.match(a):
             raise HTTPException(status_code=400, detail=f"“{a}” in {label} is not an email address.")
         if a not in out:
             out.append(a)
@@ -384,7 +385,7 @@ def _people_list(addrs: List[str]) -> List[Dict[str, str]]:
     return [{"name": "", "email": a} for a in addrs]
 
 
-async def _draft_fields(payload: Dict[str, Any], boxes: Dict[str, EmailMailbox], db: AsyncSession) -> Dict[str, Any]:
+async def _draft_fields(payload: Dict[str, Any], boxes: Dict[str, EmailMailbox], db: AsyncSession, strict: bool = True) -> Dict[str, Any]:
     mb = boxes.get(str(payload.get("mailbox_id") or ""))
     if not mb:
         raise HTTPException(status_code=400, detail="Pick the mailbox to send from.")
@@ -393,8 +394,38 @@ async def _draft_fields(payload: Dict[str, Any], boxes: Dict[str, EmailMailbox],
         parent = (await db.execute(select(MailMessage).where(MailMessage.id == str(payload["in_reply_to_id"]), MailMessage.mailbox_id.in_(list(boxes))))).scalars().first()
     html = clean_html(str(payload.get("body_html") or ""))
     return {"mb": mb, "parent": parent, "html": html, "text": str(payload.get("body_text") or "") or S._html_to_text(html),
-            "to": _addresses(payload.get("to"), "To"), "cc": _addresses(payload.get("cc"), "Cc"), "bcc": _addresses(payload.get("bcc"), "Bcc"),
+            "to": _addresses(payload.get("to"), "To", strict), "cc": _addresses(payload.get("cc"), "Cc", strict), "bcc": _addresses(payload.get("bcc"), "Bcc", strict),
             "subject": str(payload.get("subject") or "").strip()[:300], "from_address": str(payload.get("from_address") or "").strip().lower()}
+
+
+async def _draft(db: AsyncSession, boxes: Dict[str, EmailMailbox], draft_id: str, lock: bool = False) -> Optional[MailMessage]:
+    q = select(MailMessage).where(MailMessage.id == draft_id, MailMessage.folder == "drafts", MailMessage.mailbox_id.in_(list(boxes) or [""]))
+    return (await db.execute(q.with_for_update() if lock else q)).scalars().first()
+
+
+async def _read_files(files: List[UploadFile], had: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The uploads, read, once they and the files already on the message fit the limits together."""
+    if len(had) + len(files) > MAX_FILES:
+        raise HTTPException(status_code=400, detail=f"An email can have up to {MAX_FILES} attachments.")
+    out, total = [], sum(int(a.get("size") or 0) for a in had)
+    for up in files:
+        blob = await up.read()
+        total += len(blob)
+        if total > MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=400, detail="The attachments are over 20 MB together. Send fewer or smaller files.")
+        out.append({"name": up.filename or "file", "type": up.content_type or "application/octet-stream", "size": len(blob), "data": blob})
+    return out
+
+
+def _draft_files(org_id: str, d: MailMessage) -> List[Dict[str, Any]]:
+    """A draft's own files, read back for sending. One that can't be read stops the send: an email never goes out without a file it should have."""
+    out = []
+    for a in d.attachments or []:
+        path = S.file_path(org_id, d.id, a.get("file") or "")
+        if not path:
+            raise HTTPException(status_code=400, detail=f"The attachment {a.get('name') or 'file'} can't be opened any more. Remove it from the draft and attach it again.")
+        out.append({"name": a.get("name") or "file", "type": a.get("type") or "application/octet-stream", "size": a.get("size") or 0, "data": path.read_bytes()})
+    return out
 
 
 @router.post("/send")
@@ -437,30 +468,31 @@ async def send_mail(request: Request, payload: str = Form(...), files: List[Uplo
     msg["Subject"] = f["subject"] or "(no subject)"
     msg["Date"] = formatdate(localtime=False, usegmt=True)
     msg["Message-ID"] = make_msgid(domain=mb.email.split("@")[-1])
-    if parent and parent.message_id:
-        msg["In-Reply-To"] = parent.message_id
-        msg["References"] = f"{parent.in_reply_to} {parent.message_id}".strip()
+    draft = await _draft(db, boxes, str(data["draft_id"])) if data.get("draft_id") else None
+    if draft and draft.in_reply_to and not parent:  # a reply opened again from Drafts: the draft remembers what it answers
+        parent = (await db.execute(select(MailMessage).where(MailMessage.message_id == draft.in_reply_to, MailMessage.mailbox_id.in_(list(boxes)))
+                                   .order_by((MailMessage.mailbox_id == mb.id).desc()).limit(1))).scalars().first()
+    answers = (parent.message_id if parent else draft.in_reply_to if draft else "") or ""
+    if answers:
+        msg["In-Reply-To"] = answers
+        msg["References"] = f"{(parent.in_reply_to if parent else '') or ''} {answers}".strip()
     msg.set_content(f["text"] or " ")
     if f["html"]:
         msg.add_alternative(f["html"], subtype="html")
-    kept, total = [], 0
-    for up in files[:MAX_FILES]:
-        blob = await up.read()
-        total += len(blob)
-        if total > MAX_TOTAL_BYTES:
-            raise HTTPException(status_code=400, detail="The attachments are over 20 MB together. Send fewer or smaller files.")
-        main, _, sub = (up.content_type or "application/octet-stream").partition("/")
-        msg.add_attachment(blob, maintype=main or "application", subtype=sub or "octet-stream", filename=up.filename or "file")
-        kept.append({"name": up.filename or "file", "type": up.content_type or "application/octet-stream", "size": len(blob), "data": blob})
+    kept = _draft_files(ctx["org_id"], draft) if draft else []
+    kept += await _read_files(files, kept)
+    for a in kept:
+        main, _, sub = a["type"].partition("/")
+        msg.add_attachment(a["data"], maintype=main or "application", subtype=sub or "octet-stream", filename=a["name"])
     try:
         await T.send(settings, msg)
     except T.MailError as err:
         raise HTTPException(status_code=502, detail=str(err))
 
     mid = f"mm_{uuid.uuid4().hex[:16]}"
-    thread = parent.thread_key if parent else S.thread_key_for(msg["Message-ID"], "", [], f["subject"])
+    thread = parent.thread_key if parent else draft.thread_key if answers else S.thread_key_for(msg["Message-ID"], "", [], f["subject"])
     stored = MailMessage(
-        id=mid, mailbox_id=mb.id, folder="sent", message_id=msg["Message-ID"], in_reply_to=parent.message_id if parent else "",
+        id=mid, mailbox_id=mb.id, folder="sent", message_id=msg["Message-ID"], in_reply_to=answers,
         thread_key=thread, from_name=(alias.get("name") if alias else "") or mb.display_name or "", from_email=from_addr.lower(),
         to_list=_people_list(f["to"]), cc_list=_people_list(f["cc"]), bcc_list=_people_list(f["bcc"]),
         subject=f["subject"] or "(no subject)", snippet=S.snippet_of(f["text"]), body_text=f["text"], body_html=f["html"],
@@ -469,12 +501,12 @@ async def send_mail(request: Request, payload: str = Form(...), files: List[Uplo
     db.add(stored)
     log.sent_count = (log.sent_count or 0) + 1
     mb.last_sent_at = datetime.utcnow()
-    draft_id = str(data.get("draft_id") or "")
-    if draft_id:
-        d = (await db.execute(select(MailMessage).where(MailMessage.id == draft_id, MailMessage.folder == "drafts", MailMessage.mailbox_id.in_(list(boxes))))).scalars().first()
-        if d:
-            await db.delete(d)
+    draft_id = draft.id if draft else ""
+    if draft:
+        await db.delete(draft)
     await db.commit()
+    if draft_id:
+        S.drop_files(ctx["org_id"], draft_id)
     if not any(k in (settings.get("smtp_host") or "").lower() for k in AUTO_SAVES_SENT) and S.remote_of(mb, "sent"):
         await S.server_append(settings, S.remote_of(mb, "sent"), msg.as_bytes())
     return {"ok": True, "message": _row(stored, mb, full=True)}
@@ -486,10 +518,8 @@ async def save_draft(request: Request, db: AsyncSession = Depends(get_db), data:
     if data is None:
         data = await request.json()
     boxes = {m.id: m for m in await _boxes(db, ctx)}
-    f = await _draft_fields(data, boxes, db)
-    row = None
-    if data.get("id"):
-        row = (await db.execute(select(MailMessage).where(MailMessage.id == str(data["id"]), MailMessage.folder == "drafts", MailMessage.mailbox_id.in_(list(boxes))))).scalars().first()
+    f = await _draft_fields(data, boxes, db, strict=False)
+    row = await _draft(db, boxes, str(data["id"])) if data.get("id") else None
     if not row:
         row = MailMessage(id=f"mm_{uuid.uuid4().hex[:16]}", mailbox_id=f["mb"].id, folder="drafts", uid=0, is_read=True)
         db.add(row)
@@ -499,11 +529,44 @@ async def save_draft(request: Request, db: AsyncSession = Depends(get_db), data:
     row.to_list, row.cc_list, row.bcc_list = _people_list(f["to"]), _people_list(f["cc"]), _people_list(f["bcc"])
     row.subject, row.body_html, row.body_text = f["subject"], f["html"], f["text"]
     row.snippet = S.snippet_of(f["text"])
-    row.in_reply_to = parent.message_id if parent else ""
+    row.in_reply_to = parent.message_id if parent else (row.in_reply_to or "")
     row.thread_key = parent.thread_key if parent else (row.thread_key or f"d{row.id}")
     row.sent_at = datetime.utcnow()
     await db.commit()
     return {"ok": True, "message": _row(row, f["mb"], full=True)}
+
+
+@router.post("/drafts/{draft_id}/files")
+async def add_draft_files(draft_id: str, request: Request, files: List[UploadFile] = File(...), db: AsyncSession = Depends(get_db)):
+    """Files attached while writing are kept with the draft, so they are still there when it is opened again."""
+    ctx = current(request)
+    boxes = {m.id: m for m in await _boxes(db, ctx)}
+    row = await _draft(db, boxes, draft_id, lock=True)
+    if not row:
+        raise HTTPException(status_code=404, detail="That draft is not here any more.")
+    had = list(row.attachments or [])
+    row.attachments = had + S.save_files(ctx["org_id"], row.id, await _read_files(files, had), tag=uuid.uuid4().hex[:8] + "_")
+    row.has_attachments = bool(row.attachments)
+    await db.commit()
+    return {"ok": True, "message": _row(row, boxes.get(row.mailbox_id), full=True)}
+
+
+@router.delete("/drafts/{draft_id}/files/{index}")
+async def remove_draft_file(draft_id: str, index: int, request: Request, name: str = "", db: AsyncSession = Depends(get_db)):
+    """name: what the person saw at that place, so a draft changed in another tab never loses the wrong file."""
+    ctx = current(request)
+    boxes = {m.id: m for m in await _boxes(db, ctx)}
+    row = await _draft(db, boxes, draft_id, lock=True)
+    had = list(row.attachments or []) if row else []
+    if index < 0 or index >= len(had) or (name and had[index].get("name") != name):
+        raise HTTPException(status_code=404, detail="That attachment is not here.")
+    gone = had.pop(index)
+    row.attachments, row.has_attachments = had, bool(had)
+    await db.commit()
+    path = S.file_path(ctx["org_id"], row.id, gone.get("file") or "")
+    if path:
+        path.unlink(missing_ok=True)
+    return {"ok": True, "message": _row(row, boxes.get(row.mailbox_id), full=True)}
 
 
 @router.get("/messages/{message_id}/attachments/{index}")

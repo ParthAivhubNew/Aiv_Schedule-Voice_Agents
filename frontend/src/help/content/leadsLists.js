@@ -53,7 +53,7 @@ export const leadsListsDoc = {
       blocks: [
         p("When you press “Save” in Find Leads, the company goes into a list called “Unsorted”. Saving that way, and “Enrich contact” on companies you have not saved yet, both use it. “Save & call” asks which list to use. Unsorted is a normal place to park companies until you decide where they belong."),
         p("The Lists page also shows a view of companies that are in no list at all. This is not stored anywhere. It is worked out each time you look. It is called “Unsorted”, or “Not in any list” if you already have a real list called Unsorted. Take a company out of its last list, or delete a list, and it appears there. It stays out of the view once you put it in a list."),
-        p("Because it is a view, you cannot delete it. If you rename it, or add companies to it, it becomes a real list with that content. Nothing is lost either way."),
+        p("If you rename this view, or add companies to it, it becomes a real list with that content. You can also delete it. Its companies are in no other list, so this deletes the companies themselves from your account, for good. You see how many and are asked first."),
         {
           type: "callout",
           tone: "tip",
@@ -78,7 +78,7 @@ export const leadsListsDoc = {
         },
         p("Names are not case-sensitive and must be different. If you reuse a name you get “You already have a list called …”. A list needs a name of up to 80 characters."),
         p("To rename a list, choose “Rename” from the “…” menu on its row, or open it and click the pencil beside its name. Type the new name and press “Save”, or press Enter. Escape keeps the old name. “All companies” cannot be renamed or deleted."),
-        p("There is no separate merge button. To merge one list into another, open the first list, select every company, press “Add to list”, and choose the second list. The companies are in both lists afterwards. A company that is already in the target is not added twice, and the message tells you how many were already there. Then delete the first list if you no longer want it. Deleting a list never deletes companies."),
+        p("There is no separate merge button. To merge one list into another, open the first list, select every company, press “Add to list”, and choose the second list. The companies are in both lists afterwards. A company that is already in the target is not added twice, and the message tells you how many were already there. Then delete the first list if you no longer want it. Deleting a list never deletes companies, except for the view of companies in no list (see above)."),
         p("The “Add to list” box has a drop-down of your lists and the option “+ A new list”. After you press “Add” you see a message such as “Added 12 companies to the list. 3 companies were already in it.” Companies that are not saved in Leads yet cannot be added, and the message says so."),
       ],
     },

@@ -13,6 +13,7 @@ import { bulkDoneText, conversations, deliverability, deliverabilityChecks, DMAR
 import { C, FONT_BODY, FONT_DISPLAY } from "../../tokens";
 import { askYes, askText } from "../../utils/ask";
 import { ActionMenu } from "./ActionMenu";
+import { fitFiles } from "./mailFiles";
 import { NextLine } from "./StatStrip";
 
 const FOLDERS = [
@@ -106,16 +107,23 @@ async function save(blob, name) {
 // ── Writing ─────────────────────────────────────────────────────────────────
 export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
   const [form, setForm] = useState(() => ({
-    mailbox_id: start.mailbox_id || boxes[0]?.id || "", from_address: "", to: start.to || "", cc: start.cc || "", bcc: "",
-    subject: start.subject || "", in_reply_to_id: start.in_reply_to_id || "", draft_id: start.draft_id || "",
+    mailbox_id: start.mailbox_id || boxes[0]?.id || "", from_address: "", to: start.to || "", cc: start.cc || "", bcc: start.bcc || "",
+    subject: start.subject || "", in_reply_to_id: start.in_reply_to_id || "",
   }));
-  const [showCc, setShowCc] = useState(Boolean(start.cc));
-  const [files, setFiles] = useState([]);
+  const [showCc, setShowCc] = useState(Boolean(start.cc || start.bcc));
+  const [files, setFiles] = useState([]); // chosen, not yet kept with the draft
+  const [kept, setKept] = useState(start.files || []); // kept with the draft on the server
+  const [keeping, setKeeping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
   const editor = useRef(null);
   const dirty = useRef(false);
+  const draftId = useRef(start.draft_id || "");
+  const latest = useRef(form);
+  latest.current = form;
+  const line = useRef(Promise.resolve());
+  const over = useRef(false); // sent or discarded: a late auto-save must not bring the draft back
   const box = boxes.find((b) => b.id === form.mailbox_id);
 
   useEffect(() => {
@@ -125,43 +133,63 @@ export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
   }, []);
 
   const body = () => editor.current?.innerHTML || "";
-  const payload = () => ({ ...form, body_html: body() });
+  const payload = () => ({ ...latest.current, draft_id: draftId.current, body_html: body() });
+  // One at a time: two saves at once would make two drafts.
+  const inLine = (fn) => { const p = line.current.then(fn); line.current = p.catch(() => {}); return p; };
   const set = (k) => (e) => { dirty.current = true; setForm((f) => ({ ...f, [k]: e.target.value })); };
 
-  const saveDraft = useCallback(async () => {
-    if (!form.mailbox_id) return;
+  const putDraft = async () => {
+    if (over.current || !latest.current.mailbox_id) return;
+    dirty.current = false;
     try {
-      const r = await api.mailSaveDraft({ ...payload(), id: form.draft_id });
-      setForm((f) => ({ ...f, draft_id: r.message.id }));
+      const r = await api.mailSaveDraft({ ...payload(), id: draftId.current });
+      draftId.current = r.message.id;
       setSaved("Saved as draft");
       onDraftSaved && onDraftSaved();
-      return true;
-    } catch (_) { setSaved(""); return false; }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form]);
+    } catch (e) { dirty.current = true; setSaved(""); throw e; }
+  };
+  const keepFiles = (chosen) => inLine(async () => {
+    if (over.current || !chosen.length) return;
+    setKeeping(true);
+    try {
+      if (!draftId.current) await putDraft();
+      const r = await api.mailDraftFiles(draftId.current, chosen);
+      setKept(r.message.attachments);
+      setFiles((f) => f.filter((x) => !chosen.includes(x)));
+      setSaved("Saved as draft");
+      onDraftSaved && onDraftSaved();
+    } finally { setKeeping(false); }
+  });
 
   useEffect(() => {
     if (!dirty.current) return undefined;
-    const t = setTimeout(saveDraft, 2500);
+    const t = setTimeout(() => inLine(putDraft).catch(() => {}), 2500);
     return () => clearTimeout(t);
-  }, [form, saveDraft]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form]);
 
-  // Closing keeps what was typed: anything changed since the last auto-save goes to Drafts first.
+  // Closing keeps what was typed and attached. When it can't be saved the window stays open, so nothing is lost.
   const closeKeep = async () => {
-    const kept = dirty.current ? await saveDraft() : Boolean(form.draft_id);
-    onClose(kept || Boolean(form.draft_id));
+    setError("");
+    try {
+      await inLine(async () => { if (dirty.current) await putDraft(); });
+      await keepFiles(files);
+      onClose(Boolean(draftId.current));
+    } catch (e) { setError(`The draft could not be saved, so it is still open. ${e.message || ""} Try again, or press Discard.`); }
   };
   const send = async () => {
     setBusy(true);
     setError("");
     try {
-      const r = await api.mailSend(payload(), files);
+      const r = await inLine(() => api.mailSend(payload(), files));
+      over.current = true;
       onSent(r.message);
     } catch (e) { setError(e.message || "Could not send."); setBusy(false); }
   };
   const discard = async () => {
-    if (form.draft_id) { try { await api.mailActions([form.draft_id], "delete_forever"); } catch (_) { /* nothing to remove */ } }
-    notice(form.draft_id ? "Draft discarded." : "Discarded.");
+    over.current = true;
+    await inLine(async () => { if (draftId.current) { try { await api.mailActions([draftId.current], "delete_forever"); } catch (_) { /* nothing to remove */ } } });
+    notice(draftId.current ? "Draft discarded." : "Discarded.");
     onClose(false);
   };
   const cmd = (name, arg) => { editor.current?.focus(); document.execCommand(name, false, arg); dirty.current = true; setSaved(""); };
@@ -176,7 +204,21 @@ export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
       cmd("createLink", u);
     }, 0);
   };
-  const addFiles = (e) => { setFiles((f) => [...f, ...Array.from(e.target.files || [])].slice(0, 10)); e.target.value = ""; };
+  const addFiles = async (e) => {
+    const { take, problem } = fitFiles([...kept, ...files], Array.from(e.target.files || []));
+    e.target.value = "";
+    setError(problem);
+    if (!take.length) return;
+    setFiles((f) => [...f, ...take]);
+    try { await keepFiles(take); } catch (err) { setError(`${take.length === 1 ? take[0].name : "Your files"} could not be kept with the draft yet. ${err.message || ""} We try again when you close this.`); }
+  };
+  const removeKept = async (a) => {
+    setError("");
+    setKeeping(true);
+    try { setKept((await inLine(() => api.mailDraftFileRemove(draftId.current, a.index, a.name))).message.attachments); }
+    catch (e) { setError(e.message || "Couldn't remove that file."); }
+    finally { setKeeping(false); }
+  };
   const row = { display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${C.borderLight}`, padding: "4px 0" };
 
   return (
@@ -184,7 +226,7 @@ export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
       <style>{CSS}</style>
       <div role="dialog" aria-label="Write an email" style={{ background: C.surface, borderRadius: 14, width: "100%", maxWidth: 720, maxHeight: "calc(100dvh - 24px)", display: "flex", flexDirection: "column", boxShadow: "0 24px 70px rgba(0,0,0,.25)" }}>
         <div style={{ display: "flex", alignItems: "center", padding: "12px 16px", borderBottom: `1px solid ${C.border}` }}>
-          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15, flex: 1, color: C.ink }}>{start.in_reply_to_id ? "Reply" : "New email"}</div>
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15, flex: 1, color: C.ink }}>{start.in_reply_to_id || start.reply ? "Reply" : "New email"}</div>
           <button type="button" className="ml-ibtn" aria-label="Close" onClick={closeKeep}><X size={18} /></button>
         </div>
         <div style={{ padding: "8px 16px", overflowY: "auto", flex: 1, minHeight: 0 }}>
@@ -225,12 +267,18 @@ export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
           <div ref={editor} contentEditable suppressContentEditableWarning role="textbox" aria-label="Message" aria-multiline="true"
             onInput={() => { dirty.current = true; setSaved(""); setForm((f) => ({ ...f })); }}
             style={{ minHeight: 200, outline: "none", fontFamily: FONT_BODY, fontSize: 14, lineHeight: 1.5, color: C.ink, overflowWrap: "anywhere", padding: "6px 0" }} />
-          {files.length ? (
+          {kept.length || files.length ? (
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 8 }}>
+              {kept.map((a) => (
+                <span key={`k${a.index}${a.name}`} className="ml-chip on" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "default" }}>
+                  <Paperclip size={12} /> {a.name} · {size(a.size)}
+                  <button type="button" aria-label={`Remove ${a.name}`} disabled={keeping || busy} onClick={() => removeKept(a)} style={{ all: "unset", cursor: "pointer", display: "flex" }}><X size={12} /></button>
+                </span>
+              ))}
               {files.map((f, i) => (
                 <span key={`${f.name}${i}`} className="ml-chip on" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "default" }}>
                   <Paperclip size={12} /> {f.name} · {size(f.size)}
-                  <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} style={{ all: "unset", cursor: "pointer", display: "flex" }}><X size={12} /></button>
+                  <button type="button" aria-label={`Remove ${f.name}`} disabled={keeping || busy} onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} style={{ all: "unset", cursor: "pointer", display: "flex" }}><X size={12} /></button>
                 </span>
               ))}
             </div>
@@ -238,9 +286,9 @@ export function Compose({ boxes, start, onClose, onSent, onDraftSaved }) {
         </div>
         {error ? <div role="alert" style={{ padding: "8px 16px", background: C.dangerBg, color: C.dangerInk, fontFamily: FONT_BODY, fontSize: 12.5 }}>{error}</div> : null}
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 16px", borderTop: `1px solid ${C.border}`, flexWrap: "wrap" }}>
-          <button type="button" className="ui-btn ui-btn--primary" disabled={busy || !form.to.trim()} onClick={send}>{busy ? "Sending…" : "Send"}</button>
-          <label className="ml-ibtn" style={{ cursor: "pointer" }} title="Attach files"><Paperclip size={16} /> Attach<input type="file" multiple hidden onChange={addFiles} /></label>
-          <span style={{ ...small, flex: 1 }}>{saved}</span>
+          <button type="button" className="ui-btn ui-btn--primary" disabled={busy || keeping || !form.to.trim()} onClick={send}>{busy ? "Sending…" : "Send"}</button>
+          <label className="ml-ibtn" style={{ cursor: "pointer" }} title="Attach files"><Paperclip size={16} /> Attach<input type="file" multiple hidden disabled={keeping || busy} onChange={addFiles} /></label>
+          <span role="status" style={{ ...small, flex: 1 }}>{keeping ? "Saving files…" : saved}</span>
           <button type="button" className="ml-ibtn" onClick={discard}><Trash2 size={15} /> Discard</button>
         </div>
       </div>
@@ -393,7 +441,7 @@ export function MailView({ operator, outreach, start, composeTo = "", onComposeU
     const quoted = `<br><br>---------- Forwarded message ----------<br>From: ${esc(who(last.from))} &lt;${esc(last.from.email)}&gt;<br>Date: ${esc(fullWhen(last.sent_at))}<br>Subject: ${esc(last.subject)}<br><br>${esc(last.body_text).replace(/\n/g, "<br>")}`;
     setCompose({ mailbox_id: last.mailbox_id, subject: /^fwd?:/i.test(last.subject) ? last.subject : `Fwd: ${last.subject}`, html: quoted });
   };
-  const editDraft = (m) => setCompose({ mailbox_id: m.mailbox_id, to: m.to.map((p) => p.email).join(", "), cc: (m.cc || []).map((p) => p.email).join(", "), subject: m.subject, html: m.body_html || esc(m.body_text).replace(/\n/g, "<br>"), draft_id: m.id, in_reply_to_id: "" });
+  const editDraft = (m) => setCompose({ mailbox_id: m.mailbox_id, to: m.to.map((p) => p.email).join(", "), cc: (m.cc || []).map((p) => p.email).join(", "), bcc: (m.bcc || []).map((p) => p.email).join(", "), files: m.attachments || [], subject: m.subject, html: m.body_html || esc(m.body_text).replace(/\n/g, "<br>"), draft_id: m.id, in_reply_to_id: "", reply: Boolean(m.in_reply_to) });
 
   const markLost = async () => {
     if (!openMeta.lead_id) { flash("Save this company in Leads first, then you can mark it lost."); return; }
