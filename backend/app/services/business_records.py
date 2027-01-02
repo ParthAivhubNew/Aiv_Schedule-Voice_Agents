@@ -18,6 +18,7 @@ import hashlib
 import logging
 import re
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 import math
 from typing import Any, Dict, List, Optional, Tuple
@@ -2429,63 +2430,165 @@ async def _count_summary(db: AsyncSession, f: Dict[str, Any], exclude_ids: Optio
 ASKABLE_NUMBER = "^([A-BD-Z0-9][A-Z0-9]|C[A-DF-Z0-9])[A-Z0-9]{6}$"
 
 
+PEOPLE_HEAD, PEOPLE_HEAD_WHOLE = 2000, 200  # companies read in one go: for a search, and for the whole register (walked best first)
+PEOPLE_HEAD_MAX = 50_000
+PEOPLE_TITLE_MAX = 5000  # how many companies a broad job-title search looks through
+PEOPLE_TITLE_EXACT = 500  # up to this many companies with people, a job-title search checks them all, so its total is exact
+REGISTER_SECONDS = 12
+_PEOPLE_HEADS: Dict[str, Tuple[float, List[Any], bool, bool]] = {}  # search -> (when, [(id, has people, unread)], all of them, in register order)
+
+
+def _has_people(db: AsyncSession) -> Any:
+    """Whether the stored officers list holds anyone, told from its size: reading the list itself for every match is what made the People tab slow."""
+    col = BusinessRecord.officers
+    if db.get_bind().dialect.name == "postgresql":
+        return func.coalesce(func.pg_column_size(col), 0) > 8  # [] and null are at most 5 bytes
+    return func.coalesce(cast(col, String), "[]").notin_(("[]", "null"))
+
+
+@asynccontextmanager
+async def _index_walk(db: AsyncSession, on: bool):
+    """Read in the order's own index: with nothing asked, Postgres misjudges how few rows it needs and reads and sorts the whole register."""
+    settings = ("enable_seqscan", "enable_bitmapscan", "enable_sort")
+    on = on and db.get_bind().dialect.name == "postgresql"
+    for name in settings if on else ():
+        await db.execute(text(f"SET LOCAL {name} = off"))
+    yield
+    for name in settings if on else ():  # a failed read is rolled back to its savepoint, which puts them back
+        await db.execute(text(f"SET LOCAL {name} = on"))
+
+
+async def _people_head_rows(db: AsyncSession, where, order: list, n: int, newest: bool = False, walk: bool = False) -> List[Any]:
+    B = BusinessRecord
+    unread = and_(B.officers.is_(None), B.people_checked_at.is_(None), func.coalesce(B.registration_number, "").regexp_match(ASKABLE_NUMBER))
+
+    async def read(cond, by: list, most: int) -> List[Any]:
+        async with _index_walk(db, walk):
+            return [tuple(r) for r in (await db.execute(select(B.id, _has_people(db), unread).where(cond).order_by(*by).limit(most))).all()]
+
+    if not newest:
+        return await read(where, order, n)
+    rows = await read(and_(where, B.incorporated_on.isnot(None)), order, n)  # the undated companies go last (see _newest_rows)
+    return rows if len(rows) >= n else rows + await read(and_(where, B.incorporated_on.is_(None)), [B.id], n - len(rows))
+
+
+async def _people_head(db: AsyncSession, where, order: list, n: int, key: str, fresh: bool, newest: bool = False,
+                       walk: bool = False) -> Tuple[List[Any], bool, bool]:
+    """The first n matching companies in order, each with whether it has people and whether it is still to be read: (rows, that is all of them,
+    in register order). One read answers the page, the totals and which companies to read next. Later pages reuse page 1's."""
+    import time
+
+    asked = time.monotonic()
+    async with _flight("people|" + key):
+        hit = _PEOPLE_HEADS.get(key)
+        # Page 1 reads again (people may have been added since), unless the same search was answered while this one waited its turn.
+        if hit and (hit[2] or len(hit[1]) >= n) and (hit[0] >= asked if fresh else asked - hit[0] < _ORDERED_TTL):
+            return hit[1], hit[2], hit[3]
+        slow = _SLOW_ORDERS.get(key)
+        by_id = bool(slow and time.monotonic() - slow < _SLOW_TTL)
+        rows, done = (None, False) if by_id else await _within(db, PAGE_SECONDS, lambda: _people_head_rows(db, where, order, n, newest, walk))
+        if not done:
+            if len(_SLOW_ORDERS) > 500:
+                _SLOW_ORDERS.clear()
+            if not by_id:
+                _SLOW_ORDERS[key] = time.monotonic()
+            by_id, n = True, min(n, max(PEOPLE_HEAD_WHOLE, len(hit[1]) * 5 if hit and hit[3] else 0))
+            rows, done = await _within(db, REGISTER_SECONDS, lambda: _people_head_rows(db, where, [BusinessRecord.id], n))
+            if not done:
+                raise TimeoutError("statement timeout: the People search could not be read in time")
+        if len(_PEOPLE_HEADS) > 100:
+            _PEOPLE_HEADS.clear()
+        _PEOPLE_HEADS[key] = (time.monotonic(), rows, len(rows) < n, by_id)
+        return rows, len(rows) < n, by_id
+
+
+def _officers_matching(officers: Any, word: str) -> List[Dict[str, Any]]:
+    from app.services import company_contacts as CC
+
+    whole = re.compile(r"\b" + re.escape(word) + r"\b") if word else None  # a whole word: "cto" is not "Director"
+    return [o for o in CC.active_officers(officers) if not whole or whole.search((o["role"] or "").lower()) or word in o["name"].lower()]
+
+
+async def _with_title(db: AsyncSession, ids: List[str], word: str, enough: int) -> Tuple[List[str], bool]:
+    """(the companies with a person in this role, in order, every one was checked). Stops once `enough` are found on a long list."""
+    B = BusinessRecord
+    found: List[str] = []
+    for i in range(0, len(ids), 250):
+        if i >= PEOPLE_TITLE_EXACT and len(found) >= enough:
+            return found, False
+        part = ids[i:i + 250]
+        rows = (await db.execute(select(B.id, B.officers).where(B.id.in_(part), cast(B.officers, String).ilike(_like(word), escape="\\")))).all()
+        keep = {r[0] for r in rows if _officers_matching(r[1], word)}
+        found += [x for x in part if x in keep]
+    return found, True
+
+
+async def any_match(db: AsyncSession, filters: Dict[str, Any]) -> Dict[str, Any]:
+    """Whether these filters match any company, in the shape search_resolve asks for, without counting or ordering them."""
+    check_filters(filters)
+    f = normalize_filters(filters)
+    if db.get_bind().dialect.name == "postgresql":
+        await _search_limits(db)
+    _, n, broadened = await matching(db, f)
+    return {"rows": [], "total": n, "total_capped": False, "filters": f, "broadened": broadened}
+
+
 async def search_people(db: AsyncSession, filters: Dict[str, Any], *, title: str = "", limit: int = 25, offset: int = 0,
                         sort: str = "best", apply_policy: bool = True) -> Dict[str, Any]:
     """The People tab: the people the registry lists for the companies that match the same filters. Only companies
     whose officers have been read are in it (they are read on demand, see company_contacts), so `fill_ids` names
     the best-ranked matching companies still to read, for the "find people" step. Names are public registry
     facts; emails and phones are never here, they are found (and charged) per person. The brand policy applies to the companies behind
-    the people exactly as in search_filtered (same apply_policy rule)."""
-    from app.services import company_contacts as CC
+    the people exactly as in search_filtered (same apply_policy rule). On a broad search `companies_total` is how many were found so
+    far and `total_capped` is True: counting them all took longer than finding them."""
+    import json
+
+    from app.core import tenancy
     from app.services import search_check
 
     check_filters(filters)
     f = normalize_filters(filters)
-    B = BusinessRecord
-    limit = max(1, min(int(limit or 25), 100))
+    limit, offset = max(1, min(int(limit or 25), 100)), max(0, int(offset or 0))
     if db.get_bind().dialect.name == "postgresql":
         await _search_limits(db)
     placed = await with_town_districts(db, f)
-    base, _, broadened = await matching(db, placed, apply_policy=apply_policy)  # the same companies as the Companies tab
-    # A company read and found to have no officers is not a result. Written without "officers IS NOT NULL": that is the condition of the
-    # New director index, and with it Postgres fetched every company with officers (~1 million) through that index and sorted them, where
-    # walking the register in order stops after 25 (30 s and a timeout against 1 s, measured on live).
-    with_people = and_(base, func.coalesce(cast(B.officers, String), "[]") != "[]")
-    word = str(title or "").strip().lower()[:60]
-    if word:  # a cheap pre-filter on the stored JSON text; the exact role match is made below
-        with_people = and_(with_people, cast(B.officers, String).ilike(_like(word), escape="\\"))
-    ranked = await ranking_ready(db)
-    used = sort if ranked or sort != "best" else "newest"
-    order = _order(used, f, broadened)
-    offset = max(0, int(offset or 0))
-    # The same guards as the Companies tab (search_filtered): each count has its own short limit and stands at "more than COUNT_CAP"
-    # when it runs out, and a page that can't be ordered in time is shown in register order with a note. With nothing asked for, this is
-    # the whole register, and one slow statement used to fail the whole tab.
-    total = await (_search_count(db, with_people) if offset else _remember_count(db, with_people))
-    matching_total = await _search_count(db, base)  # all matching companies ("people at 50 of 503"); usually the count the probe just made
-    import json
 
-    slow_key = json.dumps(["people", f, word, used, broadened], sort_keys=True, default=str)
-    if apply_policy:
-        slow_key += "|" + (await TP.effective(db)).cache_key()
-    rows, register_order = await _page(db, with_people, f, used, broadened, None, limit, offset, slow_key)
-    rows = await search_check.right_rows(db, placed, rows)
-    people = []
-    for biz in rows:
-        for o in CC.active_officers(biz.officers):
-            if word and not re.search(r"\b" + re.escape(word) + r"\b", (o["role"] or "").lower()) and word not in o["name"].lower():  # a whole word: "cto" is not "Director"
-                continue
-            people.append({**o, "company": biz})
-    # Only companies the registry can still be asked about: not yet read, and with a company number to ask by. One that was read
-    # and had no officers is marked as read, so "find people" moves on to new companies each time instead of repeating itself.
-    unread = and_(base, B.officers.is_(None), B.people_checked_at.is_(None), B.registration_number.regexp_match(ASKABLE_NUMBER))
-    fill, done = await _within(db, COUNT_SECONDS, lambda: _rows(db, unread, order, 25, 0, ids=True)) if _guarded() else (
-        await _rows(db, unread, order, 25, 0, ids=True), True)
-    if not done:  # the best-ranked unread ones took too long to pick: any 25 unread, which needs no sort
-        fill = await _rows(db, unread, [B.id], 25, 0, ids=True)
-    return {"people": people, "companies_total": min(total, COUNT_CAP), "companies_matching": min(matching_total, COUNT_CAP), "total_capped": total > COUNT_CAP, "filters": f, "fill_ids": list(fill),
-            "broadened": broadened, "slow_note": slow_order_note(sort) if register_order else "",
-            "total_pending": isinstance(total, _Uncounted)}
+
+    async def plenty(_db, _where) -> int:
+        return BROADEN_BELOW
+
+    # The same companies as the Companies tab. How many there are only matters when side activities could be taken in.
+    base, _, broadened = await matching(db, placed, count=None if can_broaden(f) else plenty, apply_policy=apply_policy)
+    word = str(title or "").strip().lower()[:60]
+    used = sort if sort != "best" or await ranking_ready(db) else "newest"
+    if used == "name" and not has_narrowing(f) and not await name_sort_ready(db):
+        used = "newest"
+    order = _order(used, f, broadened)
+    policy = await TP.effective(db) if apply_policy else None
+    policy_key = policy.cache_key() if policy else "none"
+    # Not for an organisation kept to some areas: its companies may be far down the register's order.
+    walk = used in ("best", "newest") and not has_narrowing(f) and not (policy and policy.geo_conditions() + policy.user_conditions())
+    key = json.dumps([tenancy.current_org(), policy_key, f, used, broadened], sort_keys=True, default=str)
+    n, need = PEOPLE_HEAD if has_narrowing(f) else PEOPLE_HEAD_WHOLE, offset + limit
+    fresh = not offset
+    while True:
+        head, whole, register_order = await _people_head(db, base, order, n, key, fresh, used == "newest" and _newest_walks_index(f, broadened), walk)
+        have = [r[0] for r in head if r[1]]
+        ids, checked = await _with_title(db, have, word, need) if word else (have, True)
+        if whole or len(ids) >= need or len(head) >= (PEOPLE_TITLE_MAX if word else PEOPLE_HEAD_MAX):
+            break
+        n, fresh = max(n, len(head)) * 5, True
+    rows = await search_check.right_rows(db, placed, await _by_ids(db, ids[offset:need]))
+    people = [{**o, "company": biz} for biz in rows for o in _officers_matching(biz.officers, word)]
+    exact, total = whole and checked, len(ids)
+    if exact and not offset and total <= limit:
+        total = len({p["company"].id for p in people})  # all on this page: leave out the ones whose people have all left
+    note = slow_order_note(sort) if register_order else ""
+    if word and not exact and len(ids) < need:
+        note = f"Only the first {len(head):,} companies were checked for this job title. Add a town or a narrower sector to check them all"
+    return {"people": people, "companies_total": min(total, COUNT_CAP), "companies_matching": min(len(head), COUNT_CAP),
+            "total_capped": not exact or total > COUNT_CAP, "more": len(ids) > need or (not exact and len(ids) == need), "filters": f, "fill_ids": [r[0] for r in head if r[2]][:25],
+            "broadened": broadened, "slow_note": note, "total_pending": False}
 
 
 _DISTRICTS: Dict[str, Any] = {}  # town -> (when, rows); the shared store changes slowly, so a town is counted once in a while

@@ -183,11 +183,14 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const [openedCos, setOpenedCos] = useState(() => new Set()); // companies whose every person is shown
   const { shown: people, more: morePeople } = useMemo(() => trimPeople(allPeople.filter((p) => !hiddenPeople.has(p.id)), openedCos), [allPeople, hiddenPeople, openedCos]);
   const peopleSel = useBulkSelect(JSON.stringify(["people", selKey, tab, page])); // ticks on people; a new search or page starts clear
+  const [peopleMore, setPeopleMore] = useState(undefined); // whether there is a next page of people
   const [peopleTotal, setPeopleTotal] = useState(0); // companies that have people on file
   const [fillIds, setFillIds] = useState([]);
   const [filling, setFilling] = useState(null); // null, or {done, of} while the registry is being read for people
   const fillRun = useRef(0);
   const fillTried = useRef("");
+  const fillingNow = useRef(false);
+  const peopleAsked = useRef(""); // the People search now running, so the same one is not sent twice
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [contactGap, setContactGap] = useState(null); // an empty result for a phone/email search: what is held, what could be looked up
@@ -247,7 +250,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   // ...and its request is dropped too, so the server stops working on an answer nobody will read (a few quick filter changes used
   // to leave several 25-second searches running behind the one that mattered).
   const runAbort = useRef(null);
-  const dropRunning = () => { runAbort.current?.abort(); runAbort.current = null; };
+  const dropRunning = () => { runAbort.current?.abort(); runAbort.current = null; peopleAsked.current = ""; };
   const openLinkedIn = async (url) => {
     try {
       const r = await api.leadsByLinkedIn(url.trim());
@@ -493,6 +496,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     }
     dropFor.current = f.sector;
     if (shape) { countArea(shape, f, drop); return; }
+    stopFilling();
     supersedeArea(); // no area now: an area scan still reading must not write over this list
     setBusy(true);
     setError("");
@@ -640,8 +644,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     supersedeArea();
     pausedRef.current = false;
     setPaused(false);
-    fillRun.current += 1;
-    setFilling(null);
+    stopFilling();
     setPeople([]);
     setPeopleTotal(0);
     setFillIds([]);
@@ -713,12 +716,16 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
 
   // The People tab: the people the registry lists at the companies that match. Companies whose people have not been
   // read yet are read from the registry (free), the best-ranked first, and the list is searched again.
-  const searchPeople = async (e, overrideForm, offset = 0, sortOverride) => {
+  const stopFilling = () => { if (!fillingNow.current) return; fillRun.current += 1; fillingNow.current = false; fillTried.current = ""; setFilling(null); };
+  const searchPeople = async (e, overrideForm, offset = 0, sortOverride, { afterFill = false } = {}) => {
     if (e) e.preventDefault();
     const f = overrideForm || form;
+    const sig = searchKey(formToFilters(f), offset, null, { tab: "people", sort: sortOverride || sort, title: f.title || "" });
+    if (!afterFill && peopleAsked.current === sig) return; // this very search is already running
+    if (!afterFill) stopFilling(); // or the last search's read would end by putting its own list over this one
     if (!offset) setNotUsed([]);
     ranFor.current = { ...formToFilters(f), ...(String(f.title || "").trim() ? { title: String(f.title).trim() } : {}) };
-    runSig.current = searchKey(formToFilters(f), offset, null, { tab: "people", sort: sortOverride || sort, title: f.title || "" });
+    runSig.current = sig;
     setBusy(true);  // a new search replaces one still running (the older answer is dropped by the run id)
     setError("");
     setAccessNotice("");
@@ -732,10 +739,14 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     setCompanies([]);
     setTotal(0);
     let r;
+    peopleAsked.current = sig;
     try {
-      r = await api.searchPeople({ filters: formToFilters(f), limit: pageRef.current, offset, title: f.title || "", sort: sortOverride || sort });
+      const ctl = runAbort.current = new AbortController();
+      r = await api.searchPeople({ filters: formToFilters(f), limit: pageRef.current, offset, title: f.title || "", sort: sortOverride || sort }, { signal: ctl.signal });
+      if (myRun === runId.current) peopleAsked.current = "";
     } catch (err) {
       if (myRun === runId.current) {
+        peopleAsked.current = "";
         setPeopleTotal(0); setPeopleOf(null); setCapped(false); setFillIds([]); // the last search's figures don't belong to one that failed
         if (isOutsideAccess(err)) setAccessNotice(err.message); else setError(err.message || "The search didn't finish. Try again.");
         setBusy(false);
@@ -749,6 +760,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     setSlowNote(r.slow_note || "");
     setPeople(r.people);
     setPeopleTotal(r.companies_total);
+    setPeopleMore(r.more);
     setPeopleOf(r.companies_matching ?? null);
     setTotal(r.companies_total);
     setCapped(r.total_capped);
@@ -760,14 +772,21 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     setSearched(true);
     setBusy(false);
     const key = JSON.stringify(formToFilters(f));
-    if (r.fill_ids?.length && r.people.length < 10 && fillTried.current !== key) {
+    if (!offset && !afterFill && r.fill_ids?.length && r.people.length < 10 && fillTried.current !== key) {
       fillTried.current = key;
       fillPeople(r.fill_ids, f);
     }
     return true;
   };
+  const showFilled = () => { // stopped by the person: the same search does not start reading again by itself
+    fillRun.current += 1;
+    fillingNow.current = false;
+    setFilling(null);
+    return searchPeople(null, form, 0, undefined, { afterFill: true });
+  };
   const fillPeople = async (ids, f = form) => {
     const mine = ++fillRun.current;
+    fillingNow.current = true;
     let done = 0;
     setFilling({ done, of: ids.length });
     const queue = [...ids];
@@ -788,8 +807,9 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     };
     await Promise.all([worker(), worker(), worker()]);
     if (fillRun.current !== mine) return;
+    fillingNow.current = false;
     setFilling(null);
-    if (!(await searchPeople(null, f, 0)) || fillRun.current !== mine) return;
+    if (!(await searchPeople(null, f, 0, undefined, { afterFill: true })) || fillRun.current !== mine) return;
     const word = String(f.title || "").trim().toLowerCase();
     const found = fresh.filter((p) => !word || `${p.role} ${p.name}`.toLowerCase().includes(word));
     const ids2 = new Set(found.map((p) => p.id));
@@ -1131,7 +1151,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       ) : null}
 
       {showResults ? (
-        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, failed: Boolean(error), tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, morePeople, showMorePeople: (id) => setOpenedCos((s) => new Set([...s, id])), peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, startCampaign, makingList, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, chooseHere, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
+        <ResultsCard controls={lookFor} more={more} results={{ companies, rows: shownCompanies, total, capped, counting, searched, failed: Boolean(error), tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, tiers, savedTotal, people, morePeople, showMorePeople: (id) => setOpenedCos((s) => new Set([...s, id])), peopleTotal, peopleMore, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail }} searching={{ search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, showFilled, filling, paused, pausedRef, setPaused }} mapArea={{ mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore }} selection={{ sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, startCampaign, makingList, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson }} contacts={{ store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, chooseHere, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo }} onSetIcp={onSetIcp} />
       ) : null}
       {showResults && searched && !busy && !error && !inArea && tab === "companies" ? <GoogleGroup filters={applied} /> : null}
       </div>

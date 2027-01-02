@@ -16,3 +16,19 @@ describe("switching from Companies to People", () => {
     expect(src).toContain('tab === "people" ? !people.length');
   });
 });
+
+describe("one People search at a time", () => {
+  const body = src.slice(src.indexOf("const searchPeople = async"), src.indexOf("const showFilled ="));
+  it("does not send the same search twice, and drops the one it replaces", () => {
+    expect(body).toContain("peopleAsked.current === sig) return");
+    expect(body.indexOf("dropRunning()")).toBeLessThan(body.indexOf("peopleAsked.current = sig"));
+    expect(body).toContain("signal: ctl.signal");
+  });
+  it("stops an older search's reading, so its list never replaces a newer one", () => {
+    expect(body).toContain("if (!afterFill) stopFilling()");
+    expect(src).toContain("searchPeople(null, f, 0, undefined, { afterFill: true })");
+  });
+  it("only starts reading the register from the first page", () => {
+    expect(body).toContain("if (!offset && !afterFill && r.fill_ids?.length");
+  });
+});

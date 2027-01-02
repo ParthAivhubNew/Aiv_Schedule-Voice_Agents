@@ -10,10 +10,10 @@ const muted = { ...text, fontSize: 13, color: C.slate, lineHeight: 1.5 };
 // when its total is only "at least" (capped), Next stays on for as long as a page comes back full.
 
 // sizes / onSize: the rows-per-page choice beside the page buttons (it is also in the View menu).
-export function Pager({ page, size, total, capped, counting = false, pageable = 10000, shown, onPage, busy, unit, sizes, onSize }) {
+export function Pager({ page, size, total, capped, counting = false, pageable = 10000, more, shown, onPage, busy, unit, sizes, onSize }) {
   const pages = Math.max(1, Math.ceil(Math.min(total, pageable) / size));
   const open = capped && pageable === Infinity; // the total is a floor: carry on while pages come back full
-  const last = open ? shown < size : page >= pages;
+  const last = more !== undefined ? !more : open ? shown < size : page >= pages;
   const from = total ? (page - 1) * size + 1 : 0;
   const to = (page - 1) * size + shown;
   return (

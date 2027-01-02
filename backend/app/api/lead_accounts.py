@@ -1143,20 +1143,22 @@ async def account_logo(account_id: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/people/search")
-async def search_people(body: SearchIn, db: AsyncSession = Depends(get_db)):
+async def search_people(body: SearchIn, request: Request, db: AsyncSession = Depends(get_db)):
     """The People tab: people the registry lists at the companies that match the same filters. Free. Names are
     public registry facts; an email or phone is only ever found (and charged) for one named person at a time."""
+    return await _unless_gone(request, _search_people(body, db))
+
+
+async def _search_people(body: SearchIn, db: AsyncSession):
     from app.services import lead_filters, search_resolve
 
     try:
         _refuse_bad_filters(body.filters)
-        filters, _ = business_records.with_default_browse(body.filters)
-
-        def probe(f):
-            return business_records.search_filtered(db, f, limit=1, stats=False)
-
-        # The people of the same companies the Companies tab shows: its nearby words, corrected town and relaxed filters included.
-        first, _understood, relaxed = await search_resolve.resolve(db, filters, body.drop_terms, probe)
+        filters, everything = business_records.with_default_browse(body.filters)
+        first, relaxed = {"filters": filters}, []
+        if not everything:
+            # The people of the same companies the Companies tab shows: its nearby words, corrected town and relaxed filters included.
+            first, _understood, relaxed = await search_resolve.resolve(db, filters, body.drop_terms, lambda f: business_records.any_match(db, f))
         out = await business_records.search_people(db, first["filters"], title=body.title, limit=body.limit, offset=body.offset,
                                                    sort=body.sort if body.sort in business_records.SORTS else "best")
     except ValueError as err:
@@ -1179,7 +1181,7 @@ async def search_people(body: SearchIn, db: AsyncSession = Depends(get_db)):
     chips = lead_filters.describe(out["filters"]) + ([lead_filters.broadened_note(out["filters"])] if broadened else [])
     if relaxed:
         chips.append(lead_filters.closest_note(relaxed))
-    return {"relaxed": relaxed, "people": people, "companies_total": out["companies_total"], "total_capped": out["total_capped"],
+    return {"relaxed": relaxed, "people": people, "companies_total": out["companies_total"], "total_capped": out["total_capped"], "more": out["more"],
             "filters": out["filters"], "chips": chips, "fill_ids": out["fill_ids"], "broadened": broadened or bool(relaxed),
             "broadened_note": lead_filters.closest_note(relaxed) if relaxed else (lead_filters.broadened_note(out["filters"]) if broadened else ""),
             "slow_note": out.get("slow_note", "")}  # a page shown in register order: the people are there, with this warning

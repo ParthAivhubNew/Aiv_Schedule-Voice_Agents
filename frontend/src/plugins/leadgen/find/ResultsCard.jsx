@@ -24,8 +24,8 @@ import { FindGuide } from "./FindGuide";
 // Find Leads' results card: the draft strip, the companies and people tables, the map and the pager. Moved out of FindLeadsSearch unchanged. What it uses comes in five groups (results, searching, mapArea, selection, contacts), unpacked
 // here under the same names, so the body reads as it did inside the screen.
 function ResultsCardBody({
-  results: { companies, rows, total, capped, counting, searched, failed, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, savedTotal, people, morePeople, showMorePeople, peopleTotal, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
-  searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, fillRun, filling, setFilling, paused, pausedRef, setPaused },
+  results: { companies, rows, total, capped, counting, searched, failed, tab, sort, icp, icpSet, page, pageSize, pageRef, ranked, savedTotal, people, morePeople, showMorePeople, peopleTotal, peopleMore, peopleOf, understood, setUnderstood, broadenedNote, asked, draft, setDraft, busy, form, setForm, custom, setCustom, isSaved, statusOf, dropTerm, missingDetail },
+  searching: { search, searchPeople, goPage, changePageSize, changeSort, pickSaved, pickNotes, fillIds, fillPeople, showFilled, filling, paused, pausedRef, setPaused },
   mapArea: { mapFilter, changeMapFilter, mapNarrowed, area, areaNote, areaPending, areaStep, setAreaStep, clearArea, countArea, countHold, drawArea, inArea, pickAmount, pinCount, points, stopArea, mapRef, mapActions, removeCompany, view, setView, mapMore },
   selection: { sel, selecting, pickedRows, selectAllMatching, selectReach, selectedWord, bulkSave, startCampaign, makingList, peopleSel, pickedPeople, pickedPeopleCompanies, bulkSavePeople, removePeople, savePerson, isPersonSaved, findPersonEmail, personEmails, setOpenPerson },
   contacts: { store, openTps, tpsNumbers, setTpsNumbers, rowStates, newOn, reveal, revealMany, revealRow, findSite, chooseHere, lookups, getContacts, contactCheck, checking, setChecking, lastRun, setLastRun, preparing, call, callAll, saveOne, openCo, setOpenCo },
@@ -285,7 +285,7 @@ function ResultsCardBody({
           {filling ? (
             <div role="status" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "8px 14px", borderBottom: `1px solid ${C.borderLight}`, ...text, fontSize: 13, color: C.textInk }}>
               <Spinner size={14} /> Reading the registry for the people at {filling.done} of {filling.of} companies. Free.
-              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => { fillRun.current += 1; setFilling(null); searchPeople(null, form, 0); }}>Stop and show what is found</button>
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={showFilled}>Stop and show what is found</button>
             </div>
           ) : fillIds.length ? (
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "8px 14px", borderBottom: `1px solid ${C.borderLight}`, ...muted, fontSize: 12.5 }}>
@@ -307,7 +307,7 @@ function ResultsCardBody({
                 : `No current directors or officers are listed for these companies${form.title ? ` with "${form.title}" in their role` : ""}. Try another role word, or widen the search.`}
             </div>
           ) : null}
-          {peopleTotal > 0 || people.length ? <Pager page={page} size={pageSize} total={peopleTotal} capped={capped} counting={counting} pageable={Infinity} shown={new Set(people.filter((x) => !x.isNew).map((x) => x.company.id)).size} onPage={goPage} busy={busy} unit="Companies" /> : null}
+          {peopleTotal > 0 || people.length ? <Pager page={page} size={pageSize} more={peopleMore} total={peopleTotal} capped={capped} counting={counting} pageable={Infinity} shown={new Set(people.filter((x) => !x.isNew).map((x) => x.company.id)).size} onPage={goPage} busy={busy} unit="Companies" /> : null}
         </>
       ) : (
         <>

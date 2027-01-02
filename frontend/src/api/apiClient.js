@@ -431,7 +431,7 @@ export const api = {
   geocodePostcode: (postcode) => apiRequest(`/leads/geocode-postcode?postcode=${encodeURIComponent(postcode)}`),
   accountLogo: (id) => apiRequest(`/leads/accounts/${encodeURIComponent(id)}/logo`, { asBlob: true, timeoutMs: 20000 }),
   companyLogo: (id) => apiRequest(`/leads/companies/${encodeURIComponent(id)}/logo`, { asBlob: true, timeoutMs: 20000 }),
-  searchPeople: (body) => apiRequest('/leads/people/search', { method: 'POST', body, timeoutMs: 40000 }),
+  searchPeople: (body, opts = {}) => apiRequest('/leads/people/search', { method: 'POST', body, timeoutMs: 45000, signal: opts.signal }),
   areaData: () => apiRequest('/leads/area-data'),
   townDistricts: (town, includeClosed = false) => apiRequest(`/leads/districts?town=${encodeURIComponent(town)}&include_closed=${includeClosed}`),
   areaCount: (body) => apiRequest('/leads/search/area-count', { method: 'POST', body, timeoutMs: 60000 }),

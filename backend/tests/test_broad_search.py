@@ -160,31 +160,25 @@ async def test_later_pages_read_the_order_once_and_reuse_page_ones_count(db, mon
 
 
 @pytest.mark.db
-async def test_people_search_shows_its_page_when_counting_and_ordering_run_out_of_time(db, monkeypatch):
+async def test_people_search_shows_its_page_when_ordering_runs_out_of_time(db, monkeypatch):
     await _seed(db)
     from app.models.models import BusinessRecord
     from sqlalchemy import update
 
     await db.execute(update(BusinessRecord).values(officers=[{"name": "Jane Smith", "role": "director", "appointed_on": "2024-01-01"}]))
     await db.commit()
-    real_rows = BR._rows
+    real_rows = BR._people_head_rows
 
-    async def slow(db_, *args, **kw):
-        await db_.execute(text("SELECT pg_sleep(2)"))
-        return 0
-
-    async def slow_ordered(db_, where, order, limit, offset, ids=False):
+    async def slow_ordered(db_, where, order, *args):
         if order != [BR.BusinessRecord.id]:  # any order but register order is too slow
             await db_.execute(text("SELECT pg_sleep(2)"))
-        return await real_rows(db_, where, order, limit, offset, ids)
+        return await real_rows(db_, where, order, *args)
 
-    for name, value in (("COUNT_SECONDS", 1), ("PAGE_SECONDS", 1), ("BLOCK_SECONDS", 1)):
-        monkeypatch.setattr(BR, name, value)
-    monkeypatch.setattr(BR, "_capped_count", slow)
-    monkeypatch.setattr(BR, "_rows", slow_ordered)
+    monkeypatch.setattr(BR, "PAGE_SECONDS", 1)
+    monkeypatch.setattr(BR, "_people_head_rows", slow_ordered)
     _, token = await make_user(db, "bs6", "Admin", org_id="org_acme")
     async with _client(token) as c:
         r = await c.post("/api/leads/people/search", json={"filters": {"towns": ["Leeds"]}, "limit": 25})
     assert r.status_code == 200, r.text
     out = r.json()
-    assert len(out["people"]) == 5 and out["total_capped"] is True and "register order" in out["slow_note"]
+    assert len(out["people"]) == 5 and out["companies_total"] == 5 and out["total_capped"] is False and "register order" in out["slow_note"]
