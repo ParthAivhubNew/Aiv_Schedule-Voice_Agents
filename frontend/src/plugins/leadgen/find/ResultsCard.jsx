@@ -83,7 +83,7 @@ function ResultsCardBody({
         {controls}
         <span aria-hidden="true" style={{ width: 1, height: 22, background: C.border, margin: "0 4px" }} />
         <div style={{ ...text, fontSize: 13.5, fontWeight: 600, color: C.ink, display: "flex", alignItems: "center", minWidth: 0 }}>
-          {areaPending ? (areaStep.phase === "counting" ? "Looking at your area…" : "Your area is ready") : tab === "people" ? (
+          {areaPending ? (areaStep.phase === "counting" ? "Looking at your area…" : "Your area is ready") : tab === "people" ? failed && !people.length ? null : (
             <>{people.length.toLocaleString()} {people.length === 1 ? "person" : "people"} on this page <span style={{ fontWeight: 400, color: C.slate }}>&nbsp;· {capped ? "over " : ""}{peopleTotal.toLocaleString()}{peopleOf != null && peopleOf > peopleTotal ? ` of ${peopleOf.toLocaleString()}` : ""} {peopleOf != null ? (peopleOf === 1 ? "company has" : "companies have") : (peopleTotal === 1 ? "company has" : "companies have")} people on file</span></>
           ) : searched && !area ? (
             <CountTiles total={total} capped={capped} counting={counting} saved={savedTotal} filter={form.saved} onPick={(v) => pickSaved(form.saved === v ? "" : v)} notesOn={form.notes === "only"} onNotes={pickNotes ? () => pickNotes(form.notes !== "only") : undefined} busy={busy} />
@@ -299,9 +299,10 @@ function ResultsCardBody({
             <PeopleTable more={morePeople} onMore={showMorePeople} rows={people} onChoose={chooseHere} onOpen={(c, p) => { setOpenPerson(p || null); setOpenCo(c); }} isSaved={isPersonSaved} onSave={savePerson}
               rowStates={rowStates} found={personEmails} onFindEmail={findPersonEmail} onGetContacts={getContacts} onReveal={reveal} onFindSite={findSite} lookups={lookups}
               picked={peopleSel.ids} onPick={peopleSel.toggle} onPickAll={() => peopleSel.togglePage(people.map((p) => p.id))} />
-          ) : searched && !busy && !filling ? (
+          ) : searched && !busy && !filling && !failed ? (
             <div style={{ ...muted, padding: 16 }}>
-              {fillIds.length
+              {area ? "People can't be listed for an area drawn on the map. Go back to Companies, or clear the area to see people."
+                : fillIds.length
                 ? `No people are on file yet for these companies${form.title ? ` with "${form.title}" in their role` : ""}. Use "Find people" above to read them from the registry.`
                 : `No current directors or officers are listed for these companies${form.title ? ` with "${form.title}" in their role` : ""}. Try another role word, or widen the search.`}
             </div>

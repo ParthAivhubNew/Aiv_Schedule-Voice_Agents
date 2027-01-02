@@ -29,6 +29,6 @@ describe("Find Leads render order", () => {
     // The retry used to see the area's emptied list as a failed opening list and ran a normal search over the area's count.
     const retry = src.slice(src.indexOf("const openingActive = useRef(true);"), src.indexOf("const ranFor = useRef("));
     expect(retry).toMatch(/if \(area\) \{ openingActive\.current = false; return undefined; \}/);
-    expect(retry).toMatch(/\[error, busy, searched, companies\.length, area\]/);
+    expect(retry).toMatch(/\[error, busy, searched, companies\.length, area, tab\]/);
   });
 });

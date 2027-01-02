@@ -117,7 +117,9 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const [excluded, setExcluded] = useState([]);
   excludedRef.current = excluded;
   const [searched, setSearched] = useState(false);
-  const [tab, setTab] = useState("companies"); // companies | people
+  const [tab, showTab] = useState("companies"); // companies | people
+  const tabRef = useRef("companies"); // the tab as of now, for a search started before the screen has redrawn
+  const setTab = (next) => { tabRef.current = next; showTab(next); };
   const [sort, setSort] = useState("best");
   const icp = useIcp();
   const [icpSet, setIcpSet] = useState(false); // what the server said for the list on screen
@@ -414,6 +416,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const openingTries = useRef(0);
   useEffect(() => {
     if (area) { openingActive.current = false; return undefined; }
+    if (tab === "people") return undefined; // its company list is empty on purpose
     const emptyOpening = searched && !busy && companies.length === 0;
     if (!(error || emptyOpening) || busy || !openingActive.current || openingTries.current >= 3) return undefined;
     const n = openingTries.current;
@@ -423,7 +426,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       search(null, EMPTY_FORM, 0, null, undefined, undefined, true);
     }, [2000, 5000, 10000][n]);
     return () => clearTimeout(timer);
-  }, [error, busy, searched, companies.length, area]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [error, busy, searched, companies.length, area, tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Taking a filter away refreshes the list by itself, on both the Companies and People tabs: no need to press search again.
   // With none left it is the whole register. Adding or editing a filter still waits for the search button.
@@ -475,6 +478,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     if (wipe) { setArea(null); setAreaStep(null); setExcluded([]); }
     const fresh = Boolean(e); // a search the person just pressed starts without the companies they hid before
     const shape = wipe ? null : areaOverride !== undefined ? areaOverride : area;
+    if (tabRef.current === "people" && !shape) { searchPeople(null, f, offset, sortOverride); return; } // companies must never land on the People tab
     // A different search pressed while one is running replaces it (the old answer is dropped); only an exact repeat is ignored.
     const sig = searchKey(formToFilters(f), offset, shape, { tab: "companies", sort: sortOverride || sort, drop: dropOverride });
     if (skipRepeat(busy, force, sig, runSig.current)) return;
@@ -666,7 +670,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     // organisation's rules), never an empty page. The server applies those limits; the screen only asks.
     const order = icp.isSet ? "fit" : "best";
     setSort(order);
-    if (tab !== "people") search(null, EMPTY_FORM, 0, null, undefined, order, true);
+    search(null, EMPTY_FORM, 0, null, undefined, order, true);
   };
 
   const changePageSize = (n) => {
@@ -689,8 +693,8 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const changeTab = (next) => {
     if (next === tab) return;
     setTab(next);
-    if (!searched || area) return;
-    if (next === "people") searchPeople(null, form, 0, undefined, "people");
+    if (area) return;
+    if (next === "people") searchPeople(null, form, 0);
     else search(null, form, 0, null);
   };
   // Total / Net new / Saved: tapping one searches again with that filter on (tap again to clear it).
@@ -719,6 +723,10 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
     setError("");
     setAccessNotice("");
     const myRun = ++runId.current;
+    dropRunning();
+    sumRun.current += 1; // the companies' count must not write its figures here, and is made again on the way back
+    lastSummary.current = "";
+    setCounting(false);
     setSlowNote(""); // the list empties while the people are read, and so does a warning about an earlier list
     setPeople([]);
     setCompanies([]);
@@ -728,6 +736,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
       r = await api.searchPeople({ filters: formToFilters(f), limit: pageRef.current, offset, title: f.title || "", sort: sortOverride || sort });
     } catch (err) {
       if (myRun === runId.current) {
+        setPeopleTotal(0); setPeopleOf(null); setCapped(false); setFillIds([]); // the last search's figures don't belong to one that failed
         if (isOutsideAccess(err)) setAccessNotice(err.message); else setError(err.message || "The search didn't finish. Try again.");
         setBusy(false);
       }
@@ -852,7 +861,7 @@ function FindLeadsSearch({ access, store, listsStore, incoming, onFilters, onAsk
   const filterCount = Object.keys(formToFilters(form)).length;
   // Like Apollo: opening a group closes the others, so only one is open at a time.
   const setGroup = (k) => setGroups((g) => (g[k] ? { ...g, [k]: false } : { [k]: true }));
-  const firstLoad = busy && !companies.length && !people.length && view !== "map";
+  const firstLoad = busy && (tab === "people" ? !people.length : !companies.length && view !== "map");
   const toggleFilters = () => setFiltersShown((v) => !v);
   // The filters in use, as chips under the search: × takes one off and searches again.
   const activeChips = Object.keys(GROUP_KEYS).filter((k) => k !== "name").flatMap((k) => summaryChips(k, form, sicLabels).map((c) => ({ ...c, key: `${k}:${c.id}` })));
