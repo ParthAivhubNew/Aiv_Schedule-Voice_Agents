@@ -26,6 +26,7 @@ from app.database import AsyncSessionLocal, get_db
 from app.models.models import (EmailCampaign, EmailEnrollment, EmailMailbox, EmailMessage, EmailSequenceStep, LeadAccount, PublicObject)
 from app.public_api import links
 from app.public_api.core import V1Route, app_call, authorize, fail, is_test, page_args, page_of
+from app.services import contact_names
 
 logger = logging.getLogger("public_api.email")
 router = APIRouter(prefix="/email", tags=["Email campaigns"], route_class=V1Route)
@@ -401,8 +402,7 @@ async def create_campaign(db: AsyncSession, request: Request, ctx: Dict[str, Any
     if body.lead_ids:
         for acc in (await db.execute(select(LeadAccount).where(LeadAccount.id.in_(body.lead_ids)))).scalars().all():
             if (acc.email or "").strip():
-                parts = (acc.contact_name or "").split()
-                leads.append({"email": acc.email, "first_name": parts[0] if parts else "", "last_name": " ".join(parts[1:]), "company": acc.name or ""})
+                leads.append({"email": acc.email, **contact_names.merge_names(acc.contact_name), "company": acc.name or ""})
 
     camp = EmailCampaign(id=f"cp_{uuid.uuid4().hex[:12]}", name=body.name.strip()[:120], status="draft", mailbox_ids=ids, timezone_policy="org",
                          sending_window_start=schedule.sending_window_start, sending_window_end=schedule.sending_window_end,

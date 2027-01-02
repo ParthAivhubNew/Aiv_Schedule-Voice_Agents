@@ -145,7 +145,7 @@ async def release_job(db, job_id: str) -> None:
 async def enqueue(db, groups: List[Dict[str, Any]], *, priority: int = 0, options: Optional[Dict[str, Any]] = None) -> List[str]:
     """Queue content to write. Each group is one piece of content shared by its post_ids:
     {post_ids, plan, headline, channel, date, revision_note, existing_copy, skip_image,
-    ask (the user's own words), picture_ask (what they said the picture should show)}.
+    ask (the user's own words), picture_ask (what they said the picture should show), own_photos (library ids drawn into the picture)}.
     The caller commits."""
     job_ids: List[str] = []
     for g in groups:
@@ -174,7 +174,8 @@ async def enqueue(db, groups: List[Dict[str, Any]], *, priority: int = 0, option
             options={**(options or {}), "billing": 2,  # 2: charged through holds
                      # the model the person picked writes these posts later too (their own personal model included)
                      **({"ai_model": _own_ai.chosen(), "ai_model_by": _own_ai.chooser()} if _own_ai.chosen() else {}),
-                     **{k: str(g[k])[:4000] for k in ("ask", "picture_ask") if g.get(k)}},
+                     **{k: str(g[k])[:4000] for k in ("ask", "picture_ask") if g.get(k)},
+                     **({"own_photos": list(g["own_photos"])} if g.get("own_photos") else {})},
             priority=priority,
             state="queued",
         )
@@ -502,7 +503,7 @@ async def _picture_prompt(job: Dict[str, Any]) -> tuple:
         written = await write_picture_prompt(
             request=opts.get("ask") or job["revision_note"], picture_ask=opts.get("picture_ask") or "", plan=job["plan"],
             headline=(post.title if post else "") or job["headline"], caption=(post.copy if post else "") or "",
-            channel=job["channel"], priority=job["priority"], recent=recent)
+            channel=job["channel"], priority=job["priority"], recent=recent, **({"photos": len(opts["own_photos"])} if opts.get("own_photos") else {}))
         if not written:
             return (opts.get("picture_ask") or current or job["plan"] or job["headline"]).strip(), False
         async with AsyncSessionLocal() as db:
@@ -517,7 +518,7 @@ async def _run_image(job: Dict[str, Any]) -> None:
     from app.api.scheduler import _host_image, _image_with_backup, _resolve_image_prefs, _with_prompt_look
     from app.services import ai_errors
     from app.services.picture_brief import about_picture
-    from app.services.picture_studio import wants_logo
+    from app.services.picture_studio import PhotoProblem, drops_photo, own_photos, photos_behind, wants_logo
     from app.services.post_writer import ASPECT_RATIOS, alt_from_prompt
 
     # Normally held with the writing; a retried image (or a hold that expired) is held again here.
@@ -527,8 +528,16 @@ async def _run_image(job: Dict[str, Any]) -> None:
         wake()
         return
     try:
-        prompt, fresh = await _picture_prompt(job)
         opts = job["options"] or {}
+        photo_ids = opts.get("own_photos") or []
+        if not photo_ids and not drops_photo(" ".join((job["revision_note"], opts.get("picture_ask") or "", opts.get("ask") or ""))):
+            async with AsyncSessionLocal() as db:  # a post drawn again keeps the photos its picture was made with
+                urls = (await db.execute(select(SocialPost.image_url).where(SocialPost.id.in_(job["post_ids"])))).scalars().all()
+                photo_ids = (await photos_behind(db, next(filter(None, urls), None), job["post_ids"]))[0]
+            if photo_ids:
+                opts = {**opts, "own_photos": photo_ids}
+                job = {**job, "options": opts}
+        prompt, fresh = await _picture_prompt(job)
         said = " ".join((job["plan"], opts.get("picture_ask") or "", about_picture(opts.get("ask") or "")))
         async with IMAGE_SLOTS.slot(job["priority"]):
             async with AsyncSessionLocal() as db:
@@ -540,9 +549,10 @@ async def _run_image(job: Dict[str, Any]) -> None:
                 if fresh:  # the AI's own wording never changes the look or shape
                     asked = {**asked, "style": prefs["style"], "aspect_ratio": prefs["aspect_ratio"], "quality": prefs["quality"]}
                 width, height = ASPECT_RATIOS.get(prefs["aspect_ratio"], (1080, 1350))
+                photos = await own_photos(db, photo_ids)
                 started = time.monotonic()
                 try:
-                    img = await asyncio.wait_for(_image_with_backup(db, asked, prompt, width=width, height=height),
+                    img = await asyncio.wait_for(_image_with_backup(db, asked, prompt, width=width, height=height, **({"photos": photos} if photos else {})),
                                                  timeout=IMAGE_TIMEOUT_SECS)
                 except asyncio.TimeoutError:
                     raise RuntimeError(f"No image within {IMAGE_TIMEOUT_SECS // 60} minutes.")
@@ -558,14 +568,14 @@ async def _run_image(job: Dict[str, Any]) -> None:
                     await record_version(db, post, "ai", amend_ai=True)
                 from app.services import social_library
 
-                await social_library.remember(db, url, source="ai", name=(job["headline"] or "AI image")[:120])
+                await social_library.remember(db, url, source="ai", name=(job["headline"] or "AI image")[:120], made_from=photo_ids)
                 await db.commit()
         await _charge(job, "ai_image")
         await _finish(job, "done", None, None)
     except Exception as err:
         logger.warning(f"[GenQueue] Image failed: {err}")
         await _release(job, ["ai_image"])  # a failed image is free; the written post stays charged
-        msg = await ai_errors.failure(str(err) or err.__class__.__name__, "Post image")
+        msg = str(err) if isinstance(err, PhotoProblem) else await ai_errors.failure(str(err) or err.__class__.__name__, "Post image")
         await _finish(job, "failed", f"Image: {msg}", "failed", post_error=f"Image failed. {msg}")
     finally:
         wake()

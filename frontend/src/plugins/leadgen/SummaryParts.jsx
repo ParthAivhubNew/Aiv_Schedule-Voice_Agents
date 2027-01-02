@@ -5,6 +5,7 @@ import { Check, Copy } from "lucide-react";
 import { Spinner } from "../../app/Loader";
 import { FitBadge } from "./FitParts";
 import { nextMove, summaryRows } from "./summaryLogic";
+import { CheckNameTag } from "./accounts/accountParts";
 import { AccessNotice } from "./AccessNotice";
 import { isOutsideAccess } from "./accessLogic";
 import { navigateHash } from "../../utils/route";
@@ -154,7 +155,7 @@ export function SummaryTab({ profile, account, loading, error, denied = false, o
         {move.button ? <button type="button" className={`ui-btn ui-btn--${quietNext ? "secondary" : "primary"} ui-btn--sm`} disabled={saving} aria-label={`${move.button}: ${move.title}`} title={move.why} onClick={go}>{saving ? <Spinner size={12} /> : null}{move.button}</button> : null}
       </section>
       <Row label="Contact" note={rows.who ? [rows.who.role, sourceNote(rows.who.source)].filter(Boolean).join(" · ") : ""}>
-        {rows.who ? <span style={{ overflowWrap: "anywhere" }}>{rows.who.name}</span> : <span style={{ color: C.slateLight, fontWeight: 400 }}>{loading ? "Reading…" : "No named person yet"}</span>}
+        {rows.who ? <span style={{ overflowWrap: "anywhere" }}>{rows.who.name}<CheckNameTag check={rows.who.check} /></span> : <span style={{ color: C.slateLight, fontWeight: 400 }}>{loading ? "Reading…" : "No named person yet"}</span>}
       </Row>
       {CONTACTS.map(([k, label]) => {
         const waiting = rows[k] ? [] : waitingFor(k, { profile, account });

@@ -48,6 +48,16 @@ describe("the Summary names a saved value's source the way the Overview and the 
   });
 });
 
+describe("a saved contact whose name needs checking", () => {
+  it("shows the register's full name, or carries the note when the register cannot settle it", () => {
+    const saved = { contact_name: "Nigel David" };
+    expect(summaryRows({ account: { ...saved, contact_check: { code: "incomplete", suggest: "Nigel Meeking", text: "x" } } }).who).toEqual({ name: "Nigel Meeking", role: "", source: "Your file" });
+    expect(summaryRows({ account: { ...saved, contact_check: { code: "email_mismatch", suggest: "", text: "x" } } }).who.check.text).toBe("x");
+    const noSurname = { contact_name: "Nigel", registry_contact: { name: "Anna Holm", role: "director" }, contact_check: { code: "no_surname", suggest: "", text: "x" } };
+    expect(summaryRows({ account: noSurname }).who).toMatchObject({ name: "Anna Holm", source: "Register", check: { code: "no_surname" } });
+  });
+});
+
 describe("what the green box at the top of the drawer offers", () => {
   const email = { key: "email", label: "Add to a campaign", why: "There is an email we can write to." };
   const find = { key: "find", label: "Find a contact", why: "None yet." };

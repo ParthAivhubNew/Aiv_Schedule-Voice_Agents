@@ -159,7 +159,8 @@ async def _drop_retired_table(table: str) -> None:
 async def _repair_social_posts_schema() -> None:
     async with engine.begin() as conn:
         for table, cols in (("social_posts", _SOCIAL_POST_EXTRA_COLS), ("social_schedules", _SOCIAL_SCHEDULE_EXTRA_COLS),
-                            ("social_post_versions", [("media", "JSON")]), ("social_listen_topics", [("kind", "VARCHAR DEFAULT ''")])):
+                            ("social_post_versions", [("media", "JSON")]), ("social_listen_topics", [("kind", "VARCHAR DEFAULT ''")]),
+                            ("social_media", [("made_from", "JSON")])):
             for col, col_type in cols:
                 try:
                     await add_column(conn, (f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {col_type}"))
@@ -568,20 +569,26 @@ def _with_prompt_look(payload: Dict[str, Any], prompt: str) -> Dict[str, Any]:
     return out
 
 
-async def _image_with_backup(db: AsyncSession, payload: Dict[str, Any], prompt: str, **size) -> Dict[str, Any]:
-    """Draw with the main image AI; on failure use the backup when staff set one.
+async def _image_with_backup(db: AsyncSession, payload: Dict[str, Any], prompt: str, photos: Optional[List[bytes]] = None, **size) -> Dict[str, Any]:
+    """Draw with the main image AI; on failure use the backup when staff set one. photos: the person's own, put into the picture.
     Returns the generator's result for the slot that worked; raises AIUnavailable otherwise."""
-    from app.services import platform_ai
+    from app.services import picture_studio, platform_ai
 
+    if not photos:
+        prompt = picture_studio.without_photos(prompt)
     payload = _with_prompt_look(payload, prompt)
+    asked_prompt = prompt
     try:
         from app.services import brand_kit
 
         hint = brand_kit.palette_phrase(await brand_kit.load(db))  # the theme's colours, when the company switched that on
         if hint and "Colour palette:" not in prompt:
-            prompt = prompt.rstrip() + " " + hint
+            prompt = f"{hint} {prompt}" if photos else prompt.rstrip() + " " + hint  # a note on photos stays last
     except Exception as err:
         logger.info(f"[scheduler] theme colours not added to the picture prompt: {err}")
+    if photos:
+        img = await picture_studio.draw_with_photos(db, payload, prompt, photos)
+        return await _with_logo(db, payload, {**img, "imagePrompt": asked_prompt})
 
     async def attempt(slot: str) -> Dict[str, Any]:
         p = await _resolve_image_prefs(db, payload, slot)
@@ -737,7 +744,7 @@ async def list_posts(db: AsyncSession = Depends(get_db)):
 @router.post("/generate-image")
 async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)):
     """Draws one picture. With postId and mode "edit" the post's own picture is changed as `change` asks; mode "new" (or fresh) thinks a
-    different picture out from the post and the person's words."""
+    different picture out from the post and the person's words. pictures: library ids of their own photos to put into it."""
     from app.services import picture_studio as studio
 
     started = time.monotonic()
@@ -758,6 +765,20 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
         logo_asked = studio.wants_logo(change)
         payload = {**payload, "fromPost": mode == "new", "caption": post.copy or "", "channel": (post.channels or [""])[0],
                    **({"logo": logo_asked} if logo_asked is not None else {})}
+    photo_ids = studio.photo_ids(payload.get("pictures"))
+    drawn_post = post or (await db.get(SocialPost, str(payload["postId"])) if payload.get("postId") else None)
+    photo_gone = False
+    kept_ids: List[str] = []
+    if drawn_post and not studio.drops_photo(change) and not (photo_ids and studio.swaps_photo(change)):
+        kept_ids, photo_gone = await studio.photos_behind(db, drawn_post.image_url, [drawn_post.id], whole=mode != "edit" and not drawn_post.image_prompt)
+    if mode != "edit" and not photo_ids:  # an edit starts from the picture, which already shows them
+        photo_ids, kept_ids = kept_ids, []
+    try:
+        photos = await studio.own_photos(db, photo_ids)
+    except studio.PhotoProblem as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    with_photos = {"photos": photos} if photos else {}
+    photo_problem = ""
     look = await _resolve_image_prefs(db, _with_prompt_look(payload, change if mode else prompt))  # only the look comes from the request
     style = look["style"]
     w, h = ASPECT_RATIOS.get(look["aspect_ratio"], (1200, 675))
@@ -783,20 +804,25 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
     failed = "The image AI returned no image."
     left = lambda: max(min(gen_queue.IMAGE_TIMEOUT_SECS, 170 - (time.monotonic() - started)), 30)  # the web server gives up at 180 seconds  # noqa: E731
     if mode == "edit":
+        from app.services import brand_kit
         from app.services.social_publisher import fetch_image_bytes
 
         try:
             source, _ = await fetch_image_bytes(post.image_url)
             if not source:
                 raise RuntimeError("The post's picture could not be opened.")
-            room = (await studio.brand_notes(db, payload["channel"], True))["room"] if payload.get("logo") else "Do not draw or add any logo."
+            logo_on = payload["logo"] if isinstance(payload.get("logo"), bool) else (await _logo_settings(db))["on"]
+            kit_on = bool(photos) and bool((await brand_kit.load(db)).get("enabled"))  # a photo must not land where the brand bar goes later
+            room = (await studio.brand_notes(db, payload["channel"], True))["room"] if logo_on or kit_on else "Do not draw or add any logo."
             async with IMAGE_SLOTS.slot(PRIORITY_INTERACTIVE):
-                img = await asyncio.wait_for(studio.edit_picture(db, source, change, quality=look["quality"], room=room), timeout=left())
+                img = await asyncio.wait_for(studio.edit_picture(db, source, change, quality=look["quality"], room=room, **with_photos), timeout=left())
             img = {**await _with_logo(db, payload, img), "imagePrompt": studio.prompt_after(prompt or title, change)}
             edited = True
+        except studio.PhotoProblem as err:
+            photo_problem = str(err)
         except studio.CannotEdit:
             payload = {**payload, "fromPost": True}  # this picture AI only draws new ones: a new picture that follows the request
-            change = f"{change}\n(The picture now shows: {prompt[:600]})"
+            change = f"{change}\n(The picture now shows: {studio.without_photos(prompt)[:600]})"
         except asyncio.TimeoutError:
             failed = "The picture was not ready in time."
         except Exception as err:
@@ -810,7 +836,8 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
                                              look=(await _resolve_image_prefs(db, payload))["style"],
                                              recent=await studio.recent_pictures(db, shown=prompt if mode == "new" else ""),
                                              caption=str(payload.get("caption") or ""), channel=str(payload.get("channel") or ""),
-                                             priority=PRIORITY_INTERACTIVE)
+                                             priority=PRIORITY_INTERACTIVE, **({"photos": len(photos)} if photos else {}),
+                                             contact=studio.contact_kept(drawn_post.image_prompt or "", change) if drawn_post else "")
         if written:
             prompt = written
             payload = {**payload, "style": style, "aspect_ratio": look["aspect_ratio"], "quality": look["quality"]}
@@ -819,10 +846,13 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
     try:
         if mode != "edit" or payload.get("fromPost"):
             async with IMAGE_SLOTS.slot(PRIORITY_INTERACTIVE):
-                img = await asyncio.wait_for(_image_with_backup(db, payload, prompt, width=width, height=height), timeout=left())
+                img = await asyncio.wait_for(_image_with_backup(db, payload, prompt, width=width, height=height, **with_photos), timeout=left())
         hosted = _host_image(img.get("imageUrl"), request)
     except asyncio.TimeoutError:
         failed = "The picture was not ready in time."
+        img = {}
+    except studio.PhotoProblem as err:
+        photo_problem = str(err)
         img = {}
     except Exception as err:
         logger.warning(f"[Scheduler] image failed on every configured engine: {err}")
@@ -833,10 +863,17 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
         await db.commit()
         from app.services import ai_errors
 
-        msg = await ai_errors.failure(failed, "Image redraw")
+        msg = photo_problem or await ai_errors.failure(failed, "Image redraw")
         return {"status": "error", "imageUrl": None, "imagePrompt": prompt, "prompt": prompt, "warning": msg,
                 "code": ai_errors.code_of(msg)}
     await credits.confirm_safely(db, ref, "ai_image", 1, "AI image redraw")
+    made_from = list(dict.fromkeys([*photo_ids, *(kept_ids if edited else [])]))[:studio.MAX_PHOTOS]
+    if made_from:
+        from app.services import social_library
+
+        await social_library.remember(db, hosted, source="ai", name=str(title or "")[:120], made_from=made_from)
+        await db.commit()
+    lost = photo_gone and mode != "edit" and not payload.get("pictures")
     from app.services.post_writer import alt_from_prompt
 
     return {
@@ -848,14 +885,16 @@ async def generate_image_endpoint(payload: Dict[str, Any], request: Request, db:
         "altText": alt_from_prompt(img.get("imagePrompt") or prompt),
         "width": img.get("width") or width,
         "height": img.get("height") or height,
-        "warning": None,
+        "warning": "A photo used in this picture is no longer in your library, so it was left out. Attach it again to use it." if lost else None,
     }
 
 
 @router.post("/generate")
 async def queue_generation(payload: Dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)):
     """Queue AI writing for posts. groups: [{postIds, plan, headline, channel, date,
-    revisionNote, existingCopy, skipImage, ask (the user's own words)}]; posts sharing one group get the same content."""
+    revisionNote, existingCopy, skipImage, ask (the user's own words), ownPhotos (library ids to draw into the picture)}]; posts sharing one group get the same content."""
+    from app.services.picture_studio import photo_ids
+
     groups_in = payload.get("groups") or []
     groups = []
     for g in groups_in if isinstance(groups_in, list) else []:
@@ -872,6 +911,7 @@ async def queue_generation(payload: Dict[str, Any], request: Request, db: AsyncS
             "existing_copy": g.get("existingCopy") or g.get("existing_copy") or "",
             "skip_image": bool(g.get("skipImage") or g.get("skip_image")),
             "ask": str(g.get("ask") or "")[:4000],
+            "own_photos": photo_ids(g.get("ownPhotos")),
         })
     total = sum(len(g["post_ids"]) for g in groups)
     if not groups:
@@ -1640,10 +1680,10 @@ async def oauth_callback(
     if error:
         if partner_back:
             return HTMLResponse(partner_callback_html(False, plat, partner_back, error=error_description or error))
-        html = callback_html(False, plat, error=error_description or error)
+        html = callback_html(False, plat, error=error_description or error, frontend=back)
         return HTMLResponse(html)
     if not code or not state:
-        html = callback_html(False, plat, error="Missing code/state from the platform. Click Connect again.")
+        html = callback_html(False, plat, error="Missing code/state from the platform. Click Connect again.", frontend=back)
         return HTMLResponse(html)
     try:
         result = await finish_oauth(db, plat, code, state)
@@ -1651,7 +1691,7 @@ async def oauth_callback(
         logger.exception("OAuth callback failed")
         if partner_back:
             return HTMLResponse(partner_callback_html(False, plat, partner_back, error=str(e)))
-        html = callback_html(False, plat, error=str(e))
+        html = callback_html(False, plat, error=str(e), frontend=back)
         return HTMLResponse(html)
     if partner_back:
         if result.get("ok"):
@@ -1820,8 +1860,9 @@ async def _draw_missing_image(db: AsyncSession, post: SocialPost, request: Optio
     """Draw a picture for a post that has none. Charged like any AI image; with no credits left,
     or when drawing fails, the post keeps no picture (and a channel that needs one says so)."""
     from app.services.post_writer import alt_from_prompt, create_topic_image_prompt
-    from app.services import credits
+    from app.services import credits, picture_studio
 
+    photo_ids, _ = await picture_studio.photos_behind(db, None, [post.id])
     prompt = post.image_prompt
     if not prompt:
         from app.services.picture_brief import write_picture_prompt
@@ -1836,7 +1877,8 @@ async def _draw_missing_image(db: AsyncSession, post: SocialPost, request: Optio
     img = {}
     if ok:
         try:
-            img = await asyncio.wait_for(_image_with_backup(db, {}, prompt), timeout=gen_queue.IMAGE_TIMEOUT_SECS)
+            photos = await picture_studio.own_photos(db, photo_ids)
+            img = await asyncio.wait_for(_image_with_backup(db, {}, prompt, **({"photos": photos} if photos else {})), timeout=gen_queue.IMAGE_TIMEOUT_SECS)
         except Exception:
             logger.exception("Image generation before publish failed for %s", post.id)
     hosted = _host_image(img["imageUrl"], request) if img.get("imageUrl") else None
@@ -1846,7 +1888,7 @@ async def _draw_missing_image(db: AsyncSession, post: SocialPost, request: Optio
         post.image_prompt = img.get("imagePrompt") or prompt
         post.alt_text = alt_from_prompt(post.image_prompt) or None
         post.image_url = hosted
-        await social_library.remember(db, hosted, source="ai", name=post.title or "")
+        await social_library.remember(db, hosted, source="ai", name=post.title or "", made_from=photo_ids)
         await db.commit()
         await credits.confirm_safely(db, ref, "ai_image", 1, "AI image before publishing")
     elif ok:
@@ -2303,13 +2345,17 @@ def _pictures_note(pictures: List[Dict[str, Any]]) -> str:
     if not pictures:
         return ""
     names = "; ".join(f"{i + 1}: {str(p.get('name') or 'picture')[:60]}" for i, p in enumerate(pictures))
-    return (f"- The user attached {len(pictures)} picture(s) of their own ({names}). New posts use these instead of AI pictures: "
+    return (f"- The user attached {len(pictures)} picture(s) of their own ({names}). New posts use them: "
             "give each new post \"pictures\": [numbers] saying which it shows (several numbers make one carousel post). "
+            "Also give each of those posts \"pictureUse\". \"inside\": the app designs the post picture and places theirs in it. Choose it when they want a designed post, graphic or headline that includes their picture, "
+            "or the picture is a person's portrait or headshot, or one part among other things they list. \"whole\": their picture is the post's picture, unchanged. Choose it when the picture is already a finished graphic, "
+            "or they only ask for posts from their photos. "
             "Unless they ask otherwise, plan one post per picture. You cannot see the pictures: write from the request and the file names, and never describe what is in them.")
 
 
-def _picture_media(cleaned: List[Dict[str, Any]], asked: List[Any], pictures: List[Dict[str, Any]]) -> None:
-    """Give each new post the attached pictures the planner chose, or share them out in order when it chose none."""
+def _picture_media(cleaned: List[Dict[str, Any]], asked: List[Any], pictures: List[Dict[str, Any]], uses: Optional[List[Any]] = None) -> None:
+    """Give each new post the attached pictures the planner chose, or share them out in order when it chose none.
+    uses: per post, "inside" when its pictures are placed in a designed one instead of being the post's picture."""
     new = [(c, a) for c, a in zip(cleaned, asked) if not c["existing"]]
     if not pictures or not new:
         return
@@ -2326,8 +2372,11 @@ def _picture_media(cleaned: List[Dict[str, Any]], asked: List[Any], pictures: Li
             for i in range(n):
                 per[i % len(keys)].append(i)
         chosen = [per[keys.index((c.get("headline"), c.get("date")))] for c, _ in new]
-    for (c, _), idx in zip(new, chosen):
-        if idx:
+    inside = [u == "inside" for c, u in zip(cleaned, uses or [None] * len(cleaned)) if not c["existing"]]
+    for (c, _), idx, placed in zip(new, chosen, inside):
+        if idx and placed:
+            c["ownPhotos"] = [str(pictures[i]["id"]) for i in dict.fromkeys(idx)]
+        elif idx:
             c["media"] = [{"id": str(pictures[i]["id"]), "url": str(pictures[i].get("url") or "")} for i in dict.fromkeys(idx)]
 
 
@@ -2366,6 +2415,7 @@ def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = No
     delete_ids = [str(x) for x in (data.get("delete") or []) if str(x) in known_ids]
     cleaned: List[Dict[str, Any]] = []
     asked_pictures: List[Any] = []
+    picture_uses: List[Any] = []
     for i, p in enumerate(raw_posts):
         pid = str(p.get("id") or "")
         existing = pid in known_ids
@@ -2390,9 +2440,10 @@ def _extract_plan_from_text(text: str, today: str, known_ids: Optional[set] = No
             item["headline"] = (item["plan"] or "Draft post")[:180]
         cleaned.append({k: v for k, v in item.items() if v is not None})
         asked_pictures.append(p.get("pictures"))
+        picture_uses.append(p.get("pictureUse") or data.get("pictureUse"))
     if not cleaned and not delete_ids:
         return None
-    _picture_media(cleaned, asked_pictures, pictures or [])
+    _picture_media(cleaned, asked_pictures, pictures or [], picture_uses)
     mail_rule = data.get("approvalEmail") if isinstance(data.get("approvalEmail"), dict) else None
     too_many = len([c for c in cleaned if not c["existing"]]) > MAX_POSTS_PER_REQUEST
     if too_many:

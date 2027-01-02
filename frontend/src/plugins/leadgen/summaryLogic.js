@@ -28,10 +28,16 @@ export function summaryRows({ profile, account } = {}) {
   const best = profile?.best_contact || null;
   const reg = account?.registry_contact || null;
 
+  const nameCheck = savedName ? (account?.contact_name ? account.contact_check : mine?.contact_check) || null : null;
+  const register = best?.name ? best : reg;
+  const useSaved = savedName && !(nameCheck?.code === "no_surname" && register?.name);
+
   let who = null;
-  if (savedName) who = { name: savedName, role: account?.contact_title || mine?.contact_title || "", source: savedSource(account, "contact_name") };
+  if (useSaved) who = { name: nameCheck?.suggest || savedName, role: account?.contact_title || mine?.contact_title || "", source: savedSource(account, "contact_name") };
   else if (best?.name) who = { name: best.name, role: best.role || "", source: "Register" };
   else if (reg?.name) who = { name: reg.name, role: reg.role || "", source: "Register" };
+
+  if (who && nameCheck && !nameCheck.suggest) who.check = nameCheck;
 
   const emailChecked = GOOD.has(verification.email?.state) ? verification.checked_at : GOOD.has(checks.email) ? checks.checked_at : "";
   let email = null;

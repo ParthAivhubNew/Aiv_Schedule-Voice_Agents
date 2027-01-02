@@ -192,6 +192,47 @@ async def test_engagers_become_leads_in_a_social_audience_list(db):
         assert flags["la_known"]["engagements"] == 1 and flags["la_known"]["warm"] is True
 
 
+async def test_facebook_and_instagram_commenters_never_reach_leads(db):
+    _, token = await make_user(db, "social", "Admin", org_id=ORG)
+    with org_scope(ORG):
+        db.add(SocialPost(id="post_m", title="Hello", copy="x", status="published", publish_results=[]))
+        db.add(LeadAccount(id="la_known", name="Kirkgate Dental", contact_name="Maria Lopez"))
+        await db.commit()
+    async with _client(token) as c:
+        for net, name in (("facebook", "Maria Lopez"), ("instagram", "Sam Hart"), ("linkedin", "Ann Reed")):
+            await c.post("/api/social/posts/post_m/engagers", json={"people": [{"name": name, "text": "Nice", "network": net}]})
+        rows = {e["network"]: e for e in (await c.get("/api/social/posts/post_m/engagers")).json()["engagers"]}
+        assert {n: e["can_lead"] for n, e in rows.items()} == {"facebook": False, "instagram": False, "linkedin": True}
+        assert rows["facebook"]["lead_id"] == ""  # not matched to the lead of the same name
+        refused = await c.post("/api/social/engagers/to-list", json={"ids": [rows["facebook"]["id"], rows["instagram"]["id"]]})
+        assert refused.status_code == 400
+        out = (await c.post("/api/social/engagers/to-list", json={"ids": [e["id"] for e in rows.values()]})).json()
+        assert out["added"] == 1 and out["linked"] == 0
+        names = {a["name"] for a in (await c.get("/api/leads/accounts")).json()["accounts"]}
+        assert "Ann Reed" in names and "Sam Hart" not in names
+
+
+async def test_facebook_comments_without_a_name_are_kept_and_named_later(db):
+    from app.models.models import SocialEngager
+    from app.services import social_engagement as SE
+
+    def reply(shared):
+        return {"data": [{"id": "9_1", "from": {"id": "77", "name": "Demo Page"}, "message": "First"},
+                         {"id": "9_2", "message": "Great going", **({"from": {"id": "88", "name": "Asha"}} if shared else {})},
+                         {"id": "9_3", "message": "Nice"}]}
+
+    async def names():
+        rows = await db.execute(select(SocialEngager.name).where(SocialEngager.post_id == "sp_hidden").order_by(SocialEngager.name))
+        return list(rows.scalars().all())
+
+    for _ in range(2):
+        await SE.save_engagers(db, "sp_hidden", "facebook", SE.parse_graph_comments("facebook", reply(False)))
+    assert await names() == ["Demo Page", "Someone on Facebook", "Someone on Facebook"]
+    assert (await SE.summary(db))["posts"]["sp_hidden"]["people"] == 3
+    await SE.save_engagers(db, "sp_hidden", "facebook", SE.parse_graph_comments("facebook", reply(True)))
+    assert await names() == ["Asha", "Demo Page", "Someone on Facebook"]
+
+
 async def test_a_booking_link_shows_free_times_and_a_post_gets_the_credit(db):
     from app.public_api import book_page
 

@@ -26,7 +26,9 @@ export function leadsFromList(members) {
   return members.map((a) => {
     const email = emailFor(a)?.text;
     if (!email) return null;
-    const parts = String(contactFor(a)?.text || "").trim().split(/\s+/).filter(Boolean);
+    const contact = contactFor(a);
+    const usable = contact && !contact.text.includes("@") && contact.check?.code !== "email_mismatch";
+    const parts = (usable ? contact.text : "").trim().split(/\s+/).filter(Boolean);
     return { email, first_name: parts[0] || "", last_name: parts.slice(1).join(" "), company: a.name, account_id: a.id, lead_id: a.id };
   }).filter(Boolean);
 }

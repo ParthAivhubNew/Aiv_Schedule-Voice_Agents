@@ -18,6 +18,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from app.services import contact_names
 from app.services.form_links import has_bare_tag
 from app.models.models import (EmailApproval, EmailCampaign, EmailEnrollment, EmailMessage, EmailSequenceStep, JourneyTask, LeadAccount, Prospect)
 
@@ -1015,8 +1016,7 @@ async def people_from_list(db: AsyncSession, list_id: str, how_many: int = 200) 
     rows = (await db.execute(select(LeadAccount).where(LeadAccount.id.in_(ids)))).scalars().all() if ids else []
     out = []
     for a in rows:
-        parts = (a.contact_name or "").split()
-        out.append({"email": a.email or "", "first_name": parts[0] if parts else "", "last_name": " ".join(parts[1:]), "company": a.name, "lead_id": a.id})
+        out.append({"email": a.email or "", **contact_names.merge_names(a.contact_name), "company": a.name, "lead_id": a.id})
     return out
 
 

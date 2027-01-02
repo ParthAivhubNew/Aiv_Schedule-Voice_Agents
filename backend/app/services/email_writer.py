@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
-from app.services import page_identity
+from app.services import contact_names, page_identity
 
 logger = logging.getLogger("email_writer")
 
@@ -114,7 +114,7 @@ def recipient_facts(acct: Any, biz: Any = None, extra: Optional[List[str]] = Non
     if size:
         add(f"It is {size}.", "company register", True)
     contact, title = (getattr(acct, "contact_name", "") or "").strip(), (getattr(acct, "contact_title", "") or "").strip()
-    if contact and title:
+    if contact and title and contact_names.may_greet(contact, getattr(acct, "email", ""), getattr(acct, "name", "")):
         add(f"{contact} is its {title}.", "company register" if getattr(biz, "officers", None) else "your list", bool(getattr(biz, "officers", None)))
     overview = ((getattr(acct, "research", None) or {}).get("overview") or "").strip()
     if overview and page_identity.proven(acct.research):
@@ -152,8 +152,9 @@ async def register_match(db: Any, number: str = "", website: str = "", email: st
 
 
 def _names_for(acct: Any) -> List[str]:
-    first = (getattr(acct, "contact_name", "") or "").split(" ")[0]
-    return [getattr(acct, "name", "") or "", first]
+    name = getattr(acct, "contact_name", "") or ""
+    usable = contact_names.may_greet(name, getattr(acct, "email", ""), getattr(acct, "name", ""))
+    return [getattr(acct, "name", "") or "", contact_names.merge_names(name)["first_name"] if usable else ""]
 
 
 # ── The checker: code, not the AI, decides what may go out ──────────────────

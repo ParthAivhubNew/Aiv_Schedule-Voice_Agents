@@ -28,9 +28,23 @@ def clean_size(value: object) -> int:
         return SIZE_DEFAULT
 
 
+def _plate_for(mark, under) -> Optional[tuple]:
+    """A light or dark plate colour when the logo would melt into the picture behind it, else None."""
+    from PIL import Image, ImageStat
+
+    from app.services.brand_kit import ON_PHOTO_GAP, _lacks_contrast
+
+    if not _lacks_contrast(mark, tuple(int(v) for v in ImageStat.Stat(under.convert("RGB")).mean), ON_PHOTO_GAP):
+        return None
+    grey = Image.new("RGBA", mark.size, (0, 0, 0, 0))
+    grey.alpha_composite(mark)
+    dark = ImageStat.Stat(grey.convert("L"), mark.getchannel("A").point(lambda v: 255 if v > 128 else 0)).mean[0] < 150
+    return (255, 255, 255, 235) if dark else (17, 20, 28, 225)
+
+
 def place_logo(picture: bytes, logo: bytes, corner: str = "bottom_right", size_pct: int = SIZE_DEFAULT) -> Optional[bytes]:
     """JPEG bytes of the picture with the logo on it, or None when either file can't be read."""
-    from PIL import Image
+    from PIL import Image, ImageDraw
 
     try:
         with Image.open(io.BytesIO(picture)) as base_im, Image.open(io.BytesIO(logo)) as logo_im:
@@ -47,7 +61,13 @@ def place_logo(picture: bytes, logo: bytes, corner: str = "bottom_right", size_p
             corner = clean_corner(corner)
             x = margin if corner.endswith("left") else (w - target_w) // 2 if corner.endswith("center") else w - target_w - margin
             y = margin if corner.startswith("top") else h - target_h - margin
-            base.alpha_composite(mark, (max(x, 0), max(y, 0)))
+            x, y = max(x, 0), max(y, 0)
+            if plate := _plate_for(mark, base.crop((x, y, min(x + target_w, w), min(y + target_h, h)))):
+                pad = min(max(int(target_h * 0.18), 6), margin)
+                layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
+                ImageDraw.Draw(layer).rounded_rectangle((x - pad, y - pad, x + target_w + pad, y + target_h + pad), radius=pad, fill=plate)
+                base.alpha_composite(layer)
+            base.alpha_composite(mark, (x, y))
             from app.services.post_writer import _flatten_rgb
 
             out = io.BytesIO()

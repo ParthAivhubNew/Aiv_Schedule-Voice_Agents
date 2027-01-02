@@ -1083,6 +1083,9 @@ async def _telnyx_confirmed_phone(raw: str) -> str:
         return raw
 
 
+_EXEC_TITLES = re.compile(r"\b(?:CEO|Founder|Managing Director|COO|CTO|CMO)\b")
+
+
 def _is_person_name(raw: str) -> bool:
     """Accept a real person name. Reject job titles and role hints."""
     name = (raw or "").strip()
@@ -1744,6 +1747,7 @@ async def enrich_prospect_intelligence(
     own site, that office's details come first and other offices' are kept apart.
     want_socials=False: no LinkedIn / social-page searches (only contacts were asked for, so none is paid for).
     A search result or website is used only when it is shown to be about this company (page_identity); the rest is dropped whole."""
+    from app.services import contact_names
     from app.services import page_identity as PI
     from app.services.guardrail import company_number_in, registered_domain
     from app.services.search_recipe import area_of
@@ -1943,14 +1947,13 @@ async def enrich_prospect_intelligence(
                 clean_citations.append(li)
 
     people = []
-    name_re = re.compile(r"\b([A-Z][a-z]+ [A-Z][a-z]+)\b.{0,40}\b(CEO|Founder|Managing Director|COO|CTO|CMO)\b")
     for s in snippets:
         snippet_text = s.get("snippet", "")
-        match = name_re.search(snippet_text)
-        if match and _is_person_name(match.group(1)):
+        found_person = contact_names.named_with_role(snippet_text, _EXEC_TITLES, str(target_company or ""), _LABEL_WORDS | _ROLE_WORDS | _NON_NAME_WORDS)
+        if found_person and looks_like_person_name(found_person[0]):
             people.append({
-                "name": match.group(1),
-                "roleHint": match.group(2),
+                "name": found_person[0],
+                "roleHint": found_person[1],
                 "snippet": snippet_text[:140],
                 "source": s.get("url"),
             })

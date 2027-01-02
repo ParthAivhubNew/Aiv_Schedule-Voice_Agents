@@ -2133,3 +2133,13 @@ async def _employee_lookups(conn: AsyncConnection) -> None:
 
 
 STEPS += [("2027_01_17_employee_lookups", _employee_lookups)]
+
+
+async def _contact_name_parts(conn: AsyncConnection) -> None:
+    """D-24: a saved contact's forenames and surname, kept apart. scripts/fix_contact_names.py fills them for the contacts already saved."""
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text("ALTER TABLE lead_accounts ADD COLUMN IF NOT EXISTS contact_forenames VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE lead_accounts ADD COLUMN IF NOT EXISTS contact_surname VARCHAR DEFAULT ''"))
+
+
+STEPS += [("2027_01_18_contact_name_parts", _contact_name_parts)]

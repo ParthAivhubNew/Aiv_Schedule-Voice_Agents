@@ -34,7 +34,7 @@ def split_officer_name(name: str) -> Dict[str, str]:
     raw = re.sub(r"\s+", " ", str(name or "")).strip()
     if "," in raw:
         last, rest = [p.strip() for p in raw.split(",", 1)]
-        first = rest.split(" ")[0] if rest else ""
+        first = rest.split(",")[0].split(" ")[0]  # "SMITH, John, Dr": the title after the second comma is not a name
     else:
         parts = raw.split(" ")
         first, last = (parts[0], parts[-1]) if len(parts) > 1 else (raw, "")

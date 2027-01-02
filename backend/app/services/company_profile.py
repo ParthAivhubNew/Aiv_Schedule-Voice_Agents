@@ -19,7 +19,7 @@ from app.models.models import BusinessRecord, ContactEvent, EmailCampaign, Email
 from app.services import business_records
 from app.services import fit_score as FS
 from app.services import company_contacts as CC
-from app.services import lead_filters, next_action
+from app.services import contact_names, lead_filters, next_action
 
 logger = logging.getLogger("company_profile")
 
@@ -253,6 +253,7 @@ async def _saved(db: AsyncSession, biz: BusinessRecord) -> Dict[str, Any]:
     mine = {
         "name": lead.name or "", "source": lead.source or "", "source_detail": _origin_detail(lead.source_url), "field_sources": lead.field_sources or {},
         "contact_name": lead.contact_name or "", "contact_title": lead.contact_title or "",
+        "contact_check": contact_names.check(lead.contact_name, lead.email, biz.officers, lead.name),
         "phone": lead.phone or "", "email": lead.email or "", "website": lead.website or "", "notes": lead.notes or "",
         "registration_number": getattr(lead, "registration_number", "") or "", "postcode": getattr(lead, "postcode", "") or "",
         "checks": {"email": ((verdict.get("email") or {}).get("state") or ""), "phone_ok": (verdict.get("phone") or {}).get("verified"),

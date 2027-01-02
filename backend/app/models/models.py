@@ -1807,8 +1807,10 @@ class LeadAccount(Base):
     phone = Column(String, default="")
     email = Column(String, default="")
     contact_name = Column(String, default="")
+    contact_forenames = Column(String, default="")  # with contact_surname: contact_name in its two parts, kept in step below
+    contact_surname = Column(String, default="")
     contact_title = Column(String, default="")
-    industry = Column(String, default="")
+    industry =Column(String, default="")
     region = Column(String, default="")
     notes = Column(Text, default="")  # what the search said about it, or the user's own note
     source = Column(String, default="manual")  # scout, copilot, import, manual
@@ -2181,6 +2183,7 @@ class SocialMedia(Base):
     alt_text = Column(Text, default="")
     tags = Column(JSON, default=list)
     source = Column(String, default="upload")  # upload | ai | import
+    made_from = Column(JSON, nullable=True)  # ids of the person's own photos inside an AI picture, so a redraw uses them again
     created_by = Column(String, default="")
     last_used_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -2777,6 +2780,15 @@ def _cover_follows_image(target, value, oldvalue, initiator):
         target.media = [dict(media[0], url=value, **({} if same_file else {"id": None, "width": None, "height": None}))] + media[1:]
     elif not value and oldvalue and media[0].get("url") == oldvalue:
         target.media = media[1:]
+
+
+@_sa_event.listens_for(LeadAccount.contact_name, "set", retval=True)
+def _contact_name_in_parts(target, value, oldvalue, initiator):
+    """However a name arrives, its forenames and surname are kept apart, and one written "SURNAME, Forename" is saved the way it is said."""
+    from app.services import contact_names
+
+    target.contact_forenames, target.contact_surname = contact_names.split(value)
+    return contact_names.clean(value) if value else value
 
 
 class CallList(Base):

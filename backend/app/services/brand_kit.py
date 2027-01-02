@@ -315,7 +315,10 @@ def _gradient(colour: Tuple[int, int, int], w: int, h: int, side: str):
     return col.resize((w, h))
 
 
-def _lacks_contrast(mark, bar: Tuple[int, int, int]) -> bool:
+ON_PHOTO_GAP = 0.3  # a photo varies, so only a logo that really melts in gets a backing
+
+
+def _lacks_contrast(mark, bar: Tuple[int, int, int], gap: float = 0.35) -> bool:
     """Whether the logo's visible pixels are about as light or dark as the bar behind them."""
     small = mark.copy()
     small.thumbnail((48, 48))
@@ -326,7 +329,7 @@ def _lacks_contrast(mark, bar: Tuple[int, int, int]) -> bool:
     if not lums:
         return False
     bar_lum = (0.2126 * bar[0] + 0.7152 * bar[1] + 0.0722 * bar[2]) / 255
-    return abs(sum(lums) / len(lums) - bar_lum) < 0.35
+    return abs(sum(lums) / len(lums) - bar_lum) < gap
 
 
 def _font(size: int):
@@ -366,9 +369,10 @@ def _logo_mark(logo: Optional[bytes]):
         return None
 
 
-def _logo_spot(k: Dict[str, Any], mark, w: int, h: int) -> Dict[str, Any]:
-    """The logo as it goes on a w x h picture: `mark` sized and faded, and its box (backing included) in pixels."""
-    from PIL import Image
+def _logo_spot(k: Dict[str, Any], mark, w: int, h: int, under=None) -> Dict[str, Any]:
+    """The logo as it goes on a w x h picture: `mark` sized and faded, and its box (backing included) in pixels.
+    under: the picture itself, so a logo nobody placed by hand gets a backing where it would melt into it."""
+    from PIL import Image, ImageStat
 
     bar_side, bar_h = _bar_of(k, h)
     primary = _rgb(k["primary"])
@@ -406,6 +410,10 @@ def _logo_spot(k: Dict[str, Any], mark, w: int, h: int) -> Dict[str, Any]:
                 y = h - bar_h - bh - margin // 2  # above the bar, not on it
             if bar_side == "top" and row == "top":
                 y = bar_h + margin // 2
+    if under is not None and not (at or in_bar or backed or k["logoKnockout"]):
+        spot = under.crop((max(x, 0), max(y, 0), min(x + bw, w), min(y + bh, h))).convert("RGB")
+        if _lacks_contrast(faded, tuple(int(v) for v in ImageStat.Stat(spot).mean), ON_PHOTO_GAP) and not _lacks_contrast(faded, _rgb(k["colours"]["surface"])):
+            return _logo_spot({**k, "logoBackdrop": True}, mark, w, h)
     return {"mark": faded, "solid": solid, "x": x, "y": y, "w": bw, "h": bh, "pad": pad, "in_bar": in_bar, "opacity": opacity, "backed": bool(backed)}
 
 
@@ -420,7 +428,7 @@ def logo_layout(picture: bytes, logo: Optional[bytes], kit: Dict[str, Any]) -> O
         return None
     with Image.open(io.BytesIO(base)) as im:
         w, h = im.size
-    spot = _logo_spot(k, mark, w, h)
+        spot = _logo_spot(k, mark, w, h, im)
     png = io.BytesIO()
     big = mark.copy()
     big.thumbnail((800, 800))
@@ -467,7 +475,7 @@ def compose(picture: bytes, logo: Optional[bytes], kit: Dict[str, Any]) -> Optio
 
     mark = _logo_mark(logo) if logo and k["logoUrl"] else None
     if mark is not None:
-        spot = _logo_spot(k, mark, w, h)
+        spot = _logo_spot(k, mark, w, h, im)
         x, y, pad = spot["x"], spot["y"], spot["pad"]
         if pad:
             d.rounded_rectangle((x, y, x + spot["w"], y + spot["h"]), radius=max(pad, 6), fill=_rgb(k["colours"]["surface"]) + (235,))
